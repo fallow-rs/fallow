@@ -28,14 +28,14 @@ pub fn remove_dir_if_present(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Inputs of `fallow type-aware cleanup`.
+/// Inputs of `fallow setup type-aware cleanup`.
 pub struct CleanupInput {
     pub yes: bool,
     pub output: OutputFormat,
     pub json_style: JsonStyle,
 }
 
-/// Run `fallow type-aware cleanup`: remove every install in the setup
+/// Run `fallow setup type-aware cleanup`: remove every install in the setup
 /// directory except the one that discovery uses, and the temporary and
 /// previous directories of an interrupted setup. While a setup runs, its
 /// directories stay.
@@ -44,7 +44,7 @@ pub fn run_cleanup(input: &CleanupInput) -> ExitCode {
         |message: &str, code| emit_error_with_style(message, code, input.output, input.json_style);
     if !matches!(input.output, OutputFormat::Human) {
         return fail(
-            "type-aware cleanup supports human output only",
+            "setup type-aware cleanup supports human output only",
             INVALID_INPUT,
         );
     }
@@ -75,7 +75,7 @@ pub fn run_cleanup(input: &CleanupInput) -> ExitCode {
         let _ = std::io::stderr().flush();
         let mut confirmation = String::new();
         if std::io::stdin().read_line(&mut confirmation).is_err() || confirmation.trim() != "yes" {
-            return fail("type-aware cleanup cancelled", INVALID_INPUT);
+            return fail("setup type-aware cleanup cancelled", INVALID_INPUT);
         }
     }
     match remove_all(&plan.remove) {
@@ -125,7 +125,7 @@ pub fn lock_store(store: &Path) -> Result<std::fs::File, String> {
     match try_lock_briefly(&file) {
         Ok(true) => Ok(file),
         Ok(false) => Err(format!(
-            "another `fallow type-aware setup` runs for {}; wait until it ends",
+            "another `fallow setup type-aware setup` runs for {}; wait until it ends",
             store.display()
         )),
         Err(error) => Err(format!("cannot lock {}: {error}", path.display())),

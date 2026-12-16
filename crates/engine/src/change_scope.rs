@@ -179,7 +179,7 @@ fn resolve_packages(
             Ok(stood_down(
                 "unknown-workspace",
                 &format!("'{key}' names no workspace package of this project{hint}"),
-                "Use a workspace root as `fallow list --workspaces` prints it.",
+                "Use a workspace root as `fallow project workspaces` prints it.",
             ))
         }
         Err(err) => Err(err),

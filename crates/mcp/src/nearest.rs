@@ -218,9 +218,9 @@ pub const REMOVED: &[(&str, &str)] = &[
         "get_token_blast_radius",
         "analyze with kind = health and css = true",
     ),
-    ("impact", "the CLI command fallow impact"),
-    ("impact_all", "the CLI command fallow impact --all"),
-    ("recommend", "the CLI command fallow recommend"),
+    ("impact", "the CLI command fallow project impact"),
+    ("impact_all", "the CLI command fallow project impact --all"),
+    ("recommend", "the CLI command fallow setup recommend"),
 ];
 
 pub fn removed_tool(name: &str) -> Option<String> {

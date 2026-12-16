@@ -1,4 +1,4 @@
-//! Suppression inventory output contracts (`fallow suppressions`).
+//! Suppression inventory output contracts (`fallow project suppressions`).
 
 use fallow_types::sort_rows;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use crate::root_envelopes::{attach_telemetry_meta, serialize_named_json_output};
 
 crate::wire::report_version!(SuppressionInventorySchemaVersion);
 
-/// The `fallow suppressions --format json` envelope. `FallowOutput`
+/// The `fallow project suppressions --format json` envelope. `FallowOutput`
 /// discriminates it by the `kind: "suppression-inventory"` tag.
 ///
 /// A read-only projection over the suppression markers present in analyzed
@@ -23,7 +23,7 @@ crate::wire::report_version!(SuppressionInventorySchemaVersion);
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
     feature = "schema",
-    schemars(title = "fallow suppressions --format json")
+    schemars(title = "fallow project suppressions --format json")
 )]
 pub struct SuppressionInventoryOutput {
     /// Schema version of this envelope.
@@ -31,7 +31,7 @@ pub struct SuppressionInventoryOutput {
     /// What the run was asked to narrow and whether it did. See
     /// [`crate::RequestOutcomes`] for the full contract.
     ///
-    /// `fallow suppressions` accepts `--changed-since`, and an unresolvable ref
+    /// `fallow project suppressions` accepts `--changed-since`, and an unresolvable ref
     /// widens the inventory to the whole project rather than failing the run.
     /// Until this member existed the only account of that was a stderr line,
     /// which `--quiet` removes, so an inventory read as scoped to the change
@@ -164,7 +164,7 @@ pub enum SuppressionInventoryOrigin {
     Comment,
 }
 
-/// Inputs for building `fallow suppressions --format json`.
+/// Inputs for building `fallow project suppressions --format json`.
 #[derive(Clone)]
 pub struct SuppressionInventoryOutputInput<'a> {
     /// Scoped active suppressions (absolute paths).
@@ -340,7 +340,7 @@ fn stale_join_count(sorted: &[&ActiveSuppression], stale: &[StaleSuppression]) -
         .count()
 }
 
-/// Serialize `fallow suppressions --format json`.
+/// Serialize `fallow project suppressions --format json`.
 ///
 /// # Errors
 ///

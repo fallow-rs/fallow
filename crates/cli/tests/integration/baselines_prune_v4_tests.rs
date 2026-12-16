@@ -1,4 +1,4 @@
-//! `fallow baselines prune` with the version 4 files of `fallow migrate v4`.
+//! `fallow config baselines prune` with the version 4 files of `fallow migrate v4`.
 //!
 //! Prune must judge a migrated file as it judges the v3 file, and a write
 //! must keep the version 4 format.
@@ -58,7 +58,7 @@ fn fallow(root: &Path, args: &[&str]) -> CommandOutput {
 }
 
 fn prune(root: &Path, extra: &[&str]) -> (CommandOutput, Value) {
-    let mut args = vec!["baselines", "prune", "--format", "json"];
+    let mut args = vec!["config", "baselines", "prune", "--format", "json"];
     args.extend_from_slice(extra);
     let output = fallow(root, &args);
     let json = parse_json(&output);

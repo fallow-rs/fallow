@@ -16,7 +16,7 @@
 #
 # Or include locally if you vendor the file:
 #
-#   # fallow ci-template gitlab --vendor
+#   # fallow setup ci-template gitlab --vendor
 #   include:
 #     - local: 'ci/gitlab-ci.yml'
 #
@@ -435,7 +435,7 @@ variables:
             echo "ERROR: FALLOW_COMMENT, FALLOW_REVIEW and FALLOW_MUTATION download scripts of the installed fallow release, but the template cannot find the exact version of the installed fallow ('${FALLOW_RESOLVED_VERSION}')."
             echo "Use one of these fixes:"
             echo "  - Set an exact FALLOW_VERSION (no range and no latest)."
-            echo "  - Vendor the template and its scripts with 'fallow ci-template gitlab --vendor', or set FALLOW_SCRIPTS_REF to a release tag."
+            echo "  - Vendor the template and its scripts with 'fallow setup ci-template gitlab --vendor', or set FALLOW_SCRIPTS_REF to a release tag."
             exit 2
           fi
 

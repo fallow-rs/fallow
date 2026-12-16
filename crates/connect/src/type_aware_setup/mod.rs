@@ -1,4 +1,4 @@
-//! `fallow type-aware setup` and `fallow type-aware cleanup`.
+//! `fallow setup type-aware setup` and `fallow setup type-aware cleanup`.
 //!
 //! Setup installs the signed type-aware bundle of this Fallow version into
 //! the user setup directory, for a binary that has no npm launcher. The
@@ -66,7 +66,7 @@ fn bundle_keys() -> ReleaseKeys {
     }
 }
 
-/// Inputs of `fallow type-aware setup`.
+/// Inputs of `fallow setup type-aware setup`.
 pub struct SetupInput<'a> {
     pub root: &'a Path,
     pub core_path: &'a Path,
@@ -103,7 +103,7 @@ fn failure(message: &str, code: ErrorExitCode, output: OutputFormat, style: Json
     emit_error_with_style(message, code, output, style)
 }
 
-/// Run `fallow type-aware setup`.
+/// Run `fallow setup type-aware setup`.
 pub fn run_setup(input: &SetupInput<'_>) -> ExitCode {
     let fail = |message: &str, code| failure(message, code, input.output, input.json_style);
     let node = match node::probe() {
@@ -153,7 +153,7 @@ pub fn run_setup(input: &SetupInput<'_>) -> ExitCode {
         let _ = std::io::stderr().flush();
         let mut confirmation = String::new();
         if std::io::stdin().read_line(&mut confirmation).is_err() || confirmation.trim() != "yes" {
-            return fail("type-aware setup cancelled", INVALID_INPUT);
+            return fail("setup type-aware setup cancelled", INVALID_INPUT);
         }
     }
 

@@ -254,7 +254,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
             ("brief", "fallow audit --brief --format json --quiet"),
             (
                 "decision-surface",
-                "fallow decision-surface --format json --quiet",
+                "fallow audit --decisions --format json --quiet",
             ),
         ],
         key_params: &[
@@ -491,17 +491,22 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
         name: "project",
         kind: "introspection",
         description: "List project entry points, plugins, architecture boundaries or suppressions.",
-        cli_command: Some("fallow list --files --entry-points --plugins --format json --quiet"),
+        cli_command: Some(
+            "fallow project info --files --entry-points --plugins --format json --quiet",
+        ),
         cli_commands: &[
             (
                 "info",
-                "fallow list --files --entry-points --plugins --format json --quiet",
+                "fallow project info --files --entry-points --plugins --format json --quiet",
             ),
             (
                 "boundaries",
-                "fallow list --boundaries --format json --quiet",
+                "fallow project boundaries --format json --quiet",
             ),
-            ("suppressions", "fallow suppressions --format json --quiet"),
+            (
+                "suppressions",
+                "fallow project suppressions --format json --quiet",
+            ),
         ],
         key_params: &["view"],
         license: McpToolLicense::Free,
@@ -588,7 +593,7 @@ pub const MCP_TOOLS_KEY_PARAMS_NOTE: &str = "key_params is a curated subset; the
 /// the server from serving the released skills through the skills extension.
 pub const MCP_SKILLS_ENV: &str = "FALLOW_MCP_SKILLS";
 
-/// The value of [`MCP_SKILLS_ENV`] that `fallow agent install` writes into
+/// The value of [`MCP_SKILLS_ENV`] that `fallow setup agent install` writes into
 /// the MCP entry when it also installs the skills on disk, so a client does
 /// not show each skill twice.
 pub const MCP_SKILLS_OFF: &str = "off";

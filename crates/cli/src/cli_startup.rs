@@ -181,13 +181,13 @@ fn validate_input_flags(
     // `prune` applies the same policy every audit applies and defaults to cwd.
     if matches!(
         &cli.command,
-        Some(Command::Cache {
+        Some(Command::Config(crate::cli_args::ConfigCli::Cache {
             subcommand: crate::CacheCli::Clear { .. }
-        })
+        }))
     ) && cli.root.is_none()
     {
         return Err(validation_failure(
-            "`fallow cache clear` requires an explicit `--root <path>`.",
+            "`fallow config cache clear` requires an explicit `--root <path>`.",
         ));
     }
 
@@ -415,23 +415,64 @@ fn option_spellings(arg: &clap::Arg) -> Vec<String> {
     longs.chain(shorts).collect()
 }
 
-/// The optional root path would otherwise accept a removed command as a file.
-fn removed_command(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "dupes" => "Use `fallow duplication`.",
-        "check" => "Use `fallow dead-code`.",
-        "review" => "Use `fallow audit --brief`.",
-        "setup-hooks" => {
-            "Use `fallow agent install` or `fallow hooks install --target agent`. To remove hooks, use `fallow hooks uninstall --target agent`."
+/// The optional root path would otherwise accept an old command as a file.
+fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Option<String> {
+    use crate::migrate::v4::paths::{self, Kind};
+    let name = argv.get(start)?.to_str()?;
+    let row = paths::lookup(name)?;
+    let args: Vec<_> = argv.iter().map(|arg| arg.to_string_lossy()).collect();
+    let tail = &args[start + 1..];
+    let mut tokens = args[start..].iter().map(ToString::to_string);
+    let child = command_token(&mut tokens).map(|(name, _)| name);
+    let child_index = tail.len().checked_sub(tokens.len() + 1);
+    if paths::preserved(row, child.as_deref())
+        || (name == "config"
+            && (help
+                || tail.first().is_some_and(|arg| arg == "help")
+                || tail
+                    .iter()
+                    .any(|arg| matches!(arg.as_ref(), "--help" | "-h"))))
+    {
+        return None;
+    }
+    let options = tail
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .map(AsRef::as_ref)
+        .collect::<Vec<_>>();
+    let mut commands = Vec::new();
+    for view in paths::views(row, &options) {
+        let mut words = vec!["fallow"];
+        words.extend(args[1..start].iter().map(AsRef::as_ref));
+        words.extend(
+            view.new
+                .split_whitespace()
+                .take_while(|word| !help || !word.starts_with('-')),
+        );
+        for (index, arg) in tail.iter().enumerate() {
+            if index >= options.len() || paths::keep_argument(view, arg) {
+                words.push(if Some(index) == child_index {
+                    row.child(arg).unwrap_or(arg)
+                } else {
+                    arg
+                });
+            }
         }
-        "config-schema" => "Use `fallow schema config`.",
-        "plugin-schema" => "Use `fallow schema plugin`.",
-        "rule-pack-schema" => "Use `fallow schema rule-pack`.",
-        "trace-error" => "Use `fallow trace error`.",
-        "audit-cache" => {
-            "Use `fallow cache status` or `fallow cache prune`. Replace `audit-cache remove` with `fallow cache clear`."
-        }
-        _ => return None,
+        let line = words
+            .into_iter()
+            .map(fallow_engine::shell_quote::shell_quote)
+            .collect::<Vec<_>>()
+            .join(" ");
+        commands.push(format!(
+            "`{}`",
+            fallow_types::display_text::display_text(&line)
+        ));
+    }
+    let target = commands.join(" and ");
+    Some(if row.kind == Kind::Removed {
+        format!("`fallow {name}` was removed. {}", row.advice(&target))
+    } else {
+        format!("`fallow {name}` moved to {target}.")
     })
 }
 
@@ -452,7 +493,7 @@ fn migration_error(error: clap::Error) -> clap::Error {
         "--include-dupes" | "--production-dupes" => {
             format!("Use `{}`.", flag.replace("dupes", "duplication"))
         }
-        "--dupes-baseline" | "--duplication-baseline" => "Use `fallow duplication --baseline`, `fallow audit --duplication-baseline`, `fallow baselines prune --duplication-baseline` or `baselines.duplication`.".to_owned(),
+        "--dupes-baseline" | "--duplication-baseline" => "Use `fallow duplication --baseline`, `fallow audit --duplication-baseline`, `fallow config baselines prune --duplication-baseline` or `baselines.duplication`.".to_owned(),
         "--score" | "--trend" | "--trend-from" | "--coverage" | "--coverage-root"
         | "--save-snapshot" | "--churn-file"
             if error.kind() == ErrorKind::UnknownArgument =>
@@ -573,6 +614,47 @@ fn split_host_flags(
     forwarded
 }
 
+/// Locate the signed sibling operation. The wire name omits the setup group.
+fn companion_operation(argv: &[std::ffi::OsString]) -> Option<usize> {
+    let mut words = argv.iter().map(|arg| arg.to_string_lossy().into_owned());
+    let (name, _) = command_token(&mut words)?;
+    if name != "type-aware" {
+        return None;
+    }
+    let child = argv.len() - words.len() - 1;
+    let operation = first_subcommand_token(
+        argv[child..]
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned()),
+    );
+    matches!(operation.as_deref(), Some("setup" | "cleanup")).then_some(child)
+}
+
+fn check_command_path(
+    root: &clap::Command,
+    argv: &[std::ffi::OsString],
+    start: usize,
+    name: &str,
+    help: bool,
+) -> Result<(), clap::Error> {
+    let Some(message) = removed_command(argv, start, help) else {
+        return Ok(());
+    };
+    if name == "config"
+        && let Some(group) = root.find_subcommand(name)
+    {
+        let mut config = group.clone().bin_name("fallow config");
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand,
+            format!("{}\n{message}\n", config.render_help()),
+        ));
+    }
+    Err(clap::Error::raw(
+        clap::error::ErrorKind::InvalidSubcommand,
+        message,
+    ))
+}
+
 fn parse_host_args(
     mut argv: Vec<std::ffi::OsString>,
     extensions: &[crate::ext_dispatch::ExtensionCommand],
@@ -581,30 +663,24 @@ fn parse_host_args(
     let root = Cli::command();
     let mut tokens = argv.iter().map(|arg| arg.to_string_lossy().into_owned());
     let (first, help) = command_token(&mut tokens).unzip();
-    if let Some(name) = &first
-        && let Some(replacement) = removed_command(name)
-    {
-        return Err(clap::Error::raw(
-            clap::error::ErrorKind::InvalidSubcommand,
-            format!("`fallow {name}` was removed. {replacement}"),
-        ));
-    }
-    // The optional PATH positional takes priority over clap's external
-    // fallback. Split only at a registered command, before parsing its flags.
     let start = argv.len() - tokens.len() - usize::from(first.is_some());
+    if let Some(name) = first.as_deref() {
+        check_command_path(&root, &argv, start, name, help == Some(true))?;
+    }
+    let (first, start) = match first.as_deref() {
+        Some("setup") if !crate::ext_dispatch::LINKED => {
+            if let Some(child) = companion_operation(&argv[start..]) {
+                argv.remove(start);
+                (Some("type-aware".to_owned()), start + child - 1)
+            } else {
+                (first, start)
+            }
+        }
+        _ => (first, start),
+    };
     let external = first.as_deref().is_some_and(|name| {
         (extensions.iter().any(|row| row.name == name) && root.find_subcommand(name).is_none())
-            || (!crate::ext_dispatch::LINKED
-                && name == "type-aware"
-                && matches!(
-                    first_subcommand_token(
-                        argv[start..]
-                            .iter()
-                            .map(|arg| arg.to_string_lossy().into_owned())
-                    )
-                    .as_deref(),
-                    Some("setup" | "cleanup")
-                ))
+            || (!crate::ext_dispatch::LINKED && name == "type-aware")
     });
     let extension = if external {
         let mut args = argv.split_off(start);
@@ -847,11 +923,18 @@ pub fn run_pre_dispatch_checks(
         .map_err(|code| fail(code, telemetry::FailureReason::Validation))
 }
 
-/// `fallow list` reads `--tolerance` only for the `--entry-weight` gate, so
+/// `fallow project info` reads `--tolerance` only for the `--entry-weight` gate, so
 /// the list dispatcher parses the value there. A plain listing never fails on
 /// a value that it does not use.
 fn defers_tolerance_parse(command: Option<&Command>) -> bool {
-    matches!(command, Some(Command::List(_) | Command::Workspaces))
+    matches!(
+        command,
+        Some(Command::Project(
+            crate::cli_args::ProjectCli::Info(_)
+                | crate::cli_args::ProjectCli::Workspaces { .. }
+                | crate::cli_args::ProjectCli::Boundaries { .. }
+        ))
+    )
 }
 
 /// Use the argument rejected by clap. A path after `--` is never an option.
@@ -971,11 +1054,27 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         filtered_err = crate::subcommand_help::filtered_help_error(&request);
-    } else if err.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
+    } else if err.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        && first_subcommand_token(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
+            .as_deref()
+            != Some("config")
+    {
         filtered_err =
             crate::subcommand_help::filtered_missing_subcommand_error(std::env::args_os().skip(1));
     }
     let err = filtered_err.as_ref().unwrap_or(err);
+    if matches!(
+        err.kind(),
+        clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            | clap::error::ErrorKind::MissingSubcommand
+    ) && matches!(
+        first_subcommand_token(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
+            .as_deref(),
+        Some("config" | "project" | "setup")
+    ) {
+        eprint!("{err}");
+        return crate::exit_codes::exit_invalid_input();
+    }
 
     if matches!(
         parse_error_output_format(std::env::args_os().skip(1)),
@@ -1160,18 +1259,18 @@ fn global_filter_error(cli: &Cli) -> Option<&'static str> {
     if (!cli.only.is_empty() || !cli.skip.is_empty()) && cli.command.is_some() {
         if matches!(
             cli.command,
-            Some(Command::Baselines {
+            Some(Command::Config(crate::cli_args::ConfigCli::Baselines {
                 subcommand: crate::cli_args::BaselinesCli::Prune { .. }
-            })
+            }))
         ) && !cli.only.is_empty()
             && cli.skip.is_empty()
         {
             return Some(
-                "Pass --only-analyses after `baselines prune`, as in `fallow baselines prune --only-analyses dead-code`",
+                "Pass --only-analyses after `config baselines prune`, as in `fallow config baselines prune --only-analyses dead-code`",
             );
         }
         return Some(
-            "Use --only-analyses or --skip-analyses on the bare run, after `audit` or after `config --resolved`. For baselines, pass --only-analyses after `baselines prune`.",
+            "Use --only-analyses or --skip-analyses on the bare run, after `audit` or after `config show --resolved`. For baselines, pass --only-analyses after `config baselines prune`.",
         );
     }
     if (cli.production_dead_code || cli.production_health || cli.production_duplication)
@@ -1396,6 +1495,230 @@ mod tests {
     }
 
     #[test]
+    fn retired_words_in_paths_are_not_commands() {
+        for name in ["hooks", "list", "impact", "agent", "workspaces", "check"] {
+            for prefix in ["fallow --", "fallow --format json --"] {
+                let args = prefix
+                    .split_whitespace()
+                    .chain([name])
+                    .map(Into::into)
+                    .collect();
+                let parsed = parse_host_args(args, &[]).unwrap();
+                assert!(parsed.cli.command.is_none());
+                assert_eq!(parsed.cli.path.as_deref(), Some(Path::new(name)));
+            }
+        }
+        for args in ["fallow dead-code -- list", "fallow project info hooks"] {
+            let parsed =
+                parse_host_args(args.split_whitespace().map(Into::into).collect(), &[]).unwrap();
+            assert!(parsed.cli.command.is_some());
+        }
+    }
+
+    #[test]
+    fn decision_bridge_values_match_the_global_option_definitions() {
+        use crate::migrate::v4::paths;
+        for arg in <Cli as clap::CommandFactory>::command().get_arguments() {
+            for name in option_spellings(arg) {
+                if paths::decision_option(&name) {
+                    assert_eq!(
+                        paths::decision_value_option(&name),
+                        arg.get_action().takes_values(),
+                        "{name}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bridge_round_trips_keep_the_parsed_command_and_options() {
+        use crate::migrate::v4::{invocations, paths};
+        use clap::CommandFactory as _;
+        for line in [
+            "audit --decisions --max-decisions 5",
+            "audit --max-decisions 5 --decisions",
+            "audit --format json --decisions",
+            "audit --format json --decisions --max-decisions 5",
+            "audit --root=--decisions --decisions",
+            "setup hooks install --target agent --dry-run",
+            "setup hooks install --agent claude --target agent",
+        ] {
+            let words: Vec<_> = line.split_whitespace().collect();
+            let (count, mut old) = paths::reverse(&words).unwrap();
+            old.extend_from_slice(&words[count..]);
+            let migrated = invocations::rewrite_command(&format!("fallow {}", old.join(" ")))
+                .text
+                .unwrap();
+            let parse = |text: &str| {
+                Cli::command()
+                    .try_get_matches_from(text.split_whitespace())
+                    .unwrap()
+            };
+            let original = parse(&format!("fallow {line}"));
+            let restored = parse(&migrated);
+            let mut before = &original;
+            let mut after = &restored;
+            loop {
+                assert_eq!(before.subcommand_name(), after.subcommand_name(), "{line}");
+                for id in before.ids() {
+                    let values = |args: &clap::ArgMatches| {
+                        args.get_raw(id.as_str())
+                            .map(|raw| raw.map(std::ffi::OsStr::to_owned).collect::<Vec<_>>())
+                    };
+                    assert_eq!(values(before), values(after), "{line}: {id}");
+                }
+                let Some((name, next)) = before.subcommand() else {
+                    break;
+                };
+                before = next;
+                after = after.subcommand_matches(name).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn retired_paths_match_migration_and_parse_at_the_destination() {
+        use crate::migrate::v4::{invocations, paths};
+        for line in [
+            "fallow config plugin",
+            "fallow config baseline prune",
+            "fallow config rule-packs list",
+        ] {
+            let err = parse_host_args(line.split_whitespace().map(Into::into).collect(), &[])
+                .err()
+                .unwrap();
+            assert!(!err.to_string().contains("moved to"), "{err}");
+            assert_eq!(
+                invocations::rewrite_command(line),
+                invocations::Rewrite::default()
+            );
+        }
+        for line in ["fallow config --format json", "fallow --format json config"] {
+            let err = parse_host_args(line.split_whitespace().map(Into::into).collect(), &[])
+                .err()
+                .unwrap();
+            let new = line.replace("config", "config show");
+            assert!(err.to_string().contains(&new), "{err}");
+            assert_eq!(invocations::rewrite_command(line).text, Some(new));
+        }
+        for row in paths::ROWS {
+            let suffix = match row.old {
+                "hooks" | "agent" | "type-aware" => " status",
+                "rule-pack" => " list",
+                "ci-template" => " gitlab",
+                "baselines" | "audit-cache" => " prune",
+                "config" => " --path",
+                "trace-error" => " error.txt",
+                "decision-surface" => " --max-decisions 5",
+                _ => "",
+            };
+            for prefix in [
+                "fallow",
+                "fallow --root list --format json",
+                "fallow -qr list",
+            ] {
+                let old = format!("{prefix} {}{suffix}", row.old);
+                let new = format!("{prefix} {}{suffix}", row.new);
+                let args = |line: &str| line.split_whitespace().map(Into::into).collect();
+                let error = parse_host_args(args(&old), &[]).err().expect(&old);
+                assert_eq!(error.exit_code(), 2, "{old}");
+                assert!(error.to_string().contains(&format!("`{new}`")), "{error}");
+                parse_host_args(args(&new), &[]).unwrap_or_else(|err| panic!("{new}: {err}"));
+                let migration = invocations::rewrite_command(&old);
+                if row.rewrite {
+                    assert_eq!(migration.text.as_deref(), Some(new.as_str()), "{old}");
+                } else {
+                    assert!(
+                        migration.text.is_none() && migration.skipped.join(" ").contains(&new),
+                        "{old}"
+                    );
+                }
+                assert_eq!(
+                    invocations::rewrite_command(&new),
+                    invocations::Rewrite::default(),
+                    "{new}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_companion_installs_use_the_signed_sibling() {
+        for operation in ["setup", "cleanup"] {
+            let args = ["setup", "--root", "type-aware", "type-aware", operation].map(Into::into);
+            assert_eq!(companion_operation(&args), Some(3));
+        }
+        let args = ["setup", "type-aware", "status"].map(Into::into);
+        assert_eq!(companion_operation(&args), None);
+    }
+
+    #[test]
+    fn project_views_and_audit_modes_have_one_spelling() {
+        use clap::Parser as _;
+        for args in [
+            &["project", "info", "--boundaries"][..],
+            &["project", "info", "--workspaces"],
+            &["setup", "hooks", "gate-runtime", "probe"],
+            &["audit", "--brief", "--decisions"],
+            &["audit", "--max-decisions", "4"],
+        ] {
+            let error = Cli::try_parse_from(std::iter::once("fallow").chain(args.iter().copied()))
+                .err()
+                .unwrap();
+            assert_eq!(error.exit_code(), 2, "{args:?}");
+        }
+        for directory in ["boundaries", "workspaces", "suppressions", "impact"] {
+            Cli::try_parse_from(["fallow", "project", "info", directory]).unwrap();
+        }
+    }
+
+    #[test]
+    fn audit_cache_children_match_migration_and_hints() {
+        use crate::migrate::v4::{invocations, paths};
+        let row = paths::lookup("audit-cache").unwrap();
+        assert_eq!(row.children, &[("prune", "prune"), ("remove", "clear")]);
+        for (old, new) in row.children {
+            let before = format!("fallow audit-cache {old} --root remove");
+            let after = format!("fallow config cache {new} --root remove");
+            let argv = before.split_whitespace().map(Into::into).collect();
+            let error = parse_host_args(argv, &[]).err().unwrap();
+            assert_eq!(error.exit_code(), 2);
+            assert!(error.to_string().contains(&format!("`{after}`")));
+            assert_eq!(
+                invocations::rewrite_command(&before).text.as_deref(),
+                Some(after.as_str())
+            );
+            parse_host_args(after.split_whitespace().map(Into::into).collect(), &[]).unwrap();
+        }
+    }
+
+    #[test]
+    fn config_children_do_not_trigger_a_show_hint() {
+        let root = <Cli as clap::CommandFactory>::command();
+        let config = root.find_subcommand("config").unwrap();
+        for child in config.get_subcommands() {
+            let args = ["fallow", "config", child.get_name()].map(Into::into);
+            assert!(removed_command(&args, 1, false).is_none());
+        }
+    }
+
+    #[test]
+    fn public_top_level_commands() {
+        let root = crate::ext_dispatch::reference_command();
+        let mut names: Vec<_> = root
+            .get_subcommands()
+            .filter(|cmd| !cmd.is_hide_set())
+            .map(clap::Command::get_name)
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names.join(" "),
+            "architecture audit ci cloud config coverage dead-code doctor duplication explain feedback fix flags guard health init inspect license migrate mutation project report schema security setup similar-code telemetry trace viz watch"
+        );
+    }
+
+    #[test]
     fn short_option_clusters_keep_root_values_separate_from_commands() {
         for args in [&["-qr", "check", "review"][..], &["-qrcheck", "review"]] {
             assert_eq!(
@@ -1414,14 +1737,14 @@ mod tests {
                     assert!(
                         first_subcommand_token(argv(&[&flag, "check", "dead-code"]))
                             .as_deref()
-                            .and_then(removed_command)
+                            .and_then(crate::migrate::v4::paths::lookup)
                             .is_none(),
                         "{flag} takes a value, so `check` after it is that value"
                     );
                     assert!(
                         first_subcommand_token(argv(&[&flag, "value", "check"]))
                             .as_deref()
-                            .and_then(removed_command)
+                            .and_then(crate::migrate::v4::paths::lookup)
                             .is_some(),
                         "{flag} value check"
                     );
@@ -1429,7 +1752,7 @@ mod tests {
                     assert!(
                         first_subcommand_token(argv(&[&flag, "check"]))
                             .as_deref()
-                            .and_then(removed_command)
+                            .and_then(crate::migrate::v4::paths::lookup)
                             .is_some(),
                         "{flag} takes no value, so `check` after it is the subcommand"
                     );

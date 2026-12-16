@@ -49,7 +49,7 @@ and a package map that hid a base finding would report the head finding as
 introduced.
 
 A key of the package map is a workspace root exactly as discovery reports it,
-which is what `fallow list --workspaces` prints. A symlinked workspace is
+which is what `fallow project workspaces` prints. A symlinked workspace is
 mapped under its link path. The nearest workspace owns a file; unlisted
 workspaces and root files remain in full scope. Dependency-level findings
 retain their existing global behavior, while manifest-owned findings follow
@@ -264,7 +264,7 @@ incomparable scopes. A valid empty diff passes.
 - `crates/cli/src/report/`: human and machine-readable rendering.
 - `crates/engine/src/programmatic/runtime/fix.rs` runs the preview, approval
   checks, writes and finding recheck for `fallow fix`.
-- `crates/cli/src/agent_install/`: one-pass agent onboarding (`fallow agent`),
+- `crates/cli/src/agent_install/`: one-pass agent onboarding (`fallow setup agent`),
   composed over `setup_hooks.rs` and `init.rs`; `build.rs` embeds the shipped
   skill for installs without `node_modules/fallow`.
 - `crates/cli/src/doctor/mod.rs`: human and JSON rendering plus exit semantics for
@@ -752,7 +752,7 @@ incomparable scopes. A valid empty diff passes.
   post-edit check catches each shape that no guard knows.
   `fix_output_keeps_program_meaning` runs `fix --plan <FILE>` on each fixture with a
   planned source fix and checks the result.
-- `fallow impact statusline` stays path-free, read-only, plain text, and
+- `fallow project impact statusline` stays path-free, read-only, plain text, and
   epilogue-free. Its trend compares only whole-project scans.
 - `fallow doctor` stays path-free, local, read-only, and epilogue-free. It may
   discover a trusted optional companion, but must not start it. Required
@@ -1525,7 +1525,7 @@ directory has no parse cache yet.
 
 ## Audit cache maintenance
 
-`fallow cache` maintains the reusable base-snapshot caches
+`fallow config cache` maintains the reusable base-snapshot caches
 (`$TMPDIR/fallow-audit-snapshots-<euid>/fallow-audit-base-cache-*` on Unix,
 `$TMPDIR/fallow-audit-base-cache-*` on Windows) that `fallow audit` builds
 and garbage-collects. Two subcommands with distinct semantics:

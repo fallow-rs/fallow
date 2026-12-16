@@ -122,6 +122,7 @@ fn a_run_asked_for_nothing_emits_no_request_outcomes_key() {
         vec!["security", "--root", root, "--format", "json", "--quiet"],
         vec!["flags", "--root", root, "--format", "json", "--quiet"],
         vec![
+            "project",
             "suppressions",
             "--root",
             root,
@@ -153,7 +154,7 @@ fn an_unresolvable_changed_since_reports_not_applied_on_every_carrying_command()
         vec!["health"],
         vec!["security"],
         vec!["flags"],
-        vec!["suppressions"],
+        vec!["project", "suppressions"],
         vec![],
     ] {
         let mut args = command.clone();
@@ -572,9 +573,9 @@ fn an_honoured_request_reports_applied_with_no_reason_and_no_message() {
 fn the_inventory_commands_report_a_resolved_ref_as_applied() {
     let repo = committed_project();
     let root = root_arg(&repo);
-    for command in ["flags", "suppressions"] {
-        let envelope = parse_json(&run(&[
-            command,
+    for command in ["flags", "project suppressions"] {
+        let mut args: Vec<_> = command.split_ascii_whitespace().collect();
+        args.extend([
             "--root",
             root,
             "--changed-since",
@@ -582,7 +583,8 @@ fn the_inventory_commands_report_a_resolved_ref_as_applied() {
             "--format",
             "json",
             "--quiet",
-        ]));
+        ]);
+        let envelope = parse_json(&run(&args));
         let entry = request(&envelope, "changed-since");
         assert_eq!(entry["status"], "applied", "`{command}`: {entry}");
         assert_eq!(entry["requested"], "HEAD");
@@ -603,9 +605,9 @@ fn the_inventory_commands_never_claim_a_diff_filter_they_do_not_apply() {
     let root_path = project.path();
     let root = root_arg(&project);
     let diff = placeable_diff(root_path);
-    for command in ["flags", "suppressions"] {
-        let envelope = parse_json(&run(&[
-            command,
+    for command in ["flags", "project suppressions"] {
+        let mut args: Vec<_> = command.split_ascii_whitespace().collect();
+        args.extend([
             "--root",
             root,
             "--diff-file",
@@ -613,7 +615,8 @@ fn the_inventory_commands_never_claim_a_diff_filter_they_do_not_apply() {
             "--format",
             "json",
             "--quiet",
-        ]));
+        ]);
+        let envelope = parse_json(&run(&args));
         assert!(
             envelope["request_outcomes"]["diff-filter"].is_null(),
             "`{command}` applies no diff filter and must claim none: {}",
@@ -763,7 +766,7 @@ fn an_applied_changed_since_publishes_the_analyzed_files_it_left() {
         vec!["health"],
         vec!["security"],
         vec!["flags"],
-        vec!["suppressions"],
+        vec!["project", "suppressions"],
         vec![],
     ] {
         let envelope = readme_only(&command);

@@ -9,7 +9,7 @@
 //! exit 2 ([`Support::Rejected`]).
 //!
 //! A row names a command by its path, for example `duplication` or
-//! `impact statusline`. A subcommand without an entry of its own has the
+//! `project impact statusline`. A subcommand without an entry of its own has the
 //! support of its parent command.
 //!
 //! The startup check ([`rejected_option`]), the capability manifest
@@ -66,7 +66,7 @@ pub enum Support {
 /// The support of one global option for one command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandSupport {
-    /// The command path, such as `duplication` or `impact statusline`, or
+    /// The command path, such as `duplication` or `project impact statusline`, or
     /// [`BARE_RUN`].
     pub command: &'static str,
     /// What the command does with the option.
@@ -87,7 +87,7 @@ pub struct GlobalOptionSupport {
 
 impl GlobalOptionSupport {
     /// The support of `command`, which is a command path such as
-    /// `impact statusline`, or [`BARE_RUN`].
+    /// `project impact statusline`, or [`BARE_RUN`].
     #[must_use]
     pub fn support_for(&self, command: &str) -> Support {
         self.lookup(command).0
@@ -108,8 +108,8 @@ impl GlobalOptionSupport {
                 return (entry.support, path);
             }
             match path.rsplit_once(' ') {
+                Some(("setup" | "config" | "project", _)) | None => return (self.default, path),
                 Some((parent, _)) => path = parent,
-                None => return (self.default, path),
             }
         }
     }
@@ -187,7 +187,7 @@ const SUPPORTED: Support = Support::Supported;
 const NO_BASELINE_MESSAGE: &str = "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`.";
 const AUDIT_BASELINE_MESSAGE: &str = "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --duplication-baseline (or save them with `fallow dead-code|health|duplication --save-baseline <file>`)";
 const OUTPUT_GATE_MESSAGE: &str = "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
-const BASELINES_MESSAGE: &str = "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.";
+const BASELINES_MESSAGE: &str = "`fallow config baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.";
 const SECURITY_MESSAGE: &str = "<option> is not valid with `fallow security`.";
 const SUBCOMMAND_MESSAGE: &str = "<option> is not valid with `fallow <command>`.";
 const FORMATS_OUTPUT_FILE_MESSAGE: &str = "`fallow <command>` writes the file of `--output-file` only with <formats>. With another format it prints its output to stdout, so `--output-file` has no effect.";
@@ -205,10 +205,10 @@ const SIMILAR_CODE_MESSAGE: &str = "<option> is not valid with this `fallow simi
 const PARSE_ERROR_MESSAGE: &str = "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, health, audit or the bare run.";
 const LEAN_MESSAGE: &str =
     "--lean applies to `fallow dead-code`, `fallow health` and bare `fallow`. Remove --lean.";
-const NO_REGRESSION_MESSAGE: &str = "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.";
-const DUPLICATION_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.";
-const HEALTH_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.";
-const AUDIT_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.";
+const NO_REGRESSION_MESSAGE: &str = "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.";
+const DUPLICATION_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.";
+const HEALTH_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.";
+const AUDIT_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.";
 const GROUP_MESSAGE: &str = "--group is valid with `fallow health --group-by` only.";
 const SARIF_COMMAND_MESSAGE: &str = "`fallow <command>` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`.";
 const JSON_FILE_MESSAGE: &str = "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication`, `fallow health`, `fallow audit` or `fallow security`.";
@@ -217,7 +217,7 @@ const SARIF_OTHER_MESSAGE: &str = "This command does not write a SARIF file, so 
 // Reasons.
 
 const NO_PROJECT_ROOT_REASON: &str = "The command reads no project. It accepts `--root` because a caller can pass it to each command.";
-const AUDIT_CACHE_CONFIG_REASON: &str = "`fallow cache` removes cache folders without the config, so a config that does not load cannot block the cleanup.";
+const AUDIT_CACHE_CONFIG_REASON: &str = "`fallow config cache` removes cache folders without the config, so a config that does not load cannot block the cleanup.";
 const FULL_TABLES_REASON: &str = "`--full-tables` changes only the health tables of `--lean`.";
 const SECURITY_TOLERANCE_REASON: &str =
     "`fallow security` has no regression gate, and `--tolerance` sets only the gate.";
@@ -239,28 +239,29 @@ const BASELINE_COMMANDS: &[CommandSupport] = &[
     supported("architecture"),
     supported("duplication"),
     supported("health"),
-    rejected("baselines", BASELINES_MESSAGE),
+    rejected("config baselines", BASELINES_MESSAGE),
 ];
 
 /// The commands that print no report and so reject the output and gate
 /// options.
 const OUTPUT_GATE_REJECTED: &[CommandSupport] = &[
     rejected("init", OUTPUT_GATE_MESSAGE),
-    rejected("plugin-check", OUTPUT_GATE_MESSAGE),
+    rejected("config plugins", OUTPUT_GATE_MESSAGE),
     rejected("schema", OUTPUT_GATE_MESSAGE),
     rejected("explain", OUTPUT_GATE_MESSAGE),
-    rejected("ci-template", OUTPUT_GATE_MESSAGE),
-    rejected("config", OUTPUT_GATE_MESSAGE),
+    rejected("setup ci-template", OUTPUT_GATE_MESSAGE),
+    rejected("config show", OUTPUT_GATE_MESSAGE),
     rejected("ci", OUTPUT_GATE_MESSAGE),
-    rejected("list", OUTPUT_GATE_MESSAGE),
+    rejected("project boundaries", OUTPUT_GATE_MESSAGE),
+    rejected("project info", OUTPUT_GATE_MESSAGE),
     rejected("inspect", OUTPUT_GATE_MESSAGE),
     rejected("trace", OUTPUT_GATE_MESSAGE),
     rejected("migrate", OUTPUT_GATE_MESSAGE),
     rejected("license", OUTPUT_GATE_MESSAGE),
     rejected("cloud", OUTPUT_GATE_MESSAGE),
     rejected("coverage", OUTPUT_GATE_MESSAGE),
-    rejected("hooks", OUTPUT_GATE_MESSAGE),
-    rejected("cache", OUTPUT_GATE_MESSAGE),
+    rejected("setup hooks", OUTPUT_GATE_MESSAGE),
+    rejected("config cache", OUTPUT_GATE_MESSAGE),
 ];
 
 /// `fallow flags` writes reports to `--output-file`, but rejects `--ci` and
@@ -285,21 +286,21 @@ const NO_PROJECT_ROOT: &[CommandSupport] = &[
 
 /// The commands that read a project but load no config file.
 const NO_CONFIG_COMMANDS: &[CommandSupport] = &[
-    rejected("agent", NOT_READ_MESSAGE),
-    ignored("cache", AUDIT_CACHE_CONFIG_REASON),
+    rejected("setup agent", NOT_READ_MESSAGE),
+    ignored("config cache", AUDIT_CACHE_CONFIG_REASON),
     rejected("ci", NOT_READ_MESSAGE),
-    rejected("ci-template", NOT_READ_MESSAGE),
+    rejected("setup ci-template", NOT_READ_MESSAGE),
     rejected("cloud", NOT_READ_MESSAGE),
     rejected("explain", NOT_READ_MESSAGE),
-    rejected("hooks", NOT_READ_MESSAGE),
-    rejected("impact", NOT_READ_MESSAGE),
+    rejected("setup hooks", NOT_READ_MESSAGE),
+    rejected("project impact", NOT_READ_MESSAGE),
     rejected("init", NOT_READ_MESSAGE),
     rejected("license", NOT_READ_MESSAGE),
     rejected("migrate", NOT_READ_MESSAGE),
-    rejected("recommend", NOT_READ_MESSAGE),
-    rejected("rule-pack schema", NOT_READ_MESSAGE),
+    rejected("setup recommend", NOT_READ_MESSAGE),
+    rejected("config rule-pack schema", NOT_READ_MESSAGE),
     rejected("security survivors", NOT_READ_MESSAGE),
-    rejected("type-aware", NOT_READ_MESSAGE),
+    rejected("setup type-aware", NOT_READ_MESSAGE),
 ];
 
 /// The commands that pass `--type-aware-project` to the type-aware run.
@@ -309,11 +310,10 @@ const TYPE_AWARE_PROJECT_COMMANDS: &[CommandSupport] = &[
     supported("architecture"),
     supported("health"),
     supported("audit"),
-    supported("baselines"),
-    supported("decision-surface"),
+    supported("config baselines"),
     supported("fix"),
     supported("inspect"),
-    supported("suppressions"),
+    supported("project suppressions"),
     supported("watch"),
 ];
 
@@ -334,23 +334,24 @@ const fn not_read_row(
 /// of `--output-file`, or write it only with some output formats. `viz`
 /// writes its map to the path of its own `--out` option.
 const STDOUT_REPORT_COMMANDS: &[CommandSupport] = &[
-    supported_with_formats("agent", &[Format::Json], FORMATS_OUTPUT_FILE_MESSAGE),
+    supported_with_formats("setup agent", &[Format::Json], FORMATS_OUTPUT_FILE_MESSAGE),
     supported_with_formats("fix", &[Format::GithubSummary], FORMATS_OUTPUT_FILE_MESSAGE),
     supported_with_formats(
-        "rule-pack list",
+        "config rule-pack list",
         &[Format::Json],
         FORMATS_OUTPUT_FILE_MESSAGE,
     ),
-    rejected("impact", STDOUT_REPORT_MESSAGE),
-    rejected("recommend", STDOUT_REPORT_MESSAGE),
-    rejected("rule-pack", STDOUT_REPORT_MESSAGE),
-    rejected("suppressions", STDOUT_REPORT_MESSAGE),
+    rejected("project impact", STDOUT_REPORT_MESSAGE),
+    rejected("setup recommend", STDOUT_REPORT_MESSAGE),
+    rejected("config rule-pack", STDOUT_REPORT_MESSAGE),
+    rejected("project suppressions", STDOUT_REPORT_MESSAGE),
     rejected("viz", VIZ_OUTPUT_FILE_MESSAGE),
-    rejected("workspaces", STDOUT_REPORT_MESSAGE),
+    rejected("project workspaces", STDOUT_REPORT_MESSAGE),
 ];
 
 /// The Impact statusline prints one line before any report or gate runs.
-const IMPACT_STATUSLINE: &[CommandSupport] = &[rejected("impact statusline", OUTPUT_GATE_MESSAGE)];
+const IMPACT_STATUSLINE: &[CommandSupport] =
+    &[rejected("project impact statusline", OUTPUT_GATE_MESSAGE)];
 
 /// The security subcommands read saved candidates or list blind spots, so
 /// they have no gate, no SARIF file and no summary.
@@ -391,7 +392,7 @@ const REGRESSION_COMMANDS: &[CommandSupport] = &[
     supported("dead-code"),
     supported("architecture"),
     supported("flags"),
-    supported("list"),
+    supported("project info"),
     rejected("duplication", DUPLICATION_REGRESSION_MESSAGE),
     rejected("health", HEALTH_REGRESSION_MESSAGE),
     rejected("audit", AUDIT_REGRESSION_MESSAGE),
@@ -479,8 +480,8 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             DOCTOR,
             NO_PROJECT_COMMANDS,
             &[
-                rejected("impact statusline", NOT_READ_MESSAGE),
-                rejected("ci-template", NOT_READ_MESSAGE),
+                rejected("project impact statusline", NOT_READ_MESSAGE),
+                rejected("setup ci-template", NOT_READ_MESSAGE),
                 rejected("migrate", NOT_READ_MESSAGE),
             ],
         ],
@@ -560,12 +561,12 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
                 supported("security"),
                 supported("audit"),
                 supported("flags"),
-                supported("list"),
+                supported("project boundaries"),
+                supported("project info"),
                 supported("mutation"),
                 supported("inspect"),
-                supported("decision-surface"),
                 supported("watch"),
-                supported("baselines"),
+                supported("config baselines"),
             ],
             SECURITY_SUBCOMMANDS,
         ],
@@ -737,8 +738,21 @@ pub fn rejected_option(
     } else {
         path.as_str()
     };
+    let decisions = command == "audit" && leaf.get_flag("decisions");
     GLOBAL_OPTION_SUPPORT.iter().find_map(|row| {
-        let (support, decided_by) = row.lookup(command);
+        // The decision report accepts the base global options and two
+        // analysis options. It does not use the audit baseline or file sinks.
+        let (support, decided_by) = if decisions {
+            let support = match row.option {
+                "--report-only" | "--type-aware-project" => Support::Supported,
+                _ => row.default,
+            };
+            (support, "audit --decisions")
+        } else if command.starts_with("hooks gate-runtime") {
+            (row.support_for("setup hooks"), "hooks gate-runtime")
+        } else {
+            row.lookup(command)
+        };
         let message = match support {
             Support::Rejected { message } => message,
             Support::SupportedWithFormats { formats, message }
@@ -785,7 +799,7 @@ fn formats_text(support: Support) -> String {
     }
 }
 
-/// The subcommand path of `matches`, such as `impact statusline`, and the
+/// The subcommand path of `matches`, such as `project impact statusline`, and the
 /// matches of the deepest subcommand. clap copies the value of a global
 /// option to the matches of each subcommand level.
 fn command_path(matches: &ArgMatches) -> (String, &ArgMatches) {

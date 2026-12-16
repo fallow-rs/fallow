@@ -85,7 +85,7 @@ fn nested_project() -> TempDir {
 
 fn entry_points_json(root: &Path) -> Vec<Value> {
     let output = run_fallow_in_root(
-        "list",
+        "project info",
         root,
         &[
             "--entry-points",

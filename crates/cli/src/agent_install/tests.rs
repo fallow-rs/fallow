@@ -1234,14 +1234,14 @@ fn human_report_groups_scopes_and_summarizes_refusals() {
         ],
         next_actions: vec![NextAction {
             id: "recommend-config",
-            command: "fallow recommend --format json".to_string(),
+            command: "fallow setup recommend --format json".to_string(),
             reason: "No fallow config was found.".to_string(),
             mutating: false,
         }],
     };
     let text = render_human(&report);
     let expected = "\
-fallow agent install (dry run)
+fallow setup agent install (dry run)
   root: /work/app
   harnesses: claude (detected)
 
@@ -1255,7 +1255,7 @@ Local to you:
 1 step refused (existing content is not fallow-managed; pass --force to replace it); every other step still ran. Exit code 2.
 
 Next:
-  fallow recommend --format json
+  fallow setup recommend --format json
     No fallow config was found.
 ";
     assert_eq!(text, expected);
@@ -1463,4 +1463,32 @@ fn codex_entry_turns_server_skills_off_and_stays_managed() {
         "the entry with the switch is fallow-managed"
     );
     assert!(!std::fs::read_to_string(&path).unwrap().contains("env"));
+}
+
+#[test]
+fn doctor_reports_an_old_managed_command_until_install_replaces_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("AGENTS.md");
+    let original = "# Local notes\n\n<!-- fallow:setup-hooks:start -->\nRun `fallow agent install`.\n<!-- fallow:setup-hooks:end -->\n";
+    std::fs::write(&path, original).unwrap();
+    let report = crate::doctor::collect_report(dir.path(), None, false);
+    let stale = report
+        .checks
+        .iter()
+        .find(|check| check.id == fallow_output::DoctorCheckId::CommandPath)
+        .unwrap();
+    assert!(stale.message.contains("fallow setup agent install"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    guide::install(&ctx(dir.path(), Mode::Install), &[Harness::Codex]);
+    let updated = std::fs::read_to_string(&path).unwrap();
+    assert!(updated.starts_with("# Local notes"));
+    assert!(updated.contains("`fallow setup agent install`"));
+    assert!(!updated.contains("`fallow agent install`"));
+    let report = crate::doctor::collect_report(dir.path(), None, false);
+    assert!(
+        !report
+            .checks
+            .iter()
+            .any(|check| check.id == fallow_output::DoctorCheckId::CommandPath)
+    );
 }

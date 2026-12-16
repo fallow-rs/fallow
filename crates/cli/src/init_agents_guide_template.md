@@ -27,7 +27,7 @@ This file gives coding agents project-specific context. Keep it short and update
 - Use `fallow audit --format json --quiet` as the end-of-change check before each commit, not mid-task to polish functions.
 - When `fallow audit` or `fallow health` flags a function above the complexity threshold, simplify its control flow. Do not extract single-use helpers only to clear the threshold. When a change clears a finding against a base, `fallow audit` reports `cleared_complexity.functions[].expanded_cognitive` with single-use helpers inlined.
 - Use `fallow dead-code --format json --quiet`, `fallow duplication --format json --quiet`, and `fallow health --format json --quiet` for targeted checks.
-- Use `fallow list --entry-points --format json --quiet` and `fallow list --boundaries --format json --quiet` to inspect project shape.
+- Use `fallow project info --entry-points --format json --quiet` and `fallow project boundaries --format json --quiet` to inspect project shape.
 
 <!-- generated:task-matrix:start -->
 | When the agent is about to... | Run |
@@ -42,7 +42,7 @@ This file gives coding agents project-specific context. Keep it short and update
 | prioritize refactoring | `fallow health --hotspots --targets` |
 | ask who owns code | `fallow health --ownership` |
 | check untested-but-reachable code | `fallow health --coverage-gaps` |
-| run only the tests a change affects | `fallow list --affected-tests --base <ref>` (Advisory: stdout lists every test file when the diff needs a full run. Keep the full suite in CI.) |
+| run only the tests a change affects | `fallow project info --affected-tests --base <ref>` (Advisory: stdout lists every test file when the diff needs a full run. Keep the full suite in CI.) |
 | improve or check the tests of a change | `fallow mutation --plan --base <ref>` (The plan runs no code. Without `--plan`, the command runs the project tests against each mutant, so ask the user first.) |
 | consolidate duplication | `fallow duplication --trace dup:<fingerprint>` |
 | find feature flags | `fallow flags` |

@@ -1,4 +1,4 @@
-//! `fallow baselines prune` with type-aware analysis (issue #6345).
+//! `fallow config baselines prune` with type-aware analysis (issue #6345).
 //!
 //! Prune must run type-aware analysis for `--type-aware`. It must repeat the
 //! rule filters of a filtered save, because the filters select opt-in
@@ -94,6 +94,7 @@ fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
     let pruned = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
             "--only-analyses",
@@ -115,6 +116,7 @@ fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
     let syntactic = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
             "--only-analyses",
@@ -129,7 +131,7 @@ fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
     assert_eq!(dead_code_file(&json)["status"], "refused", "{json}");
     assert_eq!(
         json["actions"][0]["command"],
-        "fallow baselines prune --type-aware --only-analyses dead-code --dead-code-baseline dead.json",
+        "fallow config baselines prune --type-aware --only-analyses dead-code --dead-code-baseline dead.json",
         "{json}"
     );
 }
@@ -156,6 +158,7 @@ fn prune_judges_an_rule_filtered_baseline_under_type_aware_config() {
     let pruned = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
             "--only-analyses",
@@ -202,6 +205,7 @@ fn prune_keeps_the_entries_of_an_opt_in_rule_that_the_save_filter_selected() {
     let pruned = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
             "--no-type-aware",
@@ -242,6 +246,7 @@ fn prune_refuses_a_syntactic_file_in_a_type_aware_run_and_names_its_own_mode() {
     let pruned = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
             "--type-aware",
@@ -261,7 +266,8 @@ fn prune_refuses_a_syntactic_file_in_a_type_aware_run_and_names_its_own_mode() {
     );
     let command = json["actions"][0]["command"].as_str().unwrap();
     assert!(
-        command.starts_with("fallow baselines prune --no-type-aware --only-analyses dead-code"),
+        command
+            .starts_with("fallow config baselines prune --no-type-aware --only-analyses dead-code"),
         "{json}"
     );
 }
@@ -288,6 +294,7 @@ fn prune_fails_when_the_required_type_aware_analysis_is_incomplete() {
     let pruned = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
             "--type-aware",

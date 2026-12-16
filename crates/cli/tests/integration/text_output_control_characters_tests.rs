@@ -301,7 +301,7 @@ fn list_prints_file_and_script_names_on_their_lines() {
     )
     .unwrap();
 
-    let output = run_fallow_in_root("list", root, &["--files", "--entry-points"]);
+    let output = run_fallow_in_root("project info", root, &["--files", "--entry-points"]);
     assert_no_line_starts_with(&output.stdout, RUNNER_PREFIX, "list");
     assert_no_line_starts_with(&output.stderr, RUNNER_PREFIX, "list");
     assert!(

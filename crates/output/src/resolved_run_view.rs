@@ -21,7 +21,7 @@ struct ResolvedRunViewSchemaVersion(u32);
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
     feature = "schema",
-    schemars(title = "fallow config --resolved --format json")
+    schemars(title = "fallow config show --resolved --format json")
 )]
 pub struct ResolvedRunView {
     /// The schema version of this view.

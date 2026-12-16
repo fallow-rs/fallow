@@ -1,5 +1,5 @@
 //! Agent onboarding surface shared by the capability manifest (`fallow schema`)
-//! and the `fallow recommend` command.
+//! and the `fallow setup recommend` command.
 //!
 //! Two catalogs live here so both surfaces read the SAME data and can never
 //! drift: the built-in boundary presets and the curated taste-choice catalog.
@@ -8,7 +8,7 @@
 //!
 //! - `auto`: decided from detection and applied silently. Auto decisions are NOT
 //!   in this catalog because they are not choices the user is offered; they are
-//!   emitted per-project by `fallow recommend`.
+//!   emitted per-project by `fallow setup recommend`.
 //! - `default` (this catalog, `Tier::Default`): fallow ships a defensible default,
 //!   disclosed and overridable, carrying a quantified rationale. NOT asked on a
 //!   first run unless the project already declares a matching tool to migrate.
@@ -291,7 +291,7 @@ pub fn taste_choices_schema() -> serde_json::Value {
 }
 
 // ---------------------------------------------------------------------------
-// `fallow recommend`: project-tailored config recommendation
+// `fallow setup recommend`: project-tailored config recommendation
 // ---------------------------------------------------------------------------
 
 use std::path::Path;
@@ -373,7 +373,7 @@ pub struct Recommendation {
 }
 
 impl Recommendation {
-    /// The recommendation as the `fallow recommend --format json` envelope.
+    /// The recommendation as the `fallow setup recommend --format json` envelope.
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
         let decisions: Vec<serde_json::Value> = self
@@ -570,7 +570,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
     }
 }
 
-/// Run `fallow recommend`: emit a project-tailored config recommendation.
+/// Run `fallow setup recommend`: emit a project-tailored config recommendation.
 ///
 /// Read-only and always exits 0 (advisory). JSON is the machine contract; human
 /// output is a concise summary that ends by naming the taste questions to ask.
@@ -694,7 +694,7 @@ fn recommendation_human_report(rec: &Recommendation) -> String {
     );
     let _ = writeln!(
         out,
-        "\nTip: run `fallow recommend --format json` for the full structured decision set: the detected project shape, every decision's auto/default/taste tier and rationale, and the multiple-choice options behind each taste question."
+        "\nTip: run `fallow setup recommend --format json` for the full structured decision set: the detected project shape, every decision's auto/default/taste tier and rationale, and the multiple-choice options behind each taste question."
     );
     out
 }
@@ -1164,7 +1164,7 @@ mod tests {
     fn recommendation_human_report_points_to_json_for_full_detail() {
         let report = recommendation_human_report(&build_recommendation_from(&ts_lib_info(), &[]));
         assert!(
-            report.contains("fallow recommend --format json"),
+            report.contains("fallow setup recommend --format json"),
             "the human recommend summary must point to --format json for the full decision set"
         );
         // The concise human view still shows the zero-config stop.

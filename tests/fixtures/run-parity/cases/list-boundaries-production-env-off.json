@@ -17,8 +17,8 @@
     "cli": {
       "argv": [
         "fallow",
-        "list",
-        "--boundaries"
+        "project",
+        "boundaries"
       ]
     },
     "api": {

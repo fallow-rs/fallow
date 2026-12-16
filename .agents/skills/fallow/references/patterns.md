@@ -225,7 +225,7 @@ fallow:
 
 Generates Code Quality reports (inline MR annotations) automatically. In MR pipelines, `--changed-since` is automatically set to the target branch; no manual configuration needed.
 
-If runners cannot reach `raw.githubusercontent.com`, run `fallow ci-template gitlab --vendor`, commit the generated `ci/` and `action/` files, and use GitLab's local include syntax:
+If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`, commit the generated `ci/` and `action/` files, and use GitLab's local include syntax:
 
 ```yaml
 include:
@@ -340,10 +340,10 @@ fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.jso
 As you fix existing findings or lower the severity of baselined health findings, update the baseline with prune. Prune removes entries that match no current finding, tightens downgraded health severity buckets, and never adds an entry, so a new finding stays visible:
 
 ```bash
-fallow baselines prune --only-analyses dead-code --dead-code-baseline fallow-baselines/dead-code.json --format json --quiet
+fallow config baselines prune --only-analyses dead-code --dead-code-baseline fallow-baselines/dead-code.json --format json --quiet
 ```
 
-With `baselines.dead_code`, `baselines.health` and `baselines.duplication` in the config, every command reads its baseline without a flag, and `fallow baselines prune` prunes all three files in one run. Pass `--only-analyses <dead-code|health|duplication>` to select specific baseline kinds when other configured baselines use a different mode. Pass `--production` or `--include-entry-exports` when the file was saved with that flag, or the prune refuses the file. Use `--save-baseline` only to record new findings on purpose. `fallow hooks install --target git --prune-baselines` runs the prune in the pre-commit hook and stages the pruned files.
+With `baselines.dead_code`, `baselines.health` and `baselines.duplication` in the config, every command reads its baseline without a flag, and `fallow config baselines prune` prunes all three files in one run. Pass `--only-analyses <dead-code|health|duplication>` to select specific baseline kinds when other configured baselines use a different mode. Pass `--production` or `--include-entry-exports` when the file was saved with that flag, or the prune refuses the file. Use `--save-baseline` only to record new findings on purpose. `fallow setup hooks install --target git --prune-baselines` runs the prune in the pre-commit hook and stages the pruned files.
 
 ### Duplication baseline
 
@@ -386,7 +386,7 @@ fallow dead-code --format json --quiet --workspace package-b --fail-on-findings
 ### List all discovered files across workspaces
 
 ```bash
-fallow list --files --format json --quiet
+fallow project info --files --format json --quiet
 ```
 
 ---
@@ -741,13 +741,13 @@ Because Claude receives stderr as tool feedback on a blocked `PreToolUse` call, 
 Install it automatically:
 
 ```bash
-fallow hooks install --target agent
+fallow setup hooks install --target agent
 ```
 
 Remove it later with:
 
 ```bash
-fallow hooks uninstall --target agent
+fallow setup hooks uninstall --target agent
 ```
 
 Manual files:
@@ -775,7 +775,7 @@ Manual files:
 
 ### `.claude/hooks/fallow-gate.sh`
 
-Prefer `fallow hooks install --target agent` to install this file. The script is written and maintained by fallow itself; the canonical source is [`crates/cli/src/setup_hooks/fallow-gate.sh`](https://github.com/fallow-rs/fallow/blob/main/crates/cli/src/setup_hooks/fallow-gate.sh).
+Prefer `fallow setup hooks install --target agent` to install this file. The script is written and maintained by fallow itself; the canonical source is [`crates/cli/src/setup_hooks/fallow-gate.sh`](https://github.com/fallow-rs/fallow/blob/main/crates/cli/src/setup_hooks/fallow-gate.sh).
 
 Behavior you can rely on:
 - The handler runs only the script under `$CLAUDE_PROJECT_DIR`, never a `.claude/hooks/fallow-gate.sh` that a nested repository, submodule or package supplies. It walks up from the session directory and checks for a `.git` entry before it reaches `$CLAUDE_PROJECT_DIR`. When it reaches that directory, it runs the script there, so a session in a package directory audits the install root. When a nested worktree or repository comes first, it runs the same script from the session directory.
@@ -788,15 +788,15 @@ Behavior you can rely on:
 - Removes PATH entries before it runs the first program: each empty or relative entry, each entry with a `node_modules` component in any letter case, and each entry below the tree of the process directory or of the install root. After it reads the session directory, it also removes each entry below the session tree and below the git top level of the session. Before git runs in a target of the git write, it removes the entries below the tree of each target. A target tree that is exactly `$HOME` removes only `$HOME` itself. So `git`, `jq` and the other helpers resolve only through the remaining entries.
 - Blocks the command when the target trees remove a program that the gate found without them: the git, the fallow on PATH (when no recorded fallow exists), or the jq that reads the audit report (when no fallow reader exists). The block message names the target.
 - Reads the hook input with a shell reader that decodes every JSON string escape. A hook input over 8192 characters (1024 characters under bash below version 4), or one that the shell reader cannot decode, needs another reader by its absolute path: the fallow that the install recorded (or the launcher of the install root), then jq, then the fallow on PATH. Yarn and `npx` never read the hook input. Before that reader runs, the gate removes from PATH the tree of each `cwd` value of the hook input. When the reader lies in the session tree, the gate blocks the command. When no such reader exists, the gate blocks a command that can be a git commit or push and allows any other command.
-- Resolves each `cd` physically (`cd -P`), and the handlers run the script at the resolved path. The JSON reader for the audit report uses the same order as the audit runner. Every `git` call of the gate passes `-c safe.bareRepository=explicit`, so a directory with the shape of a bare repository cannot name another work tree. A missing JSON reader or audit runner causes a stderr skip notice, or a block under `FALLOW_GATE_STRICT=1`. Check `fallow agent status --format json --quiet` after setup for missing or unverified runtimes. Approve project trust and the hook in the harness before you rely on the gate.
-- Enforces a version floor via `FALLOW_GATE_MIN_VERSION`. The installed gate script holds the default floor (currently `2.85.0`). Fallow maintainers raise that default by hand; `fallow hooks install` does not set it to the installed version. Binaries below the floor are blocked with an upgrade hint. Set the env var to the empty string to disable the check.
+- Resolves each `cd` physically (`cd -P`), and the handlers run the script at the resolved path. The JSON reader for the audit report uses the same order as the audit runner. Every `git` call of the gate passes `-c safe.bareRepository=explicit`, so a directory with the shape of a bare repository cannot name another work tree. A missing JSON reader or audit runner causes a stderr skip notice, or a block under `FALLOW_GATE_STRICT=1`. Check `fallow setup agent status --format json --quiet` after setup for missing or unverified runtimes. Approve project trust and the hook in the harness before you rely on the gate.
+- Enforces a version floor via `FALLOW_GATE_MIN_VERSION`. The installed gate script holds the default floor (currently `2.85.0`). Fallow maintainers raise that default by hand; `fallow setup hooks install` does not set it to the installed version. Binaries below the floor are blocked with an upgrade hint. Set the env var to the empty string to disable the check.
 - Runs `fallow audit --format json --quiet --explain --gate-marker agent`. On verdict=`fail`, it writes a short block message to stderr: the line `fallow-gate: blocked by fallow <version> at <binary>`, the verdict, one line for each finding that caused the block (`<kind> <path>:<line> <name>`, at most 50 lines), and the path of the full JSON report. Under the default `gate = "new-only"` the listed findings are the ones with `introduced: true`; under `gate = "all"` they are all findings that are not warnings. The full report goes to `.fallow/gate-report.json` in the audited tree, or to `FALLOW_GATE_REPORT` when set (a relative path resolves against the audited tree). The gate does not write the report through a link in the audited tree, also for an absolute `FALLOW_GATE_REPORT`; it names a temporary copy instead. Set `FALLOW_GATE_OUTPUT=json` to write the full JSON envelope to stderr instead, preceded by `fallow-gate: blocked by fallow <version> at <binary>` so the responsible binary is always identifiable. The gate marker lets local Impact record blocked-then-cleared agent gate events when Impact is enabled.
 - On runtime error (`{"error": true, ...}`) or unexpected non-zero exit, fails open with a stderr notice; warn verdicts pass through silently.
-- Fails open by default when it cannot run the audit of a git commit or push. Each such notice has a second line that names `FALLOW_GATE_STRICT=1`. Set `FALLOW_GATE_STRICT=1` to block instead (exit 2). To turn on strict mode for each user of a repository, run `fallow agent install --strict` and commit the gate script. A reinstall keeps that value until `--no-strict`. A non-empty `FALLOW_GATE_STRICT` overrides the value of the script, so `FALLOW_GATE_STRICT=0` skips the audit for one session. Strict mode covers these cases after the gate knows that the command is a git commit or push: no fallow binary, no JSON reader and no jq, an audit report that the gate cannot read, an audit runtime error, an unexpected non-zero audit exit, and a working directory that no longer exists. The block message names the fix, for example the install step of the project dependencies. A fresh clone without an install blocks in strict mode. In a repository with no commit, the audit finds no base branch, so strict mode blocks the first commit. Strict mode does not change a hook input that the gate cannot read.
+- Fails open by default when it cannot run the audit of a git commit or push. Each such notice has a second line that names `FALLOW_GATE_STRICT=1`. Set `FALLOW_GATE_STRICT=1` to block instead (exit 2). To turn on strict mode for each user of a repository, run `fallow setup agent install --strict` and commit the gate script. A reinstall keeps that value until `--no-strict`. A non-empty `FALLOW_GATE_STRICT` overrides the value of the script, so `FALLOW_GATE_STRICT=0` skips the audit for one session. Strict mode covers these cases after the gate knows that the command is a git commit or push: no fallow binary, no JSON reader and no jq, an audit report that the gate cannot read, an audit runtime error, an unexpected non-zero audit exit, and a working directory that no longer exists. The block message names the fix, for example the install step of the project dependencies. A fresh clone without an install blocks in strict mode. In a repository with no commit, the audit finds no base branch, so strict mode blocks the first commit. Strict mode does not change a hook input that the gate cannot read.
 
 ### `.codex/hooks.json`
 
-Codex reads the same PreToolUse shape and runs the same gate script from `.codex/hooks/fallow-gate.sh`. Codex runs hook commands from the session directory and sets no project directory variable. The handler finds the install root at run time: the git top level of the session directory, from `git rev-parse --show-cdup` (git runs with `safe.bareRepository=explicit`) plus the path of the install root below it, which `fallow agent install` writes. Outside a git work tree the top level is the session directory. The handler runs only the script of that root, from that root, so each clone and linked worktree keeps the gate. It exits 0 without a gate when the top level is inside the work tree of another repository (a nested repository; a work tree at `$HOME` does not count), or when the walk from the session directory finds a `.git` entry before the install root. A linked worktree that the outer repository lists in `git worktree list` is its own checkout and keeps the gate. A submodule or another repository nested in a work tree gets no Codex gate: install the gate in the outer repository. `fallow agent install` and `fallow agent status` print a warning for such an install root. `fallow agent status` reports a fallow handler that differs from this form as `stale`:
+Codex reads the same PreToolUse shape and runs the same gate script from `.codex/hooks/fallow-gate.sh`. Codex runs hook commands from the session directory and sets no project directory variable. The handler finds the install root at run time: the git top level of the session directory, from `git rev-parse --show-cdup` (git runs with `safe.bareRepository=explicit`) plus the path of the install root below it, which `fallow setup agent install` writes. Outside a git work tree the top level is the session directory. The handler runs only the script of that root, from that root, so each clone and linked worktree keeps the gate. It exits 0 without a gate when the top level is inside the work tree of another repository (a nested repository; a work tree at `$HOME` does not count), or when the walk from the session directory finds a `.git` entry before the install root. A linked worktree that the outer repository lists in `git worktree list` is its own checkout and keeps the gate. A submodule or another repository nested in a work tree gets no Codex gate: install the gate in the outer repository. `fallow setup agent install` and `fallow setup agent status` print a warning for such an install root. `fallow setup agent status` reports a fallow handler that differs from this form as `stale`:
 
 ```json
 {
@@ -807,7 +807,7 @@ Codex reads the same PreToolUse shape and runs the same gate script from `.codex
         "hooks": [
           {
             "type": "command",
-            "command": "<the handler command that fallow agent install writes>"
+            "command": "<the handler command that fallow setup agent install writes>"
           }
         ]
       }
@@ -821,7 +821,7 @@ Codex loads project hooks only when the project `.codex/` layer is trusted, and 
 Excerpt of the `AGENTS.md` routing block (written for Codex, also read by other agents; the template is `crates/cli/src/setup_hooks/agents_block.md`). The block follows the installed gate. With `--strict`, or a strict gate script from an earlier install, it says that a runtime error blocks the commit or push. Otherwise it says that a runtime error does not block. The `audit.gate` hint uses the syntax of the fallow config file of the project:
 
 ```md
-Fallow checks the changed code before each `git commit` and `git push`. In Claude Code and Codex, a PreToolUse hook from `fallow agent install` runs this check and blocks the command when the verdict is `fail`. When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent` before each commit and push.
+Fallow checks the changed code before each `git commit` and `git push`. In Claude Code and Codex, a PreToolUse hook from `fallow setup agent install` runs this check and blocks the command when the verdict is `fail`. When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent` before each commit and push.
 ```
 
 Keep `fallow audit` in CI alongside this local gate. The hooks run only for Claude Code and Codex, not for human pushes or other agents, so they are a reinforcement layer rather than a replacement for server-side enforcement.
@@ -829,16 +829,16 @@ Keep `fallow audit` in CI alongside this local gate. The hooks run only for Clau
 ### Remove the hook
 
 ```bash
-fallow hooks uninstall --target agent
+fallow setup hooks uninstall --target agent
 ```
 
 Removes the fallow-gate handler from `.claude/settings.json` and `.codex/hooks.json` (preserving any other handlers in the same matcher group, and deleting `.codex/hooks.json` when nothing else is left in it), deletes each `fallow-gate.sh` that still carries the `# Generated by fallow setup-hooks.` marker, and strips the managed block from `AGENTS.md`. Idempotent: a second run reports `unchanged` / `not present` and exits 0.
 
 Use `--force` to remove a hook script that the user has edited (the marker is no longer present). Use `--dry-run` to preview without touching files.
 
-### Distinguish from `fallow hooks install --target git`
+### Distinguish from `fallow setup hooks install --target git`
 
-`fallow hooks install --target git` is a different target: it scaffolds a shell-level Git pre-commit hook under `.git/hooks/` that runs `fallow` on changed files. That is the *human* enforcement path. `fallow hooks install --target agent` is the *agent* enforcement path, targeting `.claude/`, `.codex/`, and `AGENTS.md`. Both can live in the same repo: git hooks catch human commits, the agent gate catches agent commits.
+`fallow setup hooks install --target git` is a different target: it scaffolds a shell-level Git pre-commit hook under `.git/hooks/` that runs `fallow` on changed files. That is the *human* enforcement path. `fallow setup hooks install --target agent` is the *agent* enforcement path, targeting `.claude/`, `.codex/`, and `AGENTS.md`. Both can live in the same repo: git hooks catch human commits, the agent gate catches agent commits.
 
 ---
 
@@ -884,4 +884,4 @@ Run `fallow migrate --from old.json` to print the converted baseline. Check the 
 
 ### Impact history
 
-`fallow impact enable` is a one-time, user-owned local action; the agent-facing lines are read steps. History is stored per-project in the user's private config dir (never inside the repo, so no `.fallow/` or `.gitignore` changes); `fallow impact default on` enables it for every project at once. The JSON report is read-only and is empty in CI (fallow never records there). The statusline uses only comparable whole-project scans for its trend; legacy changed-file history is labeled explicitly and shown without a trend.
+`fallow project impact enable` is a one-time, user-owned local action; the agent-facing lines are read steps. History is stored per-project in the user's private config dir (never inside the repo, so no `.fallow/` or `.gitignore` changes); `fallow project impact default on` enables it for every project at once. The JSON report is read-only and is empty in CI (fallow never records there). The statusline uses only comparable whole-project scans for its trend; legacy changed-file history is labeled explicitly and shown without a trend.

@@ -4,7 +4,7 @@ import { buildWorkspacesArgs } from "../src/cli-args-utils.js";
 describe("buildWorkspacesArgs", () => {
   it("lists the workspaces as JSON", () => {
     expect(buildWorkspacesArgs(false, null)).toEqual({
-      args: ["workspaces", "--format", "json", "--quiet"],
+      args: ["project", "workspaces", "--format", "json", "--quiet"],
       skipped: [],
     });
   });

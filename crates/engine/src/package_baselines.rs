@@ -149,7 +149,7 @@ impl PackageChangeScope {
         let root = canonical_root(root)?;
         let mut packages = BTreeMap::new();
         // A key names a workspace root exactly as discovery reports it, which
-        // is also what `fallow list --workspaces` prints. A symlinked
+        // is also what `fallow project workspaces` prints. A symlinked
         // workspace is therefore mapped under its link path, and a symlink
         // that discovery does not report is not an alias for a workspace.
         let mut roots_by_key = BTreeMap::new();
@@ -503,7 +503,7 @@ mod tests {
     }
 
     /// Discovery reports a symlinked workspace under its link path, and
-    /// `fallow list --workspaces` prints that path. The map accepts it.
+    /// `fallow project workspaces` prints that path. The map accepts it.
     #[cfg(unix)]
     #[test]
     fn a_symlinked_workspace_is_mapped_under_its_discovered_root() {

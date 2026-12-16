@@ -243,7 +243,7 @@ fn suppressions_inventory_lists_ranges_and_marks_malformed_markers() {
     .unwrap();
 
     let json = parse_analysis(&run_fallow_in_root(
-        "suppressions",
+        "project suppressions",
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
     ));

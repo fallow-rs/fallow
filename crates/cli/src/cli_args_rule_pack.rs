@@ -1,4 +1,4 @@
-//! Arguments of `fallow rule-pack`.
+//! Arguments of `fallow config rule-pack`.
 
 use super::*;
 

@@ -503,10 +503,10 @@ pub enum FallowOutput<
     /// `fallow coverage analyze --format json`.
     #[serde(rename = "coverage-analyze")]
     CoverageAnalyze(CoverageAnalyze),
-    /// `fallow list --boundaries --format json`.
+    /// `fallow project boundaries --format json`.
     #[serde(rename = "list-boundaries")]
     ListBoundaries(ListBoundaries),
-    /// `fallow workspaces --format json`.
+    /// `fallow project workspaces --format json`.
     #[serde(rename = "list-workspaces")]
     Workspaces(Workspaces),
     /// `fallow health --format json`.
@@ -521,10 +521,10 @@ pub enum FallowOutput<
     /// `fallow architecture --format json --group-by <mode>`.
     #[serde(rename = "architecture-grouped")]
     ArchitectureGrouped(ArchitectureGrouped),
-    /// `fallow impact --format json`.
+    /// `fallow project impact --format json`.
     #[serde(rename = "impact")]
     Impact(Impact),
-    /// `fallow impact --all --format json`.
+    /// `fallow project impact --all --format json`.
     #[serde(rename = "impact-cross-repo")]
     ImpactCrossRepo(ImpactCrossRepo),
     /// `fallow security --summary --format json`.
@@ -554,7 +554,7 @@ pub enum FallowOutput<
     /// `fallow audit --brief --format json`.
     #[serde(rename = "audit-brief")]
     AuditBrief(AuditBrief),
-    /// `fallow decision-surface --format json`.
+    /// `fallow audit --decisions --format json`.
     #[serde(rename = "decision-surface")]
     DecisionSurface(DecisionSurface),
     /// `fallow audit --walkthrough-guide --format json`.
@@ -563,13 +563,13 @@ pub enum FallowOutput<
     /// `fallow audit --walkthrough-file --format json`.
     #[serde(rename = "review-walkthrough-validation")]
     WalkthroughValidation(WalkthroughValidation),
-    /// `fallow suppressions --format json`.
+    /// `fallow project suppressions --format json`.
     #[serde(rename = "suppression-inventory")]
     SuppressionInventory(SuppressionInventory),
     /// `fallow doctor --format json`.
     #[serde(rename = "doctor")]
     Doctor(Doctor),
-    /// `fallow type-aware status --format json`.
+    /// `fallow setup type-aware status --format json`.
     #[serde(rename = "type-aware-status")]
     TypeAwareStatus(TypeAwareStatus),
     /// `fallow similar-code --format json`.

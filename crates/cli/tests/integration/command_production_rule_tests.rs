@@ -170,7 +170,7 @@ fn baselines_prune_production_rule_is_unchanged() {
         .output()
         .expect("save the baseline");
     assert!(root.join("baseline.json").exists(), "{status:?}");
-    let output = run(root, &["baselines", "prune", "--check"]);
+    let output = run(root, &["config", "baselines", "prune", "--check"]);
     let files = json(&output)["files"].clone();
     assert_eq!(
         files[0]["reason_code"], "scope-mismatch",

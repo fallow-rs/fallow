@@ -57,12 +57,6 @@ pub enum Command {
         no_clear: bool,
     },
 
-    /// Manage optional TypeScript type-aware analysis.
-    TypeAware {
-        #[command(subcommand)]
-        subcommand: TypeAwareCli,
-    },
-
     /// Diagnose project setup without running analysis or modifying files.
     ///
     /// Checks the project root, config resolution, workspace discovery,
@@ -150,37 +144,8 @@ pub enum Command {
     /// Writes `.fallowrc.json` (or `.fallowrc.jsonc` for editor JSONC support;
     /// both extensions are auto-discovered). `--hooks` creates a Git pre-commit
     /// hook in `.git/hooks/` that runs fallow on changed files, equivalent to
-    /// `fallow hooks install --target git`.
+    /// `fallow setup hooks install --target git`.
     Init(Box<InitArgs>),
-
-    /// Install or remove fallow-managed Git and coding-agent hooks.
-    ///
-    /// Use `fallow hooks install --target git` for a Git pre-commit hook, or
-    /// `fallow hooks install --target agent` for a commit gate that blocks
-    /// coding-agent `git commit` and `git push` commands until `fallow audit`
-    /// passes.
-    Hooks {
-        #[command(subcommand)]
-        subcommand: HooksCli,
-    },
-
-    /// Set up fallow for coding agents used in this project (`AGENTS.md`,
-    /// skill, MCP server, and commit gate), or inspect and remove what is
-    /// installed. `fallow init --agents` and
-    /// `fallow hooks install --target agent` install individual pieces.
-    Agent {
-        #[command(subcommand)]
-        subcommand: AgentCli,
-    },
-
-    /// Dry-run external plugins and report what each activates and seeds.
-    PluginCheck,
-
-    /// Manage declarative rule packs (policy-as-code).
-    RulePack {
-        #[command(subcommand)]
-        subcommand: RulePackCli,
-    },
 
     /// Show which architecture rules apply to files before editing them.
     Guard {
@@ -188,41 +153,6 @@ pub enum Command {
         #[arg(required = true, num_args = 1..)]
         files: Vec<String>,
     },
-
-    /// Show the resolved config and which config file was loaded.
-    ///
-    /// Searches upward from the project root for `.fallowrc.json`,
-    /// `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`, resolves `extends`,
-    /// and prints the final config as JSON. Pass `--path` to print only the
-    /// config file path (exits with code 3 if no config file exists). The
-    /// default view always exits 0, printing effective defaults on zero-config
-    /// projects.
-    ///
-    /// Within one directory, precedence is `.fallowrc.json`, then
-    /// `.fallowrc.jsonc`, then `fallow.toml`, then `.fallow.toml`, walking up
-    /// to the workspace root. Both `.fallowrc.json` and `.fallowrc.jsonc`
-    /// accept comments and trailing commas. If two config files exist in the
-    /// same directory, Fallow loads the higher-precedence file and warns on
-    /// stderr about the ignored file.
-    Config(ConfigArgs),
-
-    /// Recommend a project-tailored config file (read-only).
-    ///
-    /// Inspects frameworks, workspace layout, and tooling, then outputs what
-    /// Fallow detected, a proposed config file, and decisions grouped into
-    /// `auto` (from detection), `default` (overridable defaults), and `taste`
-    /// (choices left to the team). Supports `--root` and `--format`.
-    Recommend,
-
-    /// List discovered entry points, files, plugins, boundaries, workspaces,
-    /// startup import weight, and the tests that a diff affects.
-    List(Box<ListArgs>),
-
-    /// Show monorepo workspaces and discovery diagnostics.
-    ///
-    /// Equivalent to `fallow list --workspaces`, showing only workspace
-    /// topology without other `list` sections.
-    Workspaces,
 
     /// Find code duplication and clone groups across the project.
     Duplication(Box<DuplicationArgs>),
@@ -241,27 +171,6 @@ pub enum Command {
     /// SDK calls, and config object patterns. Reports flag locations,
     /// confidence, and dead-code cross-references.
     Flags(Box<FlagsArgs>),
-
-    /// List active `fallow-ignore` suppression markers (read-only).
-    ///
-    /// Lists every `fallow-ignore-next-line`, `fallow-ignore-file`, and
-    /// `fallow-ignore-start`/`fallow-ignore-end` marker in analyzed files with
-    /// line, kind, level, and reason, plus project totals and a stale
-    /// cross-reference. `summary.stale` counts markers checked by the dead-code
-    /// stale pass; marker kinds that pass skips (such as `code-duplication`,
-    /// `complexity`, or dependency kinds, where `fallow duplication` checks
-    /// `code-duplication`) and core kinds with unverified type-aware groups
-    /// appear in `summary.stale_unchecked_kinds`. Exits 0 on normal inventory
-    /// output; exits 2 on invalid input or when `--type-aware-require complete`
-    /// fails. Supports `--root`, `--format` (`human` or `json`), `--workspace`,
-    /// `--changed-workspaces`, `--changed-since`, `--type-aware`,
-    /// `--no-type-aware`, `--type-aware-project`, `--type-aware-require`, and
-    /// `--quiet`.
-    Suppressions {
-        /// Only list suppressions in the specified files (repeatable).
-        #[arg(long, value_name = "PATH")]
-        file: Vec<std::path::PathBuf>,
-    },
 
     /// Explain a rule without running analysis.
     ///
@@ -297,63 +206,6 @@ pub enum Command {
     /// `--dead-code-baseline`, `--health-baseline`, and `--duplication-baseline`
     /// instead because each analysis uses its own baseline format.
     Audit(Box<AuditArgs>),
-
-    /// Maintain reusable audit base-snapshot caches.
-    Cache {
-        #[command(subcommand)]
-        subcommand: CacheCli,
-    },
-
-    /// Maintain committed baseline files configured in the project.
-    Baselines {
-        #[command(subcommand)]
-        subcommand: BaselinesCli,
-    },
-
-    /// List the top structural decisions introduced by a change, each framed as
-    /// a review question with a suggested reviewer domain.
-    ///
-    /// Reports 3 to 5 ranked decisions across coupling and boundaries, public
-    /// API contracts, and dependencies. Runs the same changed-code analysis as
-    /// `fallow audit --brief` and outputs only the decisions. Coupling and public API
-    /// decisions can be suppressed with `// fallow-ignore`; dependency
-    /// decisions anchor on `package.json` and cannot be suppressed. Exits 0
-    /// on success, 1 when `--type-aware-require complete` finds an incomplete
-    /// type-aware analysis, and 2 on invalid input such as `--baseline`. Use
-    /// `--base` or `--changed-since` to pick the base ref.
-    DecisionSurface {
-        /// Maximum number of decisions to report (default: 4; clamped to 3..=5).
-        #[arg(
-            long,
-            value_name = "N",
-            default_value_t = audit_decision_surface::DEFAULT_DECISION_CAP
-        )]
-        max_decisions: usize,
-    },
-
-    /// Show local fallow impact: findings tracked, trend since the last run,
-    /// and commits blocked then cleared by the pre-commit gate.
-    ///
-    /// Local-only and opt-in: enable per project with `fallow impact enable`,
-    /// or globally with `fallow impact default on`. History is stored in your
-    /// user config directory (never in the repository), disabled in CI, never
-    /// uploaded, and never changes exit codes.
-    Impact {
-        #[command(subcommand)]
-        subcommand: Option<ImpactCli>,
-        /// Aggregate metrics across all tracked projects in your user config
-        /// directory. Ignores `--root` and cannot be combined with a
-        /// subcommand.
-        #[arg(long)]
-        all: bool,
-        /// Sort order for `--all` rows (default: most recently recorded first).
-        #[arg(long, value_enum, default_value_t = ImpactSortCli::Recent)]
-        sort: ImpactSortCli,
-        /// Maximum number of `--all` rows to print. Totals still include all
-        /// tracked projects.
-        #[arg(long)]
-        limit: Option<usize>,
-    },
 
     /// Find local security candidates for verification (opt-in).
     ///
@@ -406,16 +258,6 @@ pub enum Command {
     /// regardless of `--format`.
     Schema(crate::schema::SchemaArgs),
 
-    /// Print or vendor CI integration templates.
-    ///
-    /// Run `fallow ci-template gitlab` to print the GitLab CI template, or
-    /// `fallow ci-template gitlab --vendor` to write the template and helper
-    /// scripts locally so pipelines do not download scripts at runtime.
-    CiTemplate {
-        #[command(subcommand)]
-        subcommand: CiTemplateCli,
-    },
-
     /// Upgrade a Fallow config or import a knip, jscpd, or stylelint config.
     #[command(args_conflicts_with_subcommands = true)]
     Migrate(Box<MigrateArgs>),
@@ -425,6 +267,167 @@ pub enum Command {
 
     /// Generate an interactive HTML map of the codebase.
     Viz(Box<VizArgs>),
+
+    /// Set up hooks, coding agents, CI templates and type-aware analysis.
+    #[command(subcommand)]
+    Setup(SetupCli),
+
+    #[command(hide = true, subcommand)]
+    Hooks(crate::cli_hooks::GateCli),
+
+    /// Use `fallow config show` to print the configuration. Manage plugins, rule packs, baselines and caches.
+    #[command(subcommand)]
+    Config(ConfigCli),
+
+    /// Inspect project files, workspaces, boundaries, suppressions and impact.
+    #[command(subcommand)]
+    Project(ProjectCli),
+}
+
+#[derive(Subcommand)]
+pub enum ProjectCli {
+    /// List discovered entry points, files, plugins,
+    /// startup import weight, and the tests that a diff affects.
+    Info(Box<ListArgs>),
+
+    /// List monorepo workspaces and discovery diagnostics.
+    Workspaces { path: Option<PathBuf> },
+
+    /// List architecture boundary zones and rules.
+    Boundaries { path: Option<PathBuf> },
+
+    /// List active `fallow-ignore` suppression markers (read-only).
+    ///
+    /// Lists every `fallow-ignore-next-line`, `fallow-ignore-file`, and
+    /// `fallow-ignore-start`/`fallow-ignore-end` marker in analyzed files with
+    /// line, kind, level, and reason, plus project totals and a stale
+    /// cross-reference. `summary.stale` counts markers checked by the dead-code
+    /// stale pass; marker kinds that pass skips (such as `code-duplication`,
+    /// `complexity`, or dependency kinds, where `fallow duplication` checks
+    /// `code-duplication`) and core kinds with unverified type-aware groups
+    /// appear in `summary.stale_unchecked_kinds`. Exits 0 on normal inventory
+    /// output; exits 2 on invalid input or when `--type-aware-require complete`
+    /// fails. Supports `--root`, `--format` (`human` or `json`), `--workspace`,
+    /// `--changed-workspaces`, `--changed-since`, `--type-aware`,
+    /// `--no-type-aware`, `--type-aware-project`, `--type-aware-require`, and
+    /// `--quiet`.
+    Suppressions {
+        /// Only list suppressions in the specified files (repeatable).
+        #[arg(long, value_name = "PATH")]
+        file: Vec<std::path::PathBuf>,
+    },
+
+    /// Show local fallow project impact: findings tracked, trend since the last run,
+    /// and commits blocked then cleared by the pre-commit gate.
+    ///
+    /// Local-only and opt-in: enable per project with `fallow project impact enable`,
+    /// or globally with `fallow project impact default on`. History is stored in your
+    /// user config directory (never in the repository), disabled in CI, never
+    /// uploaded, and never changes exit codes.
+    Impact {
+        #[command(subcommand)]
+        subcommand: Option<ImpactCli>,
+        /// Aggregate metrics across all tracked projects in your user config
+        /// directory. Ignores `--root` and cannot be combined with a
+        /// subcommand.
+        #[arg(long)]
+        all: bool,
+        /// Sort order for `--all` rows (default: most recently recorded first).
+        #[arg(long, value_enum, default_value_t = ImpactSortCli::Recent)]
+        sort: ImpactSortCli,
+        /// Maximum number of `--all` rows to print. Totals still include all
+        /// tracked projects.
+        #[arg(long)]
+        limit: Option<usize>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ConfigCli {
+    /// Show the resolved config and which config file was loaded.
+    ///
+    /// Searches upward from the project root for `.fallowrc.json`,
+    /// `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`, resolves `extends`,
+    /// and prints the final config as JSON. Pass `--path` to print only the
+    /// config file path (exits with code 3 if no config file exists). The
+    /// default view always exits 0, printing effective defaults on zero-config
+    /// projects.
+    ///
+    /// Within one directory, precedence is `.fallowrc.json`, then
+    /// `.fallowrc.jsonc`, then `fallow.toml`, then `.fallow.toml`, walking up
+    /// to the workspace root. Both `.fallowrc.json` and `.fallowrc.jsonc`
+    /// accept comments and trailing commas. If two config files exist in the
+    /// same directory, Fallow loads the higher-precedence file and warns on
+    /// stderr about the ignored file.
+    Show(ConfigArgs),
+
+    /// Dry-run external plugins and report what each activates and seeds.
+    Plugins,
+
+    /// Manage declarative rule packs (policy-as-code).
+    RulePack {
+        #[command(subcommand)]
+        subcommand: RulePackCli,
+    },
+
+    /// Maintain committed baseline files configured in the project.
+    Baselines {
+        #[command(subcommand)]
+        subcommand: BaselinesCli,
+    },
+
+    /// Maintain reusable audit base-snapshot caches.
+    Cache {
+        #[command(subcommand)]
+        subcommand: CacheCli,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum SetupCli {
+    /// Install or remove fallow-managed Git and coding-agent hooks.
+    ///
+    /// Use `fallow setup hooks install --target git` for a Git pre-commit hook, or
+    /// `fallow setup hooks install --target agent` for a commit gate that blocks
+    /// coding-agent `git commit` and `git push` commands until `fallow audit`
+    /// passes.
+    Hooks {
+        #[command(subcommand)]
+        subcommand: HooksCli,
+    },
+
+    /// Set up fallow for coding agents used in this project (`AGENTS.md`,
+    /// skill, MCP server, and commit gate), or inspect and remove what is
+    /// installed. `fallow init --agents` and
+    /// `fallow setup hooks install --target agent` install individual pieces.
+    Agent {
+        #[command(subcommand)]
+        subcommand: AgentCli,
+    },
+
+    /// Print or vendor CI integration templates.
+    ///
+    /// Run `fallow setup ci-template gitlab` to print the GitLab CI template, or
+    /// `fallow setup ci-template gitlab --vendor` to write the template and helper
+    /// scripts locally so pipelines do not download scripts at runtime.
+    CiTemplate {
+        #[command(subcommand)]
+        subcommand: CiTemplateCli,
+    },
+
+    /// Manage optional TypeScript type-aware analysis.
+    TypeAware {
+        #[command(subcommand)]
+        subcommand: TypeAwareCli,
+    },
+
+    /// Recommend a project-tailored config file (read-only).
+    ///
+    /// Inspects frameworks, workspace layout, and tooling, then outputs what
+    /// Fallow detected, a proposed config file, and decisions grouped into
+    /// `auto` (from detection), `default` (overridable defaults), and `taste`
+    /// (choices left to the team). Supports `--root` and `--format`.
+    Recommend,
 }
 
 #[derive(clap::Args)]
@@ -485,7 +488,7 @@ pub struct InitArgs {
     pub agents: bool,
 
     /// Install a Git pre-commit hook in `.git/hooks/` that runs fallow on
-    /// changed files. Alias for `fallow hooks install --target git`.
+    /// changed files. Alias for `fallow setup hooks install --target git`.
     #[arg(long)]
     pub hooks: bool,
 
@@ -548,7 +551,7 @@ pub enum TraceCli {
     },
 }
 
-/// Baseline kind selected by `fallow baselines prune --only-analyses`.
+/// Baseline kind selected by `fallow config baselines prune --only-analyses`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, clap::ValueEnum)]
 pub enum BaselineKindArg {
     /// Dead-code baseline (`baselines.dead_code`).

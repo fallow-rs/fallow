@@ -225,7 +225,7 @@ pub fn discover_workspaces_with_diagnostics_and_patterns(
 /// `pnpm-workspace.yaml` `packages` walks it twice and reports every
 /// package-less directory under it twice. Folding here rather than only in the
 /// process registry is what keeps the returned list, the `workspaces` and
-/// `list --workspaces` envelopes, the MCP `project_info` tool and the
+/// `project workspaces` envelopes, the MCP `project_info` tool and the
 /// aggregated stderr warning (whose per-pattern grouping counts the entries it
 /// is handed) agreeing on one entry per distinct matching pattern (issue
 /// #2366). Two overlapping globs (`["packages/*", "packages/*/*"]`) still

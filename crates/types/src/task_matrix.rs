@@ -1,7 +1,7 @@
 //! Single source of truth for the agent-discoverability task-to-command matrix
 //! (R2/R3). One const slice drives every render surface: the `fallow schema`
 //! manifest (`task_matrix`), the `init --agents` AGENTS.md template, the
-//! `hooks install --target agent` managed block, the root `--help` cheat
+//! `setup hooks install --target agent` managed block, the root `--help` cheat
 //! sheet, and the `fallow://task-matrix` MCP resource. The
 //! `scripts/generate-agent-docs.mjs` generator renders the same table into
 //! SKILL.md from the schema-serialized form, so the Markdown surfaces stay
@@ -115,11 +115,11 @@ pub const TASK_MATRIX: &[TaskRow] = &[
     },
     TaskRow {
         task: "run only the tests a change affects",
-        command: "fallow list --affected-tests --base <ref>",
+        command: "fallow project info --affected-tests --base <ref>",
         note: Some(
             "Advisory: stdout lists every test file when the diff needs a full run. Keep the full suite in CI.",
         ),
-        probe: &["list", "--affected-tests", "--base", "main"],
+        probe: &["project", "info", "--affected-tests", "--base", "main"],
     },
     TaskRow {
         task: "improve or check the tests of a change",

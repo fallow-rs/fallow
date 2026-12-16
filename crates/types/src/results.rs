@@ -498,7 +498,7 @@ pub struct AnalysisResults {
     pub unused_component_props_exempted: usize,
     /// Suppression comments present in analyzed files this run (every present
     /// marker, all kinds, not only consumed ones). Internal: read in-process by
-    /// `fallow impact` to distinguish a genuinely resolved finding from one
+    /// `fallow project impact` to distinguish a genuinely resolved finding from one
     /// silenced by a `fallow-ignore`. Skipped during serialization, like
     /// [`Self::suppression_count`], so the public JSON output contract is
     /// unchanged.

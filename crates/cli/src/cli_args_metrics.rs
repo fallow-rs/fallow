@@ -299,6 +299,46 @@ pub struct HealthArgs {
     pub path: Option<PathBuf>,
 }
 
+/// Audit arguments outside the standalone decision report.
+const AUDIT_ONLY_OPTIONS: [&str; 36] = [
+    "production_dead_code",
+    "production_health",
+    "production_duplication",
+    "dead_code_baseline",
+    "health_baseline",
+    "duplication_baseline",
+    "max_crap",
+    "coverage",
+    "coverage_root",
+    "only",
+    "skip",
+    "no_css",
+    "css_deep",
+    "no_css_deep",
+    "gate",
+    "worsened",
+    "fail_on_warnings",
+    "no_fail_on_warnings",
+    "fail_on_weakening",
+    "no_fail_on_weakening",
+    "gate_test_files",
+    "no_gate_test_files",
+    "runtime_coverage",
+    "min_invocations_hot",
+    "mutation_report",
+    "gate_marker",
+    "staged",
+    "brief",
+    "walkthrough_guide",
+    "walkthrough_file",
+    "walkthrough",
+    "mark_viewed",
+    "show_cleared",
+    "show_deprioritized",
+    "critical_entry",
+    "path",
+];
+
 #[derive(clap::Args)]
 #[group(skip)]
 #[expect(
@@ -500,12 +540,16 @@ pub struct AuditArgs {
     #[arg(long, help_heading = "Review")]
     pub brief: bool,
 
-    /// Maximum number of structural decisions shown in the review brief
-    /// (default: 4; clamped to 3..=5). Applies only to review briefs.
+    /// Report only the structural decisions in the change.
+    #[arg(long, conflicts_with_all = AUDIT_ONLY_OPTIONS, help_heading = "Review")]
+    pub decisions: bool,
+
+    /// Limit the number of decisions to report (3 to 5).
     #[arg(
         long,
         value_name = "N",
         default_value_t = audit_decision_surface::DEFAULT_DECISION_CAP,
+        requires = "decisions",
         help_heading = "Review",
     )]
     pub max_decisions: usize,

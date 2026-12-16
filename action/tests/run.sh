@@ -304,7 +304,7 @@ OUT=$(PATH="$INSTALL_TMP/mock-disabled:$PATH" INPUT_ROOT="$INSTALL_TMP/ta-jsonc"
 assert_not_contains "$OUT" "fallow-type-aware@" "sidecar: the resolved config wins over the root config file"
 
 OUT=$(PATH="$INSTALL_TMP/mock-error:$PATH" INPUT_ROOT="$INSTALL_TMP/ta-jsonc" FALLOW_VERSION="" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
-assert_contains "$OUT" "::error::fallow config could not resolve" "sidecar: config errors stop the install"
+assert_contains "$OUT" "::error::fallow config show could not resolve" "sidecar: config errors stop the install"
 
 # Windows cannot start the .mjs sidecar as a program. The CLI then starts Node
 # with the sidecar as its script.

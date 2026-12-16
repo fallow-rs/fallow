@@ -3,7 +3,7 @@
 use crate::{ListEntryPointOutput, ListOutput, ListPluginOutput, WorkspacesOutput};
 use serde::Serialize;
 
-/// Root envelope mode for a `fallow list --format json` payload.
+/// Root envelope mode for a `fallow project info --format json` payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListJsonEnvelope {
     /// Emit the historical plain object without a `kind` field.
@@ -14,7 +14,7 @@ pub enum ListJsonEnvelope {
     Workspaces,
 }
 
-/// Section data for serializing a `fallow list --format json` payload.
+/// Section data for serializing a `fallow project info --format json` payload.
 pub struct ListJsonOutputInput<Boundaries, Diagnostic> {
     /// Detected plugin names; `None` omits the plugins section entirely.
     pub plugins: Option<Vec<String>>,
@@ -82,7 +82,7 @@ pub fn build_list_json_output<Boundaries, Diagnostic>(
     }
 }
 
-/// Serialize a typed `fallow list --format json` payload.
+/// Serialize a typed `fallow project info --format json` payload.
 ///
 /// # Errors
 ///

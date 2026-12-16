@@ -1026,8 +1026,8 @@ reads both settings and marks the files as used.
 Use `plugin-check` as the primary read-only authoring check:
 
 ```bash
-fallow plugin-check --format json --quiet
-fallow list --plugins
+fallow config plugins --format json --quiet
+fallow project info --plugins
 ```
 
 `plugin-check` reports activation and manifest-entry evidence. Advisory

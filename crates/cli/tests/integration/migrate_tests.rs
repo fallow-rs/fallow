@@ -325,7 +325,8 @@ fn migrate_knip_ignore_suppresses_findings_without_removing_files() {
     assert!(!migrated.contains("\"ignorePatterns\""));
 
     let list = run_fallow_raw(&[
-        "list",
+        "project",
+        "info",
         "--files",
         "--format",
         "json",
@@ -755,7 +756,8 @@ fn migrate_roundtrip_entry_globs_match_knip_documented_semantics() {
     );
 
     let list = run_fallow_raw(&[
-        "list",
+        "project",
+        "info",
         "--entry-points",
         "--format",
         "json",

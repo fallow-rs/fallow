@@ -158,7 +158,7 @@ fn scope_suppressed_candidates(
     if results.suppressed_semantic_groups.is_empty() {
         return;
     }
-    // `fallow suppressions` reports only the suppression inventory, so drop
+    // `fallow project suppressions` reports only the suppression inventory, so drop
     // unsuppressed candidates before refinement to dedicate the full query
     // budget to scoped suppressed markers.
     results.unused_class_members.clear();

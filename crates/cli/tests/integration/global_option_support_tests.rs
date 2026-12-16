@@ -68,7 +68,7 @@ const FORMATS_MESSAGE_PART: &str = "writes the file of `--output-file` only with
 
 /// Subcommand forms that the file test runs besides the command paths that
 /// the table names. Each form has the support of its parent command.
-const EXTRA_FORMS: &[&str] = &["agent install", "agent uninstall"];
+const EXTRA_FORMS: &[&str] = &["setup agent install", "setup agent uninstall"];
 
 /// The global options that read a path, with the extra arguments that make
 /// the command read it.
@@ -190,10 +190,20 @@ fn command_args(
     let path = |p: &Path| p.to_str().expect("utf8 path").to_owned();
     let args: Vec<String> = match command {
         BARE_RUN => Vec::new(),
-        "dead-code" | "architecture" | "duplication" | "health" | "security" | "watch"
-        | "mutation" => {
-            vec![command.to_owned()]
-        }
+        "dead-code"
+        | "architecture"
+        | "duplication"
+        | "health"
+        | "security"
+        | "watch"
+        | "mutation"
+        | "init"
+        | "setup recommend"
+        | "project workspaces"
+        | "project suppressions"
+        | "config plugins"
+        | "config show"
+        | "doctor" => command.split_whitespace().map(str::to_owned).collect(),
         "security blind-spots" => vec!["security".into(), "blind-spots".into()],
         "security survivors" => {
             let candidates = scratch.join("candidates.json");
@@ -210,7 +220,7 @@ fn command_args(
                 path(&verdicts),
             ]
         }
-        "audit" | "decision-surface" => {
+        "audit" => {
             // A changed file, so the audit runs its analyses.
             let index = project.join("src/index.ts");
             let mut text = std::fs::read_to_string(&index).expect("read index");
@@ -218,12 +228,13 @@ fn command_args(
             std::fs::write(&index, text).expect("write index");
             vec![command.into(), "--base".into(), "HEAD".into()]
         }
-        "type-aware" => vec!["type-aware".into(), "status".into()],
+        "setup type-aware" => vec!["setup".into(), "type-aware".into(), "status".into()],
         "guard" => vec!["guard".into(), "src/index.ts".into()],
-        "baselines" => {
+        "config baselines" => {
             let baseline = scratch.join("health-baseline.json");
             save_health_baseline(project, &baseline, type_aware);
             vec![
+                "config".into(),
                 "baselines".into(),
                 "prune".into(),
                 "--check".into(),
@@ -243,9 +254,12 @@ fn command_args(
                 "markdown".into(),
             ]
         }
-        "agent" => vec!["agent".into(), "status".into()],
-        "agent install" => vec!["agent".into(), "install".into(), "--dry-run".into()],
-        "agent uninstall" => vec!["agent".into(), "uninstall".into(), "--dry-run".into()],
+        "setup agent" => vec!["setup".into(), "agent".into(), "status".into()],
+        "setup agent install" | "setup agent uninstall" => command
+            .split_ascii_whitespace()
+            .chain(["--dry-run"])
+            .map(str::to_owned)
+            .collect(),
         "fix" => vec!["fix".into(), "--dry-run".into()],
 
         "flags" => {
@@ -257,8 +271,6 @@ fn command_args(
             std::fs::write(&index, text).expect("write index");
             vec!["flags".into(), "--retirement".into()]
         }
-        "init" | "recommend" | "workspaces" | "suppressions" | "plugin-check" | "config"
-        | "doctor" => vec![command.to_owned()],
         // A symbol target, so that inspect runs its type-aware evidence.
         "inspect" => vec![
             "inspect".into(),
@@ -267,12 +279,12 @@ fn command_args(
         ],
         "trace" => vec!["trace".into(), "src/utils.ts:unusedFunction".into()],
         "explain" => vec!["explain".into(), "unused-file".into()],
-        "hooks" => vec!["hooks".into(), "status".into()],
-        "impact" => vec!["impact".into(), "status".into()],
-        "impact statusline" => vec!["impact".into(), "statusline".into()],
+        "setup hooks" => vec!["setup".into(), "hooks".into(), "status".into()],
+        "project impact" => vec!["project".into(), "impact".into(), "status".into()],
+        "project impact statusline" => vec!["project".into(), "impact".into(), "statusline".into()],
         "license" => vec!["license".into(), "status".into()],
-        "cache" => vec!["cache".into(), "prune".into()],
-        "ci-template" => vec!["ci-template".into(), "gitlab".into()],
+        "config cache" => vec!["config".into(), "cache".into(), "prune".into()],
+        "setup ci-template" => vec!["setup".into(), "ci-template".into(), "gitlab".into()],
         "migrate v4" => {
             std::fs::write(project.join(".fallowrc.json"), "{}").expect("write project config");
             vec!["migrate".into(), "v4".into()]
@@ -284,8 +296,10 @@ fn command_args(
         }
         "cloud" => vec!["cloud".into(), "logout".into()],
         "coverage" => vec!["coverage".into(), "analyze".into()],
-        "rule-pack" | "rule-pack list" => vec!["rule-pack".into(), "list".into()],
-        "rule-pack schema" => vec!["rule-pack".into(), "schema".into()],
+        "config rule-pack" | "config rule-pack list" => {
+            vec!["config".into(), "rule-pack".into(), "list".into()]
+        }
+        "config rule-pack schema" => vec!["config".into(), "rule-pack".into(), "schema".into()],
         "viz" => vec![
             "viz".into(),
             "--no-open".into(),
@@ -304,7 +318,8 @@ fn command_args(
                 "m".into(),
             ]
         }
-        "list" => vec!["list".into(), "--entry-weight".into()],
+        "project info" => vec!["project".into(), "info".into(), "--entry-weight".into()],
+        "project boundaries" => vec!["project".into(), "boundaries".into()],
         _ => return None,
     };
     Some(args)
@@ -375,7 +390,8 @@ fn supported_pairs_for(options: &[&str]) -> Vec<Pair> {
             .as_array()
             .expect("commands")
             .iter()
-            .map(|command| command["name"].as_str().expect("name").to_owned()),
+            .map(|command| command["name"].as_str().expect("name").to_owned())
+            .filter(|name| !matches!(name.as_str(), "setup" | "config" | "project")),
     );
     for row in globals {
         for entry in row["command_support"]["commands"]

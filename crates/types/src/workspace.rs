@@ -339,7 +339,7 @@ pub enum WorkspaceDiagnosticKind {
     ///
     /// This is the unconfigured zero, not the user-chosen one: a project that
     /// sets `boundary-violation: off` asked for silence and can see that
-    /// choice in `fallow config`. A project that left `boundaries` empty
+    /// choice in `fallow config show`. A project that left `boundaries` empty
     /// cannot distinguish "no violations" from "nothing was measured".
     BoundariesNotConfigured,
     /// `rulePacks` is empty while `policy-violation` is not `off`, so the
@@ -1007,7 +1007,7 @@ impl WorkspaceDiagnostic {
     /// `path` is stored absolute so callers can act on it. Every JSON envelope
     /// emits it project-relative instead: the analysis envelopes get there
     /// through the post-serialisation `strip_root_prefix` pass, which the
-    /// `fallow workspaces` / `fallow list --workspaces` envelope and the MCP
+    /// `fallow project workspaces` / `fallow project workspaces` envelope and the MCP
     /// `project_info` tool never run, so those emitted the absolute path while
     /// the sibling `workspaces[].path` next to it was relative. They normalise
     /// at the typed layer with this method instead.

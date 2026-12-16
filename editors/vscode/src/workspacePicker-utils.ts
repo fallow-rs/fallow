@@ -48,7 +48,7 @@ const parseWorkspaceDiagnostics = (value: unknown): WorkspacesOutput["workspace_
 };
 
 /**
- * Parse `fallow workspaces --format json` stdout into the typed envelope.
+ * Parse `fallow project workspaces --format json` stdout into the typed envelope.
  * Returns null on empty input, invalid JSON, or a payload missing the
  * `workspaces` array, so the caller can show an actionable message rather
  * than throw. Malformed individual entries are dropped, not fatal.

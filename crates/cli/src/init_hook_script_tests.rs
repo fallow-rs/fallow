@@ -1,5 +1,5 @@
 //! Tests for the shell text of the pre-commit hook, the existing-hook hint
-//! and the Lefthook job that `fallow hooks install --target git` writes.
+//! and the Lefthook job that `fallow setup hooks install --target git` writes.
 
 use super::{
     RESOLVE_FALLOW_BLOCK, build_pre_commit_hook_content, existing_hook_hint, lefthook_hint,
@@ -72,7 +72,7 @@ fn hook_templates_share_the_resolution_block() {
 fn prune_baselines_hook_prunes_before_the_audit() {
     let content = build_pre_commit_hook_content(true);
     let prune = content
-        .find("fallow baselines prune --quiet")
+        .find("fallow config baselines prune --quiet")
         .expect("the hook runs the prune");
     let audit = content
         .find("fallow audit --staged")
@@ -80,7 +80,9 @@ fn prune_baselines_hook_prunes_before_the_audit() {
     assert!(prune < audit, "{content}");
     assert!(content.contains("*next-index-*)"));
     assert!(content.contains("git ls-files --others --exclude-standard"));
-    assert!(content.contains("elif run_fallow baselines prune --quiet; then\n      git add -u"));
+    assert!(
+        content.contains("elif run_fallow config baselines prune --quiet; then\n      git add -u")
+    );
     assert!(!build_pre_commit_hook_content(false).contains("baselines prune"));
 }
 
@@ -88,12 +90,12 @@ fn prune_baselines_hook_prunes_before_the_audit() {
 fn prune_baselines_hints_carry_the_prune_block() {
     let hint = existing_hook_hint(".git/hooks/pre-commit", true);
     assert!(
-        hint.contains("\n      elif run_fallow baselines prune --quiet; then"),
+        hint.contains("\n      elif run_fallow config baselines prune --quiet; then"),
         "{hint}"
     );
     let lefthook = lefthook_hint(true);
     assert!(
-        lefthook.contains("\n              elif run_fallow baselines prune --quiet; then"),
+        lefthook.contains("\n              elif run_fallow config baselines prune --quiet; then"),
         "{lefthook}"
     );
     assert!(!lefthook_hint(false).contains("baselines prune"));

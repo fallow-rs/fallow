@@ -103,14 +103,14 @@ fn advisory_sentence(staleness: &Value, analysis: Option<&str>) -> Option<String
             if stale == 0 && tightenable > 0 {
                 Some(format!(
                     "**{subject} has tightenable entries.** {tightenable} of {entries} saved \
-                     entries can be tightened to a lower severity. Run `fallow baselines prune` \
+                     entries can be tightened to a lower severity. Run `fallow config baselines prune` \
                      or re-save it from a whole-project run."
                 ))
             } else if stale > 0 && tightenable > 0 {
                 Some(format!(
                     "**{subject} has stale and tightenable entries.** {stale} of {entries} saved \
                      entries matched nothing this run, and {tightenable} can be tightened to a \
-                     lower severity. Run `fallow baselines prune` or re-save it from a \
+                     lower severity. Run `fallow config baselines prune` or re-save it from a \
                      whole-project run."
                 ))
             } else {

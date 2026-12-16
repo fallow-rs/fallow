@@ -1,4 +1,4 @@
-//! The `fallow type-aware` subcommands.
+//! The `fallow setup type-aware` subcommands.
 
 use clap::Subcommand;
 

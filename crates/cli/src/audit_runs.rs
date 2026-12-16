@@ -122,7 +122,7 @@ pub(super) fn worktree_run(
 }
 
 /// The run of a base worktree at `root` outside an audit: the inputs of
-/// `head` on `root`, with the config file of the head run. `fallow list
+/// `head` on `root`, with the config file of the head run. `fallow project info
 /// --entry-weight --base` uses it. The run keeps its caches in the cache
 /// directory of the worktree.
 ///

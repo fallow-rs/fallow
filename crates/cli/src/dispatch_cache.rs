@@ -14,7 +14,7 @@ pub(super) fn run(dispatch: &DispatchContext<'_>, subcommand: &CacheCli) -> Exit
         CacheCli::Clear { dry_run, yes } => {
             if !*dry_run && !*yes && !std::io::stdin().is_terminal() {
                 return emit_input_error(
-                    "cache clear requires --yes (or --force) in non-interactive environments. Use --dry-run to preview removal first, then pass --yes to confirm.",
+                    "config cache clear requires --yes (or --force) in non-interactive environments. Use --dry-run to preview removal first, then pass --yes to confirm.",
                     dispatch.output,
                 );
             }

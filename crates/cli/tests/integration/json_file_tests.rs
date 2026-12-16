@@ -184,7 +184,14 @@ fn rejected_on_a_command_without_a_json_report() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("report.json");
     let root = fixture_path(FIXTURE);
-    let result = run_fallow_raw(&["list", "--root", arg(&root), "--json-file", arg(&file)]);
+    let result = run_fallow_raw(&[
+        "project",
+        "info",
+        "--root",
+        arg(&root),
+        "--json-file",
+        arg(&file),
+    ]);
     assert_eq!(result.code, 2, "stderr: {}", result.stderr);
     assert!(result.stderr.contains("--json-file"), "{}", result.stderr);
     assert!(!file.exists());

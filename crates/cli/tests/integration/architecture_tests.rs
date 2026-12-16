@@ -1128,11 +1128,17 @@ fn rule_list_errors_suggest_the_correct_name_and_option() {
             "--skip-rules cycles",
         ),
         (
-            vec!["baselines", "prune", "--only-analyses", "healthx"],
+            vec!["config", "baselines", "prune", "--only-analyses", "healthx"],
             "health",
         ),
         (
-            vec!["config", "--resolved", "--only-analyses", "unused-deps"],
+            vec![
+                "config",
+                "show",
+                "--resolved",
+                "--only-analyses",
+                "unused-deps",
+            ],
             "--only-rules unused-deps",
         ),
         (

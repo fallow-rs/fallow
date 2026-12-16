@@ -25,7 +25,7 @@ Use `analyze` with `kind: "dead-code"` and `only_rules: ["unused-deps", "misplac
 | `mutation` | analysis | free | `fallow mutation --plan --format json --quiet` | `action` | Plan mutation tests, inspect one mutant or list test tasks. |
 | `similar_code` | analysis | free | `fallow similar-code --format json --quiet` | `action`, `paths` | Find semantically similar code or inspect one candidate. |
 | `coverage` | runtime-coverage | freemium | `fallow health --runtime-coverage <path> --format json --quiet` | `view` | Check runtime coverage, hot paths, blast radius, importance and cleanup candidates. |
-| `project` | introspection | free | `fallow list --files --entry-points --plugins --format json --quiet` | `view` | List project entry points, plugins, architecture boundaries or suppressions. |
+| `project` | introspection | free | `fallow project info --files --entry-points --plugins --format json --quiet` | `view` | List project entry points, plugins, architecture boundaries or suppressions. |
 | `code_execute` | composition | free | - | `code`, `timeout_ms` | Combine read-only analyses with sandboxed JavaScript. |
 | `feedback` | introspection | free | `fallow feedback --format json --quiet` | `message`, `submit`, `confirm` | Prepare feedback or submit a GitHub issue. |
 <!-- generated:mcp-tools:end -->
@@ -155,8 +155,8 @@ Every dead-code, health, and duplication finding in JSON responses includes a st
 
 `dead-code`, `health`, `duplication`, bare `fallow`, and `audit` JSON output may include a top-level `next_steps` array of read-only follow-up commands computed from the run's findings. Each entry is `{ id, command, reason }`. The `command` is runnable as-is (never a placeholder, never `fix` or any other mutating command); the stable kebab-case `id` (`setup`, `impact-report`, `trace-unused-export`, `trace-deprecated-export`, `trace-clone`, `complexity-breakdown`, `scope-workspaces`, `audit-changed`) maps to a verification step to run before acting, for example tracing an export before deleting it.
 
-A leading `setup` step (command: `fallow agent install --dry-run`) appears only on unconfigured, non-CI projects with findings and doubles as an onboarding trigger; it disappears after setup or `fallow init --decline`.
+A leading `setup` step (command: `fallow setup agent install --dry-run`) appears only on unconfigured, non-CI projects with findings and doubles as an onboarding trigger; it disappears after setup or `fallow init --decline`.
 
-An at-most-weekly `impact-report` step (command: `fallow impact`) carries the local value digest when impact tracking has non-zero results; it may appear in a clean run.
+An at-most-weekly `impact-report` step (command: `fallow project impact`) carries the local value digest when impact tracking has non-zero results; it may appear in a clean run.
 
 When running via MCP, dispatch on the `id` to the matching tool or `code_execute` host call (`inspect` with `kind = export`, `trace` with `kind = clone`, `analyze` with `kind = health` with `complexity_breakdown: true`, `audit`) rather than shelling out the CLI string. The array is deduplicated, capped at three, and omitted when empty; set `FALLOW_SUGGESTIONS=off` to suppress it.

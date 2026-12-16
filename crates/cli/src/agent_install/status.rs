@@ -1,4 +1,4 @@
-//! `fallow agent status`: read-only view of every managed surface.
+//! `fallow setup agent status`: read-only view of every managed surface.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -15,7 +15,7 @@ use crate::state_file::{Existing, read_optional_text};
 #[serde(rename_all = "snake_case")]
 enum SurfaceState {
     Installed,
-    /// Installed by an older fallow; rerun `agent install` to refresh.
+    /// Installed by an older fallow; rerun `setup agent install` to refresh.
     Stale,
     Absent,
     /// Present but not written by fallow.
@@ -303,7 +303,7 @@ struct StatusReport {
     next_actions: Vec<NextAction>,
 }
 
-/// Entry point for `fallow agent status`.
+/// Entry point for `fallow setup agent status`.
 pub fn run_agent_status(
     root: &Path,
     root_explicit: bool,
@@ -345,7 +345,10 @@ pub fn run_agent_status(
             print!("{}", render_human(&report));
             ExitCode::SUCCESS
         }
-        _ => crate::error::emit_input_error("agent status supports human and json output", output),
+        _ => crate::error::emit_input_error(
+            "setup agent status supports human and json output",
+            output,
+        ),
     }
 }
 
@@ -479,7 +482,7 @@ fn user_mcp_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
             let fix = if harness == Harness::Claude {
                 "run the claude mcp add command that agent install --user prints"
             } else {
-                "agent install --user writes an absolute launcher"
+                "setup agent install --user writes an absolute launcher"
             };
             row.state = SurfaceState::Stale;
             row.detail = Some(format!(
@@ -794,7 +797,7 @@ fn status_next_actions(surfaces: &[SurfaceStatus], root_arg: Option<&str>) -> Ve
         }) {
             next.push(NextAction {
                 id,
-                command: format!("fallow agent install{user_flag} --dry-run{scope}"),
+                command: format!("fallow setup agent install{user_flag} --dry-run{scope}"),
                 reason: format!(
                     "Shows what agent install{user_flag} would write for the absent or stale {scope_name} surfaces above; drop --dry-run to apply."
                 ),
@@ -813,7 +816,7 @@ fn status_next_actions(surfaces: &[SurfaceStatus], root_arg: Option<&str>) -> Ve
         {
             next.push(NextAction {
                 id,
-                command: format!("fallow agent install{user_flag} --force{scope}"),
+                command: format!("fallow setup agent install{user_flag} --force{scope}"),
                 reason: format!(
                     "Foreign {scope_name} surfaces were not written by fallow; --force replaces them, otherwise they are left alone."
                 ),
@@ -866,7 +869,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
     {
         next.push(NextAction {
             id: "gate-script-refresh",
-            command: format!("fallow hooks install --target agent --force --dry-run{scope}"),
+            command: format!("fallow setup hooks install --target agent --force --dry-run{scope}"),
             reason: "Review the installed gate's edits and this preview before replacing it. Status does not execute modified hook scripts or verify their runtime.".to_string(),
             mutating: false,
         });
@@ -890,7 +893,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
 fn render_human(report: &StatusReport) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
-    let _ = writeln!(out, "fallow agent status");
+    let _ = writeln!(out, "fallow setup agent status");
     let _ = writeln!(out, "  root: {}", report.root);
     if report.evidence.is_empty() {
         let _ = writeln!(out, "  detected: none");
@@ -1448,14 +1451,14 @@ mod tests {
                 .iter()
                 .find(|a| a.id == "agent-install-user")
                 .map(|a| a.command.as_str()),
-            Some("fallow agent install --user --dry-run")
+            Some("fallow setup agent install --user --dry-run")
         );
         assert_eq!(
             actions
                 .iter()
                 .find(|a| a.id == "agent-install-user-force")
                 .map(|a| a.command.as_str()),
-            Some("fallow agent install --user --force")
+            Some("fallow setup agent install --user --force")
         );
         assert!(
             !actions.iter().any(|a| a.id == "agent-install-force"),
@@ -1489,7 +1492,7 @@ mod tests {
                 .iter()
                 .find(|a| a.id == "agent-install-user")
                 .map(|a| a.command.as_str()),
-            Some("fallow agent install --user --dry-run --root /repo")
+            Some("fallow setup agent install --user --dry-run --root /repo")
         );
     }
 }

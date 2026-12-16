@@ -27,8 +27,8 @@
   | `get_importance` | `coverage` with `view = importance` |
   | `get_token_blast_radius` | `analyze` with `kind = health` and `css = true` |
   | `guard` | `guard` |
-  | `impact` | Run `fallow impact` in the CLI. |
-  | `impact_all` | Run `fallow impact --all` in the CLI. |
+  | `impact` | Run `fallow project impact` in the CLI. |
+  | `impact_all` | Run `fallow project impact --all` in the CLI. |
   | `impact_closure` | `inspect` with `kind = impact-closure` |
   | `inspect_similar_code` | `similar_code` with `action = inspect` |
   | `inspect_target` | `inspect` with `kind = target` |
@@ -38,7 +38,7 @@
   | `mutation_plan` | `mutation` with `action = plan` |
   | `mutation_tasks` | `mutation` with `action = tasks` |
   | `project_info` | `project` with `view = info` |
-  | `recommend` | Run `fallow recommend` in the CLI. |
+  | `recommend` | Run `fallow setup recommend` in the CLI. |
   | `security_candidates` | `security` with `candidates = true` |
   | `submit_feedback` | `feedback` |
   | `symbol_impact` | `trace` with `kind = symbol-impact` |

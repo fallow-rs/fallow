@@ -39,7 +39,7 @@ pub(super) const EXIT_CODES: &[ExitCodeDef] = &[
     ExitCodeDef {
         code: RESOURCE_UNAVAILABLE_EXIT_CODE,
         name: "resource-unavailable",
-        description: "Requested resource unavailable. For example, `fallow config --path` found no config file, or a license is missing, invalid, or past its offline hard-fail window.",
+        description: "Requested resource unavailable. For example, `fallow config show --path` found no config file, or a license is missing, invalid, or past its offline hard-fail window.",
     },
     ExitCodeDef {
         code: RUNTIME_COVERAGE_SIDECAR_EXIT_CODE,

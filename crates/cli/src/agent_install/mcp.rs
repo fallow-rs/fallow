@@ -1246,7 +1246,7 @@ pub fn mcp_json_has_servers(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Read the registered command for a harness, for `agent status`.
+/// Read the registered command for a harness, for `setup agent status`.
 /// `Loaded(None)` is a file that parses and has no fallow entry.
 pub fn registered_command(path: &Path, harness: Harness) -> Existing<Option<McpCommand>> {
     load_existing(path, |text| match harness {

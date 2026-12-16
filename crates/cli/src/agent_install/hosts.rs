@@ -1,4 +1,4 @@
-//! Harness detection for `fallow agent`.
+//! Harness detection for `fallow setup agent`.
 //!
 //! Detection is capability-based (which config directories exist, which
 //! session variables are set), separate from the vendor sniffing telemetry

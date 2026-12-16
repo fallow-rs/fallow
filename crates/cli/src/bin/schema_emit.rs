@@ -1031,7 +1031,7 @@ fn register_security_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<SecurityBlindSpotFile>();
 }
 
-/// Register the `fallow suppressions --format json` envelope.
+/// Register the `fallow project suppressions --format json` envelope.
 fn register_suppression_inventory_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<SuppressionInventorySchemaVersion>();
     let _ = generator.subschema_for::<SuppressionInventoryLevel>();
@@ -1151,7 +1151,7 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<ReviewReconcileSchema>();
 }
 
-/// Register the `fallow list --boundaries --format json` envelope.
+/// Register the `fallow project boundaries --format json` envelope.
 fn register_list_boundaries_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<ListBoundariesOutput>();
     let _ = generator.subschema_for::<WorkspacesOutput>();

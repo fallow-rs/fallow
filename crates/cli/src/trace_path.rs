@@ -67,7 +67,7 @@ pub fn run_trace_path(opts: &TracePathOptions<'_>) -> ExitCode {
             };
             return crate::error::emit_error_with_hint(
                 &format!("--path {label} module '{value}' {problem}"),
-                "pass a path relative to the project root; `fallow list --files` prints every \
+                "pass a path relative to the project root; `fallow project info --files` prints every \
                      file the run discovered",
                 INVALID_INPUT,
                 opts.output,

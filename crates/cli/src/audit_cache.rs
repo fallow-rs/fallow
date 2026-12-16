@@ -768,7 +768,7 @@ fn snapshot_disposition(rank: usize, age: Duration, max_age: Option<Duration>) -
 /// `audit.cacheMaxAgeDays` threshold, measured from the last write or reuse)
 /// or when it is not among the newest [`MAX_AUDIT_BASE_SNAPSHOT_FILES`]
 /// files. `fallow audit` runs this in [`SweepMode::Apply`] after each save,
-/// and `fallow cache prune` runs it in both modes and reports the
+/// and `fallow config cache prune` runs it in both modes and reports the
 /// entries.
 ///
 /// A symlink that leaves the base of `target` on the way to the snapshot

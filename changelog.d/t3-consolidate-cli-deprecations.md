@@ -1,7 +1,7 @@
 ### Breaking
 
 - **Use the v4 commands.** Run `fallow schema config`, `fallow schema plugin`,
-  `fallow schema rule-pack`, `fallow trace error` and `fallow cache status`,
+  `fallow schema rule-pack`, `fallow trace error` and `fallow config cache status`,
   `prune` or `clear`. Use `agent install` or `hooks install` for hooks.
   Use `dead-code`, `audit --brief` and `--format`. Remove `--branch` from
   hook setup. Pass duplication and health options to `dupes` and `health`.

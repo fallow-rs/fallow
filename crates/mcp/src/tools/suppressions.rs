@@ -94,6 +94,7 @@ pub fn build_list_suppressions_args(
 ) -> Result<Vec<String>, String> {
     validate_list_suppressions(params)?;
     let mut args = vec![
+        "project".to_string(),
         "suppressions".to_string(),
         "--format".to_string(),
         "json".to_string(),

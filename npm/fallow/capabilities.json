@@ -69,12 +69,12 @@
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "agent"
+            "command": "setup agent"
           },
           {
             "status": "ignored",
-            "reason": "`fallow cache` removes cache folders without the config, so a config that does not load cannot block the cleanup.",
-            "command": "cache"
+            "reason": "`fallow config cache` removes cache folders without the config, so a config that does not load cannot block the cleanup.",
+            "command": "config cache"
           },
           {
             "status": "rejected",
@@ -84,7 +84,7 @@
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "ci-template"
+            "command": "setup ci-template"
           },
           {
             "status": "rejected",
@@ -99,12 +99,12 @@
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "hooks"
+            "command": "setup hooks"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "impact"
+            "command": "project impact"
           },
           {
             "status": "rejected",
@@ -124,12 +124,12 @@
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "recommend"
+            "command": "setup recommend"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "rule-pack schema"
+            "command": "config rule-pack schema"
           },
           {
             "status": "rejected",
@@ -139,7 +139,7 @@
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "type-aware"
+            "command": "setup type-aware"
           },
           {
             "status": "supported",
@@ -294,7 +294,7 @@
       "type": "string",
       "required": false,
       "description": "Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`)",
-      "long_description": "Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`).\n\nProject-level dependency findings and clone groups with one changed instance stay in the report. With the default `new-only` gate, `fallow audit` also keeps an unused file or export that the change made unused.\n\nReplaces any per-package refs configured under `workspaces.changedSince` for this run. On `fallow list --entry-weight`, compares the eager closure of each runtime entry with this ref instead. On `fallow list --affected-tests`, selects the tests for the files changed since this ref. An unresolved comparison exits with code 2.",
+      "long_description": "Scope the findings to the files changed since this git ref (for example `main` or `HEAD~5`).\n\nProject-level dependency findings and clone groups with one changed instance stay in the report. With the default `new-only` gate, `fallow audit` also keeps an unused file or export that the change made unused.\n\nReplaces any per-package refs configured under `workspaces.changedSince` for this run. On `fallow project info --entry-weight`, compares the eager closure of each runtime entry with this ref instead. On `fallow project info --affected-tests`, selects the tests for the files changed since this ref. An unresolved comparison exits with code 2.",
       "command_support": {
         "default": {
           "status": "supported"
@@ -374,12 +374,12 @@
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "impact statusline"
+            "command": "project impact statusline"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "ci-template"
+            "command": "setup ci-template"
           },
           {
             "status": "rejected",
@@ -463,8 +463,8 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.",
-            "command": "baselines"
+            "message": "`fallow config baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.",
+            "command": "config baselines"
           },
           {
             "status": "rejected",
@@ -572,8 +572,8 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.",
-            "command": "baselines"
+            "message": "`fallow config baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.",
+            "command": "config baselines"
           },
           {
             "status": "rejected",
@@ -635,8 +635,8 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.",
-            "command": "baselines"
+            "message": "`fallow config baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.",
+            "command": "config baselines"
           },
           {
             "status": "supported",
@@ -975,7 +975,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "plugin-check"
+            "command": "config plugins"
           },
           {
             "status": "rejected",
@@ -990,12 +990,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "ci-template"
+            "command": "setup ci-template"
           },
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "config"
+            "command": "config show"
           },
           {
             "status": "rejected",
@@ -1005,7 +1005,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "list"
+            "command": "project boundaries"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
+            "command": "project info"
           },
           {
             "status": "rejected",
@@ -1040,12 +1045,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "hooks"
+            "command": "setup hooks"
           },
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "cache"
+            "command": "config cache"
           },
           {
             "status": "rejected",
@@ -1065,7 +1070,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "impact statusline"
+            "command": "project impact statusline"
           },
           {
             "status": "rejected",
@@ -1102,7 +1107,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "plugin-check"
+            "command": "config plugins"
           },
           {
             "status": "rejected",
@@ -1117,12 +1122,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "ci-template"
+            "command": "setup ci-template"
           },
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "config"
+            "command": "config show"
           },
           {
             "status": "rejected",
@@ -1132,7 +1137,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "list"
+            "command": "project boundaries"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
+            "command": "project info"
           },
           {
             "status": "rejected",
@@ -1167,12 +1177,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "hooks"
+            "command": "setup hooks"
           },
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "cache"
+            "command": "config cache"
           },
           {
             "status": "rejected",
@@ -1192,7 +1202,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "impact statusline"
+            "command": "project impact statusline"
           },
           {
             "status": "rejected",
@@ -1256,7 +1266,11 @@
           },
           {
             "status": "supported",
-            "command": "list"
+            "command": "project boundaries"
+          },
+          {
+            "status": "supported",
+            "command": "project info"
           },
           {
             "status": "supported",
@@ -1268,15 +1282,11 @@
           },
           {
             "status": "supported",
-            "command": "decision-surface"
-          },
-          {
-            "status": "supported",
             "command": "watch"
           },
           {
             "status": "supported",
-            "command": "baselines"
+            "command": "config baselines"
           },
           {
             "status": "rejected",
@@ -1341,7 +1351,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "plugin-check"
+            "command": "config plugins"
           },
           {
             "status": "rejected",
@@ -1356,12 +1366,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "ci-template"
+            "command": "setup ci-template"
           },
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "config"
+            "command": "config show"
           },
           {
             "status": "rejected",
@@ -1371,7 +1381,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "list"
+            "command": "project boundaries"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
+            "command": "project info"
           },
           {
             "status": "rejected",
@@ -1406,12 +1421,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "hooks"
+            "command": "setup hooks"
           },
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "cache"
+            "command": "config cache"
           },
           {
             "status": "rejected",
@@ -1512,7 +1527,7 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "plugin-check"
+            "command": "config plugins"
           },
           {
             "status": "rejected",
@@ -1527,12 +1542,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "ci-template"
+            "command": "setup ci-template"
           },
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "config"
+            "command": "config show"
           },
           {
             "status": "rejected",
@@ -1542,7 +1557,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "list"
+            "command": "project boundaries"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
+            "command": "project info"
           },
           {
             "status": "rejected",
@@ -1577,12 +1597,12 @@
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "hooks"
+            "command": "setup hooks"
           },
           {
             "status": "rejected",
             "message": "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation",
-            "command": "cache"
+            "command": "config cache"
           },
           {
             "status": "supported_with_formats",
@@ -1590,7 +1610,7 @@
               "json"
             ],
             "message": "`fallow <command>` writes the file of `--output-file` only with <formats>. With another format it prints its output to stdout, so `--output-file` has no effect.",
-            "command": "agent"
+            "command": "setup agent"
           },
           {
             "status": "supported_with_formats",
@@ -1606,27 +1626,27 @@
               "json"
             ],
             "message": "`fallow <command>` writes the file of `--output-file` only with <formats>. With another format it prints its output to stdout, so `--output-file` has no effect.",
-            "command": "rule-pack list"
+            "command": "config rule-pack list"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.",
-            "command": "impact"
+            "command": "project impact"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.",
-            "command": "recommend"
+            "command": "setup recommend"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.",
-            "command": "rule-pack"
+            "command": "config rule-pack"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.",
-            "command": "suppressions"
+            "command": "project suppressions"
           },
           {
             "status": "rejected",
@@ -1636,7 +1656,7 @@
           {
             "status": "rejected",
             "message": "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.",
-            "command": "workspaces"
+            "command": "project workspaces"
           },
           {
             "status": "rejected",
@@ -1707,7 +1727,7 @@
       "type": "bool",
       "required": false,
       "description": "Exit with code 1 if finding counts increase beyond `--tolerance` compared to a regression baseline",
-      "long_description": "Exit with code 1 if finding counts increase beyond `--tolerance` compared to a regression baseline.\n\nWith `list --entry-weight`, fails if any entry point's eager source bytes grow beyond the tolerance instead of only reporting the change.",
+      "long_description": "Exit with code 1 if finding counts increase beyond `--tolerance` compared to a regression baseline.\n\nWith `project info --entry-weight`, fails if any entry point's eager source bytes grow beyond the tolerance instead of only reporting the change.",
       "possible_values": [
         "true",
         "false"
@@ -1715,7 +1735,7 @@
       "command_support": {
         "default": {
           "status": "rejected",
-          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`."
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`."
         },
         "commands": [
           {
@@ -1736,21 +1756,21 @@
           },
           {
             "status": "supported",
-            "command": "list"
+            "command": "project info"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "duplication"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "health"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "audit"
           },
           {
@@ -1837,8 +1857,8 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.",
-            "command": "baselines"
+            "message": "`fallow config baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.",
+            "command": "config baselines"
           },
           {
             "status": "supported",
@@ -1895,8 +1915,8 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.",
-            "command": "baselines"
+            "message": "`fallow config baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.",
+            "command": "config baselines"
           },
           {
             "status": "supported",
@@ -1963,12 +1983,12 @@
       "type": "string",
       "required": false,
       "description": "Allowed finding count increase before flagging a regression (default: 0)",
-      "long_description": "Allowed finding count increase before flagging a regression (default: 0).\n\nWith `list --entry-weight`, sets the allowed growth in eager source bytes per entry point as a byte count (for example `1024`) or percentage (for example `5%`).",
+      "long_description": "Allowed finding count increase before flagging a regression (default: 0).\n\nWith `project info --entry-weight`, sets the allowed growth in eager source bytes per entry point as a byte count (for example `1024`) or percentage (for example `5%`).",
       "default": "0",
       "command_support": {
         "default": {
           "status": "rejected",
-          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`."
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`."
         },
         "commands": [
           {
@@ -1989,21 +2009,21 @@
           },
           {
             "status": "supported",
-            "command": "list"
+            "command": "project info"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "duplication"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "health"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "audit"
           },
           {
@@ -2032,7 +2052,7 @@
       "command_support": {
         "default": {
           "status": "rejected",
-          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`."
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`."
         },
         "commands": [
           {
@@ -2053,21 +2073,21 @@
           },
           {
             "status": "supported",
-            "command": "list"
+            "command": "project info"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "duplication"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "health"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "audit"
           },
           {
@@ -2100,7 +2120,7 @@
       "command_support": {
         "default": {
           "status": "rejected",
-          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`."
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`."
         },
         "commands": [
           {
@@ -2121,21 +2141,21 @@
           },
           {
             "status": "supported",
-            "command": "list"
+            "command": "project info"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "duplication"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "health"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow list --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
             "command": "audit"
           },
           {
@@ -2335,11 +2355,7 @@
           },
           {
             "status": "supported",
-            "command": "baselines"
-          },
-          {
-            "status": "supported",
-            "command": "decision-surface"
+            "command": "config baselines"
           },
           {
             "status": "supported",
@@ -2351,7 +2367,7 @@
           },
           {
             "status": "supported",
-            "command": "suppressions"
+            "command": "project suppressions"
           },
           {
             "status": "supported",
@@ -2760,16 +2776,6 @@
             "false"
           ]
         }
-      ]
-    },
-    {
-      "name": "type-aware",
-      "description": "Manage optional TypeScript type-aware analysis",
-      "flags": [],
-      "subcommands": [
-        "status",
-        "setup",
-        "cleanup"
       ]
     },
     {
@@ -3365,7 +3371,7 @@
           "name": "--hooks",
           "type": "bool",
           "required": false,
-          "description": "Install a Git pre-commit hook in `.git/hooks/` that runs fallow on changed files. Alias for `fallow hooks install --target git`",
+          "description": "Install a Git pre-commit hook in `.git/hooks/` that runs fallow on changed files. Alias for `fallow setup hooks install --target git`",
           "possible_values": [
             "true",
             "false"
@@ -3384,43 +3390,6 @@
       ]
     },
     {
-      "name": "hooks",
-      "description": "Install or remove fallow-managed Git and coding-agent hooks",
-      "flags": [],
-      "subcommands": [
-        "gate-runtime",
-        "status",
-        "install",
-        "uninstall"
-      ]
-    },
-    {
-      "name": "agent",
-      "description": "Set up fallow for coding agents used in this project (`AGENTS.md`, skill, MCP server, and commit gate), or inspect and remove what is installed. `fallow init --agents` and `fallow hooks install --target agent` install individual pieces",
-      "flags": [],
-      "subcommands": [
-        "install",
-        "status",
-        "uninstall"
-      ]
-    },
-    {
-      "name": "plugin-check",
-      "description": "Dry-run external plugins and report what each activates and seeds",
-      "flags": []
-    },
-    {
-      "name": "rule-pack",
-      "description": "Manage declarative rule packs (policy-as-code)",
-      "flags": [],
-      "subcommands": [
-        "init",
-        "list",
-        "test",
-        "schema"
-      ]
-    },
-    {
       "name": "guard",
       "description": "Show which architecture rules apply to files before editing them",
       "flags": [
@@ -3431,204 +3400,6 @@
           "description": "File paths to check (root-relative or absolute; files do not need to exist yet)"
         }
       ]
-    },
-    {
-      "name": "config",
-      "description": "Show the resolved config and which config file was loaded",
-      "flags": [
-        {
-          "name": "--path",
-          "type": "bool",
-          "required": false,
-          "description": "Print only the config file path (one line, no JSON)",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--resolved",
-          "type": "bool",
-          "required": false,
-          "description": "Print each decision of a run and its cause as JSON: for each analysis whether it runs and its production mode, and the run settings, each with the flag, environment variable, config key or default that gave it. Environment variables show by name only",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--for",
-          "type": "string",
-          "required": false,
-          "description": "The command whose rules `--resolved` applies. Without it, the rules of the bare `fallow` run apply",
-          "possible_values": [
-            "combined",
-            "audit",
-            "dead-code",
-            "duplication",
-            "health"
-          ]
-        },
-        {
-          "name": "--only-analyses",
-          "type": "string",
-          "required": false,
-          "description": "With `--resolved`: run only these analyses, as `--only-analyses` of the bare run or of `fallow audit` does",
-          "possible_values": [
-            "dead-code",
-            "duplication",
-            "health",
-            "architecture"
-          ]
-        },
-        {
-          "name": "--skip-analyses",
-          "type": "string",
-          "required": false,
-          "description": "With `--resolved`: skip these analyses, as `--skip-analyses` of the bare run or of `fallow audit` does",
-          "possible_values": [
-            "dead-code",
-            "duplication",
-            "health",
-            "architecture"
-          ]
-        },
-        {
-          "name": "--production-dead-code",
-          "type": "bool",
-          "required": false,
-          "description": "With `--resolved`: run dead-code analysis in production mode",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--production-health",
-          "type": "bool",
-          "required": false,
-          "description": "With `--resolved`: run health analysis in production mode",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--production-duplication",
-          "type": "bool",
-          "required": false,
-          "description": "With `--resolved`: run duplication analysis in production mode",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        }
-      ]
-    },
-    {
-      "name": "recommend",
-      "description": "Recommend a project-tailored config file (read-only)",
-      "flags": []
-    },
-    {
-      "name": "list",
-      "description": "List discovered entry points, files, plugins, boundaries, workspaces, startup import weight, and the tests that a diff affects",
-      "flags": [
-        {
-          "name": "--entry-points",
-          "type": "bool",
-          "required": false,
-          "description": "Show discovered entry points",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--files",
-          "type": "bool",
-          "required": false,
-          "description": "Show all discovered files",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--plugins",
-          "type": "bool",
-          "required": false,
-          "description": "Show active plugins",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--boundaries",
-          "type": "bool",
-          "required": false,
-          "description": "Show architecture boundary zones, rules, and file counts per zone",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--workspaces",
-          "type": "bool",
-          "required": false,
-          "description": "Show monorepo workspaces and discovery diagnostics (malformed `package.json`, unmatched globs, or missing `tsconfig` references)",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--entry-weight",
-          "type": "bool",
-          "required": false,
-          "description": "Show the startup import weight of each runtime entry point in source bytes (not bundle size)",
-          "long_description": "Show the startup import weight of each runtime entry point in source bytes (not bundle size).\n\nReports modules and source bytes loaded eagerly before the entry point runs, modules behind `import()` or workers, packages on the startup path, and single imports that keep the most bytes eager. Source bytes include types and comments; imports without the `type` keyword count as eager even if TypeScript erases them at build time.\n\nWith `--base <REF>`, the listing also compares the eager closure of each runtime entry with the merge base of REF and HEAD, by module path. Fallow then also analyzes that commit in a temporary git worktree, which adds the time of a second analysis and of the checkout.",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--affected-tests",
-          "type": "bool",
-          "required": false,
-          "description": "List the test files that reach a file changed since `--base <REF>` through imports",
-          "long_description": "List the test files that reach a file changed since `--base <REF>` through imports.\n\nA fast advisory subset for a local run or a pre-push check, not a replacement for the full suite in CI. Stdout gets one test path per line, for `vitest run`, `node --test`, or `bun test`. When the diff touches a lockfile, a `package.json`, a runner config, a setup file or a module that one of them imports, a `.env` file, a deleted source file, or a source file with an unresolved or computed import, stdout gets every test file and stderr names the reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never listed. Requires `--base`; the other listing flags are refused.\n\nWith `--workspace <NAME>`, stdout gets only the test files of that package, relative to the package root, for a runner that starts in the package directory.",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--committed-only",
-          "type": "bool",
-          "required": false,
-          "description": "With `--affected-tests`, read only the commits from the merge base of `--base` to `HEAD`",
-          "long_description": "With `--affected-tests`, read only the commits from the merge base of `--base` to `HEAD`.\n\nChanges in the working tree and untracked files do not count. Use this flag in a pre-push hook that pushes `HEAD`: an edit that the push does not carry then does not change the selection. Fallow still reads the imports from the files on disk.",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "path",
-          "type": "string",
-          "required": false,
-          "description": "Limit listed files, entry points, and entry weights to this file or directory (default: whole project). Fallow still builds the full project graph"
-        }
-      ]
-    },
-    {
-      "name": "workspaces",
-      "description": "Show monorepo workspaces and discovery diagnostics",
-      "flags": []
     },
     {
       "name": "duplication",
@@ -4205,18 +3976,6 @@
       ]
     },
     {
-      "name": "suppressions",
-      "description": "List active `fallow-ignore` suppression markers (read-only)",
-      "flags": [
-        {
-          "name": "--file",
-          "type": "string",
-          "required": false,
-          "description": "Only list suppressions in the specified files (repeatable)"
-        }
-      ]
-    },
-    {
       "name": "explain",
       "description": "Explain a rule without running analysis",
       "flags": [
@@ -4493,10 +4252,20 @@
           ]
         },
         {
+          "name": "--decisions",
+          "type": "bool",
+          "required": false,
+          "description": "Report only the structural decisions in the change",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--max-decisions",
           "type": "string",
           "required": false,
-          "description": "Maximum number of structural decisions shown in the review brief (default: 4; clamped to 3..=5). Applies only to review briefs",
+          "description": "Limit the number of decisions to report (3 to 5)",
           "default": "4"
         },
         {
@@ -4563,80 +4332,6 @@
           "required": false,
           "description": "Limit reported findings to this file or directory (default: whole project). Fallow still builds the full project graph and narrows only the reported findings"
         }
-      ]
-    },
-    {
-      "name": "cache",
-      "description": "Maintain reusable audit base-snapshot caches",
-      "flags": [],
-      "subcommands": [
-        "status",
-        "clear",
-        "prune"
-      ]
-    },
-    {
-      "name": "baselines",
-      "description": "Maintain committed baseline files configured in the project",
-      "flags": [],
-      "subcommands": [
-        "prune"
-      ]
-    },
-    {
-      "name": "decision-surface",
-      "description": "List the top structural decisions introduced by a change, each framed as a review question with a suggested reviewer domain",
-      "flags": [
-        {
-          "name": "--max-decisions",
-          "type": "string",
-          "required": false,
-          "description": "Maximum number of decisions to report (default: 4; clamped to 3..=5)",
-          "default": "4"
-        }
-      ]
-    },
-    {
-      "name": "impact",
-      "description": "Show local fallow impact: findings tracked, trend since the last run, and commits blocked then cleared by the pre-commit gate",
-      "flags": [
-        {
-          "name": "--all",
-          "type": "bool",
-          "required": false,
-          "description": "Aggregate metrics across all tracked projects in your user config directory. Ignores `--root` and cannot be combined with a subcommand",
-          "possible_values": [
-            "true",
-            "false"
-          ]
-        },
-        {
-          "name": "--sort",
-          "type": "string",
-          "required": false,
-          "description": "Sort order for `--all` rows (default: most recently recorded first)",
-          "default": "recent",
-          "possible_values": [
-            "recent",
-            "resolved",
-            "contained",
-            "name"
-          ]
-        },
-        {
-          "name": "--limit",
-          "type": "string",
-          "required": false,
-          "description": "Maximum number of `--all` rows to print. Totals still include all tracked projects"
-        }
-      ],
-      "subcommands": [
-        "enable",
-        "disable",
-        "default",
-        "reset",
-        "status",
-        "statusline"
       ]
     },
     {
@@ -4777,14 +4472,6 @@
       ]
     },
     {
-      "name": "ci-template",
-      "description": "Print or vendor CI integration templates",
-      "flags": [],
-      "subcommands": [
-        "gitlab"
-      ]
-    },
-    {
       "name": "migrate",
       "description": "Upgrade a Fallow config or import a knip, jscpd, or stylelint config",
       "flags": [
@@ -4887,6 +4574,272 @@
           ]
         }
       ]
+    },
+    {
+      "name": "setup",
+      "description": "Set up hooks, coding agents, CI templates and type-aware analysis",
+      "flags": [],
+      "subcommands": [
+        "hooks",
+        "agent",
+        "ci-template",
+        "type-aware",
+        "recommend"
+      ],
+      "subcommand_flags": {
+        "hooks": [],
+        "agent": [],
+        "ci-template": [],
+        "type-aware": [],
+        "recommend": []
+      }
+    },
+    {
+      "name": "config",
+      "description": "Use `fallow config show` to print the configuration. Manage plugins, rule packs, baselines and caches",
+      "flags": [],
+      "subcommands": [
+        "show",
+        "plugins",
+        "rule-pack",
+        "baselines",
+        "cache"
+      ],
+      "subcommand_flags": {
+        "show": [
+          {
+            "name": "--path",
+            "type": "bool",
+            "required": false,
+            "description": "Print only the config file path (one line, no JSON)",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "--resolved",
+            "type": "bool",
+            "required": false,
+            "description": "Print each decision of a run and its cause as JSON: for each analysis whether it runs and its production mode, and the run settings, each with the flag, environment variable, config key or default that gave it. Environment variables show by name only",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "--for",
+            "type": "string",
+            "required": false,
+            "description": "The command whose rules `--resolved` applies. Without it, the rules of the bare `fallow` run apply",
+            "possible_values": [
+              "combined",
+              "audit",
+              "dead-code",
+              "duplication",
+              "health"
+            ]
+          },
+          {
+            "name": "--only-analyses",
+            "type": "string",
+            "required": false,
+            "description": "With `--resolved`: run only these analyses, as `--only-analyses` of the bare run or of `fallow audit` does",
+            "possible_values": [
+              "dead-code",
+              "duplication",
+              "health",
+              "architecture"
+            ]
+          },
+          {
+            "name": "--skip-analyses",
+            "type": "string",
+            "required": false,
+            "description": "With `--resolved`: skip these analyses, as `--skip-analyses` of the bare run or of `fallow audit` does",
+            "possible_values": [
+              "dead-code",
+              "duplication",
+              "health",
+              "architecture"
+            ]
+          },
+          {
+            "name": "--production-dead-code",
+            "type": "bool",
+            "required": false,
+            "description": "With `--resolved`: run dead-code analysis in production mode",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "--production-health",
+            "type": "bool",
+            "required": false,
+            "description": "With `--resolved`: run health analysis in production mode",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "--production-duplication",
+            "type": "bool",
+            "required": false,
+            "description": "With `--resolved`: run duplication analysis in production mode",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          }
+        ],
+        "plugins": [],
+        "rule-pack": [],
+        "baselines": [],
+        "cache": []
+      }
+    },
+    {
+      "name": "project",
+      "description": "Inspect project files, workspaces, boundaries, suppressions and impact",
+      "flags": [],
+      "subcommands": [
+        "info",
+        "workspaces",
+        "boundaries",
+        "suppressions",
+        "impact"
+      ],
+      "subcommand_flags": {
+        "info": [
+          {
+            "name": "--entry-points",
+            "type": "bool",
+            "required": false,
+            "description": "Show discovered entry points",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "--files",
+            "type": "bool",
+            "required": false,
+            "description": "Show all discovered files",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "--plugins",
+            "type": "bool",
+            "required": false,
+            "description": "Show active plugins",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "--entry-weight",
+            "type": "bool",
+            "required": false,
+            "description": "Show the startup import weight of each runtime entry point in source bytes (not bundle size)",
+            "long_description": "Show the startup import weight of each runtime entry point in source bytes (not bundle size).\n\nReports modules and source bytes loaded eagerly before the entry point runs, modules behind `import()` or workers, packages on the startup path, and single imports that keep the most bytes eager. Source bytes include types and comments; imports without the `type` keyword count as eager even if TypeScript erases them at build time.\n\nWith `--base <REF>`, the listing also compares the eager closure of each runtime entry with the merge base of REF and HEAD, by module path. Fallow then also analyzes that commit in a temporary git worktree, which adds the time of a second analysis and of the checkout.",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "--affected-tests",
+            "type": "bool",
+            "required": false,
+            "description": "List the test files that reach a file changed since `--base <REF>` through imports",
+            "long_description": "List the test files that reach a file changed since `--base <REF>` through imports.\n\nA fast advisory subset for a local run or a pre-push check, not a replacement for the full suite in CI. Stdout gets one test path per line, for `vitest run`, `node --test`, or `bun test`. When the diff touches a lockfile, a `package.json`, a runner config, a setup file or a module that one of them imports, a `.env` file, a deleted source file, or a source file with an unresolved or computed import, stdout gets every test file and stderr names the reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never listed. Requires `--base`; the other listing flags are refused.\n\nWith `--workspace <NAME>`, stdout gets only the test files of that package, relative to the package root, for a runner that starts in the package directory.",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "--committed-only",
+            "type": "bool",
+            "required": false,
+            "description": "With `--affected-tests`, read only the commits from the merge base of `--base` to `HEAD`",
+            "long_description": "With `--affected-tests`, read only the commits from the merge base of `--base` to `HEAD`.\n\nChanges in the working tree and untracked files do not count. Use this flag in a pre-push hook that pushes `HEAD`: an edit that the push does not carry then does not change the selection. Fallow still reads the imports from the files on disk.",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "path",
+            "type": "string",
+            "required": false,
+            "description": "Limit listed files, entry points, and entry weights to this file or directory (default: whole project). Fallow still builds the full project graph"
+          }
+        ],
+        "workspaces": [
+          {
+            "name": "path",
+            "type": "string",
+            "required": false,
+            "description": null
+          }
+        ],
+        "boundaries": [
+          {
+            "name": "path",
+            "type": "string",
+            "required": false,
+            "description": null
+          }
+        ],
+        "suppressions": [
+          {
+            "name": "--file",
+            "type": "string",
+            "required": false,
+            "description": "Only list suppressions in the specified files (repeatable)"
+          }
+        ],
+        "impact": [
+          {
+            "name": "--all",
+            "type": "bool",
+            "required": false,
+            "description": "Aggregate metrics across all tracked projects in your user config directory. Ignores `--root` and cannot be combined with a subcommand",
+            "possible_values": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "--sort",
+            "type": "string",
+            "required": false,
+            "description": "Sort order for `--all` rows (default: most recently recorded first)",
+            "default": "recent",
+            "possible_values": [
+              "recent",
+              "resolved",
+              "contained",
+              "name"
+            ]
+          },
+          {
+            "name": "--limit",
+            "type": "string",
+            "required": false,
+            "description": "Maximum number of `--all` rows to print. Totals still include all tracked projects"
+          }
+        ]
+      }
     }
   ],
   "default_command": null,
@@ -8575,7 +8528,7 @@
     "0": "Success. No enforced gate failed. In every format, --report-only keeps gate verdicts in gate_outcomes with enforced: false and exits 0 on findings.",
     "1": "An enforced gate failed in any output format, such as error-severity findings from the rules configuration (or warnings promoted by --fail-on-findings). Exit code 1 means the analysis succeeded and a gate failed. Tool errors use exit code 2.",
     "2": "Invalid input, execution error or incomplete required comparison, even with --report-only. JSON errors contain `error: true`, `message` and `exit_code`. An incomplete comparison can return a report with a skipped gate or an unapplied request.",
-    "3": "Requested resource unavailable. For example, `fallow config --path` found no config file, or a license is missing, invalid, or past its offline hard-fail window.",
+    "3": "Requested resource unavailable. For example, `fallow config show --path` found no config file, or a license is missing, invalid, or past its offline hard-fail window.",
     "4": "The runtime coverage binary is unavailable, failed verification, uses an incompatible protocol, or exited unexpectedly.",
     "5": "Runtime coverage input could not be prepared or parsed.",
     "6": "The runtime coverage binary reported an internal error.",
@@ -8646,16 +8599,16 @@
     "FALLOW_DIFF_FILE": "MCP server: path to a unified diff file that scopes all findings to changed lines.",
     "FALLOW_CHANGED_SINCE": "MCP server: git ref that scopes file discovery for analysis tools.",
     "FALLOW_MCP_WARM_SESSION": "MCP server: set to 0, false, off, or no to disable keeping parsed modules in memory between in-process tool calls (default on).",
-    "FALLOW_MCP_SKILLS": "MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow agent install sets this to off when it installs the skills on disk.",
+    "FALLOW_MCP_SKILLS": "MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow setup agent install sets this to off when it installs the skills on disk.",
     "FALLOW_INTEGRATION_SURFACE": "Telemetry integration_surface override for non-CLI integrations: mcp, lsp, vscode, napi, or programmatic. Set automatically by fallow-mcp on spawned CLI processes.",
     "FALLOW_MCP_OPERATION": "The MCP server sets this telemetry label to a known kind, action or view for FALLOW_MCP_TOOL.",
     "FALLOW_MCP_TOOL": "Telemetry mcp_tool label, validated against the MCP tool-name allowlist. Set automatically by fallow-mcp alongside FALLOW_INTEGRATION_SURFACE=mcp.",
     "FALLOW_LSP_REUSE_SESSION": "Language server: set to 0, false, off, or no to start a fresh project session on each analysis run (default on). By default, the server reuses a session per project root across saves and reparses only changed files.",
-    "FALLOW_GATE_REPORT": "Commit gate (installed by fallow agent install): path where the commit gate writes the full JSON report when it blocks a commit or push (default .fallow/gate-report.json). Not read by the fallow binary.",
-    "FALLOW_GATE_OUTPUT": "Commit gate (installed by fallow agent install): set to json to print the full JSON report to stderr instead of the compact block message. Not read by the fallow binary.",
-    "FALLOW_GATE_MIN_VERSION": "Commit gate (installed by fallow agent install): minimum fallow version required by the commit gate. Set to an empty string to disable the version check. Not read by the fallow binary.",
-    "FALLOW_GATE_DEBUG": "Commit gate (installed by fallow agent install): set to any non-empty value to log commands skipped by the commit gate because they are not git commit or push. Not read by the fallow binary.",
-    "FALLOW_GATE_STRICT": "Commit gate (installed by fallow agent install): set to 1 to block git commit or push if the commit gate cannot run the audit (for example, if fallow is missing). Values 0, false, no, or off keep the fail-open default. Any non-empty value overrides the strict setting written by fallow agent install --strict. Not read by the fallow binary."
+    "FALLOW_GATE_REPORT": "Commit gate (installed by fallow setup agent install): path where the commit gate writes the full JSON report when it blocks a commit or push (default .fallow/gate-report.json). Not read by the fallow binary.",
+    "FALLOW_GATE_OUTPUT": "Commit gate (installed by fallow setup agent install): set to json to print the full JSON report to stderr instead of the compact block message. Not read by the fallow binary.",
+    "FALLOW_GATE_MIN_VERSION": "Commit gate (installed by fallow setup agent install): minimum fallow version required by the commit gate. Set to an empty string to disable the version check. Not read by the fallow binary.",
+    "FALLOW_GATE_DEBUG": "Commit gate (installed by fallow setup agent install): set to any non-empty value to log commands skipped by the commit gate because they are not git commit or push. Not read by the fallow binary.",
+    "FALLOW_GATE_STRICT": "Commit gate (installed by fallow setup agent install): set to 1 to block git commit or push if the commit gate cannot run the audit (for example, if fallow is missing). Values 0, false, no, or off keep the fail-open default. Any non-empty value overrides the strict setting written by fallow setup agent install --strict. Not read by the fallow binary."
   },
   "severity_levels": [
     "error",
@@ -8676,7 +8629,7 @@
     "rule_pack_schema_note": "JSON Schema for a declarative rule pack referenced from rulePacks.",
     "plugin_schema_command": "fallow schema plugin",
     "plugin_schema_note": "JSON Schema for a user-authored external plugin (fallow-plugin-*.jsonc). Teach fallow about an unsupported framework declaratively: detection, entryPoints, alwaysUsed, usedExports, usedClassMembers, and manifestEntries (derive entry points from per-package manifest files, including typed [*] traversal and exists predicates).",
-    "plugin_check_command": "fallow plugin-check",
+    "plugin_check_command": "fallow config plugins",
     "plugin_check_note": "Read-only dry-run of your external plugins: reports which activated, which manifests each manifestEntries rule matched, what it seeded (with path-exists), and typed warnings (manifests-matched-none, when-excluded-all, field-path-unresolved, entries-empty, manifest-parse-failed, field-values-limit-exceeded, entry-expansion-limit-exceeded, entry-outside-root, seeded-paths-missing). Run it after authoring a fallow-plugin-*.jsonc to verify it before a full analysis.",
     "config_files": [
       ".fallowrc.json",
@@ -9246,7 +9199,7 @@
         "cli_command": "fallow audit --format json --quiet",
         "cli_commands": {
           "brief": "fallow audit --brief --format json --quiet",
-          "decision-surface": "fallow decision-surface --format json --quiet",
+          "decision-surface": "fallow audit --decisions --format json --quiet",
           "report": "fallow audit --format json --quiet"
         },
         "key_params": [
@@ -9451,11 +9404,11 @@
         "name": "project",
         "kind": "introspection",
         "description": "List project entry points, plugins, architecture boundaries or suppressions.",
-        "cli_command": "fallow list --files --entry-points --plugins --format json --quiet",
+        "cli_command": "fallow project info --files --entry-points --plugins --format json --quiet",
         "cli_commands": {
-          "boundaries": "fallow list --boundaries --format json --quiet",
-          "info": "fallow list --files --entry-points --plugins --format json --quiet",
-          "suppressions": "fallow suppressions --format json --quiet"
+          "boundaries": "fallow project boundaries --format json --quiet",
+          "info": "fallow project info --files --entry-points --plugins --format json --quiet",
+          "suppressions": "fallow project suppressions --format json --quiet"
         },
         "key_params": [
           "view"
@@ -9589,7 +9542,7 @@
   },
   "plugins": {
     "count": 166,
-    "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow list --plugins for the set active in a specific project",
+    "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow project info --plugins for the set active in a specific project",
     "names": [
       "nextjs",
       "nuxt",
@@ -9812,7 +9765,7 @@
     },
     {
       "task": "run only the tests a change affects",
-      "command": "fallow list --affected-tests --base <ref>",
+      "command": "fallow project info --affected-tests --base <ref>",
       "note": "Advisory: stdout lists every test file when the diff needs a full run. Keep the full suite in CI."
     },
     {

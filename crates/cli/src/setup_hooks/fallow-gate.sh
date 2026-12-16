@@ -75,7 +75,7 @@ GATE_NL=$'\n'
 GATE_TMP_FIX="check that TMPDIR names a directory that the gate can write."
 # Becomes 1 when the gate knows that the command is a git commit or push.
 GIT_WRITE=0
-# 1 when `fallow agent install --strict` wrote this script. A team commits
+# 1 when `fallow setup agent install --strict` wrote this script. A team commits
 # the script, so strict mode applies to each user of the repository.
 GATE_STRICT='@@FALLOW_GATE_STRICT@@'
 
@@ -2718,7 +2718,7 @@ run_audit() {
   if [ "$GATE_SCOPE" = project ]; then
     BIN_FIX="update the fallow devDependency of the project (for example npm install -D fallow@latest)"
   else
-    BIN_FIX="upgrade fallow, then run fallow agent install --user again"
+    BIN_FIX="upgrade fallow, then run fallow setup agent install --user again"
   fi
   if [ -n "$GATE_LOCAL_FALLOW" ] && fallow_runs "$GATE_LOCAL_FALLOW" "$GATE_LOCAL_FALLOW"; then
     RUNNER=("$GATE_LOCAL_FALLOW")
@@ -2749,7 +2749,7 @@ run_audit() {
         "install the project dependencies (for example npm install), or install fallow on PATH (for example npm install -g fallow)."
     else
       gate_skip_audit "fallow binary not found (tried the fallow that installed the gate and PATH)" \
-        "install fallow (for example npm install -g fallow), then run fallow agent install --user again."
+        "install fallow (for example npm install -g fallow), then run fallow setup agent install --user again."
     fi
   fi
 

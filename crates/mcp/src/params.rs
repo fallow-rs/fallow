@@ -1722,7 +1722,7 @@ pub struct FeatureFlagsParams {
 }
 
 /// Parameters for the `list_suppressions` governance inventory tool. Wraps
-/// `fallow suppressions --format json`, returning the `suppression-inventory`
+/// `fallow project suppressions --format json`, returning the `suppression-inventory`
 /// envelope verbatim. `--changed-workspaces` is deliberately not forwarded in
 /// v1 (niche; `workspace` plus `changed_since` cover the agent use cases).
 #[derive(Default, Deserialize, JsonSchema)]

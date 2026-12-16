@@ -11,7 +11,7 @@ fallow trace --path src/main.ts src/chart.ts --format json --quiet
 fallow trace --path src/main.ts src/chart.ts --eager-only --format json --quiet
 ```
 
-Each `--path` hop carries `type_only` and `dynamic`. A `dynamic` hop loads its target only on demand (`import()`, a lazy glob) or on another thread (a worker, a fork). `--eager-only` follows static value imports only, so its route explains why a module is in the `--entry-weight` eager set of `fallow list`.
+Each `--path` hop carries `type_only` and `dynamic`. A `dynamic` hop loads its target only on demand (`import()`, a lazy glob) or on another thread (a worker, a fork). `--eager-only` follows static value imports only, so its route explains why a module is in the `--entry-weight` eager set of `fallow project info`.
 
 <!-- generated:flags:trace:start -->
 | Flag | Type | Default | Description |

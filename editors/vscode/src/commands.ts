@@ -921,7 +921,7 @@ export const runAnalysis = async (
 };
 
 /**
- * List monorepo workspace packages via `fallow workspaces --format json`,
+ * List monorepo workspace packages via `fallow project workspaces --format json`,
  * populating the workspace picker. Cached per resolved binary path for the
  * session (the package list is stable within a session); `forceRefresh`
  * busts the cache. On a missing-subcommand failure (an old CLI), shows an
@@ -973,7 +973,7 @@ export const runWorkspaces = async (
     const parsed = parseWorkspacesOutput(output);
     if (!parsed) {
       outputChannel?.appendLine(
-        "Fallow: `fallow workspaces` returned no parseable JSON; workspace scoping unavailable.",
+        "Fallow: `fallow project workspaces` returned no parseable JSON; workspace scoping unavailable.",
       );
       return null;
     }
@@ -987,7 +987,7 @@ export const runWorkspaces = async (
     }
     if (/unrecognized subcommand|unexpected argument|wasn't expected/i.test(message)) {
       void vscode.window.showWarningMessage(
-        "Fallow: this CLI version does not support `fallow workspaces`. Update the fallow binary to scope analysis to a monorepo package.",
+        "Fallow: this CLI version does not support `fallow project workspaces`. Update the fallow binary to scope analysis to a monorepo package.",
       );
     } else {
       void vscode.window.showErrorMessage(`Fallow: failed to list workspaces: ${message}`);

@@ -896,14 +896,14 @@
           "default": []
         },
         "changedSince": {
-          "description": "Map of workspace roots to Git refs for per-workspace changed-file\nscoping. Keys are workspace paths relative to the project root, as\nprinted by `fallow list --workspaces`.\n\nApplies to `dead-code`, `duplication`, and editor diagnostics;\n`health`, `security`, and `audit` ignore it. A global `--changed-since`\nflag takes precedence, and unlisted workspaces and root files stay in\nfull scope.\n\nIf a key matches no workspace or Git cannot resolve a ref, fallow logs\na warning and analyzes every package in full scope.",
+          "description": "Map of workspace roots to Git refs for per-workspace changed-file\nscoping. Keys are workspace paths relative to the project root, as\nprinted by `fallow project workspaces`.\n\nApplies to `dead-code`, `duplication`, and editor diagnostics;\n`health`, `security`, and `audit` ignore it. A global `--changed-since`\nflag takes precedence, and unlisted workspaces and root files stay in\nfull scope.\n\nIf a key matches no workspace or Git cannot resolve a ref, fallow logs\na warning and analyzes every package in full scope.",
           "type": "object",
           "additionalProperties": {
             "type": "string"
           }
         },
         "settings": {
-          "description": "Per-workspace overrides keyed by workspace root (as printed by\n`fallow list --workspaces`) or a path glob such as `packages/*`. A\nsingle `*` matches within one path segment.\n\nEach entry can set `ignoreDependencies`, `includeEntryExports` and\n`ignorePluginEntries`. A workspace inherits the global\n`ignoreDependencies` plus the lists from every matching key. For `includeEntryExports`, an exact workspace root\ntakes precedence over a glob, a glob with more literal segments takes\nprecedence over a shorter glob, and unmatched workspaces use the global\nvalue. The root package always uses the global settings.\n\nFallow logs a warning for any key that matches no workspace. Pair with\n`minimumVersion` if older fallow versions may read this config file:\na version without `workspaces.settings` ignores it, and a version\nwithout one of its fields refuses the config.",
+          "description": "Per-workspace overrides keyed by workspace root (as printed by\n`fallow project workspaces`) or a path glob such as `packages/*`. A\nsingle `*` matches within one path segment.\n\nEach entry can set `ignoreDependencies`, `includeEntryExports` and\n`ignorePluginEntries`. A workspace inherits the global\n`ignoreDependencies` plus the lists from every matching key. For `includeEntryExports`, an exact workspace root\ntakes precedence over a glob, a glob with more literal segments takes\nprecedence over a shorter glob, and unmatched workspaces use the global\nvalue. The root package always uses the global settings.\n\nFallow logs a warning for any key that matches no workspace. Pair with\n`minimumVersion` if older fallow versions may read this config file:\na version without `workspaces.settings` ignores it, and a version\nwithout one of its fields refuses the config.",
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/WorkspaceSettings"
@@ -5536,21 +5536,21 @@
       "type": "object",
       "properties": {
         "dead_code": {
-          "description": "Path to the dead-code baseline file created by\n`fallow dead-code --save-baseline <path>`, resolved relative to the\nproject root. Used by `fallow dead-code`, `fallow architecture`, bare\n`fallow`, `fallow audit`, and `fallow baselines prune` if no baseline\nflag is passed.\n\nPass `--baseline` (or `--dead-code-baseline` on `fallow audit`) to\noverride it, or `--no-baseline` to disable it for that run. A missing\nfile fails the run unless you are saving this baseline. Older fallow\nversions reject this key as unknown, so pair it with `minimumVersion`.",
+          "description": "Path to the dead-code baseline file created by\n`fallow dead-code --save-baseline <path>`, resolved relative to the\nproject root. Used by `fallow dead-code`, `fallow architecture`, bare\n`fallow`, `fallow audit`, and `fallow config baselines prune` if no baseline\nflag is passed.\n\nPass `--baseline` (or `--dead-code-baseline` on `fallow audit`) to\noverride it, or `--no-baseline` to disable it for that run. A missing\nfile fails the run unless you are saving this baseline. Older fallow\nversions reject this key as unknown, so pair it with `minimumVersion`.",
           "type": [
             "string",
             "null"
           ]
         },
         "health": {
-          "description": "Path to the health baseline file created by\n`fallow health --save-baseline <path>`, resolved relative to the\nproject root. Used by `fallow health`, bare `fallow`, `fallow audit`,\nand `fallow baselines prune` if no baseline flag is passed.\n\nPass `--baseline` on `fallow health` (or `--health-baseline` on bare\n`fallow` and `fallow audit`) to override it, or `--no-baseline` to\ndisable it for that run. A missing file fails the run unless you are\nsaving this baseline. Older fallow versions reject this key as unknown,\nso pair it with `minimumVersion`.",
+          "description": "Path to the health baseline file created by\n`fallow health --save-baseline <path>`, resolved relative to the\nproject root. Used by `fallow health`, bare `fallow`, `fallow audit`,\nand `fallow config baselines prune` if no baseline flag is passed.\n\nPass `--baseline` on `fallow health` (or `--health-baseline` on bare\n`fallow` and `fallow audit`) to override it, or `--no-baseline` to\ndisable it for that run. A missing file fails the run unless you are\nsaving this baseline. Older fallow versions reject this key as unknown,\nso pair it with `minimumVersion`.",
           "type": [
             "string",
             "null"
           ]
         },
         "duplication": {
-          "description": "Path to the duplication baseline file created by\n`fallow duplication --save-baseline <path>`, resolved relative to the project\nroot. Used by `fallow duplication`, bare `fallow`, `fallow audit`, and\n`fallow baselines prune` if no baseline flag is passed.\n\nPass `--baseline` on `fallow duplication` (or `--duplication-baseline` on bare\n`fallow` and `fallow audit`) to override it, or `--no-baseline` to\ndisable it for that run. A missing file fails the run unless you are\nsaving this baseline. Older fallow versions reject this key as unknown,\nso pair it with `minimumVersion`.",
+          "description": "Path to the duplication baseline file created by\n`fallow duplication --save-baseline <path>`, resolved relative to the project\nroot. Used by `fallow duplication`, bare `fallow`, `fallow audit`, and\n`fallow config baselines prune` if no baseline flag is passed.\n\nPass `--baseline` on `fallow duplication` (or `--duplication-baseline` on bare\n`fallow` and `fallow audit`) to override it, or `--no-baseline` to\ndisable it for that run. A missing file fails the run unless you are\nsaving this baseline. Older fallow versions reject this key as unknown,\nso pair it with `minimumVersion`.",
           "type": [
             "string",
             "null"

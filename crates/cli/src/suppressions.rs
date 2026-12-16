@@ -1,4 +1,4 @@
-//! `fallow suppressions` subcommand: read-only suppression inventory.
+//! `fallow project suppressions` subcommand: read-only suppression inventory.
 //!
 //! Lists every `fallow-ignore-next-line` / `fallow-ignore-file` marker present
 //! in analyzed files, grouped per file with line, kind, level, and reason,
@@ -20,7 +20,7 @@ use fallow_types::results::AnalysisResults;
 
 use crate::error::emit_input_error;
 
-/// Options for the `fallow suppressions` subcommand.
+/// Options for the `fallow project suppressions` subcommand.
 pub struct SuppressionsOptions<'a> {
     pub root: &'a Path,
     pub output: OutputFormat,
@@ -41,7 +41,7 @@ pub struct SuppressionsOptions<'a> {
     pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
 }
 
-/// Dispatch `fallow suppressions` from the parsed CLI context.
+/// Dispatch `fallow project suppressions` from the parsed CLI context.
 pub fn run_from_dispatch(dispatch: &crate::DispatchContext<'_>, file: &[PathBuf]) -> ExitCode {
     let pending = match dispatch.begin_run() {
         Ok(pending) => pending,
@@ -64,7 +64,7 @@ pub fn run_from_dispatch(dispatch: &crate::DispatchContext<'_>, file: &[PathBuf]
     })
 }
 
-/// Run the `fallow suppressions` subcommand. Read-only inventory: exits 0
+/// Run the `fallow project suppressions` subcommand. Read-only inventory: exits 0
 /// whenever the analysis itself succeeds, regardless of what it lists.
 pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
     let start = Instant::now();
@@ -137,7 +137,7 @@ fn validate_suppressions_output(output: OutputFormat) -> Result<(), ExitCode> {
         Ok(())
     } else {
         Err(emit_input_error(
-            "fallow suppressions supports --format human or json only.",
+            "fallow project suppressions supports --format human or json only.",
             output,
         ))
     }
@@ -232,7 +232,7 @@ fn print_file_path(display: &str) {
     }
 }
 
-/// Human-readable output for `fallow suppressions`.
+/// Human-readable output for `fallow project suppressions`.
 fn print_suppressions_human(
     output: &SuppressionInventoryOutput,
     elapsed: std::time::Duration,
@@ -369,7 +369,7 @@ fn inventory_level_tag(entry: &fallow_output::SuppressionInventoryEntry) -> Stri
     }
 }
 
-/// JSON output for `fallow suppressions`.
+/// JSON output for `fallow project suppressions`.
 #[expect(
     clippy::expect_used,
     reason = "suppression inventory JSON output is built from serializable literals"

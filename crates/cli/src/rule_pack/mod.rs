@@ -1,4 +1,4 @@
-//! `fallow rule-pack` subcommands: init, list, test, schema.
+//! `fallow config rule-pack` subcommands: init, list, test, schema.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

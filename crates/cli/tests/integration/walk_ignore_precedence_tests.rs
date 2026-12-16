@@ -20,7 +20,8 @@ fn listed_files(base: &Path, root: &Path) -> Vec<String> {
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", home.join("xdg"))
         .args([
-            "list",
+            "project",
+            "info",
             "--files",
             "--format",
             "json",

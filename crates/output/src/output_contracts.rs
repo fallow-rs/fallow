@@ -18,12 +18,12 @@ pub type CombinedOutput<M> = crate::CombinedOutput<
     crate::HealthReportSection,
 >;
 
-/// Concrete `fallow list boundaries` envelope with config-crate group and
+/// Concrete `fallow project boundaries` envelope with config-crate group and
 /// rule payloads.
 pub type ListBoundariesOutput =
     crate::ListBoundariesOutput<fallow_config::LogicalGroupStatus, fallow_config::AuthoredRule>;
 
-/// Concrete `fallow list workspaces` envelope with config-crate diagnostics.
+/// Concrete `fallow project workspaces` envelope with config-crate diagnostics.
 pub type WorkspacesOutput = crate::WorkspacesOutput<fallow_config::WorkspaceDiagnostic>;
 
 /// Concrete boundaries listing body used inside list envelopes.
@@ -42,7 +42,7 @@ pub type BoundariesListLogicalGroup = crate::BoundariesListLogicalGroup<
     fallow_config::AuthoredRule,
 >;
 
-/// Concrete `fallow list` body combining plugins, files, entry points,
+/// Concrete `fallow project info` body combining plugins, files, entry points,
 /// boundaries, and workspaces sections.
 pub type ListOutput = crate::ListOutput<BoundariesListing, fallow_config::WorkspaceDiagnostic>;
 
@@ -92,7 +92,7 @@ pub enum TraceOutput {
     SemanticSymbol(Box<fallow_types::semantic::SemanticSymbolTrace>),
 }
 
-/// Union of `fallow impact` payload shapes, serialized untagged like
+/// Union of `fallow project impact` payload shapes, serialized untagged like
 /// [`TraceOutput`].
 #[derive(Debug, Clone, serde::Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

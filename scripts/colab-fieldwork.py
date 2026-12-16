@@ -698,7 +698,7 @@ def scan_repo_fallow(
         record["fallow_config"] = extract_fallow_config_info(repo_dir)
         record["knip_config"] = extract_knip_config_info(repo_dir)
 
-        # 1. Project metadata via fallow list
+        # 1. Project metadata via fallow project info
         list_rc, list_data, list_err, _ = run_json_cmd(
             [str(candidate_bin), "list", "--root", str(repo_dir), "--format", "json", "--quiet", "--no-cache"],
             timeout=60,

@@ -98,7 +98,7 @@ fn impact_statusline_bypasses_telemetry_inspect_output() {
         .env("RUST_LOG", "")
         .env("NO_COLOR", "1")
         .args(["--root", &root.path().to_string_lossy()])
-        .args(["--format", "json", "impact", "statusline"])
+        .args(["--format", "json", "project", "impact", "statusline"])
         .output()
         .expect("failed to run fallow binary");
 
@@ -126,7 +126,7 @@ fn impact_statusline_rejects_cross_repo_flag() {
         .env("RUST_LOG", "")
         .env("NO_COLOR", "1")
         .args(["--root", &root.path().to_string_lossy()])
-        .args(["impact", "--all", "statusline"])
+        .args(["project", "impact", "--all", "statusline"])
         .output()
         .expect("failed to run fallow binary");
 
@@ -705,8 +705,11 @@ fn unsupported_format_failure_sets_failure_reason() {
     let dir = tempfile::tempdir().expect("temp project");
     write_clean_project(dir.path());
 
-    let (event, output) =
-        inspect_event_output(dir.path(), &["--format", "sarif", "--quiet", "impact"], &[]);
+    let (event, output) = inspect_event_output(
+        dir.path(),
+        &["--format", "sarif", "--quiet", "project", "impact"],
+        &[],
+    );
 
     assert_eq!(
         output.code, 2,
@@ -1184,7 +1187,7 @@ fn project_inventory_command_routes_to_project_inventory_without_findings_presen
     std::fs::write(dir.path().join("package.json"), "{\n  \"name\": \"x\"\n}\n")
         .expect("write package.json");
 
-    let (event, output) = inspect_event_output(dir.path(), &["list"], &[]);
+    let (event, output) = inspect_event_output(dir.path(), &["project", "info"], &[]);
 
     assert_eq!(output.code, 0, "list should exit 0: {}", output.stderr);
     assert_eq!(event["workflow"].as_str(), Some("project_inventory"));
@@ -1289,7 +1292,7 @@ fn audit_mode_tells_each_audit_entry_point_apart() {
             &["audit", "--walkthrough-file", &judgments],
             "walkthrough_validate",
         ),
-        (&["decision-surface"], "decision_surface"),
+        (&["audit", "--decisions"], "decision_surface"),
     ];
     for (command, expected) in cases {
         let mut args = command.to_vec();

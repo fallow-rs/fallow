@@ -265,7 +265,7 @@ fn a_skipped_analysis_does_not_read_its_missing_config_baseline() {
 fn baselines_prune_reads_the_baselines_section() {
     let dir = project(r#"{"baselines":{"dead_code":"dead-code.json"}}"#);
     save(&dir, "dead-code", "dead-code.json");
-    let output = run(&dir, &["baselines", "prune", "--check"]);
+    let output = run(&dir, &["config", "baselines", "prune", "--check"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
     let json = parse_json(&output);
     assert_eq!(json["files"][0]["path"], "dead-code.json", "{json}");

@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(after_second.matches(AGENTS_BLOCK_START).count(), 1);
     }
 
-    /// `hooks install --target agent --agent codex --strict` writes a strict
+    /// `setup hooks install --target agent --agent codex --strict` writes a strict
     /// gate, so the block must say that a runtime error blocks (issue #6234).
     #[test]
     fn codex_strict_install_writes_strict_agents_block() {
@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&agents_path).unwrap(), block);
     }
 
-    /// `hooks install --target agent --agent claude --strict` keeps an
+    /// `setup hooks install --target agent --agent claude --strict` keeps an
     /// existing block in line with the new strict gate, and does not add a
     /// block to a file without one.
     #[test]

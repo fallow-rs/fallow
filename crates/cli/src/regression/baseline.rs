@@ -89,7 +89,7 @@ pub fn save_regression_baseline_with_identity(
     output: OutputFormat,
     analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity,
 ) -> Result<(), ExitCode> {
-    // `list --entry-weight` and `flags --retirement` write their blocks into
+    // `project info --entry-weight` and `flags --retirement` write their blocks into
     // the same file, so a save of the finding counts keeps them.
     let existing = existing_baseline_for_replace(path, output)?;
     let (entry_weight, flags) = existing

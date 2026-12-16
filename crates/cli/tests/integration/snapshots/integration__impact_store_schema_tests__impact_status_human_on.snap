@@ -9,4 +9,4 @@ FALLOW IMPACT STATUS
   Store file: <store>
   Store key: <key>
 
-Run `fallow impact` for the full report.
+Run `fallow project impact` for the full report.

@@ -200,7 +200,7 @@ pub struct ImpactStore {
     recent_resolved: Vec<StoredResolution>,
     #[serde(default)]
     pub onboarding_declined: bool,
-    /// Whether the user ever ran an explicit `impact enable` or `impact
+    /// Whether the user ever ran an explicit `project impact enable` or `impact
     /// disable`. Distinguishes "deliberately declined" from "never asked" so
     /// the agent skill asks for the impact opt-in exactly once per project.
     #[serde(default)]
@@ -211,7 +211,7 @@ pub struct ImpactStore {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_digest_epoch: Option<u64>,
     /// Repo display name (the git-toplevel BASENAME only, never a full path),
-    /// captured at record time so the cross-repo `fallow impact --all` view can
+    /// captured at record time so the cross-repo `fallow project impact --all` view can
     /// label rows legibly without reversing the opaque project-key hash. Absent
     /// on pre-v5 stores (rows fall back to the short key) and on stores written
     /// by older builds. v5.
@@ -1688,7 +1688,7 @@ pub fn render_human(report: &ImpactReport) -> String {
 
     if !report.enabled {
         out.push_str(
-            "Impact tracking is off. Enable it with `fallow impact enable`, then\n\
+            "Impact tracking is off. Enable it with `fallow project impact enable`, then\n\
              let your pre-commit gate run a few times to build history.\n",
         );
         return out;
@@ -1696,8 +1696,8 @@ pub fn render_human(report: &ImpactReport) -> String {
 
     if report.enabled_source == EnabledSource::User {
         out.push_str(
-            "Enabled by your user-global default (`fallow impact default on`). Run\n\
-             `fallow impact disable` to opt this project out.\n\n",
+            "Enabled by your user-global default (`fallow project impact default on`). Run\n\
+             `fallow project impact disable` to opt this project out.\n\n",
         );
     }
 
@@ -1995,7 +1995,7 @@ pub fn render_markdown(report: &ImpactReport) -> String {
     out.push_str("## Fallow impact\n\n");
 
     if !report.enabled {
-        out.push_str("Impact tracking is off. Run `fallow impact enable` to start.\n");
+        out.push_str("Impact tracking is off. Run `fallow project impact enable` to start.\n");
         return out;
     }
     if report.record_count == 0 && report.project_surfacing.is_none() {
@@ -2145,8 +2145,8 @@ pub fn render_cross_repo_human(report: &CrossRepoImpactReport, limit: Option<usi
             ));
         } else {
             out.push_str(
-                "No projects tracked yet. Enable in a repo with `fallow impact enable`, or for \
-                 every project with `fallow impact default on`.\n",
+                "No projects tracked yet. Enable in a repo with `fallow project impact enable`, or for \
+                 every project with `fallow project impact default on`.\n",
             );
         }
         return out;

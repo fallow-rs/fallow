@@ -4,18 +4,6 @@
   "cells": [
     {
       "section": "commands",
-      "row": "agent",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "agent",
-      "column": "Purpose",
-      "seed": "Set up fallow for coding agents used in this project (`AGENTS.md`, skill, MCP server, and commit gate), or inspect and remove what is installed."
-    },
-    {
-      "section": "commands",
       "row": "architecture",
       "column": "Key Flags",
       "seed": "`--shared-state`, `--only-rules`, `--skip-rules`, `--file`, `--finding-id`, `path`"
@@ -40,30 +28,6 @@
     },
     {
       "section": "commands",
-      "row": "baselines",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "baselines",
-      "column": "Purpose",
-      "seed": "Maintain committed baseline files configured in the project"
-    },
-    {
-      "section": "commands",
-      "row": "cache",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "cache",
-      "column": "Purpose",
-      "seed": "Maintain reusable audit base-snapshot caches"
-    },
-    {
-      "section": "commands",
       "row": "ci",
       "column": "Key Flags",
       "seed": ""
@@ -73,18 +37,6 @@
       "row": "ci",
       "column": "Purpose",
       "seed": "Post and reconcile PR or MR comments, reviews, and check runs"
-    },
-    {
-      "section": "commands",
-      "row": "ci-template",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "ci-template",
-      "column": "Purpose",
-      "seed": "Print or vendor CI integration templates"
     },
     {
       "section": "commands",
@@ -102,13 +54,13 @@
       "section": "commands",
       "row": "config",
       "column": "Key Flags",
-      "seed": "`--path`, `--resolved`, `--for`, `--only-analyses`, `--skip-analyses`, `--production-dead-code`, `--production-health`, `--production-duplication`"
+      "seed": ""
     },
     {
       "section": "commands",
       "row": "config",
       "column": "Purpose",
-      "seed": "Show the resolved config and which config file was loaded"
+      "seed": "Use `fallow config show` to print the configuration."
     },
     {
       "section": "commands",
@@ -133,18 +85,6 @@
       "row": "dead-code",
       "column": "Purpose",
       "seed": "Analyze a project for unused code and dependency hygiene"
-    },
-    {
-      "section": "commands",
-      "row": "decision-surface",
-      "column": "Key Flags",
-      "seed": "`--max-decisions`"
-    },
-    {
-      "section": "commands",
-      "row": "decision-surface",
-      "column": "Purpose",
-      "seed": "List the top structural decisions introduced by a change, each framed as a review question with a suggested reviewer domain"
     },
     {
       "section": "commands",
@@ -256,30 +196,6 @@
     },
     {
       "section": "commands",
-      "row": "hooks",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "hooks",
-      "column": "Purpose",
-      "seed": "Install or remove fallow-managed Git and coding-agent hooks"
-    },
-    {
-      "section": "commands",
-      "row": "impact",
-      "column": "Key Flags",
-      "seed": "`--all`, `--sort`, `--limit`"
-    },
-    {
-      "section": "commands",
-      "row": "impact",
-      "column": "Purpose",
-      "seed": "Show local fallow impact: findings tracked, trend since the last run, and commits blocked then cleared by the pre-commit gate"
-    },
-    {
-      "section": "commands",
       "row": "init",
       "column": "Key Flags",
       "seed": "`--toml`, `--agents`, `--hooks`, `--decline`"
@@ -316,18 +232,6 @@
     },
     {
       "section": "commands",
-      "row": "list",
-      "column": "Key Flags",
-      "seed": "`--entry-points`, `--files`, `--plugins`, `--boundaries`, `--workspaces`, `--entry-weight`, `--affected-tests`, `--committed-only`"
-    },
-    {
-      "section": "commands",
-      "row": "list",
-      "column": "Purpose",
-      "seed": "List discovered entry points, files, plugins, boundaries, workspaces, startup import weight, and the tests that a diff affects"
-    },
-    {
-      "section": "commands",
       "row": "migrate",
       "column": "Key Flags",
       "seed": "`--toml`, `--jsonc`, `--dry-run`, `--from`"
@@ -352,27 +256,15 @@
     },
     {
       "section": "commands",
-      "row": "plugin-check",
+      "row": "project",
       "column": "Key Flags",
       "seed": ""
     },
     {
       "section": "commands",
-      "row": "plugin-check",
+      "row": "project",
       "column": "Purpose",
-      "seed": "Dry-run external plugins and report what each activates and seeds"
-    },
-    {
-      "section": "commands",
-      "row": "recommend",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "recommend",
-      "column": "Purpose",
-      "seed": "Recommend a project-tailored config file (read-only)"
+      "seed": "Inspect project files, workspaces, boundaries, suppressions and impact"
     },
     {
       "section": "commands",
@@ -385,18 +277,6 @@
       "row": "report",
       "column": "Purpose",
       "seed": "Render a saved `--format json` results file in another output format without re-running analysis."
-    },
-    {
-      "section": "commands",
-      "row": "rule-pack",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "rule-pack",
-      "column": "Purpose",
-      "seed": "Manage declarative rule packs (policy-as-code)"
     },
     {
       "section": "commands",
@@ -424,6 +304,18 @@
     },
     {
       "section": "commands",
+      "row": "setup",
+      "column": "Key Flags",
+      "seed": ""
+    },
+    {
+      "section": "commands",
+      "row": "setup",
+      "column": "Purpose",
+      "seed": "Set up hooks, coding agents, CI templates and type-aware analysis"
+    },
+    {
+      "section": "commands",
       "row": "similar-code",
       "column": "Key Flags",
       "seed": "`--threshold`, `--min-lines`, `--top`, `--file`, `path`"
@@ -433,18 +325,6 @@
       "row": "similar-code",
       "column": "Purpose",
       "seed": "Find semantically similar functions using a pinned local model (opt-in)"
-    },
-    {
-      "section": "commands",
-      "row": "suppressions",
-      "column": "Key Flags",
-      "seed": "`--file`"
-    },
-    {
-      "section": "commands",
-      "row": "suppressions",
-      "column": "Purpose",
-      "seed": "List active `fallow-ignore` suppression markers (read-only)"
     },
     {
       "section": "commands",
@@ -472,18 +352,6 @@
     },
     {
       "section": "commands",
-      "row": "type-aware",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "type-aware",
-      "column": "Purpose",
-      "seed": "Manage optional TypeScript type-aware analysis"
-    },
-    {
-      "section": "commands",
       "row": "viz",
       "column": "Key Flags",
       "seed": "`--out`, `--no-open`, `--viz-format`"
@@ -505,18 +373,6 @@
       "row": "watch",
       "column": "Purpose",
       "seed": "Watch for file changes and re-run analysis"
-    },
-    {
-      "section": "commands",
-      "row": "workspaces",
-      "column": "Key Flags",
-      "seed": ""
-    },
-    {
-      "section": "commands",
-      "row": "workspaces",
-      "column": "Purpose",
-      "seed": "Show monorepo workspaces and discovery diagnostics"
     },
     {
       "section": "flags:dead-code-filters",

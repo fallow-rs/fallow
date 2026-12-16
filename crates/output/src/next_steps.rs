@@ -66,7 +66,7 @@ fallow_types::flag_set! {
         /// Offer `fallow audit` because the working tree has changed files.
         AUDIT_CHANGED,
         /// The project has external plugins declared; when files are also unused,
-        /// route the agent to `fallow plugin-check` to verify what they seed.
+        /// route the agent to `fallow config plugins` to verify what they seed.
         HAS_EXTERNAL_PLUGINS,
     }
 }
@@ -536,7 +536,7 @@ fn verify_plugins(applicable: bool) -> Option<NextStep> {
     applicable.then(|| {
         next_step(
             "verify-plugins",
-            "fallow plugin-check --format json".to_string(),
+            "fallow config plugins --format json".to_string(),
             "external plugins are active and files are unused; verify what they seed",
         )
     })
@@ -633,7 +633,7 @@ fn setup_pointer(offer_setup: bool) -> Option<NextStep> {
     }
     Some(next_step(
         "setup",
-        "fallow agent install --dry-run".to_string(),
+        "fallow setup agent install --dry-run".to_string(),
         "fallow has no config here; offer the user `fallow init` for a config, and this dry run previews the agent guide, skills, MCP server, and commit gate",
     ))
 }
@@ -642,7 +642,7 @@ fn impact_digest_step(digest: Option<ImpactDigestCounts>) -> Option<NextStep> {
     let digest = digest?;
     Some(next_step(
         "impact-report",
-        "fallow impact".to_string(),
+        "fallow project impact".to_string(),
         &format!(
             "local value report: {}; share the non-zero numbers with the user",
             impact_digest_summary(digest)
@@ -1144,7 +1144,7 @@ mod tests {
         });
         let first = &steps[0];
         assert_eq!(first.id, "verify-plugins");
-        assert_eq!(first.command, "fallow plugin-check --format json");
+        assert_eq!(first.command, "fallow config plugins --format json");
         assert_valid(first);
 
         // No external plugins: the step is absent even with unused files.

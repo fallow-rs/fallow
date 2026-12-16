@@ -2767,7 +2767,11 @@ fn one_glob_declared_in_two_manifests_reports_one_diagnostic() {
     std::fs::write(root.join("pkgs/aaa/readme.txt"), "no package.json here\n")
         .expect("write filler");
 
-    for args in [["dead-code"].as_slice(), ["list"].as_slice(), [].as_slice()] {
+    for args in [
+        ["dead-code"].as_slice(),
+        ["project", "info"].as_slice(),
+        [].as_slice(),
+    ] {
         let mut argv = args.to_vec();
         argv.extend_from_slice(&[
             "--root",
@@ -3206,8 +3210,8 @@ fn analysis_envelopes_agree_with_the_workspace_listing_on_undeclared_workspaces(
     let root = dir.path().to_str().expect("temp path is UTF-8");
 
     let listing = parse_json(&run_fallow_raw(&[
-        "list",
-        "--workspaces",
+        "project",
+        "workspaces",
         "--root",
         root,
         "--format",
@@ -3918,7 +3922,8 @@ fn the_anchor_a_nested_match_reports_is_the_directory_that_recovers_the_files() 
 
     let anchor = dir.path().join("build/tools/build");
     let listed = parse_json(&run_fallow_raw(&[
-        "list",
+        "project",
+        "info",
         "--files",
         "--root",
         anchor.to_str().expect("temp path is UTF-8"),

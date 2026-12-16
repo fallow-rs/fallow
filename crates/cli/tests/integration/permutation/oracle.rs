@@ -349,8 +349,8 @@ fn test_binary_has_the_permutation_hook() {
         scrub_analysis_env(&mut cmd);
         cmd.env_remove(PERMUTATION_SEED_ENV)
             .args([
-                "list",
-                "--workspaces",
+                "project",
+                "workspaces",
                 "--root",
                 ".",
                 "--quiet",

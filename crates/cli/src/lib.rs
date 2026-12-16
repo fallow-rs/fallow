@@ -414,6 +414,11 @@ fn dispatch_before_analysis(
         return Some(cli_startup::reject_global_option(cli, fmt, message));
     }
 
+    // The installed gate reads a byte protocol. No run notice may follow it.
+    if let Some(Command::Hooks(gate)) = &cli.command {
+        return Some(cli_hooks::run_gate(*gate));
+    }
+
     if let Some(code) = run_schema_command_if_requested(cli, fmt.json_style) {
         return Some(code);
     }
@@ -495,11 +500,13 @@ fn run_command() -> ExitCode {
     let run_inputs = run_inputs::dispatch_inputs(&cli, env, output, quiet);
 
     // The agent and hooks commands manage the Claude Code setup themselves.
-    // A plugin hint after `agent uninstall` would ask the user to install
+    // A plugin hint after `setup agent uninstall` would ask the user to install
     // again at once, so these commands never write the hint.
     let hint_root = (!matches!(
         cli.command,
-        Some(Command::Agent { .. } | Command::Hooks { .. })
+        Some(Command::Setup(
+            crate::cli_args::SetupCli::Agent { .. } | crate::cli_args::SetupCli::Hooks { .. }
+        ))
     ))
     .then_some(root.as_path());
     let command = cli.command.take();
@@ -807,11 +814,11 @@ pub fn benchmark_recommend_json(root: &Path) -> (ExitCode, usize, usize, bool, u
 fn is_impact_statusline(cli: &Cli) -> bool {
     matches!(
         cli.command.as_ref(),
-        Some(Command::Impact {
+        Some(Command::Project(crate::cli_args::ProjectCli::Impact {
             subcommand: Some(ImpactCli::Statusline),
             all: false,
             ..
-        })
+        }))
     )
 }
 
@@ -1137,13 +1144,14 @@ mod tests {
     fn impact_statusline_subcommand_parses() {
         use clap::Parser;
 
-        let cli = Cli::try_parse_from(["fallow", "impact", "statusline"]).expect("argv parses");
+        let cli = Cli::try_parse_from(["fallow", "project", "impact", "statusline"])
+            .expect("argv parses");
         assert!(matches!(
             cli.command,
-            Some(Command::Impact {
+            Some(Command::Project(crate::cli_args::ProjectCli::Impact {
                 subcommand: Some(ImpactCli::Statusline),
                 ..
-            })
+            }))
         ));
     }
 
@@ -1151,15 +1159,17 @@ mod tests {
     fn impact_statusline_bypasses_command_epilogue() {
         use clap::Parser;
 
-        let statusline =
-            Cli::try_parse_from(["fallow", "impact", "statusline"]).expect("argv parses");
+        let statusline = Cli::try_parse_from(["fallow", "project", "impact", "statusline"])
+            .expect("argv parses");
         assert!(is_impact_statusline(&statusline));
 
-        let status = Cli::try_parse_from(["fallow", "impact", "status"]).expect("argv parses");
+        let status =
+            Cli::try_parse_from(["fallow", "project", "impact", "status"]).expect("argv parses");
         assert!(!is_impact_statusline(&status));
 
         let all_statusline =
-            Cli::try_parse_from(["fallow", "impact", "--all", "statusline"]).expect("argv parses");
+            Cli::try_parse_from(["fallow", "project", "impact", "--all", "statusline"])
+                .expect("argv parses");
         assert!(!is_impact_statusline(&all_statusline));
     }
 
@@ -1257,7 +1267,10 @@ mod tests {
         use fallow_config::OutputFormat;
 
         let distinct = [
-            (vec!["fallow", "impact"], telemetry::Workflow::Impact),
+            (
+                vec!["fallow", "project", "impact"],
+                telemetry::Workflow::Impact,
+            ),
             (vec!["fallow", "security"], telemetry::Workflow::Security),
             (vec!["fallow", "fix"], telemetry::Workflow::Fix),
             (
@@ -1269,11 +1282,11 @@ mod tests {
                 telemetry::Workflow::CodeQualityReview,
             ),
             (
-                vec!["fallow", "list"],
+                vec!["fallow", "project", "info"],
                 telemetry::Workflow::ProjectInventory,
             ),
             (
-                vec!["fallow", "workspaces"],
+                vec!["fallow", "project", "workspaces"],
                 telemetry::Workflow::ProjectInventory,
             ),
             (
@@ -1282,7 +1295,7 @@ mod tests {
             ),
             (vec!["fallow", "init"], telemetry::Workflow::Setup),
             (
-                vec!["fallow", "hooks", "install", "--target", "git"],
+                vec!["fallow", "setup", "hooks", "install", "--target", "git"],
                 telemetry::Workflow::Setup,
             ),
             (
@@ -1297,9 +1310,9 @@ mod tests {
                 vec!["fallow", "schema", "rule-pack"],
                 telemetry::Workflow::Setup,
             ),
-            (vec!["fallow", "config"], telemetry::Workflow::Setup),
+            (vec!["fallow", "config", "show"], telemetry::Workflow::Setup),
             (
-                vec!["fallow", "ci-template", "gitlab"],
+                vec!["fallow", "setup", "ci-template", "gitlab"],
                 telemetry::Workflow::Setup,
             ),
             (vec!["fallow", "migrate"], telemetry::Workflow::Setup),
@@ -1308,7 +1321,7 @@ mod tests {
                 telemetry::Workflow::Setup,
             ),
             (
-                vec!["fallow", "cache", "clear", "--root", "."],
+                vec!["fallow", "config", "cache", "clear", "--root", "."],
                 telemetry::Workflow::Setup,
             ),
             (

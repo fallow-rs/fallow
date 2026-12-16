@@ -136,7 +136,7 @@ fn inspect() {
 fn suppressions() {
     compare(
         &fixture(),
-        &["suppressions"],
+        &["project", "suppressions"],
         "project",
         json!({"view":"suppressions"}),
     );

@@ -119,9 +119,10 @@ const SCHEMA = {
       flags: [boolFlag("--dry-run"), boolFlag("--yes"), boolFlag("--no-create-config")],
     },
     {
-      name: "list",
+      name: "project",
       description: "List project data",
-      flags: [boolFlag("--entry-points")],
+      flags: [],
+      subcommand_flags: { info: [boolFlag("--entry-points")] },
     },
     {
       name: "init",
@@ -156,7 +157,8 @@ const SCHEMA = {
     {
       name: "config",
       description: "Show config",
-      flags: [stringFlag("--path")],
+      flags: [],
+      subcommand_flags: { show: [stringFlag("--path")] },
     },
     {
       name: "explain",

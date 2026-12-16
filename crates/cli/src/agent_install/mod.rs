@@ -1,7 +1,7 @@
-//! `fallow agent`: one-shot onboarding of coding-agent harnesses.
+//! `fallow setup agent`: one-shot onboarding of coding-agent harnesses.
 //!
-//! `fallow agent install` composes the pieces that previously lived behind
-//! separate entry points (`init --agents`, `hooks install --target agent`,
+//! `fallow setup agent install` composes the pieces that previously lived behind
+//! separate entry points (`init --agents`, `setup hooks install --target agent`,
 //! the README's MCP snippet, and the skills shipped under
 //! `node_modules/fallow/skills/`) into one idempotent pass per detected
 //! harness. Every file or block it writes carries a versioned
@@ -31,7 +31,7 @@ pub use status::run_agent_status;
 pub const MARKER_VERSION: &str = "v1";
 /// Common prefix of every marker this command writes.
 pub const MARKER_PREFIX: &str = "fallow:agent-install";
-/// JSON envelope version of `agent install|status|uninstall`.
+/// JSON envelope version of `setup agent install|status|uninstall`.
 pub const SCHEMA_VERSION: u32 = 2;
 
 /// A coding-agent harness fallow knows how to wire up.
@@ -89,7 +89,7 @@ pub enum Step {
     Skill,
     /// MCP server registration for the harness.
     Mcp,
-    /// The commit and push gate (`fallow hooks install --target agent`).
+    /// The commit and push gate (`fallow setup hooks install --target agent`).
     Hooks,
 }
 
@@ -330,7 +330,7 @@ fallow_types::flag_set! {
     }
 }
 
-/// Options for `fallow agent install`.
+/// Options for `fallow setup agent install`.
 pub struct AgentInstallOptions<'a> {
     pub root: &'a Path,
     /// Flags for this request.
@@ -351,7 +351,7 @@ fallow_types::flag_set! {
     }
 }
 
-/// Options for `fallow agent uninstall`.
+/// Options for `fallow setup agent uninstall`.
 pub struct AgentUninstallOptions<'a> {
     pub root: &'a Path,
     /// Flags for this request.
@@ -472,7 +472,7 @@ fn select_harnesses(
     (harnesses, false, evidence)
 }
 
-/// Entry point for `fallow agent install`.
+/// Entry point for `fallow setup agent install`.
 pub fn run_agent_install(
     opts: &AgentInstallOptions<'_>,
     output: fallow_config::OutputFormat,
@@ -570,7 +570,7 @@ pub fn run_agent_install(
     render(&report, output, json_style)
 }
 
-/// Entry point for `fallow agent uninstall`.
+/// Entry point for `fallow setup agent uninstall`.
 pub fn run_agent_uninstall(
     opts: &AgentUninstallOptions<'_>,
     output: fallow_config::OutputFormat,
@@ -642,10 +642,15 @@ fn apply_dry_run_action(
     })
 }
 
-/// `fallow agent install` with the plan-changing flags of `opts`, without
+/// `fallow setup agent install` with the plan-changing flags of `opts`, without
 /// `--dry-run`.
 fn apply_command(opts: &AgentInstallOptions<'_>, root: &Path, harnesses: &[Harness]) -> String {
-    let mut words: Vec<String> = vec!["fallow".into(), "agent".into(), "install".into()];
+    let mut words: Vec<String> = vec![
+        "fallow".into(),
+        "setup".into(),
+        "agent".into(),
+        "install".into(),
+    ];
     // Repeat a detected set too. Detection reads the session environment and
     // `$HOME`, so a run from another shell can detect a different set and
     // write a different plan.
@@ -702,7 +707,7 @@ struct FollowUp<'a> {
 }
 
 impl FollowUp<'_> {
-    /// `fallow agent install --harness claude` with the scope of the run.
+    /// `fallow setup agent install --harness claude` with the scope of the run.
     fn claude_install(self, approve: bool) -> String {
         let opts = AgentInstallOptions {
             flags: self
@@ -801,7 +806,7 @@ fn next_actions(
     if !has_config_file(&ctx.root) {
         next.push(NextAction {
             id: "recommend-config",
-            command: format!("fallow recommend --format json{}", follow_up.root_arg()),
+            command: format!("fallow setup recommend --format json{}", follow_up.root_arg()),
             reason: "No fallow config was found; recommend proposes one from the detected stack without writing anything."
                 .to_string(),
             mutating: false,
@@ -863,7 +868,7 @@ fn render_human(report: &Report) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     let suffix = if report.dry_run { " (dry run)" } else { "" };
-    let _ = writeln!(out, "fallow agent {}{suffix}", report.mode.as_str());
+    let _ = writeln!(out, "fallow setup agent {}{suffix}", report.mode.as_str());
     let _ = writeln!(out, "  root: {}", report.root);
     let names: Vec<&str> = report.harnesses.iter().map(|h| h.as_str()).collect();
     let origin = if report.detected {

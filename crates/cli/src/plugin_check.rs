@@ -1,4 +1,4 @@
-//! `fallow plugin-check`: a read-only dry-run that surfaces, as structured JSON,
+//! `fallow config plugins`: a read-only dry-run that surfaces, as structured JSON,
 //! what each external plugin actually does, so an agent authoring a
 //! `fallow-plugin-*.jsonc` can verify it (write -> run -> observe -> fix)
 //! without parsing stderr `tracing::warn!` noise.

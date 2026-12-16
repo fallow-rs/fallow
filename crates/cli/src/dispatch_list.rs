@@ -1,51 +1,40 @@
-//! Dispatch of `fallow list` and `fallow workspaces`: maps the listing flags
+//! Dispatch of `fallow project info` and `fallow project workspaces`: maps the listing flags
 //! and the regression flags to the list runner.
 
 use super::*;
 use crate::list::ListFlags;
 
 pub(super) fn dispatch_list_command(command: &Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    match command {
-        Command::Workspaces => dispatch_list(dispatch, &ListDispatchArgs::workspaces()),
-        Command::List(args) => {
-            let crate::cli_args::ListArgs {
-                entry_points,
-                files,
-                plugins,
-                boundaries,
-                workspaces,
-                entry_weight,
-                affected_tests,
-                committed_only,
-                path,
-            } = args.as_ref();
-            let scope = match crate::scope_path::resolve_command_scope(
-                dispatch.root,
-                dispatch.output,
-                path.clone(),
-            ) {
-                Ok(scope) => scope.map(|resolved| resolved.absolute),
-                Err(code) => return code,
-            };
-            dispatch_list(
-                dispatch,
-                &ListDispatchArgs {
-                    flags: fallow_types::flag_set!(ListDispatchArgsFlags {
-                        ENTRY_POINTS: *entry_points,
-                        FILES: *files,
-                        PLUGINS: *plugins,
-                        BOUNDARIES: *boundaries,
-                        WORKSPACES: *workspaces,
-                        ENTRY_WEIGHT: *entry_weight,
-                        AFFECTED_TESTS: *affected_tests,
-                        COMMITTED_ONLY: *committed_only,
-                    }),
-                    scope,
-                },
-            )
+    use crate::cli_args::ProjectCli;
+    let (flags, path) = match command {
+        Command::Project(ProjectCli::Workspaces { path }) => {
+            (ListDispatchArgsFlags::WORKSPACES, path)
         }
+        Command::Project(ProjectCli::Boundaries { path }) => {
+            (ListDispatchArgsFlags::BOUNDARIES, path)
+        }
+        Command::Project(ProjectCli::Info(args)) => (
+            fallow_types::flag_set!(ListDispatchArgsFlags {
+                ENTRY_POINTS: args.entry_points,
+                FILES: args.files,
+                PLUGINS: args.plugins,
+                ENTRY_WEIGHT: args.entry_weight,
+                AFFECTED_TESTS: args.affected_tests,
+                COMMITTED_ONLY: args.committed_only,
+            }),
+            &args.path,
+        ),
         _ => unreachable!("list dispatcher only handles list commands"),
-    }
+    };
+    let scope = match crate::scope_path::resolve_command_scope(
+        dispatch.root,
+        dispatch.output,
+        path.clone(),
+    ) {
+        Ok(scope) => scope.map(|resolved| resolved.absolute),
+        Err(code) => return code,
+    };
+    dispatch_list(dispatch, &ListDispatchArgs { flags, scope })
 }
 
 fallow_types::flag_set! {
@@ -66,15 +55,6 @@ fallow_types::flag_set! {
 struct ListDispatchArgs {
     flags: ListDispatchArgsFlags,
     scope: Option<std::path::PathBuf>,
-}
-
-impl ListDispatchArgs {
-    fn workspaces() -> Self {
-        Self {
-            flags: ListDispatchArgsFlags::WORKSPACES,
-            scope: None,
-        }
-    }
 }
 
 fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> ExitCode {
@@ -114,7 +94,7 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
         .filter(|_| args.flags.contains(ListDispatchArgsFlags::AFFECTED_TESTS));
     if args.flags.contains(ListDispatchArgsFlags::AFFECTED_TESTS) && affected_tests_base.is_none() {
         return emit_input_error(
-            "list --affected-tests requires --base <REF>, the git ref to compare with (for example `--base main`)",
+            "project info --affected-tests requires --base <REF>, the git ref to compare with (for example `--base main`)",
             dispatch.output,
         );
     }
@@ -122,7 +102,7 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
         && cli.changed_workspaces.is_some()
     {
         return emit_input_error(
-            "list --affected-tests does not accept --changed-workspaces; pass one package with --workspace <NAME>",
+            "project info --affected-tests does not accept --changed-workspaces; pass one package with --workspace <NAME>",
             dispatch.output,
         );
     }
@@ -132,14 +112,14 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
         && !args.flags.contains(ListDispatchArgsFlags::WORKSPACES)
     {
         eprintln!(
-            "Warning: `fallow list` uses --base only with --entry-weight or --affected-tests; the listing ignores it"
+            "Warning: `fallow project info` uses --base only with --entry-weight or --affected-tests; the listing ignores it"
         );
     }
     let pending = match dispatch.begin_run() {
         Ok(pending) => pending,
         Err(code) => return code,
     };
-    // `fallow list` prints no `loaded config` line and no workspace notice.
+    // `fallow project info` prints no `loaded config` line and no workspace notice.
     let quiet = DispatchContext {
         quiet: true,
         ..*dispatch

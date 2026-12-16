@@ -1,4 +1,4 @@
-//! Regression baseline for `fallow list --entry-weight`.
+//! Regression baseline for `fallow project info --entry-weight`.
 //!
 //! The baseline stores `eager_bytes`, `eager_modules` and the eager package
 //! names of each runtime entry. A comparison is report-only by default;
@@ -20,7 +20,7 @@ use super::recovery::{BaselineCommand, RegressionArgs};
 use super::tolerance::Tolerance;
 use crate::error::emit_input_error;
 
-/// Where a `list --entry-weight` run reads and writes its regression baseline.
+/// Where a `project info --entry-weight` run reads and writes its regression baseline.
 pub struct EntryWeightGate<'a> {
     pub args: RegressionArgs<'a>,
     /// Fail the run when an entry grew more than the tolerance.
@@ -45,7 +45,7 @@ impl EntryWeightGate<'_> {
     pub fn validate(&self, output: OutputFormat) -> Result<(), ExitCode> {
         if self.save_to_config {
             return Err(emit_input_error(
-                "list --entry-weight saves its regression baseline to a file: pass \
+                "project info --entry-weight saves its regression baseline to a file: pass \
                  --save-regression-baseline <PATH>",
                 output,
             ));
@@ -53,7 +53,7 @@ impl EntryWeightGate<'_> {
         if self.fail_on_regression && self.baseline_file.is_none() {
             return Err(emit_input_error(
                 &format!(
-                    "list --entry-weight --fail-on-regression needs --regression-baseline <PATH>.\n\
+                    "project info --entry-weight --fail-on-regression needs --regression-baseline <PATH>.\n\
                      Create the file with: {}",
                     BaselineCommand::EntryWeight(self.args).save(None)
                 ),

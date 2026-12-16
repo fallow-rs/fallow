@@ -379,7 +379,7 @@ pub enum BaselineSource {
 /// `matched_entries: 0` while the baseline is perfectly healthy, so both `stale`
 /// and `gate_trips` are false there by construction. The remedy for a tripped
 /// gate is always the same: remove the stale entries with
-/// `fallow baselines prune`, or re-save the baseline in the same mode with
+/// `fallow config baselines prune`, or re-save the baseline in the same mode with
 /// `--save-baseline`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -400,7 +400,7 @@ pub struct BaselineStaleness {
     /// `baseline_entries - matched_entries`.
     pub stale_entries: usize,
     /// Health only: matched entries whose saved severity bucket is higher than
-    /// the current finding it covered, so `fallow baselines prune` can tighten
+    /// the current finding it covered, so `fallow config baselines prune` can tighten
     /// the slot down to a lower severity.
     ///
     /// `dead-code` and `duplication` do not emit it. An envelope from a fallow

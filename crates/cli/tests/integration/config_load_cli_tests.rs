@@ -24,7 +24,7 @@ const ANALYSIS_COMMANDS: &[&[&str]] = &[
     &["duplication"],
     &["health"],
     &["audit", "--base", "HEAD"],
-    &["list"],
+    &["project", "info"],
     &["flags"],
     &["security"],
 ];
@@ -141,7 +141,7 @@ fn assert_config_error(root: &Path, extra: &[&str], message: &str) {
         assert_eq!(json.stderr, "", "{json_args:?}");
     }
 
-    let config = run(root, &with_args(&["config"], extra), &[]);
+    let config = run(root, &with_args(&["config", "show"], extra), &[]);
     assert_eq!(config.code, 2, "config: {}", config.stderr);
     assert_eq!(
         config.stdout,
@@ -196,7 +196,7 @@ fn an_invalid_plugin_file_stops_the_analysis_but_not_the_config_command() {
         );
         assert_eq!(output.stderr.matches("Error: ").count(), 1, "{command:?}");
     }
-    let config = run(&root, &["config", "--quiet"], &[]);
+    let config = run(&root, &["config", "show", "--quiet"], &[]);
     assert_eq!(config.code, 0, "config: {}", config.stderr);
 }
 
@@ -222,8 +222,8 @@ fn the_loaded_config_line_prints_once_in_human_mode_only() {
             "{command:?}: {}",
             human.stderr
         );
-        // `fallow list` loads the config in quiet mode.
-        let lines: &[&str] = if command == &["list"] {
+        // `fallow project info` loads the config in quiet mode.
+        let lines: &[&str] = if command == &["project", "info"] {
             &[]
         } else {
             &[expected.as_str()]
@@ -245,10 +245,10 @@ fn the_loaded_config_line_prints_once_in_human_mode_only() {
         );
     }
 
-    let config = run(&root, &["config"], &[]);
+    let config = run(&root, &["config", "show"], &[]);
     assert_eq!(config.code, 0, "config: {}", config.stderr);
     assert_eq!(loaded_config_lines(&config), [expected.as_str()], "config");
-    let config_quiet = run(&root, &["config", "--quiet"], &[]);
+    let config_quiet = run(&root, &["config", "show", "--quiet"], &[]);
     assert_eq!(loaded_config_lines(&config_quiet), Vec::<&str>::new());
 }
 
@@ -320,6 +320,7 @@ fn audit_cache_prune_ignores_a_config_that_does_not_load() {
         let output = run(
             &root,
             &[
+                "config",
                 "cache",
                 "prune",
                 "--dry-run",
@@ -408,7 +409,8 @@ fn plugin_check_reads_the_explicit_config() {
     let output = run(
         &root,
         &[
-            "plugin-check",
+            "config",
+            "plugins",
             "--format",
             "json",
             "--config",
@@ -435,7 +437,8 @@ fn plugin_check_fetches_remote_extends_only_with_the_flag() {
     let root = canonical_root(&dir);
     let config = remote_extends_config(&root);
     let args = [
-        "plugin-check",
+        "config",
+        "plugins",
         "--format",
         "json",
         "--config",
@@ -553,7 +556,7 @@ fn plugin_check_does_not_evaluate_an_invalid_detection() {
         r#"{"name":"escape","detection":{"type":"fileExists","pattern":"../outside/f*"}}"#,
     )
     .unwrap();
-    let output = run(&root, &["plugin-check", "--format", "json"], &[]);
+    let output = run(&root, &["config", "plugins", "--format", "json"], &[]);
     assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
     let plugins = parse_json(&output)["plugins"].clone();
     assert_eq!(plugins[0]["name"], "escape", "{plugins}");
@@ -594,7 +597,8 @@ fn workspace_notices(output: &CommandOutput) -> usize {
         .lines()
         .filter(|line| {
             line.starts_with("fallow: ")
-                && line.ends_with("workspace discovery diagnostics. Run `fallow workspaces`.")
+                && line
+                    .ends_with("workspace discovery diagnostics. Run `fallow project workspaces`.")
         })
         .count()
 }
@@ -628,9 +632,9 @@ fn the_workspace_diagnostics_notice_prints_once_per_config_load() {
         (&["duplication"], 1),
         (&["health"], 1),
         (&["audit", "--base", "HEAD"], 1),
-        // `fallow list` loads the config in quiet mode and prints its own
+        // `fallow project info` loads the config in quiet mode and prints its own
         // diagnostics block.
-        (&["list"], 0),
+        (&["project", "info"], 0),
         (&["flags"], 1),
         (&["security"], 1),
     ];
@@ -663,7 +667,7 @@ fn discovery_notice_lines(output: &CommandOutput) -> Vec<&str> {
 
 /// The notice counts only the diagnostics of workspace discovery. A
 /// `package.json` that no `workspaces` glob matches is an undeclared
-/// workspace: `fallow workspaces` lists it, but the notice does not count it.
+/// workspace: `fallow project workspaces` lists it, but the notice does not count it.
 #[test]
 fn the_workspace_discovery_notice_leaves_out_undeclared_workspaces() {
     let dir = project();
@@ -728,7 +732,7 @@ fn the_workspace_discovery_notice_leaves_out_undeclared_workspaces() {
         let human = run(&root, command, &[]);
         assert_eq!(
             discovery_notice_lines(&human),
-            ["fallow: 1 workspace discovery diagnostic. Run `fallow workspaces`."],
+            ["fallow: 1 workspace discovery diagnostic. Run `fallow project workspaces`."],
             "{command:?}"
         );
     }

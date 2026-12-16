@@ -611,7 +611,7 @@ impl ExternalPluginDef {
     }
 
     /// The reason for a plugin with no activation condition. Config load and
-    /// `fallow plugin-check` both use it, so one state has one phrase.
+    /// `fallow config plugins` both use it, so one state has one phrase.
     pub const NEVER_ACTIVATES_REASON: &str =
         "no detection or enablers declared, so the plugin can never activate";
 
@@ -993,7 +993,7 @@ fn warn_on_plugins_that_never_activate(plugins: &[ExternalPluginDef]) {
             continue;
         }
         tracing::warn!(
-            "plugin '{}': {}. Add one of them, then run `fallow plugin-check`.",
+            "plugin '{}': {}. Add one of them, then run `fallow config plugins`.",
             plugin.name,
             ExternalPluginDef::NEVER_ACTIVATES_REASON,
         );

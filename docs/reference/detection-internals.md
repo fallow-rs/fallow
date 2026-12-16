@@ -1927,7 +1927,7 @@ Plugin config parsing is not cached: every analysis re-reads each config from
 disk and feeds only the plugin config hash, so these entries are identical on a
 warm and a cold cache and need no cache-version bump or mirror field. `fallow
 list` runs plugins on its own inventory path and records nothing, so
-`fallow list --workspaces` carries no plugin-stage entry.
+`fallow project workspaces` carries no plugin-stage entry.
 
 The stderr dedupe keys on the rendered message, not on the kind id plus the
 path. One config file can hold two unreadable keys, which is two entries under
@@ -2305,7 +2305,7 @@ code-duplication` suppress clones in a range of lines (issue #4706).
   thresholds or is not reported. Near clones come from their own token
   stream, so the detector drops each near instance that overlaps a range.
 - `fallow duplication` (and so `fallow audit`) reports the problems in
-  `range_marker_problems`. `fallow suppressions` lists a range with
+  `range_marker_problems`. `fallow project suppressions` lists a range with
   `level: "range"` and `end_line`, and a marker with a problem with its
   `problem`. `require-suppression-reason` reads the reason of the start
   marker.

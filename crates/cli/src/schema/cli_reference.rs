@@ -211,7 +211,7 @@ fn is_multiple(arg: &Arg) -> bool {
 /// The `--x` flag that a `--no-x` flag turns off, or the `--no-x` flag that
 /// turns `--x` off, when the command has both. Both flags take no value and
 /// have the same scope: a command option never pairs with a global option,
-/// so `rule-pack init --no-config` does not negate the global `--config <PATH>`.
+/// so `config rule-pack init --no-config` does not negate the global `--config <PATH>`.
 fn negation_pair(cmd: &Command, arg: &Arg) -> (Value, Value) {
     let Some(long) = arg.get_long().filter(|_| !arg.get_action().takes_values()) else {
         return (Value::Null, Value::Null);
@@ -395,7 +395,10 @@ fn top_level_commands(cmd: &Command) -> Vec<Value> {
         }
     }
     for sub in cmd.get_subcommands() {
-        if sub.get_name() == AUTO_HELP_COMMAND || listed.contains(&sub.get_name()) {
+        if sub.is_hide_set()
+            || sub.get_name() == AUTO_HELP_COMMAND
+            || listed.contains(&sub.get_name())
+        {
             continue;
         }
         commands.push(command_json(sub, sub.get_name(), None));

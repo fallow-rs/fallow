@@ -107,7 +107,7 @@ fn long_and_short_flags_are_equivalent() {
 fn rejected_for_a_non_analysis_command() {
     let dir = tempfile::tempdir().expect("tempdir");
     let out = dir.path().join("nope.txt");
-    let result = run_fallow_raw(&["list", "-o", out.to_str().unwrap()]);
+    let result = run_fallow_raw(&["project", "info", "-o", out.to_str().unwrap()]);
 
     assert_eq!(result.code, 2, "non-analysis command should exit 2");
     assert!(

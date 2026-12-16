@@ -4,11 +4,14 @@ mod config_names;
 pub(super) mod files;
 mod gitlab_includes;
 mod invocation_files;
-mod invocations;
+pub mod invocations;
 #[cfg(test)]
 mod parity_cases;
 #[cfg(test)]
 mod parity_tests;
+#[cfg(test)]
+mod path_tests;
+pub mod paths;
 mod promoted;
 mod rule_codes;
 mod security;

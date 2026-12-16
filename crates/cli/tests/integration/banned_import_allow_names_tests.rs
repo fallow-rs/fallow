@@ -505,13 +505,17 @@ fn guard_omits_the_field_without_a_list() {
 #[test]
 fn rule_pack_list_states_the_allowed_names() {
     let dir = project("export const a = 1;\n", &allow(MATHS_ONLY));
-    let json_output = run_fallow_in_root("rule-pack", dir.path(), &["list", "--format", "json"]);
+    let json_output = run_fallow_in_root(
+        "config rule-pack",
+        dir.path(),
+        &["list", "--format", "json"],
+    );
     assert_eq!(json_output.code, 0, "stderr: {}", json_output.stderr);
     let rule = &parse_analysis(&json_output)["packs"][0]["rules"][0];
     assert_eq!(rule["patterns"], json!(["three"]));
     assert_eq!(rule["allowNames"], json!(["Vector3", "Quaternion"]));
 
-    let human = run_fallow_in_root("rule-pack", dir.path(), &["list"]);
+    let human = run_fallow_in_root("config rule-pack", dir.path(), &["list"]);
     assert!(
         human
             .stdout
@@ -524,7 +528,11 @@ fn rule_pack_list_states_the_allowed_names() {
 #[test]
 fn rule_pack_list_omits_the_field_without_a_list() {
     let dir = project("export const a = 1;\n", "");
-    let output = run_fallow_in_root("rule-pack", dir.path(), &["list", "--format", "json"]);
+    let output = run_fallow_in_root(
+        "config rule-pack",
+        dir.path(),
+        &["list", "--format", "json"],
+    );
     let rule = &parse_analysis(&output)["packs"][0]["rules"][0];
     assert!(rule.get("allowNames").is_none(), "rule: {rule}");
 }

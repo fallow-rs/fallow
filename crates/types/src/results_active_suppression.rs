@@ -14,7 +14,7 @@ use std::path::PathBuf;
 /// suppression that newly appeared between two recorded runs. It is internal:
 /// never serialized into the public JSON output schema (the field on
 /// [`AnalysisResults`](crate::results::AnalysisResults) is `#[serde(skip)]`), only read in-process by
-/// `fallow impact`.
+/// `fallow project impact`.
 #[derive(Debug, Clone)]
 pub struct ActiveSuppression {
     /// Absolute path to the file carrying the suppression comment.

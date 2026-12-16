@@ -342,7 +342,10 @@ pub fn run_fallow(subcommand: &str, fixture: &str, args: &[&str]) -> CommandOutp
 /// Run an arbitrary fallow command against an explicit project root.
 pub fn run_fallow_in_root(subcommand: &str, root: &Path, args: &[&str]) -> CommandOutput {
     let mut cmd = fallow_command();
-    cmd.arg(subcommand).arg("--root").arg(root).args(args);
+    cmd.args(subcommand.split_ascii_whitespace())
+        .arg("--root")
+        .arg(root)
+        .args(args);
     execute(cmd)
 }
 

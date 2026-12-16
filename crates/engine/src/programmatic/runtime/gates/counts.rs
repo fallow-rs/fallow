@@ -30,7 +30,7 @@ pub struct RegressionBaseline {
     /// Duplication counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplication: Option<DuplicationCounts>,
-    /// Startup import weight per runtime entry, from `list --entry-weight`.
+    /// Startup import weight per runtime entry, from `project info --entry-weight`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_weight: Option<EntryWeightCounts>,
     /// Feature flag counts, from `fallow flags --retirement`.

@@ -51,7 +51,7 @@ fn script_project() -> TempDir {
 
 fn entry_points_json(root: &Path) -> Vec<Value> {
     let output = run_fallow_in_root(
-        "list",
+        "project info",
         root,
         &[
             "--entry-points",
@@ -87,7 +87,7 @@ fn list_entry_points_json_names_the_script() {
 fn list_entry_points_human_names_the_script() {
     let dir = script_project();
     let output = run_fallow_in_root(
-        "list",
+        "project info",
         dir.path(),
         &["--entry-points", "--quiet", "--no-cache"],
     );
@@ -201,7 +201,7 @@ fn list_entry_points_json_names_the_ci_file() {
 fn list_entry_points_human_names_the_ci_file() {
     let dir = ci_project();
     let output = run_fallow_in_root(
-        "list",
+        "project info",
         dir.path(),
         &["--entry-points", "--quiet", "--no-cache"],
     );

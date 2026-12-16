@@ -101,7 +101,7 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::Check(args) => dispatch_check_command(*args, dispatch),
         Command::Architecture(args) => dispatch_architecture_command(*args, dispatch),
         Command::Watch { no_clear } => dispatch_watch(dispatch, no_clear),
-        Command::TypeAware { subcommand } => match subcommand {
+        Command::Setup(crate::cli_args::SetupCli::TypeAware { subcommand }) => match subcommand {
             TypeAwareCli::Install(command) => {
                 crate::ext_dispatch::dispatch_install(command, dispatch)
             }
@@ -168,18 +168,35 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         },
         Command::Fix(args) => dispatch_fix_command(&args, dispatch),
         Command::Init(args) => dispatch_init_command(&args, root, quiet),
-        Command::Hooks { subcommand } => {
+        Command::Hooks(gate) => crate::cli_hooks::run_gate(gate),
+        Command::Setup(crate::cli_args::SetupCli::Hooks { subcommand }) => {
             run_hooks_command(root, subcommand, output, dispatch.json_style)
         }
-        Command::Agent { subcommand } => dispatch_agent_command(dispatch, subcommand),
+        Command::Setup(crate::cli_args::SetupCli::Agent { subcommand }) => {
+            dispatch_agent_command(dispatch, subcommand)
+        }
         Command::Connect(command) => crate::ext_dispatch::dispatch_connect(command, dispatch),
-        Command::PluginCheck => plugin_check::run_plugin_check(dispatch),
-        Command::RulePack { subcommand } => dispatch_rule_pack_command(dispatch, subcommand),
+        Command::Config(crate::cli_args::ConfigCli::Plugins) => {
+            plugin_check::run_plugin_check(dispatch)
+        }
+        Command::Config(crate::cli_args::ConfigCli::RulePack { subcommand }) => {
+            dispatch_rule_pack_command(dispatch, subcommand)
+        }
         Command::Guard { files } => dispatch_guard_command(dispatch, &files),
-        Command::CiTemplate { subcommand } => dispatch_ci_template_command(subcommand),
-        Command::Config(args) => config::run_config_command(dispatch, &args),
-        Command::Recommend => onboarding::run_recommend(root, output, dispatch.json_style),
-        list @ (Command::Workspaces | Command::List(_)) => dispatch_list_command(&list, dispatch),
+        Command::Setup(crate::cli_args::SetupCli::CiTemplate { subcommand }) => {
+            dispatch_ci_template_command(subcommand)
+        }
+        Command::Config(crate::cli_args::ConfigCli::Show(args)) => {
+            config::run_config_command(dispatch, &args)
+        }
+        Command::Setup(crate::cli_args::SetupCli::Recommend) => {
+            onboarding::run_recommend(root, output, dispatch.json_style)
+        }
+        list @ Command::Project(
+            crate::cli_args::ProjectCli::Workspaces { .. }
+            | crate::cli_args::ProjectCli::Boundaries { .. }
+            | crate::cli_args::ProjectCli::Info(_),
+        ) => dispatch_list_command(&list, dispatch),
         Command::Duplication(args) => dispatch_duplication_command(*args, dispatch),
         Command::Health(args) => dispatch_health_command(*args, dispatch),
         Command::Flags(args) => {
@@ -206,22 +223,28 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
                 }),
             )
         }
-        Command::Suppressions { file } => dispatch_suppressions_command(dispatch, &file),
+        Command::Project(crate::cli_args::ProjectCli::Suppressions { file }) => {
+            dispatch_suppressions_command(dispatch, &file)
+        }
         Command::Explain { rule } => {
             explain::run_explain(&rule.join(" "), output, dispatch.json_style)
         }
-        Command::Audit(args) => dispatch_audit_command(*args, dispatch),
-        Command::Cache { subcommand } => cache::run(dispatch, &subcommand),
-        Command::Baselines { subcommand } => dispatch_baselines_command(dispatch, &subcommand),
-        Command::DecisionSurface { max_decisions } => {
-            dispatch_decision_surface(dispatch, max_decisions)
+        Command::Audit(args) if args.decisions => {
+            dispatch_decision_surface(dispatch, args.max_decisions)
         }
-        Command::Impact {
+        Command::Audit(args) => dispatch_audit_command(*args, dispatch),
+        Command::Config(crate::cli_args::ConfigCli::Cache { subcommand }) => {
+            cache::run(dispatch, &subcommand)
+        }
+        Command::Config(crate::cli_args::ConfigCli::Baselines { subcommand }) => {
+            dispatch_baselines_command(dispatch, &subcommand)
+        }
+        Command::Project(crate::cli_args::ProjectCli::Impact {
             subcommand,
             all,
             sort,
             limit,
-        } => dispatch_impact(
+        }) => dispatch_impact(
             root,
             quiet,
             output,
@@ -1422,7 +1445,7 @@ fn run_resolved_audit(
     )
 }
 
-/// Dispatch `fallow decision-surface`: the separable apex. Reuses the audit
+/// Dispatch `fallow audit --decisions`: the separable apex. Reuses the audit
 /// input resolution in brief mode (changed-code scope) with all gating /
 /// coverage / baseline knobs defaulted, then renders ONLY the decision surface.
 fn dispatch_decision_surface(dispatch: &DispatchContext<'_>, max_decisions: usize) -> ExitCode {

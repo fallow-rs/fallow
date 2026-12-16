@@ -41,7 +41,7 @@ pub struct ListingInventory {
 ///
 /// One implementation for the listing and the analysis: the workspace merge,
 /// the auto-import gate, the script-derived entries and the plugin diagnostics
-/// are the same, so `fallow list --entry-points` names the entry points the
+/// are the same, so `fallow project info --entry-points` names the entry points the
 /// analysis uses, and the listing can report the `plugin-config-unreadable`
 /// and `plugin-effect-not-modeled` diagnostics the analysis reports (issue
 /// #2804). A path or changed-file scope narrows what a listing shows, never

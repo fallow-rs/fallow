@@ -73,7 +73,7 @@ fn emit_json(config: &ResolvedConfig, json_style: crate::json_style::JsonStyle) 
 fn emit_human(config: &ResolvedConfig) -> ExitCode {
     if config.rule_packs.is_empty() {
         println!("No rule packs configured.");
-        println!("Next: fallow rule-pack init");
+        println!("Next: fallow config rule-pack init");
         return ExitCode::SUCCESS;
     }
 

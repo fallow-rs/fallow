@@ -103,7 +103,7 @@ fn load_test_config(
         config.rule_pack_sources = vec![std::path::PathBuf::from(pack_path)];
     } else if config.rule_packs.is_empty() {
         return Err(crate::error::emit_input_error(
-            "no rule packs configured; pass a pack path or run: fallow rule-pack init",
+            "no rule packs configured; pass a pack path or run: fallow config rule-pack init",
             ctx.output,
         ));
     }

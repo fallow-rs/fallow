@@ -760,7 +760,7 @@ fn relative_explicit_config_is_preserved_in_remediation() {
             .remediation
             .as_ref()
             .map(|remediation| remediation.command.as_str()),
-        Some("fallow config --config=custom.json")
+        Some("fallow config show --config=custom.json")
     );
 }
 
@@ -781,7 +781,7 @@ fn nested_missing_project_relative_config_is_preserved_in_remediation() {
             .remediation
             .as_ref()
             .map(|remediation| remediation.command.as_str()),
-        Some("fallow config --config=missing-dir/missing.json")
+        Some("fallow config show --config=missing-dir/missing.json")
     );
     assert!(
         !output.checks[1]
@@ -804,8 +804,8 @@ fn config_path_equal_to_root_never_renders_an_empty_argument() {
         .remediation
         .as_ref()
         .map(|remediation| remediation.command.as_str());
-    assert_eq!(command, Some("fallow config --config=."));
-    assert_ne!(command, Some("fallow config --config="));
+    assert_eq!(command, Some("fallow config show --config=."));
+    assert_ne!(command, Some("fallow config show --config="));
 }
 
 #[test]

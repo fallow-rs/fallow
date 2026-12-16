@@ -130,6 +130,9 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
         }
         Command::Duplication(_) => CommandRoute::single(Kind::Duplication, Duplication, Full),
         Command::Health(_) => CommandRoute::single(Kind::Health, Health, Full),
+        Command::Audit(args) if args.decisions => {
+            CommandRoute::new(Kind::Audit, every_analysis_named("--decisions"), Full)
+        }
         Command::Audit(args) => {
             let crate::cli_args::AuditArgs {
                 only,
@@ -149,17 +152,13 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
                 };
             CommandRoute::new(Kind::Audit, selection, Full)
         }
-        // The decision surface runs `audit --brief`.
-        Command::DecisionSurface { .. } => {
-            CommandRoute::new(Kind::Audit, every_analysis_named("decision-surface"), Full)
-        }
         Command::Inspect(_) => CommandRoute::new(Kind::Inspect, all_by_default(), Full),
         // A baseline file names its analysis, so the run executes each
         // analysis also when the config turns it off. Prune then runs only
         // the analyses of its target files.
-        Command::Baselines {
+        Command::Config(crate::cli_args::ConfigCli::Baselines {
             subcommand: BaselinesCli::Prune { .. },
-        } => CommandRoute::new(
+        }) => CommandRoute::new(
             Kind::BaselinesPrune,
             every_analysis_named("baselines prune"),
             Full,
@@ -187,13 +186,15 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
             };
             CommandRoute::single(kind, DeadCode, production)
         }
-        Command::Config(args) if args.resolved => config_view_route(args),
+        Command::Config(crate::cli_args::ConfigCli::Show(args)) if args.resolved => {
+            config_view_route(args)
+        }
         _ => return None,
     };
     Some(route)
 }
 
-/// The route of `fallow config --resolved`: the route of the command that
+/// The route of `fallow config show --resolved`: the route of the command that
 /// `--for` names, with the selection and production flags of `config`.
 fn config_view_route(args: &crate::cli_args::ConfigArgs) -> CommandRoute {
     use crate::cli_args::ForCommand;
@@ -223,12 +224,18 @@ fn config_view_route(args: &crate::cli_args::ConfigArgs) -> CommandRoute {
 const fn dead_code_kind(command: &Command) -> Option<CommandKind> {
     let kind = match command {
         Command::Runtime(cmd) if cmd.inventory_upload() => CommandKind::CoverageUpload,
-        Command::List(_) | Command::Workspaces => CommandKind::List,
+        Command::Project(
+            crate::cli_args::ProjectCli::Info(_)
+            | crate::cli_args::ProjectCli::Workspaces { .. }
+            | crate::cli_args::ProjectCli::Boundaries { .. },
+        ) => CommandKind::List,
         Command::Fix(_) => CommandKind::Fix,
         Command::Watch { .. } => CommandKind::Watch,
         Command::Viz(_) => CommandKind::Viz,
         Command::Flags(_) => CommandKind::Flags,
-        Command::Suppressions { .. } => CommandKind::Suppressions,
+        Command::Project(crate::cli_args::ProjectCli::Suppressions { .. }) => {
+            CommandKind::Suppressions
+        }
         _ => return None,
     };
     Some(kind)
@@ -240,12 +247,12 @@ const fn config_only_kind(command: &Command) -> Option<CommandKind> {
         Command::Security(_) => CommandKind::Security,
         Command::Runtime(cmd) => return cmd.kind(),
         Command::Guard { .. } => CommandKind::Guard,
-        Command::RulePack {
+        Command::Config(crate::cli_args::ConfigCli::RulePack {
             subcommand: RulePackCli::List | RulePackCli::Test { .. },
-        } => CommandKind::RulePack,
+        }) => CommandKind::RulePack,
         Command::Mutation { .. } => CommandKind::Mutation,
         Command::SimilarCode { .. } => CommandKind::SimilarCode,
-        Command::PluginCheck => CommandKind::PluginCheck,
+        Command::Config(crate::cli_args::ConfigCli::Plugins) => CommandKind::PluginCheck,
         Command::Doctor => CommandKind::Doctor,
         _ => return None,
     };
@@ -270,7 +277,7 @@ const fn per_analysis_flags(cli: &Cli) -> [bool; 3] {
             args.production_health,
             args.production_duplication,
         ],
-        Some(Command::Config(args)) => [
+        Some(Command::Config(crate::cli_args::ConfigCli::Show(args))) => [
             args.production_dead_code,
             args.production_health,
             args.production_duplication,
@@ -353,10 +360,10 @@ pub fn command_run_inputs(cli: &Cli, env: EnvSnapshot) -> Option<RunInputs> {
             );
         }
     }
-    // `list --affected-tests` reads the test files, which production mode
+    // `project info --affected-tests` reads the test files, which production mode
     // removes, so the listing always analyzes the whole project.
     if matches!(
-        &cli.command, Some(Command::List(args)) if args.affected_tests
+        &cli.command, Some(Command::Project(crate::cli_args::ProjectCli::Info(args))) if args.affected_tests
     ) {
         inputs.production = Some(given(false, "--affected-tests"));
         inputs.production_dead_code = None;

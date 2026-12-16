@@ -113,6 +113,7 @@ where
         }
     }
 
+    super::commands::check_managed_commands(&root, &mut checks);
     build_output(checks)
 }
 
@@ -259,7 +260,7 @@ fn push_ready_project_checks<F>(
         (workspace_status == DoctorCheckStatus::Warn)
             .then(|| {
                 remediation_with_config(
-                    "fallow workspaces --format json --quiet",
+                    "fallow project workspaces --format json --quiet",
                     root,
                     project.path.as_deref(),
                 )
@@ -556,7 +557,7 @@ fn plugin_check(
             true,
             message,
             remediation_with_config(
-                "fallow plugin-check --format json --quiet",
+                "fallow config plugins --format json --quiet",
                 root,
                 project.path.as_deref(),
             ),
@@ -600,7 +601,7 @@ fn plugin_check(
         (status == DoctorCheckStatus::Warn)
             .then(|| {
                 remediation_with_config(
-                    "fallow plugin-check --format json --quiet",
+                    "fallow config plugins --format json --quiet",
                     root,
                     project.path.as_deref(),
                 )
@@ -658,7 +659,7 @@ fn push_project_failure_checks(
             true,
             message,
             remediation_with_config(
-                "fallow plugin-check --format json --quiet",
+                "fallow config plugins --format json --quiet",
                 root,
                 config_path,
             ),
@@ -680,7 +681,11 @@ fn push_project_failure_checks(
             DoctorCheckStatus::Fail,
             true,
             message,
-            remediation_with_config("fallow workspaces --format json --quiet", root, config_path),
+            remediation_with_config(
+                "fallow project workspaces --format json --quiet",
+                root,
+                config_path,
+            ),
         ));
         checks.push(skipped(
             DoctorCheckId::Plugins,
@@ -696,7 +701,7 @@ fn push_project_failure_checks(
             DoctorCheckStatus::Fail,
             true,
             message,
-            remediation_with_config("fallow config", root, config_path),
+            remediation_with_config("fallow config show", root, config_path),
         ));
         checks.push(skipped(
             DoctorCheckId::Workspaces,

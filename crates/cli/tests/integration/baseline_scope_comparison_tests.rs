@@ -1,6 +1,6 @@
 //! A loaded baseline is judged against the scope the file records (issue #4070).
 //!
-//! `--fail-on-stale-baseline` and `fallow baselines prune` compare the run with
+//! `--fail-on-stale-baseline` and `fallow config baselines prune` compare the run with
 //! the file, channel by channel. A run in the mode of the file can judge it, and
 //! a run in another mode cannot. A prune in another mode would remove valid
 //! entries, so it refuses and leaves the file as it is.
@@ -121,6 +121,7 @@ fn gate_command(dir: &TempDir, command: &str, flags: &[&str]) -> (CommandOutput,
 fn prune(dir: &TempDir, kind_flag: &str, flags: &[&str]) -> (CommandOutput, Value) {
     // A prune flag resolves a relative path against the project root.
     let mut args = vec![
+        "config",
         "baselines",
         "prune",
         kind_flag,
@@ -279,7 +280,7 @@ fn the_stale_advisory_of_a_same_mode_run_keeps_the_mode_in_its_remedy() {
     assert!(
         output
             .stderr
-            .contains("fallow baselines prune --production"),
+            .contains("fallow config baselines prune --production"),
         "{}",
         output.stderr
     );
@@ -404,7 +405,7 @@ fn a_bare_run_gates_a_production_baseline_in_the_same_mode() {
     assert!(
         output
             .stderr
-            .contains("fallow baselines prune --production"),
+            .contains("fallow config baselines prune --production"),
         "{}",
         output.stderr
     );
@@ -439,7 +440,7 @@ fn prune_refuses_a_production_baseline_without_production() {
     assert_refused(&path, &before, &json);
     assert_eq!(
         action(&json, "prune-baselines")["command"],
-        "fallow baselines prune --production --only-analyses dead-code --dead-code-baseline baseline.json"
+        "fallow config baselines prune --production --only-analyses dead-code --dead-code-baseline baseline.json"
     );
 }
 
@@ -480,7 +481,7 @@ fn prune_with_production_removes_only_the_fixed_entry() {
     assert_eq!(
         action(&check_json, "prune-baselines")["command"],
         format!(
-            "fallow baselines prune --root {} --production --dead-code-baseline baseline.json",
+            "fallow config baselines prune --root {} --production --dead-code-baseline baseline.json",
             fallow_engine::shell_quote::shell_quote(root_arg(&dir))
         )
     );
@@ -509,6 +510,7 @@ fn prune_refuses_a_file_without_a_production_record_under_the_flag() {
     let human = fallow(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
             "--production",
@@ -540,7 +542,7 @@ fn prune_honors_include_entry_exports() {
     assert_refused(&path, &before, &plain_json);
     assert_eq!(
         action(&plain_json, "prune-baselines")["command"],
-        "fallow baselines prune --include-entry-exports --only-analyses dead-code --dead-code-baseline baseline.json"
+        "fallow config baselines prune --include-entry-exports --only-analyses dead-code --dead-code-baseline baseline.json"
     );
 
     let (flag, flag_json) = prune_dead_code(&dir, &["--include-entry-exports"]);
@@ -612,7 +614,7 @@ fn a_health_baseline_saved_in_production_prunes_in_production_only() {
     assert_refused(&path, &before, &plain_json);
     assert_eq!(
         action(&plain_json, "prune-baselines")["command"],
-        "fallow baselines prune --production --only-analyses health --health-baseline baseline.json"
+        "fallow config baselines prune --production --only-analyses health --health-baseline baseline.json"
     );
 }
 

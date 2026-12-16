@@ -331,7 +331,7 @@ fn emit_human_result(result: &InitResult) {
         }
         ConfigUpdateResult::Error(_) => unreachable!("handled above"),
     }
-    println!("Next: fallow rule-pack test {}", result.pack_path);
+    println!("Next: fallow config rule-pack test {}", result.pack_path);
 }
 
 fn print_snippet(rel_path: &str) {

@@ -231,10 +231,6 @@ pub fn long_help() -> String {
     if !EXTENSION_COMMANDS.is_empty() {
         help.push_str("\n\nExtensions:");
         for row in EXTENSION_COMMANDS {
-            // Coverage and license already have a group in the main help.
-            if row.extension == "fallow-coverage" {
-                continue;
-            }
             let _ = write!(help, "\n  {:16}  {}", row.name, row.about);
         }
     }

@@ -56,7 +56,8 @@ pub fn run_project_info_api_value(
 #[cfg(test)]
 pub fn build_project_info_args(params: &ProjectInfoParams) -> Vec<String> {
     let mut args = vec![
-        "list".to_string(),
+        "project".to_string(),
+        "info".to_string(),
         "--format".to_string(),
         "json".to_string(),
         "--quiet".to_string(),
@@ -78,9 +79,6 @@ pub fn build_project_info_args(params: &ProjectInfoParams) -> Vec<String> {
     }
     if params.plugins == Some(true) {
         args.push("--plugins".to_string());
-    }
-    if params.boundaries == Some(true) {
-        args.push("--boundaries".to_string());
     }
 
     args

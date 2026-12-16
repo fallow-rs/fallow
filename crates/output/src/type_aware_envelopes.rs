@@ -14,12 +14,12 @@ pub const TYPE_AWARE_STATUS_SCHEMA_VERSION: u32 = 1;
 #[schemars(extend("const" = TYPE_AWARE_STATUS_SCHEMA_VERSION))]
 struct TypeAwareStatusSchemaVersion(u32);
 
-/// Envelope emitted by `fallow type-aware status --format json`.
+/// Envelope emitted by `fallow setup type-aware status --format json`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
     feature = "schema",
-    schemars(title = "fallow type-aware status --format json")
+    schemars(title = "fallow setup type-aware status --format json")
 )]
 pub struct TypeAwareStatusOutput {
     /// Type-aware status schema version.
@@ -76,7 +76,7 @@ mod tests {
             backend_version: Some("7.0.2".to_string()),
             remediation: None,
         })
-        .expect("type-aware status should serialize");
+        .expect("setup type-aware status should serialize");
 
         assert_eq!(value["kind"], "type-aware-status");
         assert_eq!(

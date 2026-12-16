@@ -98,7 +98,7 @@ fn init_refusal_names_the_action_on_each_config_name() {
     let stderr = assert_same_refusal(
         "lefthook.yml",
         false,
-        &["hooks", "install", "--target", "git"],
+        &["setup", "hooks", "install", "--target", "git"],
         "x",
     );
     assert!(
@@ -117,7 +117,7 @@ fn hooks_install_refuses_a_husky_link_out_of_the_project_before_the_probe() {
     assert_same_refusal(
         ".husky",
         true,
-        &["hooks", "install", "--target", "git"],
+        &["setup", "hooks", "install", "--target", "git"],
         ".git/hooks/pre-commit",
     );
 }
@@ -128,14 +128,14 @@ fn hooks_install_refuses_a_lefthook_link_out_of_the_project_before_the_probe() {
         assert_same_refusal(
             name,
             false,
-            &["hooks", "install", "--target", "git"],
+            &["setup", "hooks", "install", "--target", "git"],
             ".git/hooks/pre-commit",
         );
     }
     assert_same_refusal(
         ".lefthook",
         true,
-        &["hooks", "install", "--target", "git"],
+        &["setup", "hooks", "install", "--target", "git"],
         ".git/hooks/pre-commit",
     );
 }
@@ -162,7 +162,7 @@ fn setup_commands_keep_links_inside_the_project() {
             output.stderr
         );
     }
-    let output = run(root, &["hooks", "install", "--target", "git"]);
+    let output = run(root, &["setup", "hooks", "install", "--target", "git"]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     assert!(
         output.stderr.contains("Lefthook detected"),
@@ -173,7 +173,7 @@ fn setup_commands_keep_links_inside_the_project() {
     std::fs::remove_file(root.join("lefthook.yml")).unwrap();
     std::fs::create_dir(root.join("shared/husky")).unwrap();
     std::os::unix::fs::symlink("shared/husky", root.join(".husky")).unwrap();
-    let output = run(root, &["hooks", "install", "--target", "git"]);
+    let output = run(root, &["setup", "hooks", "install", "--target", "git"]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     assert!(root.join("shared/husky/pre-commit").is_file());
 }

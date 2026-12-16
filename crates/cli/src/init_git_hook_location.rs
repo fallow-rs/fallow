@@ -1,4 +1,4 @@
-//! The location of the Git `pre-commit` hook that `fallow hooks install
+//! The location of the Git `pre-commit` hook that `fallow setup hooks install
 //! --target git` manages.
 
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use crate::exit_codes::exit_invalid_input;
 
-/// The hook manager that `hooks install --target git` writes for.
+/// The hook manager that `setup hooks install --target git` writes for.
 pub(super) enum HookTarget {
     Husky(PathBuf),
     Lefthook,

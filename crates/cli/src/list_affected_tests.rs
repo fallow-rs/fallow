@@ -1,4 +1,4 @@
-//! `fallow list --affected-tests --base <REF>`: the test files that reach a
+//! `fallow project info --affected-tests --base <REF>`: the test files that reach a
 //! changed file through imports.
 //!
 //! Stdout carries test paths only, one per line, so a shell can pass them to

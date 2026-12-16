@@ -195,6 +195,7 @@ fn telemetry_context_for_command(
 /// other and each one implies the brief, so the brief comes last.
 fn telemetry_audit_mode_for_command(command: Option<&Command>) -> Option<telemetry::AuditMode> {
     match command? {
+        Command::Audit(args) if args.decisions => Some(telemetry::AuditMode::DecisionSurface),
         Command::Audit(args) => Some(if args.walkthrough_file.is_some() {
             telemetry::AuditMode::WalkthroughValidate
         } else if args.walkthrough_guide {
@@ -206,7 +207,6 @@ fn telemetry_audit_mode_for_command(command: Option<&Command>) -> Option<telemet
         } else {
             telemetry::AuditMode::Gate
         }),
-        Command::DecisionSurface { .. } => Some(telemetry::AuditMode::DecisionSurface),
         _ => None,
     }
 }
@@ -226,7 +226,7 @@ fn telemetry_run_scope_for_command(cli: &Cli, command: Option<&Command>) -> tele
     if cli.changed_since.is_some()
         || cli.diff_file.is_some()
         || cli.diff_stdin
-        || matches!(command, Some(Command::Audit(_)))
+        || matches!(command, Some(Command::Audit(args)) if !args.decisions)
     {
         return telemetry::RunScope::ChangedOnly;
     }
@@ -241,7 +241,9 @@ fn command_is_file_scoped(command: Option<&Command>) -> bool {
         Some(Command::Check(args)) => !args.file.is_empty(),
         Some(Command::Architecture(args)) => !args.file.is_empty(),
         Some(Command::Security(args)) => !args.file.is_empty(),
-        Some(Command::Suppressions { file }) => !file.is_empty(),
+        Some(Command::Project(crate::cli_args::ProjectCli::Suppressions { file })) => {
+            !file.is_empty()
+        }
         _ => false,
     }
 }
@@ -255,7 +257,7 @@ fn command_runs_full_project_analysis(command: Option<&Command>) -> bool {
                 | Command::Duplication(_)
                 | Command::Health(_)
                 | Command::Flags(_)
-                | Command::Suppressions { .. }
+                | Command::Project(crate::cli_args::ProjectCli::Suppressions { .. })
                 | Command::Security(_)
                 | Command::Fix(_)
                 | Command::Watch { .. },
@@ -295,6 +297,7 @@ fn telemetry_output_destination_for_command(
 
 fn telemetry_analysis_mode_for_command(command: Option<&Command>) -> telemetry::AnalysisMode {
     match command {
+        Some(Command::Audit(args)) if args.decisions => telemetry::AnalysisMode::Unknown,
         Some(Command::Security(_)) => telemetry::AnalysisMode::Security,
         Some(Command::SimilarCode { .. }) => telemetry::AnalysisMode::SimilarCode,
         Some(Command::Fix(_)) => telemetry::AnalysisMode::Fix,
@@ -323,7 +326,7 @@ fn telemetry_analysis_mode_for_command(command: Option<&Command>) -> telemetry::
             | Command::Health(_)
             | Command::Audit(_)
             | Command::Flags(_)
-            | Command::Suppressions { .. }
+            | Command::Project(crate::cli_args::ProjectCli::Suppressions { .. })
             | Command::Watch { .. },
         ) => telemetry::AnalysisMode::Static,
         _ => telemetry::AnalysisMode::Unknown,
@@ -351,7 +354,7 @@ pub fn telemetry_workflow_for_command(
         Some(Command::Architecture(_)) => telemetry::Workflow::Architecture,
         Some(Command::Duplication(_)) => telemetry::Workflow::Duplication,
         Some(Command::Health(_)) => telemetry::Workflow::Health,
-        Some(Command::Audit(_) | Command::DecisionSurface { .. }) => telemetry::Workflow::Audit,
+        Some(Command::Audit(_)) => telemetry::Workflow::Audit,
         Some(Command::Connect(_) | Command::Runtime(_) | Command::Extension(_)) => {
             match crate::ext_dispatch::command_name(command) {
                 Some("ci") => ci_workflow(output),
@@ -364,7 +367,9 @@ pub fn telemetry_workflow_for_command(
         // `report` re-renders a saved envelope for a GitHub workflow surface
         // (github-annotations / github-summary are the only accepted formats).
         Some(Command::Report { .. }) => telemetry::Workflow::GithubAction,
-        Some(Command::Impact { .. }) => telemetry::Workflow::Impact,
+        Some(Command::Project(crate::cli_args::ProjectCli::Impact { .. })) => {
+            telemetry::Workflow::Impact
+        }
         Some(Command::Security(_)) => telemetry::Workflow::Security,
         Some(Command::SimilarCode {
             subcommand:
@@ -384,9 +389,12 @@ pub fn telemetry_workflow_for_command(
             Command::Inspect(_)
             | Command::Guard { .. }
             | Command::Trace(_)
-            | Command::List(_)
-            | Command::Workspaces
-            | Command::Suppressions { .. }
+            | Command::Project(
+                crate::cli_args::ProjectCli::Info(_)
+                | crate::cli_args::ProjectCli::Workspaces { .. }
+                | crate::cli_args::ProjectCli::Boundaries { .. }
+                | crate::cli_args::ProjectCli::Suppressions { .. },
+            )
             | Command::Schema(crate::schema::SchemaArgs { target: None, .. })
             | Command::Viz(_),
         ) => telemetry::Workflow::ProjectInventory,
@@ -394,21 +402,34 @@ pub fn telemetry_workflow_for_command(
         Some(
             Command::SimilarCode { .. }
             | Command::Init(_)
-            | Command::Hooks { .. }
-            | Command::Agent { .. }
-            | Command::PluginCheck
-            | Command::RulePack { .. }
-            | Command::Config(_)
-            | Command::Recommend
-            | Command::CiTemplate { .. }
+            | Command::Hooks(_)
             | Command::Migrate(_)
-            | Command::TypeAware { .. }
             | Command::Doctor
             | Command::Schema(crate::schema::SchemaArgs {
                 target: Some(_), ..
             })
-            | Command::Cache { .. }
-            | Command::Baselines { .. },
+            | Command::Setup(_)
+            | Command::Config(_),
         ) => telemetry::Workflow::Setup,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn decisions_keep_the_standalone_telemetry() {
+    use clap::Parser as _;
+    let cli = Cli::try_parse_from(["fallow", "audit", "--decisions"]).unwrap();
+    let command = cli.command.as_ref();
+    assert_eq!(
+        telemetry_run_scope_for_command(&cli, command),
+        telemetry::RunScope::Unknown
+    );
+    assert_eq!(
+        telemetry_analysis_mode_for_command(command),
+        telemetry::AnalysisMode::Unknown
+    );
+    assert_eq!(
+        telemetry_audit_mode_for_command(command),
+        Some(telemetry::AuditMode::DecisionSurface)
+    );
 }

@@ -20,7 +20,7 @@ pub use fallow_output::released_skills::{EMBEDDED_SKILLS, EmbeddedSkill};
 const NODE_MODULES_PACKAGE: &str = "node_modules/fallow";
 const NODE_MODULES_SKILLS: &str = "node_modules/fallow/skills";
 
-/// One skill that the npm package ships and `agent install` writes.
+/// One skill that the npm package ships and `setup agent install` writes.
 #[derive(Debug)]
 pub struct ReleasedSkill {
     /// Directory name, equal to the frontmatter `name`.
@@ -138,7 +138,7 @@ pub fn targets(ctx: &Ctx, harnesses: &[Harness]) -> Result<Vec<Target>, String> 
 
 /// The install targets: every target of `targets`, plus each `.agents` skill
 /// that already carries the fallow marker. A harness that reads only
-/// `.claude/skills/` does not select the `.agents` root, but `agent status`
+/// `.claude/skills/` does not select the `.agents` root, but `setup agent status`
 /// still reports a stale fallow copy there. The install keeps that copy
 /// current. It does not create an absent `.agents` skill, and it does not
 /// touch one without the marker.
@@ -415,7 +415,7 @@ fn stub_skill(skill: &ReleasedSkill, frontmatter: &str) -> String {
     let shipped = skill.node_modules_dir();
     let mut text = format!(
         "{frontmatter}{}\n\n# {}\n\n\
-This pointer skill was written by `fallow agent install`. The complete, version-matched skill ships inside the installed npm package:\n\n\
+This pointer skill was written by `fallow setup agent install`. The complete, version-matched skill ships inside the installed npm package:\n\n\
 - `{shipped}/SKILL.md` (start here)\n\
 - `{shipped}/references/` ({})\n\n\
 Read that `SKILL.md` before running fallow. Resolve current flags from `fallow --help` and `fallow <command> --help`, never from memory.\n",

@@ -42,7 +42,7 @@ pub fn symlinked_hook_target(
 }
 
 /// Resolve and execute the agent-hook plan without printing a summary.
-/// `fallow agent install` renders its own combined report from the returned
+/// `fallow setup agent install` renders its own combined report from the returned
 /// [`Report`]. Returns `Ok(None)` when no surface is selected.
 pub fn execute_agent_hooks(
     opts: &SetupHooksOptions<'_>,

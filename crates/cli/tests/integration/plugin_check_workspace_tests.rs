@@ -4,7 +4,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-//! `fallow plugin-check` evaluates an external plugin in each package that
+//! `fallow config plugins` evaluates an external plugin in each package that
 //! runs it: the analysis activates a plugin with the dependencies of one
 //! workspace and resolves its manifest globs from that workspace root.
 
@@ -17,7 +17,8 @@ const ROUTES_PLUGIN: &str = r#"{"name":"routes","enablers":["route-kit"],"manife
 
 fn plugin_check(root: &Path) -> serde_json::Value {
     let output = run_fallow_raw(&[
-        "plugin-check",
+        "config",
+        "plugins",
         "--root",
         root.to_str().unwrap(),
         "--format",
@@ -80,7 +81,8 @@ fn plugin_check_reads_the_workspace_that_enables_the_plugin() {
     );
 
     let output = run_fallow_raw(&[
-        "plugin-check",
+        "config",
+        "plugins",
         "--root",
         root.to_str().unwrap(),
         "--format",

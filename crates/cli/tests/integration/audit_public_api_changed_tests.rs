@@ -709,7 +709,8 @@ fn audit_brief_honors_a_next_line_suppression_of_a_changed_signature() {
 
 fn decision_surface(root: &Path, extra: &[&str]) -> serde_json::Value {
     let mut args = vec![
-        "decision-surface",
+        "audit",
+        "--decisions",
         "--root",
         root.to_str().expect("root should be utf-8"),
         "--base",
@@ -901,7 +902,7 @@ fn decision_surface_fails_the_type_aware_require_gate_like_the_brief() {
     };
 
     let brief = run(&["audit", "--brief"]);
-    let surface = run(&["decision-surface"]);
+    let surface = run(&["audit", "--decisions"]);
 
     assert_eq!(
         brief.code, 1,

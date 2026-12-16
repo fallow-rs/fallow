@@ -48,18 +48,33 @@ fn unknown_extension_suggests_the_closest_command() {
 #[test]
 fn removed_cli_spellings_report_the_replacement() {
     for (args, hint) in [
-        (&["check"][..], "fallow dead-code"),
-        (&["review"], "fallow audit --brief"),
-        (&["setup-hooks"], "fallow hooks install"),
-        (&["config-schema"], "fallow schema config"),
-        (&["plugin-schema"], "fallow schema plugin"),
-        (&["rule-pack-schema"], "fallow schema rule-pack"),
-        (&["trace-error"], "fallow trace error"),
-        (&["audit-cache", "remove"], "fallow cache clear"),
+        (&["check"][..], "fallow --format json --quiet dead-code"),
+        (&["review"], "fallow --format json --quiet audit --brief"),
+        (
+            &["setup-hooks"],
+            "fallow --format json --quiet setup hooks install",
+        ),
+        (
+            &["config-schema"],
+            "fallow --format json --quiet schema config",
+        ),
+        (
+            &["plugin-schema"],
+            "fallow --format json --quiet schema plugin",
+        ),
+        (
+            &["rule-pack-schema"],
+            "fallow --format json --quiet schema rule-pack",
+        ),
+        (&["trace-error"], "fallow --format json --quiet trace error"),
+        (
+            &["audit-cache", "remove"],
+            "fallow --format json --quiet config cache clear",
+        ),
         (&["init", "--branch", "main"], "Remove `--branch`"),
         (&["--only-analyses", "check"], "--only-analyses dead-code"),
         (&["--skip-analyses=check"], "--skip-analyses dead-code"),
-        (&["dupes"], "fallow duplication"),
+        (&["dupes"], "fallow --format json --quiet duplication"),
         (&["explain", "dupes"], "fallow explain duplication"),
         (&["dead-code", "--include-dupes"], "--include-duplication"),
         (&["--only-analyses", "dupes"], "--only-analyses duplication"),
@@ -70,11 +85,11 @@ fn removed_cli_spellings_report_the_replacement() {
             "--only-analyses duplication",
         ),
         (
-            &["config", "--resolved", "--skip-analyses=dupes"],
+            &["config", "show", "--resolved", "--skip-analyses=dupes"],
             "--skip-analyses duplication",
         ),
         (
-            &["baselines", "prune", "--only-analyses", "dupes"],
+            &["config", "baselines", "prune", "--only-analyses", "dupes"],
             "--only-analyses duplication",
         ),
         (
@@ -950,5 +965,54 @@ fn config_schema_accepts_extends_as_string_and_array() {
             !validator.is_valid(&config),
             "config schema should reject {config}"
         );
+    }
+}
+
+#[test]
+fn analysis_help_identifies_optional_commands_and_test_execution() {
+    let help = run_fallow_raw(&["--help"]);
+    for (command, marker) in [
+        ("security", "opt-in"),
+        ("similar-code", "opt-in, local"),
+        ("mutation", "opt-in, runs tests"),
+    ] {
+        assert!(
+            help.stdout
+                .lines()
+                .any(|line| line.trim_start().starts_with(command) && line.contains(marker)),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn bare_command_groups_print_help_to_stderr_even_for_json() {
+    for (group, child) in [
+        ("setup", "hooks"),
+        ("project", "info"),
+        ("config", "fallow config show"),
+    ] {
+        for args in [
+            vec![group],
+            vec!["--format", "json", group],
+            vec![group, "--format", "json"],
+            vec![group, "-q"],
+            vec![group, "--root", "."],
+        ] {
+            let result = run_fallow_raw(&args);
+            assert_eq!(result.code, 2, "{args:?}");
+            assert!(result.stdout.is_empty(), "{args:?}: {}", result.stdout);
+            assert!(result.stderr.contains(child), "{args:?}: {}", result.stderr);
+            if group == "config" {
+                assert!(result.stderr.contains("plugins"));
+                assert!(result.stderr.contains(&format!(
+                    "fallow {}",
+                    args.join(" ").replace("config", "config show")
+                )));
+            }
+        }
+        let help = run_fallow_raw(&[group, "--help"]);
+        assert_eq!(help.code, 0);
+        assert!(help.stdout.contains(child));
     }
 }

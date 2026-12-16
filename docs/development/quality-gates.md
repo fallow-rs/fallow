@@ -350,7 +350,7 @@ setup script, so it keeps the shared temp directory.
 
 On a long-lived host, the entries of earlier runs stay in the shared temp
 directory until their age limit. To remove them once, run
-`fallow cache prune --max-age-days 0` from a repository. With age `0`,
+`fallow config cache prune --max-age-days 0` from a repository. With age `0`,
 the command removes the entries whose recorded owner directory is gone. Add
 `--dry-run` to see the decisions first.
 
@@ -535,7 +535,7 @@ The check skips the owner, files in a `tests/` folder, and test-only code:
 `#[cfg(test)]` modules, functions and impl blocks, and each file that a
 parent declares with `mod <name>;` under a test `cfg`. A file name does not
 make a file test-only. For example, `crates/cli/src/rule_pack/test.rs` is the
-`fallow rule-pack test` command, and the check reads it.
+`fallow config rule-pack test` command, and the check reads it.
 
 A reviewed production read can carry a `// host-reads: allow: <reason>`
 comment on the same line, or on a comment line directly above it. These forms

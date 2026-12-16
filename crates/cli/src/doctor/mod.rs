@@ -1,6 +1,7 @@
 //! Read-only project readiness command.
 
 mod checks;
+mod commands;
 use checks::{DoctorOptions, run_doctor};
 use std::path::Path;
 use std::process::ExitCode;
@@ -19,7 +20,8 @@ Diagnose project readiness without analysis or mutation.
 Checks the root, config resolution, workspace discovery, external plugins, the
 optional type-aware companion, installed dependencies, whether the
 persisted extraction and module-graph caches would be reused, and whether
-the installed mutation test runner is in the supported version range. Uses
+the installed mutation test runner is in the supported version range. Checks
+managed guides, hooks and Claude status lines for old commands. Uses
 only local reads and supports human and JSON output.
 
 Usage: fallow doctor [OPTIONS]
@@ -139,6 +141,7 @@ const fn check_id(id: fallow_output::DoctorCheckId) -> &'static str {
         fallow_output::DoctorCheckId::Cache => "cache",
         fallow_output::DoctorCheckId::GraphCache => "graph-cache",
         fallow_output::DoctorCheckId::MutationRunner => "mutation-runner",
+        fallow_output::DoctorCheckId::CommandPath => "command-path",
     }
 }
 

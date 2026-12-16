@@ -1,4 +1,4 @@
-//! `fallow baselines prune` (issue #3281).
+//! `fallow config baselines prune` (issue #3281).
 //!
 //! A fixed finding leaves its entry in a committed baseline, and a whole-project
 //! `--fail-on-stale-baseline` run then fails. Prune removes exactly the entries
@@ -127,6 +127,7 @@ fn save_all(dir: &TempDir) {
 
 fn prune(dir: &TempDir, extra: &[&str]) -> (CommandOutput, Value) {
     let mut args = vec![
+        "config",
         "baselines",
         "prune",
         "--root",
@@ -364,12 +365,13 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
     assert_eq!(files[0]["kind"], "dead-code");
     assert_eq!(files[0]["status"], "would-prune");
     let expected_replay = format!(
-        "fallow baselines prune --root {} --only-analyses dead-code --dead-code-baseline baselines/dead-code.json",
+        "fallow config baselines prune --root {} --only-analyses dead-code --dead-code-baseline baselines/dead-code.json",
         fallow_engine::shell_quote::shell_quote(root_arg(&dir))
     );
     assert_eq!(check_json["actions"][0]["command"], expected_replay);
 
     let human = run_fallow_raw(&[
+        "config",
         "baselines",
         "prune",
         "--root",
@@ -465,6 +467,7 @@ fn only_reports_matching_missing_flags_and_misplaced_position() {
     let misplaced = run_fallow_raw(&[
         "--only-analyses",
         "health",
+        "config",
         "baselines",
         "prune",
         "--root",
@@ -474,7 +477,7 @@ fn only_reports_matching_missing_flags_and_misplaced_position() {
     assert!(
         misplaced
             .stderr
-            .contains("fallow baselines prune --only-analyses"),
+            .contains("fallow config baselines prune --only-analyses"),
         "{}",
         misplaced.stderr
     );
@@ -548,6 +551,7 @@ fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
     );
 
     let without_only = run_sidecar(&[
+        "config",
         "baselines",
         "prune",
         "--check",
@@ -579,6 +583,7 @@ fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
     );
 
     let with_only = run_sidecar(&[
+        "config",
         "baselines",
         "prune",
         "--check",
@@ -598,7 +603,7 @@ fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
     assert_eq!(files[0]["status"], "unchanged");
 }
 
-/// The pre-commit hook of `fallow hooks install --target git --prune-baselines`,
+/// The pre-commit hook of `fallow setup hooks install --target git --prune-baselines`,
 /// run through a real `git commit`. The hook is a POSIX shell script.
 #[cfg(unix)]
 mod git_hook {
@@ -617,6 +622,7 @@ mod git_hook {
         commit_all(dir.path(), "baselines");
         git(dir.path(), &["checkout", "-q", "-b", "feature"]);
         let install = run_fallow_raw_with_clean_git(&[
+            "setup",
             "hooks",
             "install",
             "--target",
@@ -773,6 +779,7 @@ fn assert_downgrade_prune_and_tighten(dir: &TempDir, baseline_str: &str) {
     );
 
     let human_prune = run_fallow_raw(&[
+        "config",
         "baselines",
         "prune",
         "--root",

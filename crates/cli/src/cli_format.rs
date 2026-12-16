@@ -98,7 +98,7 @@ pub fn resolve_format(cli: &Cli) -> FormatConfig {
 }
 
 /// The output format that the user selected, before a command that always
-/// prints JSON replaces it. `fallow config` prints JSON on stdout for each
+/// prints JSON replaces it. `fallow config show` prints JSON on stdout for each
 /// format, and prints its notes on stderr only for the human format.
 pub fn selected_output(cli: &Cli) -> OutputFormat {
     selected_format(cli).0
@@ -193,10 +193,14 @@ fn resolve_command_output(cli: &Cli, selected: OutputFormat) -> OutputFormat {
     match cli.command.as_ref() {
         Some(
             Command::Schema(_)
-            | Command::RulePack {
-                subcommand: RulePackCli::Schema,
-            }
-            | Command::Config(crate::cli_args::ConfigArgs { path: false, .. }),
+            | Command::Config(
+                crate::cli_args::ConfigCli::RulePack {
+                    subcommand: RulePackCli::Schema,
+                }
+                | crate::cli_args::ConfigCli::Show(crate::cli_args::ConfigArgs {
+                    path: false, ..
+                }),
+            ),
         ) => OutputFormat::Json,
         Some(Command::Runtime(command)) if command.force_json() => OutputFormat::Json,
         _ => selected,
@@ -212,17 +216,17 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
     match cli.command.as_ref() {
         Some(
             Command::Schema(_)
-            | Command::RulePack {
+            | Command::Config(crate::cli_args::ConfigCli::RulePack {
                 subcommand: RulePackCli::Schema,
-            },
+            }),
         ) => true,
-        Some(Command::Config(args)) => !args.path,
+        Some(Command::Config(crate::cli_args::ConfigCli::Show(args))) => !args.path,
         Some(Command::Migrate(args)) if args.upgrade.is_none() => false,
         Some(Command::Runtime(command)) => command
             .payload_json()
             .unwrap_or(matches!(selected, OutputFormat::Json)),
         Some(
-            Command::Impact {
+            Command::Project(crate::cli_args::ProjectCli::Impact {
                 subcommand:
                     Some(
                         ImpactCli::Enable
@@ -232,12 +236,14 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
                         | ImpactCli::Statusline,
                     ),
                 ..
-            }
+            })
             | Command::Init(_)
-            | Command::CiTemplate { .. }
-            | Command::Hooks {
-                subcommand: HooksCli::Install { .. } | HooksCli::Uninstall { .. },
-            },
+            | Command::Setup(
+                crate::cli_args::SetupCli::CiTemplate { .. }
+                | crate::cli_args::SetupCli::Hooks {
+                    subcommand: HooksCli::Install { .. } | HooksCli::Uninstall { .. },
+                },
+            ),
         ) => false,
         _ => matches!(selected, OutputFormat::Json),
     }

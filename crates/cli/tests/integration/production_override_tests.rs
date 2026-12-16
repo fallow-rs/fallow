@@ -90,7 +90,7 @@ fn json(output: &CommandOutput) -> serde_json::Value {
 type Probe = fn(&Path, &[&str], &[(&str, &str)]) -> bool;
 
 fn lists_the_test_file(root: &Path, extra: &[&str], env: &[(&str, &str)]) -> bool {
-    let mut args = vec!["list", "--files", "--format", "json", "--quiet"];
+    let mut args = vec!["project", "info", "--files", "--format", "json", "--quiet"];
     args.extend_from_slice(extra);
     let output = json(&run(root, &args, env));
     output["files"]
@@ -131,7 +131,7 @@ fn flags_finds_the_flag_of_the_test_file(
 }
 
 fn suppressions_lists_the_test_file(root: &Path, extra: &[&str], env: &[(&str, &str)]) -> bool {
-    let mut args = vec!["suppressions", "--format", "json", "--quiet"];
+    let mut args = vec!["project", "suppressions", "--format", "json", "--quiet"];
     args.extend_from_slice(extra);
     let output = json(&run(root, &args, env));
     output["files"]

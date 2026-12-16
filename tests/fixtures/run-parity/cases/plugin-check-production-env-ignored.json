@@ -11,7 +11,8 @@
     "cli": {
       "argv": [
         "fallow",
-        "plugin-check"
+        "config",
+        "plugins"
       ]
     },
     "lsp": {

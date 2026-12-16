@@ -607,7 +607,7 @@ invariants in this file.
 
 ## Type-aware bundles
 
-`fallow type-aware setup` installs the type-aware companion for a binary that
+`fallow setup type-aware setup` installs the type-aware companion for a binary that
 did not come from npm. It downloads
 `fallow-type-aware-<platform>-<arch>.tar.gz`, its `.sig` file and its
 `.mldsa65.sig` file from the GitHub release of its own version. The platforms are the Node platforms
@@ -638,7 +638,7 @@ node scripts/type-aware-bundle.mjs --out /tmp/bundles --platform darwin-arm64
 
 A local bundle has no release signature. A debug build with the
 `test-sidecar-key` feature accepts a bundle that the Ed25519 and ML-DSA-65
-keys of the public test seed `[0xAA; 32]` signed, so `fallow type-aware setup --yes --from <file>` can run
+keys of the public test seed `[0xAA; 32]` signed, so `fallow setup type-aware setup --yes --from <file>` can run
 end to end without a release.
 
 ## musl smoke

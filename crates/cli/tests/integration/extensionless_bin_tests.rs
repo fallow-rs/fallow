@@ -62,7 +62,11 @@ fn extensionless_node_bin_scripts_reach_their_imports() {
         "export function run() {}\nexport const unused = 1;\n",
     );
 
-    let listed = run_fallow_in_root("list", root, &["--files", "--format", "json", "--quiet"]);
+    let listed = run_fallow_in_root(
+        "project info",
+        root,
+        &["--files", "--format", "json", "--quiet"],
+    );
     let listed = parse_json(&listed);
     let files: Vec<&str> = listed["files"]
         .as_array()

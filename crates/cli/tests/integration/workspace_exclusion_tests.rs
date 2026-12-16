@@ -65,7 +65,7 @@ fn paths(items: &serde_json::Value) -> Vec<String> {
 #[test]
 fn an_excluded_nested_workspace_is_not_in_the_suppression_inventory() {
     let dir = nested_monorepo();
-    let json = run(dir.path(), "suppressions", &EXCLUDE_PLUGIN);
+    let json = run(dir.path(), "project suppressions", &EXCLUDE_PLUGIN);
     assert_eq!(paths(&json["files"]), vec!["apps/web/src/index.ts"]);
 }
 

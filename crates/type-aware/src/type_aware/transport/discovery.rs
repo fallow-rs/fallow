@@ -54,7 +54,7 @@ impl From<String> for DiscoveryError {
 #[derive(Debug)]
 pub(super) struct Discovered {
     pub(super) path: PathBuf,
-    /// True when the companion comes from the `fallow type-aware setup`
+    /// True when the companion comes from the `fallow setup type-aware setup`
     /// directory.
     pub(super) from_setup_directory: bool,
 }
@@ -77,7 +77,7 @@ pub(super) fn discover_type_aware_sidecar_with_source(
 }
 
 /// Discovery order: `FALLOW_TYPE_AWARE_BIN`, then the sibling of the active
-/// executable, then the `fallow type-aware setup` directory.
+/// executable, then the `fallow setup type-aware setup` directory.
 pub(super) fn discover_type_aware_sidecar_from(
     override_value: Option<&str>,
     current_exe: Option<&Path>,
@@ -126,14 +126,14 @@ pub(super) fn searched_locations(windows: bool) -> &'static str {
     if windows {
         "next to the active Fallow executable"
     } else {
-        "next to the active Fallow executable or in the `fallow type-aware setup` directory"
+        "next to the active Fallow executable or in the `fallow setup type-aware setup` directory"
     }
 }
 
 /// How to get a companion that speaks the protocol of this Fallow build.
 pub fn protocol_mismatch_hint() -> String {
     format!(
-        "Run `fallow type-aware setup` to install the companion of this Fallow version, or install `{SIDECAR_BINARY}@{}` from npm.",
+        "Run `fallow setup type-aware setup` to install the companion of this Fallow version, or install `{SIDECAR_BINARY}@{}` from npm.",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -161,7 +161,7 @@ pub(super) fn missing_sidecar_install_hint(
 }
 
 /// On Windows the npm launcher starts the companion through Node with a
-/// script path, and `fallow type-aware setup` has no Windows bundle, so the
+/// script path, and `fallow setup type-aware setup` has no Windows bundle, so the
 /// hint names only the npm install of Fallow there.
 pub(super) fn standalone_install_hint(windows: bool) -> String {
     let version = env!("CARGO_PKG_VERSION");
@@ -173,7 +173,7 @@ pub(super) fn standalone_install_hint(windows: bool) -> String {
         );
     }
     format!(
-        "{intro} Run `fallow type-aware setup` to download the signed companion of this version into your user directory. The companion needs Node.js 20 or later on PATH. Or set FALLOW_TYPE_AWARE_BIN to a trusted `{SIDECAR_BINARY}` executable."
+        "{intro} Run `fallow setup type-aware setup` to download the signed companion of this version into your user directory. The companion needs Node.js 20 or later on PATH. Or set FALLOW_TYPE_AWARE_BIN to a trusted `{SIDECAR_BINARY}` executable."
     )
 }
 
