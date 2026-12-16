@@ -91,6 +91,9 @@ impl MeasuredScores {
     }
 
     fn get(&self, row: &fallow_output::ComplexityViolation) -> Option<(f64, f64)> {
+        if row.exceeded.is_file_lines() {
+            return None;
+        }
         self.0.get(&row.path)?.get(&(row.line, row.col)).copied()
     }
 }

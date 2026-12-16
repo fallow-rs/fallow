@@ -47954,7 +47954,7 @@
         },
         "lines": {
           "type": "integer",
-          "description": "Physical lines in the function."
+          "description": "Physical lines in the function or file."
         },
         "crap": {
           "type": [

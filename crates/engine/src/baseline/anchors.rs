@@ -35,19 +35,19 @@ pub(super) fn collect(
     root: &Path,
 ) -> BTreeMap<String, AuditAnchor> {
     let mut anchors = BTreeMap::new();
-    for finding in findings.iter().filter(|row| !row.exceeded.is_file_lines()) {
+    for finding in findings {
         let value = measured(finding);
-        // Same-named methods share one identity. Keep the highest saved
-        // values so an unchanged method cannot exceed its own budget.
+        // Same-named methods share one identity. Each ceiling and the
+        // coverage floor must admit every method in that identity.
         anchors
             .entry(key(finding, root))
             .and_modify(|saved: &mut AuditAnchor| {
                 saved.cyclomatic = saved.cyclomatic.max(value.cyclomatic);
                 saved.cognitive = saved.cognitive.max(value.cognitive);
                 saved.lines = saved.lines.max(value.lines);
-                if (value.crap, value.coverage) > (saved.crap, saved.coverage) {
-                    saved.crap = value.crap;
-                    saved.coverage = value.coverage;
+                if let (Some(score), Some(coverage)) = (value.crap, value.coverage) {
+                    saved.crap = Some(saved.crap.map_or(score, |old| old.max(score)));
+                    saved.coverage = Some(saved.coverage.map_or(coverage, |old| old.min(coverage)));
                 }
             })
             .or_insert(value);

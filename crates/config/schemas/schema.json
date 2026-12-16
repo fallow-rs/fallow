@@ -5346,7 +5346,7 @@
           "$ref": "#/$defs/AuditWorsened"
         },
         "worsenedTolerance": {
-          "description": "Growth allowed above the lower of each saved function metric and its value at the base of the change. Run `fallow health --save-baseline` to save anchors. CRAP must increase and either cyclomatic complexity must exceed its margin or measured coverage must drop.",
+          "description": "Growth allowed above the lower of each saved metric and its value at the base of the change. Run `fallow health --save-baseline` to save anchors. CRAP must increase and either cyclomatic complexity must exceed its margin or measured coverage must drop.",
           "anyOf": [
             {
               "$ref": "#/$defs/WorsenedTolerance"

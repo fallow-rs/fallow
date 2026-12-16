@@ -246,8 +246,8 @@ impl HealthBaselineData {
         let matched = match_health_baseline(saved, &current, mode, root);
         findings.retain(|finding| {
             // The change base decides introduction and growth. A severity
-            // slot alone cannot tell whether a function exceeded its budget.
-            if audit_new_only && !finding.exceeded.is_file_lines() {
+            // slot alone cannot tell whether a finding exceeded its budget.
+            if audit_new_only {
                 return true;
             }
             let bucket = health_bucket_key(finding, root, mode);

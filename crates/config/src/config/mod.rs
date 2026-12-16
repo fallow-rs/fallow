@@ -1163,7 +1163,7 @@ pub struct AuditConfig {
     #[serde(default, skip_serializing_if = "AuditWorsened::is_default")]
     pub worsened: AuditWorsened,
 
-    /// Growth allowed above the lower of each saved function metric and its value at the base of the change. Run `fallow health --save-baseline` to save anchors. CRAP must increase and either cyclomatic complexity must exceed its margin or measured coverage must drop.
+    /// Growth allowed above the lower of each saved metric and its value at the base of the change. Run `fallow health --save-baseline` to save anchors. CRAP must increase and either cyclomatic complexity must exceed its margin or measured coverage must drop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worsened_tolerance: Option<WorsenedTolerance>,
 

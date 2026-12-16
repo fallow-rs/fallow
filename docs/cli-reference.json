@@ -9869,7 +9869,7 @@
           "default": null,
           "env": null,
           "help": "Compare health findings against a saved baseline (created by `fallow health --save-baseline`)",
-          "long_help": "Compare health findings against a saved baseline (created by `fallow health --save-baseline`).\n\nUnder `new-only`, use the saved function values and `audit.worsenedTolerance` to check growth. Under `all`, exclude findings that the baseline covers.",
+          "long_help": "Compare health findings against a saved baseline (created by `fallow health --save-baseline`).\n\nUnder `new-only`, use the saved function values and file lengths with `audit.worsenedTolerance` to check growth. Under `all`, exclude findings that the baseline covers.",
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,

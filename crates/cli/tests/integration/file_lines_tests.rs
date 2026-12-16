@@ -265,6 +265,54 @@ fn audit_reports_a_grown_long_file_as_worsened() {
 }
 
 #[test]
+fn long_file_budget_counts_small_changes_and_prune_only_lowers_it() {
+    let file = "src/big.js";
+    let tmp = audit_fixture(&[(file, module_of(34))], &[(file, module_of(38))]);
+    let root = tmp.path();
+    let path = root.join("health.json");
+    let baseline = path.to_str().unwrap();
+    let write = |lines| fs::write(root.join(file), module_of(lines)).unwrap();
+    let saved_lines = || {
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        saved["health"]["anchors"]["src/big.js\0<file>"]["lines"]
+            .as_u64()
+            .unwrap()
+    };
+    write(30);
+    health_json(root, &["--save-baseline", baseline]);
+    assert_eq!(saved_lines(), 30);
+    let args = ["--health-baseline", baseline, "--worsened", "error"];
+    write(35);
+    assert_eq!(audit_json(root, &args).0, 0);
+    write(38);
+    let (code, json) = audit_json(root, &args);
+    let finding = audit_file_finding(&json, file);
+    assert_eq!(code, 1, "{json:#}");
+    assert_eq!(finding["attribution"], "worsened");
+    assert_eq!(finding["anchor_source"], "baseline");
+    assert_eq!(finding["anchor"]["lines"], 30);
+    assert_eq!(finding["tolerance"]["lines"], 5);
+    assert_eq!(finding["worsened_metrics"][0]["base"], 34);
+    for lines in [28, 38] {
+        write(lines);
+        let result = run_fallow_raw(&[
+            "config",
+            "baselines",
+            "prune",
+            "--root",
+            root.to_str().unwrap(),
+            "--only-analyses",
+            "health",
+            "--health-baseline",
+            baseline,
+            "--quiet",
+        ]);
+        assert_eq!(result.code, 0, "{}", result.stderr);
+        assert_eq!(saved_lines(), 28);
+    }
+}
+
+#[test]
 fn audit_reports_a_file_that_crosses_the_limit_as_introduced() {
     let tmp = audit_fixture(
         &[("src/big.js", module_of(15))],

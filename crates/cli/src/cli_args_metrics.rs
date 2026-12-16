@@ -366,7 +366,7 @@ pub struct AuditArgs {
     /// Compare health findings against a saved baseline (created by
     /// `fallow health --save-baseline`).
     ///
-    /// Under `new-only`, use the saved function values and `audit.worsenedTolerance`
+    /// Under `new-only`, use the saved function values and file lengths with `audit.worsenedTolerance`
     /// to check growth. Under `all`, exclude findings that the baseline covers.
     #[arg(long, help_heading = "Baselines")]
     pub health_baseline: Option<PathBuf>,

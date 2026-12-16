@@ -4103,7 +4103,7 @@
           "type": "string",
           "required": false,
           "description": "Compare health findings against a saved baseline (created by `fallow health --save-baseline`)",
-          "long_description": "Compare health findings against a saved baseline (created by `fallow health --save-baseline`).\n\nUnder `new-only`, use the saved function values and `audit.worsenedTolerance` to check growth. Under `all`, exclude findings that the baseline covers."
+          "long_description": "Compare health findings against a saved baseline (created by `fallow health --save-baseline`).\n\nUnder `new-only`, use the saved function values and file lengths with `audit.worsenedTolerance` to check growth. Under `all`, exclude findings that the baseline covers."
         },
         {
           "name": "--duplication-baseline",

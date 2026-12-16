@@ -26,7 +26,7 @@ pub struct AuditAnchor {
     pub cyclomatic: u16,
     /// Cognitive complexity.
     pub cognitive: u16,
-    /// Physical lines in the function.
+    /// Physical lines in the function or file.
     pub lines: u32,
     /// CRAP score from measured coverage.
     #[serde(default, skip_serializing_if = "Option::is_none")]

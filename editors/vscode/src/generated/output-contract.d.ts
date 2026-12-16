@@ -14913,7 +14913,7 @@ cyclomatic: number
  */
 cognitive: number
 /**
- * Physical lines in the function.
+ * Physical lines in the function or file.
  */
 lines: number
 /**

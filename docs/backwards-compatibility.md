@@ -5,10 +5,14 @@ Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 ## Audit complexity budgets in v4 (2026-12-16)
 
 `fallow health --save-baseline health.json` saves `health.anchors` by path and
-function name. Anchors follow the same unambiguous file moves as
-`identity_finding_counts`. Set `baselines.health` to `health.json` or pass
+function name. A `long-file` finding uses the file path and `<file>` as its
+identity. Its line count has the same margin as a function line count.
+Methods with the same name in one file share one anchor. It uses the highest
+value for each ceiling and the lowest measured coverage for the floor.
+Anchors follow the same unambiguous file moves as `identity_finding_counts`.
+Set `baselines.health` to `health.json` or pass
 `--health-baseline health.json` to audit. Under `--gate new-only`, audit
-compares function findings even when the baseline covers their severity.
+compares function and file length findings even when the baseline covers their severity.
 A new threshold violation or a higher severity tier still takes precedence.
 `--gate all` retains the baseline filter.
 
@@ -21,6 +25,8 @@ must rise above its anchor and either cyclomatic complexity must exceed its
 margin or measured coverage must drop below the higher saved or base
 percentage. `fallow config baselines prune` lowers ceilings and raises the
 coverage floor. Only a new save can loosen these limits or add a measurement.
+Prune removes an anchor when the identity has no finding. If a later change
+adds the finding again and the base has none, audit reports it as `introduced`.
 
 If the saved function lacks measurements, use the measured base score and
 coverage. If both runs use estimates, compare the two estimates only when
