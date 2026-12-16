@@ -16,7 +16,10 @@ select output only. They never scope the gate
   for every section selection and output format.
 - `--min-score` adds `health-min-score` alongside `health-findings` (or
   `--min-severity` if also set); it no longer makes findings informational.
-  Pass `--report-only` for advisory output without failing the run.
+  Pass `--no-findings-gate` (`findings-gate: false` in the GitHub Action,
+  `FALLOW_FINDINGS_GATE: "false"` in GitLab CI) to keep explicit gates such as
+  `--min-score` active without enforcing `health-findings`, or `--report-only`
+  to make every gate advisory.
 - When a failing run displays no finding row, Fallow names the failed gate and
   blocking count on stderr and tells how to list the findings
   (`fallow health --complexity`).
@@ -24,12 +27,18 @@ select output only. They never scope the gate
   `untested-file` and `untested-export`, while rules set to `off` never gate.
 - `fallow migrate v4` flags affected view-only, badge, and `--min-score`
   `fallow health` invocations in `package.json`, GitHub workflows,
-  `.gitlab-ci.yml`, and scripts. Runs with `--css` without `--complexity` or
-  with other gates emit a manual review note instead so no existing gate is
-  weakened. Gating GitHub Action (`command: health`) and GitLab CI
-  (`FALLOW_COMMAND: health`) steps also receive a note that v4 fails only on
-  blocking (`error`) findings, whereas v3 counted every function above a
-  complexity threshold including `warn`.
+  `.gitlab-ci.yml`, and scripts. Under `--preserve-v3-defaults`, affected
+  invocations add `--no-findings-gate`, `findings-gate: false`, or
+  `FALLOW_FINDINGS_GATE: "false"` so explicit and config gates stay active.
+  Runs with `--css` without `--complexity`, `--min-score` combined with
+  warning promotion (`--fail-on-findings` / `--ci`), explicit
+  `findings-gate: true` or `report-only`, or dynamic values emit a manual
+  review note instead. Gating GitHub Action (`command: health`) and GitLab CI
+  (`FALLOW_COMMAND: health`) steps also receive a note (unless all four
+  complexity rules are configured at `error` with no lowering override) that
+  v4 fails only on blocking (`error`) findings (or blocking findings at or
+  above `min-severity`), whereas v3 counted every function above a complexity
+  threshold including `warn`.
 
 ## Fix previews in v4 (2026-12-16)
 

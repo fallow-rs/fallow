@@ -279,6 +279,50 @@ fn min_score_adds_the_score_gate_without_disabling_findings() {
     let badge = health(&dir, &["--format", "badge", "--min-score", "0"]);
     assert!(badge.stdout.contains("<svg"));
     assert_eq!(badge.code, 1, "{}", badge.stderr);
+
+    // `--no-findings-gate` stands down `health-findings` while keeping
+    // `health-min-score` enforced.
+    let (pass_out, pass_env) = health_json(&dir, &["--min-score", "0", "--no-findings-gate"]);
+    assert_eq!(pass_out.code, 0, "{}", pass_out.stderr);
+    assert_eq!(
+        pass_env["gate_outcomes"]["health-findings"]["status"],
+        "fail"
+    );
+    assert_eq!(
+        pass_env["gate_outcomes"]["health-findings"]["enforced"],
+        false
+    );
+    assert_eq!(
+        pass_env["gate_outcomes"]["health-min-score"]["status"],
+        "pass"
+    );
+    assert_eq!(
+        pass_env["gate_outcomes"]["health-min-score"]["enforced"],
+        true
+    );
+
+    let (fail_out, fail_env) = health_json(&dir, &["--min-score", "101", "--no-findings-gate"]);
+    assert_eq!(fail_out.code, 1, "{}", fail_out.stderr);
+    assert_eq!(
+        fail_env["gate_outcomes"]["health-min-score"]["status"],
+        "fail"
+    );
+    assert_eq!(
+        fail_env["gate_outcomes"]["health-min-score"]["enforced"],
+        true
+    );
+
+    // Combining `--no-findings-gate` with `--fail-on-findings` is an input error.
+    let conflict = health(
+        &dir,
+        &[
+            "--min-score",
+            "0",
+            "--no-findings-gate",
+            "--fail-on-findings",
+        ],
+    );
+    assert_eq!(conflict.code, 2, "{}", conflict.stderr);
 }
 
 /// `--format badge` enforces the same gates as every other format.

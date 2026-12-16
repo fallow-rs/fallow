@@ -67,9 +67,10 @@ Section flags (`--score`, `--trend`, `--file-scores`, `--hotspots`, `--ownership
 | `--min-score N` | score >= N AND no blocking finding after baseline | score < N OR any blocking finding after baseline |
 | `--min-severity LEVEL` | no blocking finding at or above LEVEL | any blocking finding at or above LEVEL |
 | `--min-score N --min-severity LEVEL` | score >= N AND no blocking finding >= LEVEL | score < N OR a blocking finding >= LEVEL |
+| `--min-score N --no-findings-gate` | score >= N (default findings gate unenforced) | score < N |
 | `--report-only` | analysis completed | never |
 
-`--report-only` keeps every gate verdict with `enforced: false` and is the single advisory opt-out. Input and comparison errors still exit 2. `--fail-on-findings` and `--ci` promote configured `warn` rules (including `untested-file` and `untested-export`) while rules set to `off` never gate. `--min-score` only adds `health-min-score` and does not disable `health-findings`, `--runtime-coverage`, or coverage-gap gates. When a failing run displays no finding row, stderr names the failed gate, blocking count, and `fallow health --complexity`. For gating only newly-introduced complexity, use `fallow audit --gate new-only`.
+`--no-findings-gate` (`findings-gate: false` in the GitHub Action, `FALLOW_FINDINGS_GATE: "false"` in GitLab CI) reports `health-findings` with `enforced: false` while leaving explicit gates such as `--min-score` active. `--report-only` keeps every gate verdict with `enforced: false`. Input and comparison errors still exit 2. `--fail-on-findings` and `--ci` promote configured `warn` rules (including `untested-file` and `untested-export`) while rules set to `off` never gate. `--min-score` only adds `health-min-score` and does not disable `health-findings`, `--runtime-coverage`, or coverage-gap gates. When a failing run displays no finding row, stderr names the failed gate, blocking count, and `fallow health --complexity`. For gating only newly-introduced complexity, use `fallow audit --gate new-only`.
 
 ## Examples
 

@@ -181,7 +181,7 @@ fn plan_without_config(
         &mut plan,
         &[],
         &invocation_files::Disabled::default(),
-        preserve,
+        health_gates::HealthGateOptions::from_config(preserve, &defaults),
     )?;
     suppressions::add_edits(&mut plan, &FallowConfig::default())?;
     Ok(plan)
@@ -245,6 +245,7 @@ fn plan(
         .ok_or("Expected a config object")?
         .remove("extends");
     let private_leak_off = promoted::private_leak_off(&merged);
+    let health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
     let mut settings = support::load_upgraded_settings(merged)?;
     let mut clones = support::CloneKeys::new(&root);
     if let Some(keys) = ignored {
@@ -288,15 +289,11 @@ fn plan(
         .workspaces
         .as_ref()
         .map_or(&[][..], |ws| ws.patterns.as_slice());
-    invocation_files::add(
-        &mut plan,
-        patterns,
-        &invocation_files::Disabled {
-            private_leak_off,
-            coverage_parent,
-        },
-        preserve,
-    )?;
+    let disabled = invocation_files::Disabled {
+        private_leak_off,
+        coverage_parent,
+    };
+    invocation_files::add(&mut plan, patterns, &disabled, health_gates)?;
     suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
 }

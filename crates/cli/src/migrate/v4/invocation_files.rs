@@ -6,7 +6,8 @@ use rustc_hash::FxHashSet;
 
 use super::files::{Edit, Plan};
 use super::health_gates::{
-    CiHealthAction, MappingEntry, classify_action_step, classify_gitlab_variables,
+    CiHealthAction, HealthGateOptions, MappingEntry, classify_action_step,
+    classify_gitlab_variables,
 };
 use super::invocations::{
     Command, analysis_list, private_leak_list, rewrite_command_for_migration, rule_list,
@@ -49,7 +50,7 @@ pub(super) fn add(
     plan: &mut Plan,
     patterns: &[String],
     disabled: &Disabled,
-    preserve: bool,
+    health_gates: HealthGateOptions,
 ) -> Result<(), String> {
     let root = plan.root.clone();
     let targets = invocation_targets(&root, patterns);
@@ -84,8 +85,8 @@ pub(super) fn add(
         }
         let mut notes = Vec::new();
         let after = match kind {
-            Kind::PackageJson => package_json(&edit.before, &mut notes, preserve),
-            Kind::Workflow => workflow(&edit.before, &mut notes, preserve),
+            Kind::PackageJson => package_json(&edit.before, &mut notes, health_gates.preserve),
+            Kind::Workflow => workflow(&edit.before, &mut notes, health_gates),
             Kind::GitLab => {
                 let includes = super::gitlab_includes::local_files(
                     &edit.before,
@@ -94,7 +95,7 @@ pub(super) fn add(
                     &mut notes,
                 );
                 pending.extend(includes.into_iter().map(|path| (path, Kind::GitLab)));
-                gitlab(&edit.before, &mut notes, preserve)
+                gitlab(&edit.before, &mut notes, health_gates)
             }
         };
         let display = edit.path.to_string_lossy().replace('\\', "/");
@@ -115,7 +116,9 @@ pub(super) fn add(
             changed = true;
         }
     }
-    for (path, line, suggestion) in other_files(&root, candidates, &handled, disabled, preserve)? {
+    for (path, line, suggestion) in
+        other_files(&root, candidates, &handled, disabled, health_gates.preserve)?
+    {
         plan.notes.push(format!(
             "{}:{line}: left unchanged. {suggestion}",
             path.strip_prefix(&root)
@@ -680,7 +683,7 @@ fn conflicting_input(lines: &[String], indices: &[usize], name: &str) -> bool {
     })
 }
 
-fn workflow(source: &str, notes: &mut Vec<Note>, preserve: bool) -> String {
+fn workflow(source: &str, notes: &mut Vec<Note>, health_gates: HealthGateOptions) -> String {
     let Some(document) = yaml_document(source, notes) else {
         return source.to_owned();
     };
@@ -691,9 +694,15 @@ fn workflow(source: &str, notes: &mut Vec<Note>, preserve: bool) -> String {
         lines = after.split_inclusive('\n').map(str::to_owned).collect();
     }
     groups.exclude_anchors(&shared);
-    command_lines(&mut lines, &["run"], &groups.headers, notes, preserve);
+    command_lines(
+        &mut lines,
+        &["run"],
+        &groups.headers,
+        notes,
+        health_gates.preserve,
+    );
     for step in groups.inputs {
-        rewrite_step(&mut lines, &step, notes, preserve);
+        rewrite_step(&mut lines, &step, notes, health_gates);
     }
     lines.concat()
 }
@@ -722,7 +731,12 @@ fn append_mapping_line(lines: &mut [String], after_index: usize, line_body: &str
 }
 
 /// Rewrite the inputs of one Fallow Action step.
-fn rewrite_step(lines: &mut [String], step: &[usize], notes: &mut Vec<Note>, preserve: bool) {
+fn rewrite_step(
+    lines: &mut [String],
+    step: &[usize],
+    notes: &mut Vec<Note>,
+    health_gates: HealthGateOptions,
+) {
     let command_line = step
         .iter()
         .copied()
@@ -784,7 +798,7 @@ fn rewrite_step(lines: &mut [String], step: &[usize], notes: &mut Vec<Note>, pre
             })
         })
         .collect();
-    match classify_action_step(&entries, preserve) {
+    match classify_action_step(&entries, health_gates) {
         Some(CiHealthAction::InsertLine {
             after_index,
             line_body,
@@ -857,7 +871,7 @@ fn referenced(source: &str, name: &str) -> bool {
             })
 }
 
-fn gitlab(source: &str, notes: &mut Vec<Note>, preserve: bool) -> String {
+fn gitlab(source: &str, notes: &mut Vec<Note>, health_gates: HealthGateOptions) -> String {
     let Some(document) = yaml_document(source, notes) else {
         return source.to_owned();
     };
@@ -869,10 +883,10 @@ fn gitlab(source: &str, notes: &mut Vec<Note>, preserve: bool) -> String {
         &["script", "before_script", "after_script"],
         &groups.headers,
         notes,
-        preserve,
+        health_gates.preserve,
     );
     for indices in groups.inputs {
-        rewrite_variables(source, &mut lines, &indices, notes, preserve);
+        rewrite_variables(source, &mut lines, &indices, notes, health_gates);
     }
     lines.concat()
 }
@@ -882,7 +896,7 @@ fn rewrite_variables(
     lines: &mut [String],
     indices: &[usize],
     notes: &mut Vec<Note>,
-    preserve: bool,
+    health_gates: HealthGateOptions,
 ) {
     let command_name = indices.iter().find_map(|&at| {
         key_line(&lines[at])
@@ -947,7 +961,7 @@ fn rewrite_variables(
             })
         })
         .collect();
-    match classify_gitlab_variables(&entries, preserve) {
+    match classify_gitlab_variables(&entries, health_gates) {
         Some(CiHealthAction::InsertLine {
             after_index,
             line_body,
@@ -1141,7 +1155,7 @@ jobs:
           only: dupes
 ";
         let mut notes = Vec::new();
-        let after = workflow(source, &mut notes, false);
+        let after = workflow(source, &mut notes, HealthGateOptions::default());
         assert_eq!(
             after,
             "\
@@ -1194,7 +1208,7 @@ jobs:
 ";
         let mut notes = Vec::new();
         assert_eq!(
-            workflow(source, &mut notes, false),
+            workflow(source, &mut notes, HealthGateOptions::default()),
             source.replace(" --unused-exports", " --only-rules unused-export")
         );
         for (line, replacement) in [
@@ -1219,7 +1233,10 @@ jobs:
                 "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@{pin}\n        id: report\n        with:\n          command: dupes\n      - if: steps.report.outputs.issues == '1'\n        run: exit 1\n"
             );
             let mut notes = Vec::new();
-            assert_eq!(workflow(&source, &mut notes, false), source);
+            assert_eq!(
+                workflow(&source, &mut notes, HealthGateOptions::default()),
+                source
+            );
             assert_eq!(notes.len(), 1);
             assert_eq!(notes[0].0, 4);
             assert!(notes[0].1.contains(pin));
@@ -1248,7 +1265,7 @@ jobs:
         run: echo one
 ";
         let mut notes = Vec::new();
-        let after = workflow(source, &mut notes, false);
+        let after = workflow(source, &mut notes, HealthGateOptions::default());
         assert!(
             after.contains(
                 "echo 'steps.report.outputs.issues' ${{ steps.report.outputs.findings }}"
@@ -1282,7 +1299,10 @@ fallow:
     - if: '$FALLOW_COMMAND == \"dupes\"'
 ";
         let mut notes = Vec::new();
-        assert_eq!(gitlab(source, &mut notes, false), source);
+        assert_eq!(
+            gitlab(source, &mut notes, HealthGateOptions::default()),
+            source
+        );
         assert_eq!(notes.len(), 1);
         assert!(referenced("${FALLOW_ONLY}", "FALLOW_ONLY"));
         assert!(!referenced("$FALLOW_ONLY_RULES", "FALLOW_ONLY"));
@@ -1300,7 +1320,7 @@ variables:
 ";
         let mut notes = Vec::new();
         assert_eq!(
-            gitlab(source, &mut notes, false),
+            gitlab(source, &mut notes, HealthGateOptions::default()),
             "\
 variables:
   FALLOW_COMMAND: \"dead-code\"
@@ -1311,7 +1331,10 @@ variables:
 "
         );
         let source = "variables:\n  FALLOW_ISSUE_TYPES: circular-deps\n";
-        assert_eq!(gitlab(source, &mut notes, false), source);
+        assert_eq!(
+            gitlab(source, &mut notes, HealthGateOptions::default()),
+            source
+        );
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].0, 2);
     }
@@ -1367,11 +1390,12 @@ variables:
 
     #[test]
     fn preserve_health_view_rewrites_are_idempotent_and_keep_multiline_siblings_intact() {
+        let preserve = HealthGateOptions::from_config(true, &serde_json::Value::Null);
         let pkg = "{\n  \"scripts\": {\n    \"score\": \"fallow health --score\"\n  }\n}\n";
         let mut notes = Vec::new();
         let pkg_once = package_json(pkg, &mut notes, true);
         assert!(notes.is_empty(), "{notes:?}");
-        assert!(pkg_once.contains("\"fallow health --score --report-only\""));
+        assert!(pkg_once.contains("\"fallow health --score --no-findings-gate\""));
         let pkg_twice = package_json(&pkg_once, &mut notes, true);
         assert_eq!(pkg_twice, pkg_once);
         assert!(notes.is_empty(), "{notes:?}");
@@ -1388,14 +1412,14 @@ jobs:
             apps/web
             apps/api
 ";
-        let wf_once = workflow(wf, &mut notes, true);
+        let wf_once = workflow(wf, &mut notes, preserve);
         assert!(notes.is_empty(), "{notes:?}");
         assert!(
             support::yaml::parse_with_locations(&wf_once).is_ok(),
             "multiline sibling must stay valid YAML:\n{wf_once}"
         );
-        assert!(wf_once.contains("command: health\n          report-only: true\n"));
-        let wf_twice = workflow(&wf_once, &mut notes, true);
+        assert!(wf_once.contains("command: health\n          findings-gate: false\n"));
+        let wf_twice = workflow(&wf_once, &mut notes, preserve);
         assert_eq!(wf_twice, wf_once);
         assert!(notes.is_empty(), "{notes:?}");
 
@@ -1405,10 +1429,10 @@ health:
     FALLOW_COMMAND: health
     FALLOW_SCORE: \"true\"
 ";
-        let gl_once = gitlab(gl, &mut notes, true);
+        let gl_once = gitlab(gl, &mut notes, preserve);
         assert!(notes.is_empty(), "{notes:?}");
-        assert!(gl_once.contains("FALLOW_COMMAND: health\n    FALLOW_REPORT_ONLY: \"true\"\n"));
-        let gl_twice = gitlab(&gl_once, &mut notes, true);
+        assert!(gl_once.contains("FALLOW_COMMAND: health\n    FALLOW_FINDINGS_GATE: \"false\"\n"));
+        let gl_twice = gitlab(&gl_once, &mut notes, preserve);
         assert_eq!(gl_twice, gl_once);
         assert!(notes.is_empty(), "{notes:?}");
     }

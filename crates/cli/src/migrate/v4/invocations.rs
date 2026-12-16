@@ -775,7 +775,7 @@ pub fn rewrite_command(line: &str) -> Rewrite {
 }
 
 /// Rewrite each Fallow invocation for `fallow migrate v4`, including v4 health
-/// gate notes and `--preserve-v3-defaults` `--report-only` rewrites.
+/// gate notes and `--preserve-v3-defaults` `--no-findings-gate` rewrites.
 pub(super) fn rewrite_command_for_migration(line: &str, preserve: bool) -> Rewrite {
     rewrite_command_inner(line, true, preserve)
 }
@@ -861,8 +861,8 @@ fn apply_health_gate_migration(
         .collect();
     match super::health_gates::classify_cli_words(&words, sub_index, variable, preserve) {
         super::health_gates::CliHealthAction::None => {}
-        super::health_gates::CliHealthAction::AddReportOnly { insert_at } => {
-            changes.push((insert_at, insert_at, " --report-only".to_owned()));
+        super::health_gates::CliHealthAction::AddNoFindingsGate { insert_at } => {
+            changes.push((insert_at, insert_at, " --no-findings-gate".to_owned()));
         }
         super::health_gates::CliHealthAction::Note(note) => skipped.push(note),
     }
