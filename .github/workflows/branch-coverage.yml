@@ -68,6 +68,9 @@ jobs:
       - name: Run tests with branch coverage
         env:
           FALLOW_BIN: ${{ github.workspace }}/target/debug/fallow
+          # Pool raw profiles in 8 files per binary signature instead of one file per PID.
+          # Without pooling, spawned test processes exhaust runner disk space.
+          LLVM_PROFILE_FILE_NAME: fallow-%8m.profraw
         run: |
           mkdir -p coverage
           cargo +"$NIGHTLY_TOOLCHAIN" llvm-cov --workspace --branch --lcov --output-path coverage/lcov.info

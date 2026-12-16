@@ -2254,6 +2254,33 @@ test("coverage runs with read-only permissions on every push to main", () => {
   assert.doesNotMatch(coverageJob, /name: Update coverage badge/);
 });
 
+test("coverage workflows pool raw profiles without per-PID files", () => {
+  for (const [file, jobName] of [
+    ["coverage.yml", "coverage"],
+    ["branch-coverage.yml", "branch-coverage"],
+  ]) {
+    const job = indentedBlock(readWorkflow(`.github/workflows/${file}`), jobName, 2);
+    const match = job.match(/^\s+LLVM_PROFILE_FILE_NAME:\s*(\S+)$/mu);
+    assert.ok(match, `${file} must set LLVM_PROFILE_FILE_NAME to pool raw profiles`);
+    const template = match[1].replace(/^['"]|['"]$/gu, "");
+    assert.match(
+      template,
+      /\.profraw$/u,
+      `${file} LLVM_PROFILE_FILE_NAME must end with .profraw for cargo-llvm-cov`,
+    );
+    assert.match(
+      template,
+      /%[1-9]?m/u,
+      `${file} LLVM_PROFILE_FILE_NAME must use LLVM %Nm profile pooling`,
+    );
+    assert.doesNotMatch(
+      template,
+      /%p/u,
+      `${file} LLVM_PROFILE_FILE_NAME must omit %p so spawned processes do not exhaust disk space`,
+    );
+  }
+});
+
 test("coverage publication is isolated to trusted events and write permissions", () => {
   const workflow = readWorkflow(".github/workflows/coverage.yml");
   const publishJob = indentedBlock(workflow, "publish", 2);
