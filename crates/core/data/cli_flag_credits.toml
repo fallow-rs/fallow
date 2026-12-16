@@ -26,9 +26,15 @@
 #       `prefixed-then-bare` the tool tries `prefix`-expanded first and the
 #                          plain name second (jest-resolve), so both candidates
 #                          are credited.
+#       `babel-preset`     Babel's `standardizeName` for presets (`env` ->
+#                          `babel-preset-env`, `@babel/env` -> `@babel/preset-env`).
+#       `babel-plugin`     Babel's `standardizeName` for plugins.
+#       `rollup-plugin`    Rollup CLI plugin shorthand (`node-resolve` ->
+#                          `@rollup/plugin-node-resolve`, `rollup-plugin-node-resolve`,
+#                          `node-resolve`).
 #       `verbatim`         the value is the package name itself, optionally
 #                          with a subpath (`dotenv/config` credits `dotenv`).
-#   - `prefix`: required for the prefixed resolutions, forbidden for verbatim.
+#   - `prefix`: required for the prefixed resolutions, forbidden for the others.
 #   - `builtins`: values the tool resolves internally; they never name an
 #     installable package, so they credit nothing.
 #   - `notes`: optional human context; does not affect matching.
@@ -188,4 +194,112 @@ resolution = "verbatim"
 notes = """
 postcss-cli loads each `--use` value as a plugin package verbatim
 (`autoprefixer`, `postcss-preset-env`).
+"""
+
+[[flag-credit]]
+binaries = ["postcss"]
+flags = ["--parser", "--syntax", "--stringifier"]
+resolution = "verbatim"
+notes = """
+postcss-cli loads custom parsers, syntaxes, and stringifiers verbatim
+(`sugarss`, `postcss-scss`, `midas`).
+"""
+
+# ── babel ─────────────────────────────────────────────────────────────────
+
+[[flag-credit]]
+binaries = ["babel"]
+flags = ["--presets"]
+resolution = "babel-preset"
+notes = """
+@babel/cli resolves comma-separated `--presets` values through Babel's
+`standardizeName` (`@babel/env` -> `@babel/preset-env`, `react` ->
+`babel-preset-react`, `module:foo` -> `foo`).
+"""
+
+[[flag-credit]]
+binaries = ["babel"]
+flags = ["--plugins"]
+resolution = "babel-plugin"
+notes = """
+@babel/cli resolves comma-separated `--plugins` values through Babel's
+`standardizeName` (`@babel/transform-runtime` ->
+`@babel/plugin-transform-runtime`).
+"""
+
+# ── playwright ────────────────────────────────────────────────────────────
+
+[[flag-credit]]
+binaries = ["playwright"]
+flags = ["--reporter", "--add-reporter"]
+resolution = "verbatim"
+builtins = [
+    "blob",
+    "coverage",
+    "dot",
+    "failures",
+    "github",
+    "html",
+    "json",
+    "junit",
+    "line",
+    "list",
+    "null",
+    "perfetto",
+]
+notes = """
+Playwright resolves custom reporters verbatim (`allure-playwright`,
+`@scope/reporter`). Built-in reporters resolve internally and never name an
+installable package.
+"""
+
+# ── vitest ────────────────────────────────────────────────────────────────
+
+[[flag-credit]]
+binaries = ["vitest"]
+flags = ["--reporter"]
+resolution = "verbatim"
+builtins = [
+    "agent",
+    "basic",
+    "blob",
+    "default",
+    "dot",
+    "github-actions",
+    "hanging-process",
+    "html",
+    "json",
+    "junit",
+    "minimal",
+    "tap",
+    "tap-flat",
+    "tree",
+    "verbose",
+]
+notes = """
+Vitest loads custom reporters verbatim. Built-in reporters resolve internally
+and never name an installable package.
+"""
+
+# ── rollup ────────────────────────────────────────────────────────────────
+
+[[flag-credit]]
+binaries = ["rollup"]
+flags = ["--plugin", "-p", "--configPlugin"]
+resolution = "rollup-plugin"
+notes = """
+Rollup CLI resolves short plugin names against `@rollup/plugin-<name>`,
+`rollup-plugin-<name>`, and `<name>`, and accepts inline `=<options>` suffixes.
+"""
+
+# ── remark ────────────────────────────────────────────────────────────────
+
+[[flag-credit]]
+binaries = ["remark"]
+flags = ["--use", "-u"]
+resolution = "prefixed-then-bare"
+prefix = "remark"
+notes = """
+remark-cli loads `--use` plugins by trying `remark-<name>` and then the bare
+package name, and accepts `=<options>` suffixes.
 """

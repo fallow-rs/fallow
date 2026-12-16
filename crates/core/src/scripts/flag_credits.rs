@@ -46,6 +46,13 @@ enum Resolution {
     /// The tool tries the prefix-expanded name first and the plain name second
     /// (jest-resolve), so both candidates are credited.
     PrefixedThenBare,
+    /// The value is resolved through Babel's `standardizeName` for presets.
+    BabelPreset,
+    /// The value is resolved through Babel's `standardizeName` for plugins.
+    BabelPlugin,
+    /// Rollup CLI plugin shorthand: tries `@rollup/plugin-<name>`,
+    /// `rollup-plugin-<name>`, and the bare name.
+    RollupPlugin,
     /// The value is the package name itself, optionally with a subpath
     /// (`dotenv/config` credits `dotenv`).
     Verbatim,
@@ -163,10 +170,13 @@ fn parse(source: &str) -> Result<Catalogue, String> {
                     ));
                 }
             }
-            Resolution::Verbatim => {
+            Resolution::Verbatim
+            | Resolution::BabelPreset
+            | Resolution::BabelPlugin
+            | Resolution::RollupPlugin => {
                 if entry.prefix.is_some() {
                     return Err(format!(
-                        "flag-credit entry {label} is verbatim and must not set a prefix"
+                        "flag-credit entry {label} must not set a prefix for its resolution"
                     ));
                 }
             }
@@ -252,9 +262,31 @@ pub fn flag_referenced_packages(binary: &str, args: &[&str]) -> Vec<String> {
 }
 
 fn credit_value(rule: &FlagRule, value: &str, out: &mut Vec<String>) {
-    // A leading dash is a flag, not a value; a colon marks node: built-ins,
-    // Windows drive paths, and URLs, none of which are npm packages.
-    if value.is_empty() || value.starts_with('-') || value.contains(':') {
+    // Strip inline option payloads such as `rollup --plugin commonjs={...}` or
+    // `remark --use toc=heading:contents`. npm package names never contain `=`.
+    let value = value.split_once('=').map_or(value, |(name, _)| name).trim();
+    if value.is_empty() || value.starts_with('-') {
+        return;
+    }
+    // Handle Babel's `module:<pkg>` prefix before rejecting `:` (URLs / node:).
+    match rule.resolution {
+        Resolution::BabelPreset => {
+            if let Some(package) = fallow_extract::resolve_babel_preset_name(value) {
+                push_unique(out, package);
+            }
+            return;
+        }
+        Resolution::BabelPlugin => {
+            if let Some(package) = fallow_extract::resolve_babel_plugin_name(value) {
+                push_unique(out, package);
+            }
+            return;
+        }
+        _ => {}
+    }
+    // A colon marks node: built-ins, Windows drive paths, and URLs, none of
+    // which are npm packages.
+    if value.contains(':') {
         return;
     }
     if rule.builtins.iter().any(|builtin| builtin == value) {
@@ -288,12 +320,43 @@ fn credit_value(rule: &FlagRule, value: &str, out: &mut Vec<String>) {
                 push_unique(out, package);
             }
         }
+        Resolution::RollupPlugin => {
+            credit_rollup_plugin(value, out);
+        }
         Resolution::Verbatim => {
             if let Some(package) = verbatim_package(value) {
                 push_unique(out, package);
             }
         }
+        Resolution::BabelPreset | Resolution::BabelPlugin => unreachable!(),
     }
+}
+
+/// Resolve Rollup CLI `--plugin` / `-p` / `--configPlugin` values.
+///
+/// Rollup tries `@rollup/plugin-<name>`, `rollup-plugin-<name>`, and `<name>`
+/// for bare plugin shorthands. Scoped names, subpath specifiers, and
+/// already-prefixed `rollup-plugin-*` names credit verbatim.
+fn credit_rollup_plugin(value: &str, out: &mut Vec<String>) {
+    if value.starts_with(['.', '/', '\\']) {
+        return;
+    }
+    if value.starts_with('@') || value.contains('/') {
+        if let Some(package) = verbatim_package(value) {
+            push_unique(out, package);
+        }
+        return;
+    }
+    if value.contains('\\') || SCRIPT_EXTENSIONS.iter().any(|ext| value.ends_with(ext)) {
+        return;
+    }
+    if value.starts_with("rollup-plugin-") {
+        push_unique(out, value.to_string());
+        return;
+    }
+    push_unique(out, format!("@rollup/plugin-{value}"));
+    push_unique(out, format!("rollup-plugin-{value}"));
+    push_unique(out, value.to_string());
 }
 
 fn push_unique(out: &mut Vec<String>, package: String) {
@@ -558,6 +621,101 @@ mod tests {
         assert!(credits("prettier", "--format gha").is_empty());
         assert!(credits("stylelint", "--formatter pretty").is_empty());
         assert!(credits("nyc", "--reporter lcov").is_empty());
+    }
+
+    #[test]
+    fn babel_cli_presets_and_plugins_follow_standardize_name() {
+        assert_eq!(
+            credits(
+                "babel",
+                "src -d dist --presets @babel/env,react,module:custom-preset --plugins @babel/transform-runtime,@scope/foo,./local-plugin.js"
+            ),
+            vec![
+                "@babel/preset-env",
+                "babel-preset-react",
+                "custom-preset",
+                "@babel/plugin-transform-runtime",
+                "@scope/babel-plugin-foo",
+            ]
+        );
+    }
+
+    #[test]
+    fn postcss_parser_syntax_and_stringifier_credit_verbatim() {
+        assert_eq!(
+            credits(
+                "postcss",
+                "src/*.css --parser sugarss --syntax postcss-scss --stringifier midas"
+            ),
+            vec!["sugarss", "postcss-scss", "midas"]
+        );
+    }
+
+    #[test]
+    fn playwright_reporters_credit_packages_and_skip_builtins() {
+        assert_eq!(
+            credits(
+                "playwright",
+                "test --reporter=list,failures,perfetto,coverage,allure-playwright --add-reporter @scope/pw-reporter"
+            ),
+            vec!["allure-playwright", "@scope/pw-reporter"]
+        );
+        assert!(
+            credits(
+                "playwright",
+                "test --reporter=html,blob,dot,github,json,junit,line,null"
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn vitest_reporters_credit_packages_and_skip_builtins() {
+        assert_eq!(
+            credits(
+                "vitest",
+                "run --reporter=default,agent,minimal,tree,vitest-sonar-reporter"
+            ),
+            vec!["vitest-sonar-reporter"]
+        );
+        assert!(
+            credits(
+                "vitest",
+                "run --reporter basic --reporter verbose --reporter github-actions --reporter html"
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn rollup_plugins_expand_shorthand_and_strip_inline_options() {
+        assert_eq!(
+            credits(
+                "rollup",
+                r#"src/index.js --plugin node-resolve={"browser":true} -p @rollup/plugin-commonjs --configPlugin typescript"#,
+            ),
+            vec![
+                "@rollup/plugin-node-resolve",
+                "rollup-plugin-node-resolve",
+                "node-resolve",
+                "@rollup/plugin-commonjs",
+                "@rollup/plugin-typescript",
+                "rollup-plugin-typescript",
+                "typescript",
+            ]
+        );
+        assert!(credits("rollup", "src/index.js --plugin ./local-plugin.js").is_empty());
+    }
+
+    #[test]
+    fn remark_use_credits_prefixed_and_bare_packages_and_strips_options() {
+        assert_eq!(
+            credits(
+                "remark",
+                "README.md --use toc=heading:contents -u @scope/remark-custom --use ./local.js"
+            ),
+            vec!["remark-toc", "toc", "@scope/remark-custom"]
+        );
     }
 
     /// OSS-Fuzz test case 4735951052800000: a 300 KB binary name with 23,000

@@ -4,8 +4,8 @@
 
 use super::pnpm_flags::skip_pnpm_flags;
 use super::{
-    RunLocation, npm_include_workspace_root, skip_npm_flags, skip_yarn_selection, vite_plus,
-    yarn_run,
+    RunLocation, apply_npm_flag, npm_include_workspace_root, skip_npm_flags, skip_yarn_selection,
+    vite_plus, yarn_run,
 };
 
 /// A package manager, the index of its subcommand after the flags and the
@@ -70,11 +70,36 @@ pub(super) fn package_manager_exec_binary(
         // `nubx` has no subcommand: the binary follows its flags.
         ("nubx", _) => subcmd_idx,
         ("npm", "exec" | "x") => {
-            let next = skip_npm_flags(tokens, subcmd_idx + 1, &mut location);
+            let mut next = subcmd_idx + 1;
+            while let Some(&token) = tokens.get(next) {
+                if token == "--" || !token.starts_with('-') {
+                    break;
+                }
+                next += if token == "-p" {
+                    2
+                } else {
+                    apply_npm_flag(tokens, next, &mut location)
+                };
+            }
+            next = next.min(tokens.len());
             npm_include_workspace_root(&tokens[idx + 1..next], &mut location);
             next
         }
-        ("yarn", "exec" | "dlx") => subcmd_idx + 1,
+        ("yarn", "exec") => subcmd_idx + 1,
+        ("yarn", "dlx") => {
+            let mut next = subcmd_idx + 1;
+            while let Some(&flag) = tokens.get(next) {
+                if flag == "--" || !flag.starts_with('-') {
+                    break;
+                }
+                next += if matches!(flag, "-p" | "--package") {
+                    2
+                } else {
+                    1
+                };
+            }
+            next.min(tokens.len())
+        }
         // `yarn node <file>` runs Node.js with the yarn environment.
         ("yarn", "node") => return Some((subcmd_idx, location)),
         _ => return None,

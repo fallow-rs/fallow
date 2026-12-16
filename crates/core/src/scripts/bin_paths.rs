@@ -752,3 +752,42 @@ fn collect_shell_c_bin_paths(script: &str, depth: usize, out: &mut BinPathCollec
         }
     }
 }
+
+/// Normalize a script-extracted file path into a project-relative entry pattern.
+///
+/// `ws_prefix` is the workspace package's path relative to the project root
+/// (empty string for root-level package.json scripts). `raw` is the path as it
+/// appeared in the script (e.g., `./scripts/deploy.ts`, `scripts/deploy.ts`).
+///
+/// Returns `None` when the path is absolute or escapes the project root.
+#[must_use]
+pub fn normalize_script_entry_pattern(ws_prefix: &str, raw: &str) -> Option<String> {
+    let trimmed = raw.trim_start_matches("./");
+    if trimmed.is_empty() || trimmed.starts_with('/') {
+        return None;
+    }
+    let combined = if ws_prefix.is_empty() {
+        trimmed.to_string()
+    } else {
+        format!("{}/{}", ws_prefix.trim_end_matches('/'), trimmed)
+    };
+
+    let mut stack: Vec<&str> = Vec::new();
+    let mut segments = combined.split('/').peekable();
+    while let Some(segment) = segments.next() {
+        match segment {
+            "" if segments.peek().is_some() => return None,
+            "" | "." => {}
+            ".." => {
+                stack.pop()?;
+            }
+            other => stack.push(other),
+        }
+    }
+
+    if stack.is_empty() {
+        None
+    } else {
+        Some(stack.join("/"))
+    }
+}
