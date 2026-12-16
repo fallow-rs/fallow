@@ -1071,6 +1071,10 @@ line states exit code 0.
 `health --group-by` runs these steps in order:
 
 1. The findings, hotspot and target stages apply `--top` to the project lists.
+   `finalize_health_findings` counts the blocking findings before the cut
+   (`HealthAnalysisResult::findings_gate`). The findings gates read that
+   count, not `report.findings`, which `--top` cuts and which a run without
+   the complexity section leaves empty.
    When `--group-by` is active and `--top` removes entries, each stage also
    keeps the complete list (`group_findings`, `GroupUntruncatedLists`).
    Project targets use the truncated hotspots, as an ungrouped run does.

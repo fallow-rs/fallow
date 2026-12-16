@@ -63,6 +63,7 @@ pub(super) struct HealthOutputBuildInput<'a, R> {
     sev_critical: usize,
     sev_high: usize,
     sev_moderate: usize,
+    findings_gate: crate::results::HealthFindingsGate,
     baseline_staleness: Option<fallow_output::BaselineStaleness>,
     timing_base: HealthTimingBaseInput,
     start: &'a Instant,
@@ -97,6 +98,7 @@ pub(super) fn prepare_health_output_context<R>(
         sev_critical,
         sev_high,
         sev_moderate,
+        findings_gate,
         loaded_baseline: _,
         baseline_staleness,
         group_findings,
@@ -124,6 +126,7 @@ pub(super) fn prepare_health_output_context<R>(
             sev_critical,
             sev_high,
             sev_moderate,
+            findings_gate,
             baseline_staleness,
             timing_base: input.timings.into_base_input(complexity_ms),
             start: input.start,
@@ -158,8 +161,11 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
     } = sections;
     let coverage_gaps_has_findings =
         health_coverage_gaps_has_findings(analysis_data.score_output.as_ref());
-    let coverage_gaps_has_error_findings =
-        health_coverage_gaps_has_error_findings(analysis_data.score_output.as_ref(), build.config);
+    let coverage_gaps_has_error_findings = health_coverage_gaps_has_error_findings(
+        analysis_data.score_output.as_ref(),
+        build.config,
+        opts.gates.fail_on_issues,
+    );
     let action_ctx = build_health_action_context(
         opts,
         build.config,
@@ -243,6 +249,7 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         coverage_gaps_has_findings,
         coverage_gaps_has_error_findings,
         judged_threshold_overrides,
+        findings_gate: build.findings_gate,
     })
 }
 
@@ -468,13 +475,15 @@ fn health_coverage_gaps_has_findings(score_output: Option<&scoring::FileScoreOut
     score_output.is_some_and(|output| !output.coverage.report.is_empty())
 }
 
-/// Whether a coverage gap resolves to `error` for its path.
+/// Whether a coverage gap resolves to `error` for its path, with the
+/// `--fail-on-issues` promotion applied.
 fn health_coverage_gaps_has_error_findings(
     score_output: Option<&scoring::FileScoreOutput>,
     config: &fallow_config::ResolvedConfig,
+    fail_on_issues: bool,
 ) -> bool {
     let is_error = |path| {
-        super::coverage_settings::coverage_gap_severity(config, path)
+        super::coverage_settings::coverage_gap_gate_severity(config, path, fail_on_issues)
             == fallow_config::Severity::Error
     };
     score_output.is_some_and(|output| {

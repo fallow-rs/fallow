@@ -4903,6 +4903,7 @@
           "type": "bool",
           "required": false,
           "description": "Show only complexity findings for functions exceeding thresholds. By default all sections are shown",
+          "long_description": "Show only complexity findings for functions exceeding thresholds. By default all sections are shown.\n\nA section flag selects what the report lists. The exit code does not depend on it: the gates judge every finding of the run.",
           "possible_values": [
             "true",
             "false"
@@ -4922,7 +4923,8 @@
           "name": "--top",
           "type": "string",
           "required": false,
-          "description": "Show only the N most complex functions. Also limits file scores, hotspots and refactoring targets to N entries"
+          "description": "Show only the N most complex functions. Also limits file scores, hotspots and refactoring targets to N entries",
+          "long_description": "Show only the N most complex functions. Also limits file scores, hotspots and refactoring targets to N entries.\n\nThe limit applies to the listed rows in every output format. The summary counts and the exit gates cover every finding."
         },
         {
           "name": "--sort",

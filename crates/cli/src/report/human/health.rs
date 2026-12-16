@@ -68,7 +68,12 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
 
     let has_score = report.health_score.is_some();
     let parse_note = parse_degraded_note_lines(input.parse_degraded);
+    // A run that lists no section can still count functions above a threshold,
+    // for example `--hotspots` outside a Git repository. The final status line
+    // gives that count, and the empty state would call the run clean.
+    let above_threshold = super::health_status::functions_above_after_baseline(&report.summary).0;
     if super::health_status::has_nothing_to_render(report)
+        && above_threshold == 0
         && !css_requested
         && type_coupling.is_none()
         && !has_score

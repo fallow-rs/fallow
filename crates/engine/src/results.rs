@@ -223,6 +223,59 @@ pub struct DuplicationAnalysis {
     pub ignored_clone_groups: Vec<duplicates::IgnoredCloneGroup>,
 }
 
+/// The complexity findings that can fail a run, counted by severity band.
+///
+/// A finding counts when its `complexity-*` rule resolves to `error` (see
+/// [`fallow_output::ComplexityViolation::blocks`]). The counts are taken after
+/// the rules, the diff filter and the baseline, and before `--top` and the
+/// section selection. Both of these only select what the report lists, so
+/// `report.findings` can hold fewer findings than the counts, or none. An exit
+/// gate reads the counts, not the list (issues #6689 and #6690).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HealthFindingsGate {
+    /// Blocking findings in the `moderate` band.
+    pub moderate: usize,
+    /// Blocking findings in the `high` band.
+    pub high: usize,
+    /// Blocking findings in the `critical` band.
+    pub critical: usize,
+}
+
+impl HealthFindingsGate {
+    /// Count the blocking findings of a complete finding list.
+    #[must_use]
+    pub fn from_findings<'a>(
+        findings: impl IntoIterator<Item = &'a fallow_output::ComplexityViolation>,
+    ) -> Self {
+        let mut gate = Self::default();
+        for finding in findings.into_iter().filter(|finding| finding.blocks()) {
+            match finding.severity {
+                fallow_output::FindingSeverity::Moderate => gate.moderate += 1,
+                fallow_output::FindingSeverity::High => gate.high += 1,
+                fallow_output::FindingSeverity::Critical => gate.critical += 1,
+            }
+        }
+        gate
+    }
+
+    /// Every blocking finding.
+    #[must_use]
+    pub const fn blocking(self) -> usize {
+        self.moderate + self.high + self.critical
+    }
+
+    /// The blocking findings at or above `floor`, the count that
+    /// `--min-severity` judges.
+    #[must_use]
+    pub const fn blocking_at_or_above(self, floor: fallow_output::FindingSeverity) -> usize {
+        match floor {
+            fallow_output::FindingSeverity::Moderate => self.blocking(),
+            fallow_output::FindingSeverity::High => self.high + self.critical,
+            fallow_output::FindingSeverity::Critical => self.critical,
+        }
+    }
+}
+
 /// Typed health analysis result shared by CLI, API, NAPI, and future embedders.
 ///
 /// The result contract belongs at the engine boundary so downstream callers can
@@ -281,6 +334,10 @@ pub struct HealthAnalysisResult<GroupResolver = ()> {
     /// production mode). There an entry can match nothing only because its
     /// file was not analyzed. The gate reads this field.
     pub judged_threshold_overrides: Option<Vec<fallow_output::ThresholdOverrideState>>,
+    /// The blocking complexity findings of the run, counted before `--top`
+    /// and the section selection cut `report.findings`. The findings gates
+    /// read this field.
+    pub findings_gate: HealthFindingsGate,
 }
 
 impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
@@ -304,6 +361,7 @@ impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
             should_fail_on_coverage_gaps: self.should_fail_on_coverage_gaps,
             changed_files_analyzed: self.changed_files_analyzed,
             judged_threshold_overrides: self.judged_threshold_overrides,
+            findings_gate: self.findings_gate,
         }
     }
 }
@@ -349,6 +407,7 @@ mod tests {
             type_aware_meta: None,
             changed_files_analyzed: None,
             judged_threshold_overrides: None,
+            findings_gate: HealthFindingsGate::default(),
         };
 
         let neutral = result.without_group_resolver();

@@ -924,6 +924,9 @@ pub enum Command {
 
         /// Show only complexity findings for functions exceeding thresholds. By
         /// default all sections are shown.
+        ///
+        /// A section flag selects what the report lists. The exit code does
+        /// not depend on it: the gates judge every finding of the run.
         #[arg(long, help_heading = "Sections")]
         complexity: bool,
 
@@ -937,6 +940,9 @@ pub enum Command {
 
         /// Show only the N most complex functions. Also limits file scores,
         /// hotspots and refactoring targets to N entries.
+        ///
+        /// The limit applies to the listed rows in every output format. The
+        /// summary counts and the exit gates cover every finding.
         #[arg(long, help_heading = "Output")]
         top: Option<usize>,
 

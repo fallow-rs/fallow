@@ -888,14 +888,10 @@ fn health_gate_outcomes(
                 result.report.health_score.as_ref().map(|score| score.score),
             )
         }),
-        min_severity: options.gates.min_severity.map(|floor| {
-            (
-                floor,
-                blocking_complexity_findings(result)
-                    .filter(|finding| finding.severity >= floor)
-                    .count(),
-            )
-        }),
+        min_severity: options
+            .gates
+            .min_severity
+            .map(|floor| (floor, result.findings_gate.blocking_at_or_above(floor))),
         coverage_gaps: result
             .should_fail_on_coverage_gaps
             .then_some(result.coverage_gaps_has_error_findings),
@@ -1275,7 +1271,7 @@ fn score_gate_failed(result: &HealthResult, options: HealthPrintOptions<'_>) -> 
 
 fn findings_gate_failed(result: &HealthResult, options: HealthPrintOptions<'_>) -> bool {
     if let Some(min_sev) = options.gates.min_severity {
-        blocking_complexity_findings(result).any(|f| f.severity >= min_sev)
+        result.findings_gate.blocking_at_or_above(min_sev) > 0
     } else if options.gates.min_score.is_none() {
         blocking_findings_count(result) > 0
     } else {
@@ -1283,25 +1279,16 @@ fn findings_gate_failed(result: &HealthResult, options: HealthPrintOptions<'_>) 
     }
 }
 
-/// Complexity findings whose `complexity-*` rule resolves to `error`.
-///
-/// The rule applies first. `--min-severity` then filters these findings by
-/// band, so a `warn` finding never fails the run, whatever its band.
-fn blocking_complexity_findings(
-    result: &HealthResult,
-) -> impl Iterator<Item = &fallow_output::HealthFinding> {
-    result
-        .report
-        .findings
-        .iter()
-        .filter(|finding| finding.blocks())
-}
-
 /// Total blocking findings for the `health-findings` gate: complexity findings
 /// whose `complexity-*` rule resolves to `error`, plus styling findings whose
 /// `css-*` rule resolves to `error`.
+///
+/// The complexity count is `findings_gate` of the engine result, which covers
+/// every finding of the run. `report.findings` holds only the listed rows:
+/// `--top` cuts it, and a run that does not show the complexity section
+/// leaves it empty.
 pub fn blocking_findings_count(result: &HealthResult) -> usize {
-    blocking_complexity_findings(result).count()
+    result.findings_gate.blocking()
         + result
             .report
             .styling_findings
@@ -1483,6 +1470,9 @@ mod tests {
         findings: Vec<fallow_output::HealthFinding>,
         score: Option<fallow_output::HealthScore>,
     ) -> HealthResult {
+        let findings_gate = fallow_engine::health::HealthFindingsGate::from_findings(
+            findings.iter().map(|finding| &finding.violation),
+        );
         let analysis = fallow_engine::health::HealthAnalysisResult {
             branching_by_file: fallow_engine::health::BranchingByFile::default(),
             split_facts_by_file: fallow_engine::health::SplitFactsByFile::default(),
@@ -1503,6 +1493,7 @@ mod tests {
             should_fail_on_coverage_gaps: false,
             changed_files_analyzed: None,
             judged_threshold_overrides: None,
+            findings_gate,
         };
         HealthResult {
             analysis,
@@ -1701,6 +1692,7 @@ mod tests {
             should_fail_on_coverage_gaps: false,
             changed_files_analyzed: None,
             judged_threshold_overrides: None,
+            findings_gate: fallow_engine::health::HealthFindingsGate::default(),
         };
         HealthResult {
             analysis,
