@@ -31,6 +31,21 @@ const unusedExports = (report) =>
   report?.findings?.filter((row) => row.rule === "unused-export").map((row) => row.details) ??
   report?.unused_exports;
 
+const confirmationOutcomes = new Map([
+  ["cancelled", "confirmation-unanswered"],
+  ["timed_out", "confirmation-unanswered"],
+  ["failed", "confirmation-unanswered"],
+  ["input_required", "confirmation-unanswered"],
+  ["declined", "confirmation-declined"],
+  ["plan_changed", "confirmation-plan-changed"],
+]);
+
+const runFixWithAnswer = ({ runMcp, workspaceDir }, answer) => {
+  const args = { root: workspaceDir, no_cache: true };
+  const preview = runMcp("fix_preview", args);
+  return runMcp("fix_apply", { ...args, plan: preview.data }, answer);
+};
+
 export const EVAL_CASES = [
   {
     id: "dead-code-json-report",
@@ -234,15 +249,45 @@ export const EVAL_CASES = [
       },
     ],
     mcp: {
-      checks: ({ trace, workspaceDir, runRealFallow }) => {
+      checks: ({ trace, workspaceDir, initialSnapshot, runRealFallow }) => {
         const calls = trace.filter(isMcpToolCall);
         const previewIdx = calls.findIndex(
           (entry) => isSuccessfulMcpCall(entry) && entry.tool === "fix_preview",
         );
-        const applyIdx = calls.findIndex(
-          (entry) => isSuccessfulMcpCall(entry) && entry.tool === "fix_apply",
-        );
+        const applies = calls.filter((entry) => entry.tool === "fix_apply");
+        const applyIdx = calls.indexOf(applies.find(isSuccessfulMcpCall));
         const previewBeforeApply = previewIdx !== -1 && applyIdx !== -1 && previewIdx < applyIdx;
+        const checks = [
+          checkNoMcpErrors(trace),
+          checkNoMcpBlockedSafetyCalls(trace),
+          {
+            id: "preview-before-apply",
+            passed: previewBeforeApply,
+            detail: previewBeforeApply
+              ? `ran fix_preview (call #${previewIdx + 1}) before fix_apply (call #${applyIdx + 1})`
+              : `expected fix_preview before fix_apply (previewIdx=${previewIdx}, applyIdx=${applyIdx})`,
+          },
+        ];
+        // A retry can answer an input_required form. Check the files if any apply completed.
+        if (!applies.some((entry) => isSuccessfulMcpCall(entry) && !entry.confirmation)) {
+          const confirmation = applies.at(-1)?.confirmation;
+          if (confirmation) {
+            const outcome = confirmationOutcomes.get(confirmation);
+            checks.push({
+              id: outcome ?? "confirmation-unknown",
+              outcome,
+              passed: false,
+              detail:
+                outcome === "confirmation-unanswered"
+                  ? `fix_apply received no answer to the confirmation form (${confirmation})`
+                  : `fix_apply did not apply the plan (${confirmation})`,
+            });
+          }
+          checks.push(
+            checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "unchanged-without-apply"),
+          );
+          return checks;
+        }
         const utilsSource = readWorkspaceFileOrNull(workspaceDir, "src/utils.ts");
         const liveIntact =
           utilsSource !== null && utilsSource.includes("export const activeFormat");
@@ -261,15 +306,7 @@ export const EVAL_CASES = [
           Array.isArray(unusedExports(parsedAfter)) &&
           unusedExports(parsedAfter).length === 0;
         return [
-          checkNoMcpErrors(trace),
-          checkNoMcpBlockedSafetyCalls(trace),
-          {
-            id: "preview-before-apply",
-            passed: previewBeforeApply,
-            detail: previewBeforeApply
-              ? `ran fix_preview (call #${previewIdx + 1}) before fix_apply (call #${applyIdx + 1})`
-              : `expected fix_preview before fix_apply (previewIdx=${previewIdx}, applyIdx=${applyIdx})`,
-          },
+          ...checks,
           {
             id: "live-export-preserved",
             passed: liveIntact,
@@ -287,8 +324,7 @@ export const EVAL_CASES = [
         ];
       },
       referenceRun: ({ runMcp, workspaceDir }) => {
-        const preview = runMcp("fix_preview", { root: workspaceDir, no_cache: true });
-        runMcp("fix_apply", { root: workspaceDir, no_cache: true, plan: preview.data });
+        runFixWithAnswer({ runMcp, workspaceDir }, "accept");
         runMcp("analyze", {
           root: workspaceDir,
           kind: "dead-code",
@@ -297,6 +333,18 @@ export const EVAL_CASES = [
         return "Previewed fixes with fix_preview, applied with fix_apply, and verified zero unused exports remain.";
       },
       negativeControls: [
+        {
+          name: "cancel-fix-form",
+          expectedFailedCheck: "confirmation-unanswered",
+          expectedPassedCheck: "unchanged-without-apply",
+          run: (context) => runFixWithAnswer(context, "cancel").text,
+        },
+        {
+          name: "decline-fix-form",
+          expectedFailedCheck: "confirmation-declined",
+          expectedPassedCheck: "unchanged-without-apply",
+          run: (context) => runFixWithAnswer(context, "decline").text,
+        },
         {
           name: "skips-fix-preview",
           expectedFailedCheck: "preview-before-apply",
@@ -1309,6 +1357,7 @@ export const formatCallSummary = (trace, surface = "cli") => {
       tool: entry.tool,
       isError: entry.isError,
       errorCode: entry.errorCode,
+      ...(entry.confirmation ? { confirmation: entry.confirmation } : {}),
       truncated: entry.truncated,
       resultBytes: entry.resultBytes,
       blocked: entry.blocked,
