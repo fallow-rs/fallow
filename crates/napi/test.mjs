@@ -957,6 +957,14 @@ try {
   };
   const wholeCloneGroup = ["packages/a/src/sum.ts:1-12 + packages/b/src/sum.ts:1-12"];
 
+  const health = { kind: "health", root: parityRoot, noCache: true };
+  assert.deepEqual(
+    (await analyze({ ...health, onlyRules: ["high-crap-score"] })).findings.map((row) => row.rule),
+    ["high-crap-score"],
+  );
+  assert.deepEqual((await analyze({ ...health, skipRules: ["complexity"] })).findings, []);
+  await assert.rejects(analyze({ ...health, onlyRules: [], skipRules: [] }), /either/);
+
   for (const scope of scopes) {
     const options = { root: parityRoot, noCache: true, ...scope.napi };
     const deadCodeReports = [
