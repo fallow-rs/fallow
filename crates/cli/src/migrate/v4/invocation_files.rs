@@ -78,6 +78,59 @@ fn add_file_notes(plan: &mut Plan, display: &str, notices: Vec<Note>, notes: Vec
     }
 }
 
+struct Invocation {
+    edit: Edit,
+    kind: Kind,
+    notes: Vec<Note>,
+    yaml: Option<support::yaml::YamlDocument>,
+}
+
+impl Invocation {
+    fn rewrite(
+        self,
+        plan: &mut Plan,
+        health_gates: HealthGateOptions,
+        shared: &rustc_hash::FxHashMap<String, gitlab_audit::SharedArgs>,
+    ) -> Result<bool, String> {
+        let Self {
+            mut edit,
+            kind,
+            mut notes,
+            yaml,
+        } = self;
+        let display = edit.path.to_string_lossy().replace('\\', "/");
+        let mut mode = CommandMode {
+            health_gates,
+            format_from_env: edit.before.contains("FALLOW_FORMAT"),
+            gitlab_include: matches!(kind, Kind::GitLab) && display != ".gitlab-ci.yml",
+            notices: Vec::new(),
+        };
+        let after = match kind {
+            Kind::PackageJson => package_json(&edit.before, &mut notes, &mut mode),
+            Kind::Workflow => workflow(&edit.before, &mut notes, &mut mode),
+            Kind::GitLab => yaml.map_or_else(
+                || edit.before.clone(),
+                |document| {
+                    gitlab_document(
+                        &edit.before,
+                        document.root(),
+                        shared.get(&display),
+                        &mut notes,
+                        &mut mode,
+                    )
+                },
+            ),
+        };
+        add_file_notes(plan, &display, mode.notices, notes);
+        if after == edit.before {
+            return Ok(false);
+        }
+        edit.after = after;
+        plan.add(edit)?;
+        Ok(true)
+    }
+}
+
 /// Add the rewrites of the project files to the plan.
 pub(super) fn add(
     plan: &mut Plan,
@@ -89,6 +142,7 @@ pub(super) fn add(
     let targets = invocation_targets(&root, patterns);
     let mut changed = false;
     let candidates = command_files(&root);
+    let mut ci_files = Vec::new();
     let mut audit_jobs = gitlab_audit::AuditJobs::default();
     let mut pending = std::collections::VecDeque::from(targets);
     let mut handled = rustc_hash::FxHashSet::default();
@@ -109,49 +163,48 @@ pub(super) fn add(
         if !meta.is_file() {
             continue;
         }
-        let mut edit = Edit::read(&root, &path)?;
+        let edit = Edit::read(&root, &path)?;
         if disabled.needs_check() {
             disabled.check(&edit.path, selections(&edit.before, kind))?;
         }
         let mut notes = Vec::new();
-        let mut mode = CommandMode {
-            health_gates,
-            format_from_env: edit.before.contains("FALLOW_FORMAT"),
-            gitlab_include: matches!(kind, Kind::GitLab) && path != root.join(".gitlab-ci.yml"),
-            notices: Vec::new(),
-        };
         plan.shared
             .collect(&root, &path, kind, &edit.before, &mut notes);
-        let display = edit.path.to_string_lossy().replace('\\', "/");
-        let after = match kind {
-            Kind::PackageJson => package_json(&edit.before, &mut notes, &mut mode),
-            Kind::Workflow => workflow(&edit.before, &mut notes, &mut mode),
-            Kind::GitLab => {
-                if let Some(document) = yaml_document(&edit.before, &mut notes) {
-                    let yaml = document.root();
-                    let global_args = audit_jobs.collect(&edit.before, &display, yaml);
-                    let includes = super::gitlab_includes::local_files(
-                        &edit.before,
-                        yaml,
-                        &root,
-                        &candidates,
-                        &mut notes,
-                    );
-                    pending.extend(includes.into_iter().map(|path| (path, Kind::GitLab)));
-                    gitlab_document(&edit.before, yaml, global_args, &mut notes, &mut mode)
-                } else {
-                    edit.before.clone()
-                }
-            }
+        let mut file = Invocation {
+            edit,
+            kind,
+            notes,
+            yaml: None,
         };
-        add_file_notes(plan, &display, mode.notices, notes);
-        if after != edit.before {
-            edit.after = after;
-            plan.add(edit)?;
-            changed = true;
+        if matches!(kind, Kind::PackageJson) {
+            changed |= file.rewrite(plan, health_gates, &rustc_hash::FxHashMap::default())?;
+            continue;
         }
+        if matches!(kind, Kind::GitLab) {
+            let source = &file.edit.before;
+            file.yaml = yaml_document(source, &mut file.notes);
+            if let Some(document) = &file.yaml {
+                let display = display_path(&root, &path);
+                audit_jobs.collect(source, &display, document.root());
+                let includes = super::gitlab_includes::local_files(
+                    source,
+                    document.root(),
+                    &root,
+                    &candidates,
+                    &mut file.notes,
+                );
+                pending.extend(includes.into_iter().map(|path| (path, Kind::GitLab)));
+            }
+        }
+        ci_files.push(file);
     }
-    audit_jobs.warn(&mut plan.notes);
+    // A parent job can appear in a later include. Keep the original file order for the plan.
+    let mut job_notes = Vec::new();
+    let shared = audit_jobs.resolve_jobs(&mut job_notes);
+    for file in ci_files {
+        changed |= file.rewrite(plan, health_gates, &shared)?;
+    }
+    plan.notes.extend(job_notes);
     for (path, line, suggestion) in other_files(
         &root,
         candidates,
@@ -339,7 +392,7 @@ impl CommandMode {
         lines: &mut [String],
         indices: &[usize],
         [command, args]: [&str; 2],
-        shared: bool,
+        shared: Option<&str>,
         notes: &mut Vec<Note>,
     ) {
         const PREFIX: &str = "fallow audit --quiet --format json";
@@ -350,7 +403,7 @@ impl CommandMode {
         // A GitLab job can inherit its command or its arguments from another mapping.
         let shared = match local {
             Some(true) => shared,
-            None if args == "FALLOW_ARGS" => true,
+            None if args == "FALLOW_ARGS" => shared.or(Some("")),
             _ => return,
         };
         for &index in indices {
@@ -361,19 +414,17 @@ impl CommandMode {
             if !gitlab_audit::has_audit_flags(key.value) {
                 continue;
             }
-            if shared {
-                notes.push((
-                    index + 1,
-                    concat!(
-                        "Check each use of `$FALLOW_ARGS` with `FALLOW_COMMAND: audit` by hand. ",
-                        "Replace `--fail-on-warnings` with `--fail-on-findings` and ",
-                        "`--no-fail-on-warnings` with `--no-fail-on-findings`. ",
-                        "On audit, `--ci` alone fails on counted warnings only from v4. ",
-                        "For the v4 verdict on both 3.59 and v4, add `--fail-on-findings` next to `--ci`. ",
-                        "For the v3 verdict, remove `--fail-on-issues` and replace `--ci` with `--format sarif --quiet` ",
-                        "unless the caller sets those options"
-                    ).to_owned(),
-                ));
+            if let Some(reason) = shared {
+                const GUIDANCE: &str = concat!(
+                    "Check each use of `$FALLOW_ARGS` with `FALLOW_COMMAND: audit` by hand. ",
+                    "Replace `--fail-on-warnings` with `--fail-on-findings` and ",
+                    "`--no-fail-on-warnings` with `--no-fail-on-findings`. ",
+                    "On audit, `--ci` alone fails on counted warnings only from v4. ",
+                    "For the v4 verdict on both 3.59 and v4, add `--fail-on-findings` next to `--ci`. ",
+                    "For the v3 verdict, remove `--fail-on-issues` and replace `--ci` with `--format sarif --quiet` ",
+                    "unless the caller sets those options"
+                );
+                notes.push((index + 1, format!("{reason}{GUIDANCE}")));
                 continue;
             }
             let result = self.rewrite(&format!("{PREFIX} {}", key.value), index + 1);
@@ -910,7 +961,7 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
     groups.exclude_anchors(&shared);
     command_lines(&mut lines, &["run"], &groups.headers, notes, mode);
     for step in groups.inputs {
-        mode.audit_args(&mut lines, &step, ["command", "args"], false, notes);
+        mode.audit_args(&mut lines, &step, ["command", "args"], None, notes);
         rewrite_step(&mut lines, &step, notes, mode.health_gates);
     }
     mode.apply_clone_gates(&mut lines, groups.clone_steps);
@@ -1084,7 +1135,7 @@ fn referenced(source: &str, name: &str) -> bool {
 fn gitlab_document(
     source: &str,
     root: support::yaml::YamlNode<'_>,
-    global_args: Option<usize>,
+    shared_args: Option<&gitlab_audit::SharedArgs>,
     notes: &mut Vec<Note>,
     mode: &mut CommandMode,
 ) -> String {
@@ -1104,7 +1155,9 @@ fn gitlab_document(
             &mut lines,
             &indices,
             ["FALLOW_COMMAND", "FALLOW_ARGS"],
-            shared || global_args.is_some_and(|line| indices.contains(&line)),
+            shared_args
+                .and_then(|args| indices.iter().find_map(|i| args.get(i).copied()))
+                .or_else(|| shared.then_some("")),
             notes,
         );
         rewrite_variables(
@@ -1355,8 +1408,15 @@ mod tests {
             return source.to_owned();
         };
         let mut jobs = gitlab_audit::AuditJobs::default();
-        let global_args = jobs.collect(source, ".gitlab-ci.yml", document.root());
-        gitlab_document(source, document.root(), global_args, notes, mode)
+        jobs.collect(source, ".gitlab-ci.yml", document.root());
+        let shared = jobs.resolve_jobs(&mut Vec::new());
+        gitlab_document(
+            source,
+            document.root(),
+            shared.get(".gitlab-ci.yml"),
+            notes,
+            mode,
+        )
     }
 
     #[test]
