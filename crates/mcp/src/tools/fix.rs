@@ -95,12 +95,6 @@ fn fix_report(
     let mut report = output.report().into_envelope().map_err(serialization)?;
     if output.exit_code != 0 {
         report["exit_code"] = output.exit_code.into();
-    } else if output
-        .plan
-        .as_ref()
-        .is_some_and(|plan| !plan.files.is_empty())
-    {
-        report["apply_hint"] = crate::tool_guides::FIX_HINT.into();
     }
     Ok(report)
 }
@@ -147,9 +141,10 @@ pub async fn run_fix_apply_confirmed(
     confirm_timeout: Duration,
 ) -> Result<CallToolResponse, McpError> {
     let crate::params::FixApplyParams {
-        options: params,
+        options: mut params,
         plan: preview,
     } = request;
+    params.no_cache = Some(true);
     let route = confirm_route(
         context.protocol_version().as_ref(),
         context.client_capabilities().as_ref(),

@@ -138,8 +138,6 @@ impl Group {
                         }
                         "fix_apply" => {
                             fields.insert("plan".into(), json!({"type":"object"}));
-                            fields
-                                .insert("no_cache".into(), json!({"type":"boolean","const":true}));
                         }
                         _ => {}
                     }
@@ -151,7 +149,7 @@ impl Group {
                     value["required"] = json!([]);
                 }
                 if name == "fix_apply" {
-                    value["required"] = json!(["plan", "no_cache"]);
+                    value["required"] = json!(["plan"]);
                 }
                 compact(&mut value);
                 (variant, value)

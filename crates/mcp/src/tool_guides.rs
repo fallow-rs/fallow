@@ -395,7 +395,7 @@ pub const TRACE_HINT: &str = r#"For syntactic traces, call inspect with {kind:"e
 
 pub const MUTATION_HINT: &str = r#"Use action "plan" with changed_since, paths or all to list mutants without running tests. Stop here for a plan. This action saves no report. Use "inspect" with mutant_id or "tasks" for open tasks after a completed run. Both read the last report by default. Use the same root and config as the run. Set report to a saved report path to select another run. Only "inspect" also accepts a saved plan JSON path in report."#;
 
-pub const FIX_HINT: &str = "After approval, call fix_apply with no_cache: true. Pass the entire fix_preview report object as plan. Include protocol_version, fixes and the nested plan. Use the same root and scope.";
+const FIX_HINT: &str = "After approval, pass the entire fix_preview report object as plan to fix_apply. Include protocol_version, fixes and the nested plan. Use the same root and scope. The server sets no_cache to true for fix_apply.";
 
 const ANALYZE_HINT: &str = r#"Select one kind. Use only_analyses or skip_analyses for combined (default). Use only_rules or skip_rules for dead-code, architecture or health. For unused exports, pass {kind:"dead-code",only_rules:["unused-export"]}. To limit dead-code to files, set file to an array of paths. Use top only for health, duplication or flags. The complexity and coverage-gaps groups select health findings. Each exceeded threshold has a separate row."#;
 
@@ -437,11 +437,11 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         guide("guard", "Pass the proposed project paths in files.", &[]),
         guide(
             "fix_preview",
-            FIX_HINT,
+            "Check the edits and skipped files before you ask for approval.",
             &[&[ToolGuideSection {
-                topic: "apply_hint",
-                summary: "How to use a preview that contains edits.",
-                detail: "A successful MCP preview adds apply_hint when the plan has files to change. Check the edits and skipped files before you ask for approval. The preview can use the cache. Only fix_apply requires no_cache: true.",
+                topic: "plan",
+                summary: "Apply an approved preview.",
+                detail: FIX_HINT,
             }]],
         ),
         guide("fix_apply", FIX_HINT, &[]),

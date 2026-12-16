@@ -591,7 +591,7 @@ pub fn invalid_for_tool(
 }
 #[tool_router]
 impl FallowMcp {
-    /// Choose kind. Use only_analyses for combined (default). For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. Omit only_rules for all dead code. Use only_rules for architecture (cycles, boundaries), max_cyclomatic and top for health, min_tokens and top for duplication, retirement for flags. See fallow://tools/analyze.
+    /// Find code issues by kind. Use only_analyses for combined (default). For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. Omit only_rules for all dead code. Use only_rules for architecture (cycles, boundaries), max_cyclomatic and top for health, min_tokens and top for duplication, retirement for flags. See fallow://tools/analyze.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn analyze(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("analyze", params.0).await
@@ -609,7 +609,7 @@ impl FallowMcp {
         self.dispatch("inspect", params.0).await
     }
 
-    /// For syntactic export or file traces use inspect with kind "export" or "file". Only use symbol and symbol-impact for type-aware TypeScript queries. Also traces import paths, dependencies, clones and errors.
+    /// Trace import paths, dependencies, clones, errors or TypeScript symbols. For syntactic export or file traces use inspect with kind "export" or "file". The symbol and symbol-impact kinds require type-aware analysis.
     #[tool(annotations(read_only_hint = true, open_world_hint = true))]
     async fn trace(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("trace", params.0).await
@@ -620,12 +620,12 @@ impl FallowMcp {
     async fn guard(&self, params: Parameters<GuardParams>) -> Result<CallToolResult, McpError> {
         run_guard(params.0).await
     }
-    /// Preview fixes without writing. Review the report. After approval, pass the whole object as plan to fix_apply with `no_cache: true`.
+    /// Preview fixes without writing. After approval, pass the full report as plan to fix_apply with the same root and scope. The server disables the cache for apply.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn fix_preview(&self, params: Parameters<FixParams>) -> Result<CallToolResult, McpError> {
         run_fix_preview(params.0).await
     }
-    /// Apply approved fixes. Set `no_cache: true` and pass the entire fix_preview object as plan, including fixes and protocol_version. Match the root and scope.
+    /// Apply approved fixes. The server sets `no_cache: true` automatically. Pass the entire fix_preview report as plan, including fixes and protocol_version. Match the root and scope.
     #[tool(annotations(
         read_only_hint = false,
         destructive_hint = true,

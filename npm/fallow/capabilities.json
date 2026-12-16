@@ -10063,7 +10063,6 @@
         "cli_commands": {},
         "key_params": [
           "plan",
-          "no_cache",
           "root"
         ],
         "license": "free",

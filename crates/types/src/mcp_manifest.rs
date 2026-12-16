@@ -366,7 +366,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
         description: "Apply approved fixes to source files.",
         cli_command: Some("fallow fix --plan <file> --format json --quiet"),
         cli_commands: &[],
-        key_params: &["plan", "no_cache", "root"],
+        key_params: &["plan", "root"],
         license: McpToolLicense::Free,
         license_note: None,
         read_only: false,
