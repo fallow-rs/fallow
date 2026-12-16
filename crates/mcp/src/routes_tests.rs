@@ -271,12 +271,6 @@ fn parameter_name_type_and_required_hints_cover_common_misuse() {
             "report_only",
         ),
         (
-            "analyze",
-            json!({"kind":"health","findings_gate":false,"min_severity":"high"}),
-            &["findings_gate=false", "min_severity"],
-            "findings_gate",
-        ),
-        (
             "security",
             json!({"findings_gate":false,"fail_on_findings":true}),
             &["findings_gate=false", "fail_on_findings=true"],

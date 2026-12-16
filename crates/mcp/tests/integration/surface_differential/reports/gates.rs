@@ -440,3 +440,79 @@ fn report_only() {
     assert_eq!(gate["enforced"], false);
     assert_eq!(report["exit_code"], 0);
 }
+
+#[test]
+fn advisory_findings_keep_the_failed_verdict_across_surfaces() {
+    let run = fixture();
+    fs::write(
+        run.root.join(".fallowrc.json"),
+        r#"{"rules":{"security-sinks":"error","high-cyclomatic-complexity":"error"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        run.root.join("src/index.ts"),
+        "import { compute } from './a'; import { b } from './b'; export const a = () => b(); console.log(compute(5));\n",
+    )
+    .unwrap();
+    fs::write(
+        run.root.join("src/b.ts"),
+        "import { a } from './index'; export const b = () => a; export function run(code: string) { return eval(code); }\n",
+    )
+    .unwrap();
+    let explicit = compare(
+        &run,
+        &[
+            "health",
+            "--explain",
+            "--no-findings-gate",
+            "--min-severity",
+            "high",
+        ],
+        "analyze",
+        json!({"kind":"health","findings_gate":false,"min_severity":"high"}),
+    );
+    failed(&explicit, "health-min-severity");
+
+    for (args, tool, mut params, gate) in [
+        (
+            &["health", "--explain"][..],
+            "analyze",
+            json!({"kind":"health"}),
+            "health-findings",
+        ),
+        (
+            &["architecture", "--explain"],
+            "analyze",
+            json!({"kind":"architecture"}),
+            "error-severity-findings",
+        ),
+        (
+            &["audit", "--explain", "--base", run.base.as_str()],
+            "audit",
+            json!({"base":run.base}),
+            "audit-verdict",
+        ),
+        (
+            &["security", "--candidates"],
+            "security",
+            json!({"candidates":true}),
+            "security-advisory",
+        ),
+    ] {
+        failed(&cli(&run.root, args), gate);
+        let args = [args, &["--no-findings-gate"]].concat();
+        params["findings_gate"] = json!(false);
+        let report = compare(&run, &args, tool, params);
+        assert_eq!(report["exit_code"], 0, "{gate}");
+        let outcome = &report["gate_outcomes"][gate];
+        assert_eq!(outcome["status"], "fail", "{gate}");
+        assert_eq!(outcome["enforced"], false, "{gate}");
+        let human = super::surfaces::command(&crate::fallow_binary(), super::env())
+            .current_dir(&run.root)
+            .args(&args)
+            .args(["--format", "human", "--quiet"])
+            .output()
+            .unwrap();
+        assert_eq!(human.status.code(), Some(0), "{args:?}: {human:?}");
+    }
+}

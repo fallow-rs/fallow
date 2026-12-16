@@ -842,12 +842,9 @@ fn dispatch_and_finalize(
             empty_analysis: std::env::var("FALLOW_CI_EMPTY_ANALYSIS").as_deref() == Ok("true"),
         });
     }
-    if gates::findings_gate_disabled()
-        && (dispatch.fail_on_findings
-            || matches!(&command, Some(Command::Health(args)) if args.min_severity.is_some()))
-    {
+    if gates::findings_gate_disabled() && dispatch.fail_on_findings {
         return Err(emit_input_error(
-            "Do not combine --no-findings-gate or findings-gate=false with --fail-on-findings, --ci or --min-severity.",
+            "Do not combine --no-findings-gate or findings-gate=false with --fail-on-findings or --ci.",
             output,
         ));
     }

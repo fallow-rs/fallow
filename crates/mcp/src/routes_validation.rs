@@ -421,13 +421,10 @@ impl Group {
             }
         }
         if args.get("findings_gate") == Some(&Value::Bool(false))
-            && (args.get("fail_on_findings") == Some(&Value::Bool(true))
-                || args
-                    .get("min_severity")
-                    .is_some_and(|value| !value.is_null()))
+            && args.get("fail_on_findings") == Some(&Value::Bool(true))
         {
             return Err(ValidationError::new(
-                "Do not combine findings_gate=false with fail_on_findings=true or min_severity.",
+                "Do not combine findings_gate=false with fail_on_findings=true.",
                 "findings_gate",
             ));
         }

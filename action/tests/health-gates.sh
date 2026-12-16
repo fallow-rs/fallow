@@ -48,7 +48,9 @@ assert_not_contains "$(cat "$RUNNER_TMP/argv")" "--report-only" "keep explicit g
 
 check_health_gate health health-min-severity 1 \
   '{"status":"fail","enforced":true,"observed":1,"threshold_label":"high"}' \
-  "${prefix}MIN_SEVERITY=high"
+  "${prefix}FINDINGS_GATE=false" "${prefix}MIN_SEVERITY=high"
+assert_contains "$(cat "$RUNNER_TMP/findings-gate")" "false" "keep only the severity floor"
+assert_contains "$(cat "$RUNNER_TMP/args")" "--min-severity high" "keep the explicit severity gate"
 assert_not_contains "$(cat "$RUNNER_TMP/args")" "--complexity" "keep all default sections with only a severity gate"
 
 check_health_gate health health-min-severity 1 \

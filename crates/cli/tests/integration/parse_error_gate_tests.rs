@@ -233,10 +233,31 @@ fn audit_applies_the_gate_over_the_whole_run() {
     let (armed, armed_json) = run_json(
         &project,
         "audit",
-        &["--base", "main", "--fail-on-parse-error"],
+        &[
+            "--base",
+            "main",
+            "--fail-on-parse-error",
+            "--no-findings-gate",
+        ],
     );
     assert_eq!(armed.code, 1, "stderr: {}", armed.stderr);
     assert_names_the_broken_file(&armed_json["gate_outcomes"]["parse-error"]);
+    assert_eq!(
+        armed_json["gate_outcomes"]["audit-verdict"]["enforced"],
+        false
+    );
+    let human = run_fallow_raw(&[
+        "audit",
+        "--root",
+        root_arg(&project),
+        "--base",
+        "main",
+        "--fail-on-parse-error",
+        "--no-findings-gate",
+        "--format",
+        "human",
+    ]);
+    assert_eq!(human.code, 1, "stderr: {}", human.stderr);
 }
 
 #[test]

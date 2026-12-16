@@ -397,7 +397,7 @@ pub struct GlobalArgs {
     pub fail_on_findings: bool,
 
     /// Report default findings verdicts without enforcing them. Explicit gates stay active.
-    /// Do not combine with --fail-on-findings, --ci or --min-severity.
+    /// Do not combine with --fail-on-findings or --ci.
     #[arg(long, global = true, help_heading = "Gates")]
     pub no_findings_gate: bool,
 

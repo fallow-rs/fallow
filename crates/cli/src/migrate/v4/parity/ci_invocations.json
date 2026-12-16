@@ -2,7 +2,7 @@
   "files": {
     ".gitlab-ci.yml": "include:\n  - local: /ci/fallow.yml\nvariables:\n  FALLOW_ISSUE_TYPES: unused-files\n  FALLOW_FAIL_ON_ISSUES: \"false\"\n",
     "ci/fallow.yml": "lint:\n  script:\n    - fallow dupes --fail-on-issues\n",
-    ".github/workflows/check.yml": "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dead-code\n          issue-types: unused-exports\n          fail-on-issues: true\n",
+    ".github/workflows/check.yml": "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dead-code\n          issue-types: unused-exports\n          fail-on-issues: true\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: health\n          fail-on-issues: false\n          min-severity: high\n",
     "scripts/lint.sh": "fallow dead-code --unused-files\n"
   },
   "default": {
@@ -19,7 +19,7 @@
         },
         {
           "path": ".github/workflows/check.yml",
-          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -4,5 +4,5 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: dead-code\n-          issue-types: unused-exports\n-          fail-on-issues: true\n+          only-rules: unused-export\n+          findings-gate: true\n"
+          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -4,10 +4,10 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: dead-code\n-          issue-types: unused-exports\n-          fail-on-issues: true\n+          only-rules: unused-export\n+          findings-gate: true\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: health\n-          fail-on-issues: false\n+          findings-gate: false\n           min-severity: high\n"
         },
         {
           "path": "ci/fallow.yml",
@@ -58,7 +58,7 @@
         },
         {
           "path": ".github/workflows/check.yml",
-          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -4,5 +4,5 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: dead-code\n-          issue-types: unused-exports\n-          fail-on-issues: true\n+          only-rules: unused-export\n+          findings-gate: true\n"
+          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -4,10 +4,10 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: dead-code\n-          issue-types: unused-exports\n-          fail-on-issues: true\n+          only-rules: unused-export\n+          findings-gate: true\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: health\n-          fail-on-issues: false\n+          findings-gate: false\n           min-severity: high\n"
         },
         {
           "path": "ci/fallow.yml",

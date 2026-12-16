@@ -138,9 +138,9 @@ Review the JSON preview. Run `fallow fix --plan <FILE>` separately
 on the same revision with the same scope and policy options.
 
 Use `--no-findings-gate` in any format to keep the default verdicts with
-`enforced: false`. Explicit gates, such as a minimum score, a baseline check
-or `security --gate`, stay active. Do not combine this flag with
-`--fail-on-findings`, `--ci` or `--min-severity`. These combinations exit 2.
+`enforced: false`. Explicit gates such as `--min-severity`, `--min-score`,
+baseline checks and `security --gate` stay active. Combining
+`--no-findings-gate` with `--fail-on-findings` or `--ci` exits 2.
 You can combine it with `--report-only` to disable all analysis gates.
 Replace the CLI flag `--fail-on-issues` with `--fail-on-findings`.
 

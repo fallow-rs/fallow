@@ -606,10 +606,13 @@ for (const kind of ["combined", "dead-code", "architecture", "duplication", "hea
   );
 }
 await assert.rejects(audit({ findingsGate: false, failOnFindings: true }), /findingsGate/);
-await assert.rejects(
-  analyze({ kind: "health", findingsGate: false, minSeverity: "high" }),
-  /minSeverity/,
-);
+const severityFloor = await analyze({
+  root,
+  kind: "health",
+  findingsGate: false,
+  minSeverity: "high",
+});
+assert.equal(severityFloor.gate_outcomes["health-min-severity"].enforced, true);
 const clones = await analyze({
   root: join(napiRoot, "../../tests/fixtures/duplicate-code"),
   kind: "duplication",

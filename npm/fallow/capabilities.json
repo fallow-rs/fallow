@@ -1221,7 +1221,7 @@
       "name": "--no-findings-gate",
       "type": "bool",
       "required": false,
-      "description": "Report default findings verdicts without enforcing them. Explicit gates stay active. Do not combine with --fail-on-findings, --ci or --min-severity",
+      "description": "Report default findings verdicts without enforcing them. Explicit gates stay active. Do not combine with --fail-on-findings or --ci",
       "possible_values": [
         "true",
         "false"

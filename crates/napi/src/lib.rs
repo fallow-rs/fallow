@@ -1277,11 +1277,6 @@ fn health_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> 
         input.explain_skipped.unwrap_or(false),
     )
     .map_err(|e| selection_error(&e))?;
-    if input.enforcement.findings_gate == Some(false) && input.min_severity.is_some() {
-        return Err(selection_error(
-            "Do not combine findingsGate=false with minSeverity.",
-        ));
-    }
     gates.baselines.health = input.baseline;
     input.enforcement.apply(&mut gates)?;
     options.analysis.gates = gates;
