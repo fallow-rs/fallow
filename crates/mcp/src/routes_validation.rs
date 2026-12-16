@@ -521,7 +521,7 @@ fn check_legacy_fields(
         if group.name == "analyze" && rule_shaped {
             return Err(ValidationError::new(
                 format!(
-                    "Unknown parameter '{old}' for analyze (kind = {kind}). Use '{rule_name}' with kind = dead-code, architecture, or health."
+                    "Unknown parameter '{old}' for analyze (kind = {kind}). Use '{rule_name}' with kind = dead-code, architecture, duplication, or health."
                 ),
                 old,
             ));
@@ -535,7 +535,7 @@ fn check_legacy_fields(
         if group.name == "analyze" {
             return Err(ValidationError::new(
                 format!(
-                    "Unknown parameter '{old}' for analyze (kind = {kind}). Use '{rule_name}' with kind = dead-code, architecture, or health, or '{analysis_name}' with kind = combined."
+                    "Unknown parameter '{old}' for analyze (kind = {kind}). Use '{rule_name}' with kind = dead-code, architecture, duplication, or health, or '{analysis_name}' with kind = combined."
                 ),
                 old,
             ));
@@ -558,7 +558,10 @@ fn looks_like_rule_list(value: &Value) -> bool {
         return false;
     };
     items.iter().filter_map(Value::as_str).any(|item| {
-        item.starts_with("unused-")
+        fallow_types::rules::RuleSurface::Duplication
+            .names()
+            .any(|(name, _)| item == name)
+            || item.starts_with("unused-")
             || matches!(
                 item,
                 "cycles"

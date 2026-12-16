@@ -221,7 +221,7 @@ where
 ///
 /// Returns a serde error when serialization or writing to the sink fails.
 pub fn write_duplication_json_output<Report, Group, W>(
-    writer: W,
+    mut writer: W,
     output: DuplicationOutput<Report, Group>,
     analysis_run_id: Option<&str>,
     root_prefix: &str,
@@ -232,14 +232,10 @@ where
     Group: Serialize,
     W: io::Write,
 {
-    let value = serialize_duplication_json_output(output, analysis_run_id)?;
-    let value = crate::wire::into_report(value);
-    crate::json_paths_stream::serialize_json_stripping_root_prefix(
-        writer,
-        &value,
-        root_prefix,
-        pretty,
-    )
+    let mut value = serialize_duplication_json_output(output, analysis_run_id)?;
+    // Marker finding IDs must use the same project-relative paths on every host.
+    crate::strip_root_prefix(&mut value, root_prefix);
+    crate::write_json(&mut writer, &crate::wire::into_report(value), pretty)
 }
 
 /// Inline suppression comment emitted for code duplication findings.

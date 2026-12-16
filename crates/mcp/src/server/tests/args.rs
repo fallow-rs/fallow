@@ -568,6 +568,8 @@ fn find_duplication_args_minimal() {
 #[test]
 fn find_duplication_args_with_all_options() {
     let params = FindDuplicationParams {
+        only_rules: Some(vec!["suppressions".to_string()]),
+        skip_rules: None,
         root: Some("/repo".to_string()),
         config: Some("fallow.toml".to_string()),
         allow_remote_extends: None,
@@ -612,6 +614,7 @@ fn find_duplication_args_with_all_options() {
             "--workspace",
             "@my/lib",
             "--no-package-baselines",
+            "--only-rules=suppressions",
             "--mode",
             "semantic",
             "--min-tokens",

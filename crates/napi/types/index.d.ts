@@ -68,6 +68,10 @@ export interface ArchitectureOptions extends AnalysisOptions, ReportOptions {
 export type DuplicationMode = 'exact' | 'structural' | 'loose' | 'strict' | 'mild' | 'weak' | 'semantic';
 
 export interface DuplicationOptions extends AnalysisOptions, ReportOptions {
+  /** Select duplication rules or groups, such as ["code-duplication"] or ["suppressions"]. An empty list selects none. */
+  onlyRules?: string[];
+  /** Exclude duplication rules or groups. Do not combine with onlyRules. */
+  skipRules?: string[];
   /** Ignore the per-package refs of `workspaces.changedSince` for this call. */
   noPackageBaselines?: boolean;
   /** Ignore the `baselines` config section for this call, as `--no-baseline` does. */

@@ -184,8 +184,8 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
     },
     ToolGuideSection {
         topic: "only_rules",
-        summary: "How to limit an architecture check.",
-        detail: r#"Set kind to "architecture" and only_rules to ["boundaries"] to check boundary rules. To omit these rules, use skip_rules with the same group."#,
+        summary: "How to select rules for architecture and duplication.",
+        detail: r#"Set kind to "architecture" and only_rules to ["boundaries"] to check boundary rules. For kind "duplication", use ["code-duplication"] for clones or ["suppressions"] for both marker rules. To select one marker rule, use ["stale-suppression"] or ["invalid-suppression-marker"]. Use skip_rules to exclude rules instead. An empty only_rules list selects no findings. An empty skip_rules list excludes none. If the config sets a requested marker rule to "off", check workspace_diagnostics for "requested-rule-off"."#,
     },
     ToolGuideSection {
         topic: "group_by",
@@ -397,7 +397,7 @@ pub const MUTATION_HINT: &str = r#"Use action "plan" with changed_since, paths o
 
 const FIX_HINT: &str = "After approval, pass the entire fix_preview report object as plan to fix_apply. Include protocol_version, fixes and the nested plan. Use the same root and scope. The server sets no_cache to true for fix_apply.";
 
-const ANALYZE_HINT: &str = r#"Select one kind. Use only_analyses or skip_analyses for combined (default). Use only_rules or skip_rules for dead-code, architecture or health. For unused exports, pass {kind:"dead-code",only_rules:["unused-export"]}. To limit dead-code to files, set file to an array of paths. Use top only for health, duplication or flags. The complexity and coverage-gaps groups select health findings. Each exceeded threshold has a separate row."#;
+const ANALYZE_HINT: &str = r#"Select one kind. Use only_analyses or skip_analyses for combined (default). Use only_rules or skip_rules for dead-code, architecture, duplication or health. For unused exports, pass {kind:"dead-code",only_rules:["unused-export"]}. To limit dead-code to files, set file to an array of paths. Use top only for health, duplication or flags. The complexity and coverage-gaps groups select health findings. Each exceeded threshold has a separate row."#;
 
 pub fn validation_hint(tool: &str) -> &'static str {
     match tool {

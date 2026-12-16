@@ -139,6 +139,7 @@ pub fn rule_selection(
             (RuleSurface::DeadCode, "dead-code"),
             (RuleSurface::Architecture, "architecture"),
             (RuleSurface::Health, "health"),
+            (RuleSurface::Duplication, "duplication"),
             (RuleSurface::Security, "security"),
         ]
         .into_iter()

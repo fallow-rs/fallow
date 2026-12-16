@@ -574,6 +574,9 @@ await assert.rejects(
   /boundary-violation/,
 );
 await assert.rejects(analyze({ kind: "dead-code", onlyRules: [], skipRules: [] }), /either/);
+await assert.rejects(analyze({ kind: "duplication", onlyRules: [], skipRules: [] }), /either/);
+await assert.rejects(analyze({ kind: "duplication", skipRules: ["unused-file"] }), /dead-code/);
+await assert.rejects(analyze({ kind: "duplication", onlyAnalyses: ["duplication"] }), /onlyRules/);
 await assert.rejects(analyze({ kind: "health", onlyAnalyses: ["health"] }), /combined/);
 await assert.rejects(analyze({ kind: "dead-code", onlyRules: ["unused-fil"] }), /unused-file/);
 for (const filters of [{ onlyAnalyses: ["architecture"] }, { skipAnalyses: ["dead-code"] }]) {

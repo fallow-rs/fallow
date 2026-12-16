@@ -272,7 +272,7 @@ impl Group {
                 };
                 validation::ValidationError::new(message, context)
             })?;
-        } else if matches!(kind, "dead-code" | "architecture") {
+        } else if matches!(kind, "dead-code" | "architecture" | "duplication") {
             let bad: Vec<&str> = ["only_analyses", "skip_analyses"]
                 .into_iter()
                 .filter(|key| args.contains_key(*key))
@@ -283,15 +283,14 @@ impl Group {
                     bad.join(", "),
                 ));
             }
-        }
-        if matches!(kind, "dead-code" | "architecture")
-            && args.get("only_rules").is_some_and(|v| !v.is_null())
-            && args.get("skip_rules").is_some_and(|v| !v.is_null())
-        {
-            return Err(validation::ValidationError::new(
-                "Use only_rules or skip_rules. These parameters exclude each other.",
-                "only_rules, skip_rules",
-            ));
+            if args.get("only_rules").is_some_and(|v| !v.is_null())
+                && args.get("skip_rules").is_some_and(|v| !v.is_null())
+            {
+                return Err(validation::ValidationError::new(
+                    "Use only_rules or skip_rules. These parameters exclude each other.",
+                    "only_rules, skip_rules",
+                ));
+            }
         }
         Ok(())
     }

@@ -369,8 +369,8 @@ pub fn duplication_with_payload_render_model<M: CloneMetadata>(
     Ok(output)
 }
 
-/// Stream duplication JSON from a prebuilt [`DuplicationReportPayload`] directly to
-/// `writer` while stripping the project-root prefix in flight.
+/// Write duplication JSON from a prebuilt [`DuplicationReportPayload`] with
+/// project-relative paths.
 ///
 /// # Errors
 ///

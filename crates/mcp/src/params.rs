@@ -452,6 +452,11 @@ pub struct InspectSimilarCodeParams {
 
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
 pub struct FindDuplicationParams {
+    /// Select duplication rules or groups. An empty list selects no findings.
+    pub only_rules: Option<Vec<String>>,
+    /// Exclude duplication rules or groups. Do not combine with only_rules.
+    pub skip_rules: Option<Vec<String>>,
+
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 

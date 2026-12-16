@@ -648,8 +648,7 @@ pub(super) fn trace_clone_options_from_params(
             ignore_symlinks: params.ignore_symlinks,
             cross_language: params.cross_language,
             ignore_imports: params.ignore_imports,
-            top: None,
-            include_fragments: None,
+            ..DuplicationOptions::default()
         },
         target: trace_clone_target(params)?,
     })

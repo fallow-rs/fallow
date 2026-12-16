@@ -99,6 +99,8 @@ struct DuplicationOptions {
     workspace: Option<Vec<String>>,
     changed_workspaces: Option<String>,
     explain: Option<bool>,
+    only_rules: Option<Vec<String>>,
+    skip_rules: Option<Vec<String>>,
     mode: Option<String>,
     near: Option<bool>,
     min_tokens: Option<u32>,
@@ -524,6 +526,12 @@ impl ToApiOptions for DuplicationOptions {
     fn to_api(self, env: EnvSnapshot) -> napi::Result<api::DuplicationOptions> {
         let value = self;
         Ok(api::DuplicationOptions {
+            selection: fallow_types::mcp_manifest::rule_selection(
+                value.only_rules.as_deref(),
+                value.skip_rules.as_deref(),
+                fallow_types::rules::RuleSurface::Duplication,
+            )
+            .map_err(|error| selection_error(&error))?,
             analysis: map_common_options(
                 CommonOptionsInput {
                     root: value.root,
@@ -954,20 +962,51 @@ impl AuditInput {
     }
 }
 
-fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
+fn validate_selection_input(kind: &Value, args: &Value) -> napi::Result<()> {
+    let accepts_rules = matches!(
+        kind.as_str(),
+        Some("dead-code" | "architecture" | "duplication" | "health")
+    );
+    let (only, skip) = if accepts_rules {
+        ("onlyRules", "skipRules")
+    } else {
+        ("onlyAnalyses", "skipAnalyses")
+    };
     for (old, new) in [
-        ("only", "onlyAnalyses"),
-        ("skip", "skipAnalyses"),
+        ("only", only),
+        ("skip", skip),
         ("select", "onlyRules"),
         ("deselect", "skipRules"),
     ] {
         if args.get(old).is_some() {
             return Err(napi::Error::new(
                 Status::InvalidArg,
-                format!("Unknown parameter '{old}'. Use {new}."),
+                if kind == "flags" {
+                    format!("Remove '{old}'. The flags analysis does not accept a selection.")
+                } else {
+                    format!("Unknown parameter '{old}'. Use {new}.")
+                },
             ));
         }
     }
+    if kind == "flags" && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some())
+    {
+        return Err(napi::Error::new(
+            Status::InvalidArg,
+            "Use onlyAnalyses or skipAnalyses with kind = combined.",
+        ));
+    }
+    if accepts_rules && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some()) {
+        return Err(napi::Error::new(
+            Status::InvalidArg,
+            "Use onlyRules or skipRules for rules. Use onlyAnalyses or skipAnalyses with kind = combined for analyses.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
+    validate_selection_input(kind, args)?;
     if kind == "architecture" {
         for (old, rule) in [
             ("cycles", "cycles"),
@@ -981,22 +1020,6 @@ fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
                 ));
             }
         }
-    }
-    if matches!(kind.as_str(), Some("health" | "duplication" | "flags"))
-        && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some())
-    {
-        return Err(napi::Error::new(
-            Status::InvalidArg,
-            "Use onlyAnalyses or skipAnalyses with kind = combined.",
-        ));
-    }
-    if matches!(kind.as_str(), Some("dead-code" | "architecture"))
-        && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some())
-    {
-        return Err(napi::Error::new(
-            Status::InvalidArg,
-            "Use onlyRules or skipRules for rules. Use onlyAnalyses or skipAnalyses with kind = combined for analyses.",
-        ));
     }
     if matches!(
         kind.as_str(),
