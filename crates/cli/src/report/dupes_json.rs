@@ -225,6 +225,7 @@ mod tests {
 
     #[test]
     fn streamed_dupes_json_matches_dom_document_byte_for_byte() {
+        // JSON file tests temporarily set the process-wide telemetry run ID.
         let _guard = sink::test_guard();
         let root = Path::new("/project");
         let report = sample_report(root);
@@ -249,7 +250,7 @@ mod tests {
                     .expect("dom document");
                     let expected = format!("{}\n", style.serialize(&doc).expect("dom serialize"));
 
-                    let (actual, code) = sink::capture(|| {
+                    let (actual, code) = sink::capture_bytes(|| {
                         print_duplication_json(
                             &report,
                             root,
@@ -261,7 +262,8 @@ mod tests {
                     });
                     assert_eq!(code, ExitCode::SUCCESS);
                     assert_eq!(
-                        actual, expected,
+                        actual,
+                        expected.as_bytes(),
                         "mismatch for explain={explain}, include_fragments={include_fragments}, style={style:?}"
                     );
                 }
