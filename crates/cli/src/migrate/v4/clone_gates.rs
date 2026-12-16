@@ -15,6 +15,7 @@ pub(super) struct CloneStep {
 }
 
 enum Insertion {
+    SharedDefaults,
     Input(usize),
     Variables(usize),
 }
@@ -128,6 +129,12 @@ impl CloneStep {
         })
     }
 
+    /// Includes can add jobs that inherit a global gate variable.
+    pub(super) fn shared_defaults(mut self) -> Self {
+        self.insertion = self.insertion.map(|_| Insertion::SharedDefaults);
+        self
+    }
+
     fn insert(&self, lines: &mut [String]) -> bool {
         let Some(command) = self.command_line.and_then(|at| key_line(&lines[at - 1])) else {
             return false;
@@ -138,7 +145,7 @@ impl CloneStep {
         let (number, variables) = match self.insertion {
             Some(Insertion::Input(at)) => (at, false),
             Some(Insertion::Variables(at)) => (at, true),
-            None => return false,
+            Some(Insertion::SharedDefaults) | None => return false,
         };
         let line = &mut lines[number - 1];
         let Some(key) = key_line(line) else {
@@ -164,6 +171,8 @@ impl CommandMode {
         for step in steps {
             if step.conditional {
                 self.notices.push((step.line, format!("Check the dynamic inputs. The v3 {} failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `{}` for those runs.", step.host, step.promotion)));
+            } else if matches!(step.insertion, Some(Insertion::SharedDefaults)) {
+                self.notices.push((step.line, format!("The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Check jobs in `.gitlab-ci.yml` and its included files. Set `rules.code-duplication: error` or add `{}` only to duplication jobs.", step.promotion)));
             } else if self.health_gates.preserve && step.insert(lines) {
                 self.notices.push((step.line, format!("Added `{}` to fail on any clone group. This also promotes `invalid-suppression-marker` and `stale-suppression` warnings to errors.", step.promotion)));
             } else {

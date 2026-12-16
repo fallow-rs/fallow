@@ -84,8 +84,9 @@ not change audit, the health score or `--trace`. Use `duplication.ignore`
 to exclude files from detection.
 
 For `command: audit`, `fail-on-findings: true` fails the verdict on counted
-warnings. Each finding keeps its severity. With `fail-on-findings: false`, the Action passes
-no flag, so `audit.failOnFindings: true` in the config still applies.
+warnings. Each finding keeps its severity. With `fail-on-findings: false`,
+the Action passes no flag, so `audit.failOnFindings: true` in the config
+still applies.
 Keep `findings-gate: true` with `fail-on-findings: true`. The `min-severity`
 gate stays active with `findings-gate: false`. Set
 `fail-on-empty-analysis: true` to check for a run that analyzed no source

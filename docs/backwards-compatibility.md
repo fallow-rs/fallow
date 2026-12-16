@@ -174,6 +174,9 @@ any configured threshold gate report `skipped`. Audit uses
 the health score or `--trace`. Use `duplication.ignore` to exclude files
 from detection.
 
+Fallow saves and matches a duplication baseline against all detected
+groups. The rule severity changes only which groups the run reports.
+
 For a duplication step, `migrate v4 --preserve-v3-defaults` enables
 `fail-on-findings` or `FALLOW_FAIL_ON_FINDINGS`. This also promotes
 `invalid-suppression-marker` and `stale-suppression` warnings to errors.

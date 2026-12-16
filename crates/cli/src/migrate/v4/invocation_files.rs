@@ -91,6 +91,7 @@ pub(super) fn add(
         let mut mode = CommandMode {
             health_gates,
             format_from_env: edit.before.contains("FALLOW_FORMAT"),
+            gitlab_include: matches!(kind, Kind::GitLab) && path != root.join(".gitlab-ci.yml"),
             notices: Vec::new(),
         };
         let after = match kind {
@@ -241,7 +242,7 @@ fn selections(source: &str, kind: Kind) -> Requests {
             .0
             .requests
         }
-        Kind::GitLab => gitlab_variables(source, document.root()).requests,
+        Kind::GitLab => gitlab_variables(source, document.root(), false).requests,
         Kind::PackageJson => requests,
     }
 }
@@ -304,6 +305,7 @@ fn manual_note(reason: &str, command: &str) -> String {
 struct CommandMode {
     health_gates: HealthGateOptions,
     format_from_env: bool,
+    gitlab_include: bool,
     notices: Vec<Note>,
 }
 
@@ -662,7 +664,7 @@ struct CiLines {
     headers: FxHashSet<usize>,
     inputs: Vec<Vec<usize>>,
     clone_steps: Vec<CloneStep>,
-    shared_health_command: Option<usize>,
+    shared_health_command: Option<(usize, &'static str)>,
 }
 
 impl CiLines {
@@ -768,27 +770,45 @@ fn fallow_template_key(parent: support::yaml::YamlNode<'_>) -> Option<support::y
         .find_map(|(key, _)| (key.as_str() == Some("extends")).then_some(key))
 }
 
-fn gitlab_variables(source: &str, root: support::yaml::YamlNode<'_>) -> CiLines {
-    let mut groups = CiLines::default();
+/// A global health gate also applies to jobs that replace the command.
+fn shared_health_command(
+    source: &str,
+    root: support::yaml::YamlNode<'_>,
+    cross_file: bool,
+) -> Option<(usize, &'static str)> {
+    let command = root.get("variables")?.get("FALLOW_COMMAND")?;
+    if command.as_str()? != "health" {
+        return None;
+    }
+    let reason = if cross_file {
+        "Check health jobs in `.gitlab-ci.yml` and its included files."
+    } else if root.as_mapping()?.values().any(|job| {
+        job.get("variables")
+            .and_then(|vars| vars.get("FALLOW_COMMAND"))
+            .is_some_and(|value| value.as_str() != Some("health"))
+    }) {
+        "Other jobs override `FALLOW_COMMAND`."
+    } else {
+        return None;
+    };
+    Some((line_of(source, command.byte_range()?.start) - 1, reason))
+}
+
+fn gitlab_variables(source: &str, root: support::yaml::YamlNode<'_>, included: bool) -> CiLines {
+    let cross_file = included || root.get("include").is_some();
+    let mut groups = CiLines {
+        shared_health_command: shared_health_command(source, root, cross_file),
+        ..CiLines::default()
+    };
     let jobs = root.as_mapping().into_iter().flat_map(|map| map.values());
     let defaults = root.get("variables");
     let mut has_job = false;
-    let mut overrides_health = false;
     for (global, parent) in jobs.map(|job| (false, job)).chain([(true, root)]) {
         groups.headers.extend(mapping_lines(source, parent));
         groups
             .requests
             .scripts(parent, &["script", "before_script", "after_script"]);
         let vars = parent.get("variables");
-        if let Some(command) = vars.and_then(|v| v.get("FALLOW_COMMAND")) {
-            if global && overrides_health && command.as_str() == Some("health") {
-                groups.shared_health_command = command
-                    .byte_range()
-                    .map(|span| line_of(source, span.start) - 1);
-            } else if !global && command.as_str() != Some("health") {
-                overrides_health = true;
-            }
-        }
         let selection = vars.and_then(|v| {
             [
                 "FALLOW_COMMAND",
@@ -815,7 +835,11 @@ fn gitlab_variables(source: &str, root: support::yaml::YamlNode<'_>) -> CiLines 
                 Kind::GitLab,
             )
         {
-            groups.clone_steps.push(candidate);
+            groups.clone_steps.push(if global && cross_file {
+                candidate.shared_defaults()
+            } else {
+                candidate
+            });
         }
         if let Some(variables) = vars {
             groups.requests.private_leak |= selects_private_leak_in_inputs(
@@ -1044,7 +1068,7 @@ fn gitlab(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String
         return source.to_owned();
     };
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
-    let mut groups = gitlab_variables(source, document.root());
+    let mut groups = gitlab_variables(source, document.root(), mode.gitlab_include);
     groups.exclude_anchors(&anchored_lines(&lines, notes));
     command_lines(
         &mut lines,
@@ -1081,7 +1105,7 @@ fn rewrite_variables(
     indices: &[usize],
     notes: &mut Vec<Note>,
     health_gates: HealthGateOptions,
-    shared_health_command: Option<usize>,
+    shared_health_command: Option<(usize, &'static str)>,
 ) {
     let command_name = indices.iter().find_map(|&at| {
         key_line(&lines[at])
@@ -1136,6 +1160,16 @@ fn rewrite_variables(
             lines[index] = render(&line, &key, new_key, &value);
         }
     }
+    rewrite_gitlab_gate(lines, indices, notes, health_gates, shared_health_command);
+}
+
+fn rewrite_gitlab_gate(
+    lines: &mut [String],
+    indices: &[usize],
+    notes: &mut Vec<Note>,
+    mut health_gates: HealthGateOptions,
+    shared_health_command: Option<(usize, &'static str)>,
+) {
     let entries: Vec<MappingEntry<'_>> = indices
         .iter()
         .filter_map(|&index| {
@@ -1146,21 +1180,24 @@ fn rewrite_variables(
             })
         })
         .collect();
+    // For shared defaults, show the proposed edit as a job-level note in
+    // both modes. A global opt-out conflicts with promotion in other jobs.
+    let shared = shared_health_command.filter(|(index, _)| indices.contains(index));
+    health_gates.preserve |= shared.is_some();
     match classify_gitlab_variables(&entries, health_gates) {
-        // A global opt-out would also disable gates in jobs that select
-        // another command. It conflicts with promotion in duplication jobs.
-        Some(CiHealthAction::InsertLine { after_index, .. })
-            if Some(after_index) == shared_health_command =>
-        {
-            notes.push((
-                after_index + 1,
-                r#"Other jobs override `FALLOW_COMMAND`. Set `FALLOW_FINDINGS_GATE: "false"` only in the health jobs that should keep the v3 behavior"#.to_owned(),
-            ));
-        }
         Some(CiHealthAction::InsertLine {
             after_index,
             line_body,
-        }) => append_mapping_line(lines, after_index, line_body),
+        }) => {
+            if let Some((_, reason)) = shared {
+                notes.push((
+                    after_index + 1,
+                    format!("In v4, `FALLOW_COMMAND: health` gates on blocking findings. {reason} Set `{line_body}` only in the health jobs that should keep the v3 behavior"),
+                ));
+            } else {
+                append_mapping_line(lines, after_index, line_body);
+            }
+        }
         Some(CiHealthAction::Note(line, note)) => notes.push((line, note.to_owned())),
         None => {}
     }

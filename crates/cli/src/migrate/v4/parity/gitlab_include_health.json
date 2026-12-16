@@ -1,0 +1,69 @@
+{
+  "files": {
+    ".gitlab-ci.yml": "include:\n  - local: /ci/jobs.yml\nvariables:\n  FALLOW_COMMAND: dupes\n",
+    "ci/jobs.yml": "scan:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: health\n    FALLOW_SCORE: \"true\"\n"
+  },
+  "default": {
+    "exit": 0,
+    "output": {
+      "kind": "migrate-v4",
+      "protocol_version": 1,
+      "schema_version": 1,
+      "dry_run": true,
+      "changes": [
+        {
+          "path": ".gitlab-ci.yml",
+          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,4 +1,4 @@\n include:\n   - local: /ci/jobs.yml\n variables:\n-  FALLOW_COMMAND: dupes\n+  FALLOW_COMMAND: duplication\n"
+        }
+      ],
+      "notes": [
+        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
+        ".gitlab-ci.yml:4: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Check jobs in `.gitlab-ci.yml` and its included files. Set `rules.code-duplication: error` or add `FALLOW_FAIL_ON_FINDINGS: \"true\"` only to duplication jobs.",
+        ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
+        "ci/jobs.yml:4: left unchanged. In v4, `FALLOW_COMMAND: health` gates on blocking findings for every section, format, and `FALLOW_MIN_SCORE` run. Add `FALLOW_FINDINGS_GATE: \"false\"` (or run `fallow migrate v4 --preserve-v3-defaults`) to keep v3 behavior while leaving explicit gates active.",
+        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
+      ],
+      "exit_code": 0,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      }
+    }
+  },
+  "preserve": {
+    "exit": 0,
+    "output": {
+      "kind": "migrate-v4",
+      "protocol_version": 1,
+      "schema_version": 1,
+      "dry_run": true,
+      "changes": [
+        {
+          "path": ".fallowrc.json",
+          "diff": "--- v3/.fallowrc.json\n+++ v4/.fallowrc.json\n@@ -0,0 +1,78 @@\n+{\n+  \"security\": {\n+    \"candidates\": [\n+      \"security-sinks\",\n+      \"server-leaks\"\n+    ]\n+  },\n+  \"rules\": {\n+    \"unused-file\": \"error\",\n+    \"unused-export\": \"error\",\n+    \"unused-type\": \"error\",\n+    \"unused-dependency\": \"error\",\n+    \"unused-dev-dependency\": \"warn\",\n+    \"unused-optional-dependency\": \"warn\",\n+    \"unused-enum-member\": \"error\",\n+    \"unused-class-member\": \"error\",\n+    \"unused-namespace-member\": \"warn\",\n+    \"unused-store-member\": \"warn\",\n+    \"unprovided-inject\": \"warn\",\n+    \"unrendered-component\": \"warn\",\n+    \"unused-component-prop\": \"warn\",\n+    \"unused-component-emit\": \"warn\",\n+    \"unused-component-input\": \"warn\",\n+    \"unused-component-output\": \"warn\",\n+    \"unused-svelte-event\": \"warn\",\n+    \"unused-effect-layer\": \"warn\",\n+    \"unused-tagged-error\": \"warn\",\n+    \"unproduced-catch-tag\": \"warn\",\n+    \"unused-server-action\": \"warn\",\n+    \"unused-load-data-key\": \"warn\",\n+    \"prop-drilling\": \"off\",\n+    \"thin-wrapper\": \"off\",\n+    \"duplicate-prop-shape\": \"off\",\n+    \"css-token-drift\": \"warn\",\n+    \"css-duplicate-block\": \"warn\",\n+    \"css-selector-complexity\": \"warn\",\n+    \"css-dead-surface\": \"warn\",\n+    \"css-broken-reference\": \"warn\",\n+    \"high-cyclomatic-complexity\": \"error\",\n+    \"high-cognitive-complexity\": \"error\",\n+    \"high-crap-score\": \"error\",\n+    \"long-file\": \"error\",\n+    \"unresolved-import\": \"error\",\n+    \"unlisted-dependency\": \"error\",\n+    \"unlisted-binary\": \"warn\",\n+    \"duplicate-export\": \"error\",\n+    \"duplicate-export-alias\": \"warn\",\n+    \"type-only-dependency\": \"warn\",\n+    \"test-only-dependency\": \"warn\",\n+    \"dev-dependency-in-production\": \"warn\",\n+    \"circular-dependency\": \"error\",\n+    \"re-export-cycle\": \"warn\",\n+    \"package-cycle\": \"warn\",\n+    \"boundary-violation\": \"error\",\n+    \"boundary-coverage\": \"error\",\n+    \"boundary-call-violation\": \"error\",\n+    \"feature-flag\": \"off\",\n+    \"stale-suppression\": \"warn\",\n+    \"missing-suppression-reason\": \"off\",\n+    \"unused-catalog-entry\": \"warn\",\n+    \"empty-catalog-group\": \"warn\",\n+    \"unresolved-catalog-reference\": \"error\",\n+    \"unused-dependency-override\": \"warn\",\n+    \"misconfigured-dependency-override\": \"error\",\n+    \"policy-violation\": \"warn\",\n+    \"invalid-client-export\": \"warn\",\n+    \"mixed-client-server-barrel\": \"warn\",\n+    \"misplaced-directive\": \"warn\",\n+    \"route-collision\": \"error\",\n+    \"dynamic-segment-name-conflict\": \"error\",\n+    \"weakened-test\": \"warn\",\n+    \"added-suppression\": \"warn\",\n+    \"test-only-branch\": \"warn\",\n+    \"diverged-clone-sibling\": \"off\",\n+    \"added-dependency\": \"off\",\n+    \"introduced-clone-group\": \"warn\"\n+  }\n+}\n"
+        },
+        {
+          "path": ".gitlab-ci.yml",
+          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,4 +1,4 @@\n include:\n   - local: /ci/jobs.yml\n variables:\n-  FALLOW_COMMAND: dupes\n+  FALLOW_COMMAND: duplication\n"
+        },
+        {
+          "path": "ci/jobs.yml",
+          "diff": "--- v3/ci/jobs.yml\n+++ v4/ci/jobs.yml\n@@ -2,4 +2,5 @@\n   extends: .fallow\n   variables:\n     FALLOW_COMMAND: health\n+    FALLOW_FINDINGS_GATE: \"false\"\n     FALLOW_SCORE: \"true\"\n"
+        }
+      ],
+      "notes": [
+        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
+        ".gitlab-ci.yml:4: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Check jobs in `.gitlab-ci.yml` and its included files. Set `rules.code-duplication: error` or add `FALLOW_FAIL_ON_FINDINGS: \"true\"` only to duplication jobs.",
+        ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
+        "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
+      ],
+      "exit_code": 0,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      }
+    }
+  }
+}

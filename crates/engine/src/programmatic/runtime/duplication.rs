@@ -288,9 +288,7 @@ pub(super) fn run_duplication_report_with_session(
     start: Instant,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     let mut report = run_report.report;
-    crate::duplication::apply_clone_severities(&mut report, session.config(), run_report.command);
-    // The baseline compares with the enabled groups, before the scope
-    // and `top` narrow the report, as in `fallow duplication`.
+    // Compare all detected groups before severity, scope and display filters.
     let duplication_config = build_duplication_config(options, &session.config().duplication);
     let baseline_staleness = apply_run_duplication_baseline(
         &mut report,
@@ -299,6 +297,7 @@ pub(super) fn run_duplication_report_with_session(
         run_report.focused_on_changed_files,
         &duplication_config,
     )?;
+    crate::duplication::apply_clone_severities(&mut report, session.config(), run_report.command);
     let workspace_roots = workspace_roots_for_session(resolved, session)?;
     crate::duplication::apply_scope(
         &mut report,

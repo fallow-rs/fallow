@@ -399,12 +399,11 @@ fn execute_duplication_inner(
         .flags
         .contains(DuplicationFlags::RETAIN_UNFILTERED_REPORT)
         .then(|| report.clone());
-    apply_clone_severities(&mut report, &config, opts.run.run().command());
-    // A global ref narrows detection. A package map narrows only the
-    // report, so the baseline sees every enabled group in that case.
+    // Duplication and audit share a baseline of all detected groups.
     save_duplication_baseline(&report, &config, opts)?;
     let baseline_staleness =
         apply_duplication_baseline(&mut report, &config, opts, effective_changed_files)?;
+    apply_clone_severities(&mut report, &config, opts.run.run().command());
     filter_duplication_report(&mut report, opts, &config, &change_scope)?;
     let clones = analysis::measure_clones(&mut report, opts, &config, &mut workspace_diagnostics);
 
