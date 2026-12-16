@@ -436,9 +436,21 @@ fn is_command(word: &str) -> bool {
     SUBCOMMANDS.contains(&word) || paths::lookup(word).is_some()
 }
 
-/// Locate the first command before looking for section flags. A file named
-/// like a command after a different command must stay a file.
-fn renamed_names(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
+fn unsupported_decision_option<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
+    let mut args = tokens.iter();
+    while let Some(arg) = args.next() {
+        let flag = arg.text.split('=').next().unwrap_or_default();
+        if !paths::decision_option(flag) {
+            return Some(arg.text);
+        }
+        if takes_value(arg.text) || arg.text == "--max-decisions" {
+            args.next();
+        }
+    }
+    None
+}
+
+fn renamed_flags(tokens: &[Token<'_>]) -> Vec<Change> {
     let mut changes = Vec::new();
     for token in tokens {
         if let Some(rest) = token.text.strip_prefix("--fail-on-issues")
@@ -447,6 +459,13 @@ fn renamed_names(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String
             changes.push((token.start, token.end, format!("--fail-on-findings{rest}")));
         }
     }
+    changes
+}
+
+/// Locate the first command before looking for section flags. A file named
+/// like a command after a different command must stay a file.
+fn renamed_names(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
+    let mut changes = renamed_flags(tokens);
     let Some(mut index) = first_subcommand(tokens) else {
         return Ok(changes);
     };
@@ -460,22 +479,15 @@ fn renamed_names(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String
     };
     let tail = &tokens[index + 1..];
     if row.kind == paths::Kind::PathToFlag {
-        let mut skip = false;
-        for (pos, arg) in tokens.iter().enumerate() {
-            if skip || pos == index || (help && pos + 1 == index) {
-                skip = false;
-                continue;
-            }
-            let flag = arg.text.split('=').next().unwrap_or_default();
-            if !paths::decision_option(flag) {
-                return Err(format!(
-                    "Replace `fallow {}` by hand. Check `{}` before you use `fallow {}`.",
-                    invocation_text(line, tokens),
-                    arg.text,
-                    row.new
-                ));
-            }
-            skip = takes_value(arg.text) || arg.text == "--max-decisions";
+        let prefix = &tokens[..index - usize::from(help)];
+        if let Some(arg) =
+            unsupported_decision_option(prefix).or_else(|| unsupported_decision_option(tail))
+        {
+            return Err(format!(
+                "Replace `fallow {}` by hand. Check `{arg}` before you use `fallow {}`.",
+                invocation_text(line, tokens),
+                row.new
+            ));
         }
     }
     let child = first_word(tail).map(|pos| tail[pos].text);

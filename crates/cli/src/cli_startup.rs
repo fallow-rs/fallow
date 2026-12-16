@@ -630,6 +630,33 @@ fn companion_operation(argv: &[std::ffi::OsString]) -> Option<usize> {
     matches!(operation.as_deref(), Some("setup" | "cleanup")).then_some(child)
 }
 
+fn check_command_path(
+    root: &clap::Command,
+    argv: &[std::ffi::OsString],
+    start: usize,
+    name: &str,
+    help: bool,
+) -> Result<(), clap::Error> {
+    let Some(message) = removed_command(argv, start, help) else {
+        return Ok(());
+    };
+    if name == "config" {
+        let mut config = root
+            .find_subcommand("config")
+            .unwrap()
+            .clone()
+            .bin_name("fallow config");
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand,
+            format!("{}\n{message}\n", config.render_help()),
+        ));
+    }
+    Err(clap::Error::raw(
+        clap::error::ErrorKind::InvalidSubcommand,
+        message,
+    ))
+}
+
 fn parse_host_args(
     mut argv: Vec<std::ffi::OsString>,
     extensions: &[crate::ext_dispatch::ExtensionCommand],
@@ -639,24 +666,8 @@ fn parse_host_args(
     let mut tokens = argv.iter().map(|arg| arg.to_string_lossy().into_owned());
     let (first, help) = command_token(&mut tokens).unzip();
     let start = argv.len() - tokens.len() - usize::from(first.is_some());
-    if first.is_some()
-        && let Some(message) = removed_command(&argv, start, help == Some(true))
-    {
-        if first.as_deref() == Some("config") {
-            let mut config = root
-                .find_subcommand("config")
-                .unwrap()
-                .clone()
-                .bin_name("fallow config");
-            return Err(clap::Error::raw(
-                clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand,
-                format!("{}\n{message}\n", config.render_help()),
-            ));
-        }
-        return Err(clap::Error::raw(
-            clap::error::ErrorKind::InvalidSubcommand,
-            message,
-        ));
+    if let Some(name) = first.as_deref() {
+        check_command_path(&root, &argv, start, name, help == Some(true))?;
     }
     let (first, start) = match first.as_deref() {
         Some("setup") if !crate::ext_dispatch::LINKED => {
