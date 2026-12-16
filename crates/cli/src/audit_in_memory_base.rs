@@ -41,6 +41,7 @@ use super::{
     compute_brief_test_reach, compute_brief_test_reach_base_exports, diff_touched_exports,
     review_deltas, shared_diff,
 };
+use crate::base_worktree::git_rev_parse;
 use crate::check::{ArchitectureSelection, FindingFilters, RunHandover};
 use crate::health::HealthResult;
 
@@ -288,17 +289,23 @@ fn is_pre_head_eligible(backend: &AuditArtifacts<'_>, input: &AuditRunInput<'_>)
         && is_in_memory_base_path_candidate(&input.changed_files, input.cache_dir)
 }
 
-fn prepare_base_git_inputs(
-    backend: &AuditArtifacts<'_>,
-    input: &AuditRunInput<'_>,
-) -> Result<PreparedBaseGit, ExitCode> {
+struct BaseGitInputs {
+    base_sha: String,
+    renames: Vec<RenamedFile>,
+    base_is_ancestor: bool,
+    inspected: InMemoryBaseFiles,
+}
+
+fn inspect_base_git_inputs(input: &AuditRunInput<'_>) -> Option<BaseGitInputs> {
+    // A branch can move between reading its files and keying the snapshot.
+    let base_sha = git_rev_parse(input.root, &format!("{}^{{commit}}", input.base_ref))?;
     let (renames, base_is_ancestor, inspected) = std::thread::scope(|scope| {
-        let renames_handle = scope.spawn(|| renamed_files(input.root, input.base_ref));
-        let ancestor_handle = scope.spawn(|| is_git_ancestor(input.root, input.base_ref));
+        let renames_handle = scope.spawn(|| renamed_files(input.root, &base_sha));
+        let ancestor_handle = scope.spawn(|| is_git_ancestor(input.root, &base_sha));
         let inspected = inspect_base_files_for_in_memory(
             input.root,
             input.cache_dir,
-            input.base_ref,
+            &base_sha,
             &input.changed_files,
             input.compare_line_counts,
         );
@@ -306,11 +313,30 @@ fn prepare_base_git_inputs(
         let base_is_ancestor = ancestor_handle.join().unwrap_or(false);
         (renames, base_is_ancestor, inspected)
     });
+    Some(BaseGitInputs {
+        base_sha,
+        renames,
+        base_is_ancestor,
+        inspected,
+    })
+}
+
+fn prepare_base_git_inputs(
+    backend: &AuditArtifacts<'_>,
+    changed_files: &FxHashSet<PathBuf>,
+    git: BaseGitInputs,
+) -> Result<PreparedBaseGit, ExitCode> {
+    let BaseGitInputs {
+        base_sha,
+        renames,
+        base_is_ancestor,
+        inspected,
+    } = git;
     if matches!(inspected, InMemoryBaseFiles::ReuseHead) {
         return Ok(PreparedBaseGit::ReuseHead);
     }
-    let focus = base_focus_files(&input.changed_files, &renames);
-    let cache_key = backend.base_cache_key(input.base_ref, &focus)?;
+    let focus = base_focus_files(changed_files, &renames);
+    let cache_key = backend.base_cache_key(&base_sha, &focus)?;
     if let Some(snapshot) = cache_key
         .as_ref()
         .and_then(|key| backend.load_cached_base(key))
@@ -368,7 +394,10 @@ pub(super) fn run_head_with_in_memory_base(
     if !is_pre_head_eligible(backend, input) {
         return Ok(None);
     }
-    match prepare_base_git_inputs(backend, input)? {
+    let Some(git) = inspect_base_git_inputs(input) else {
+        return Ok(None);
+    };
+    match prepare_base_git_inputs(backend, &input.changed_files, git)? {
         PreparedBaseGit::ReuseHead => run_head_reusing_base(backend, input),
         PreparedBaseGit::Cached(cached) => run_head_with_cached_base(backend, input, *cached),
         PreparedBaseGit::NeedBase(need) => run_head_capturing_base_delta(backend, input, *need),
