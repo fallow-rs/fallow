@@ -662,6 +662,7 @@ struct CiLines {
     headers: FxHashSet<usize>,
     inputs: Vec<Vec<usize>>,
     clone_steps: Vec<CloneStep>,
+    shared_health_command: Option<usize>,
 }
 
 impl CiLines {
@@ -772,12 +773,22 @@ fn gitlab_variables(source: &str, root: support::yaml::YamlNode<'_>) -> CiLines 
     let jobs = root.as_mapping().into_iter().flat_map(|map| map.values());
     let defaults = root.get("variables");
     let mut has_job = false;
+    let mut overrides_health = false;
     for (global, parent) in jobs.map(|job| (false, job)).chain([(true, root)]) {
         groups.headers.extend(mapping_lines(source, parent));
         groups
             .requests
             .scripts(parent, &["script", "before_script", "after_script"]);
         let vars = parent.get("variables");
+        if let Some(command) = vars.and_then(|v| v.get("FALLOW_COMMAND")) {
+            if global && overrides_health && command.as_str() == Some("health") {
+                groups.shared_health_command = command
+                    .byte_range()
+                    .map(|span| line_of(source, span.start) - 1);
+            } else if !global && command.as_str() != Some("health") {
+                overrides_health = true;
+            }
+        }
         let selection = vars.and_then(|v| {
             [
                 "FALLOW_COMMAND",
@@ -1051,7 +1062,14 @@ fn gitlab(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String
             shared,
             notes,
         );
-        rewrite_variables(source, &mut lines, &indices, notes, mode.health_gates);
+        rewrite_variables(
+            source,
+            &mut lines,
+            &indices,
+            notes,
+            mode.health_gates,
+            groups.shared_health_command,
+        );
     }
     mode.apply_clone_gates(&mut lines, groups.clone_steps);
     lines.concat()
@@ -1063,6 +1081,7 @@ fn rewrite_variables(
     indices: &[usize],
     notes: &mut Vec<Note>,
     health_gates: HealthGateOptions,
+    shared_health_command: Option<usize>,
 ) {
     let command_name = indices.iter().find_map(|&at| {
         key_line(&lines[at])
@@ -1128,6 +1147,16 @@ fn rewrite_variables(
         })
         .collect();
     match classify_gitlab_variables(&entries, health_gates) {
+        // A global opt-out would also disable gates in jobs that select
+        // another command. It conflicts with promotion in duplication jobs.
+        Some(CiHealthAction::InsertLine { after_index, .. })
+            if Some(after_index) == shared_health_command =>
+        {
+            notes.push((
+                after_index + 1,
+                r#"Other jobs override `FALLOW_COMMAND`. Set `FALLOW_FINDINGS_GATE: "false"` only in the health jobs that should keep the v3 behavior"#.to_owned(),
+            ));
+        }
         Some(CiHealthAction::InsertLine {
             after_index,
             line_body,
