@@ -229,16 +229,16 @@ pub(in crate::graph) fn propagate_star_re_export(input: StarReExportPropagation<
         if !star_source_filter_disabled() {
             STAR_NAME_CHECKS.set(STAR_NAME_CHECKS.get() + 1);
         }
-        let type_resolves = effective_exports.resolves_through(
+        let type_resolves = star_forwards_binding(
+            effective_exports,
             barrel_id,
-            name,
             source_id,
             name,
             ExportNamespace::Type,
         );
-        let value_resolves = effective_exports.resolves_through(
+        let value_resolves = star_forwards_binding(
+            effective_exports,
             barrel_id,
-            name,
             source_id,
             name,
             ExportNamespace::Value,
@@ -266,6 +266,26 @@ pub(in crate::graph) fn propagate_star_re_export(input: StarReExportPropagation<
         });
     }
     changed
+}
+
+/// Whether `export * from source` on the barrel supplies `name`. A declaration
+/// the barrel owns shadows the star, even when the source reaches that same
+/// declaration back through a re-export cycle (issue #6715).
+fn star_forwards_binding(
+    effective_exports: &EffectiveExportIndex,
+    barrel_id: FileId,
+    source_id: FileId,
+    name: &str,
+    namespace: ExportNamespace,
+) -> bool {
+    if let EffectiveExportResolution::Unique(binding) =
+        effective_exports.resolve(barrel_id, name, namespace)
+        && binding.origin_file() == barrel_id
+        && binding.origin_slot().is_some()
+    {
+        return false;
+    }
+    effective_exports.resolves_through(barrel_id, name, source_id, name, namespace)
 }
 
 /// Index the source module's named exports by name so the per-re-exported-name
