@@ -302,7 +302,13 @@ describe("Fallow VS Code extension", () => {
     assert.equal(result.check.unused_files.length, 1);
     assert.equal(result.check.unused_exports.length, 0);
     assert.equal(result.check.unused_optional_dependencies?.length, 1);
+    assert.equal(result.check.unused_files[0].finding_id, "unused-file:orphan");
+    assert.deepEqual(result.check.summary.by_rule, {
+      "unused-file": 1,
+      "unused-optional-dependency": 1,
+    });
     assert.equal(result.duplication.clone_groups.length, 1);
+    assert.equal(result.duplication.clone_groups[0].fingerprint, "duplicateName");
 
     // The sidebar's dead-code + duplication analysis must be ONE combined call,
     // never split into per-rule calls. Calls that are not the sidebar
@@ -328,7 +334,7 @@ describe("Fallow VS Code extension", () => {
     );
   });
 
-  it("forwards duplication settings to the CLI analysis path", async () => {
+  it("leaves duplication settings in the project config for v4", async () => {
     const config = vscode.workspace.getConfiguration("fallow");
     await config.update("duplication.mode", "mild", vscode.ConfigurationTarget.Workspace);
     await config.update("duplication.near", true, vscode.ConfigurationTarget.Workspace);
@@ -341,13 +347,10 @@ describe("Fallow VS Code extension", () => {
     await config.update("duplication.ignoreImports", true, vscode.ConfigurationTarget.Workspace);
 
     const analysisCalls = await runAnalysisAndReadCliLog(api);
+    assert.ok(analysisCalls.some((entry) => entry.command === "combined"));
     assert.ok(
-      analysisCalls.some(
-        (entry) =>
-          entry.args.join(" ") ===
-          "--format json --quiet --skip-analyses health --dupes-mode mild --dupes-near --dupes-threshold 0 --dupes-min-tokens 80 --dupes-min-lines 8 --dupes-min-occurrences 3 --dupes-skip-local --dupes-cross-language --dupes-ignore-imports",
-      ),
-      "combined analysis should include configured duplication settings",
+      analysisCalls.every((entry) => !entry.args.some((arg) => arg.startsWith("--dupes-"))),
+      "v4 combined analysis should omit legacy duplication flags",
     );
   });
 
