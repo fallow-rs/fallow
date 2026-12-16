@@ -50,7 +50,9 @@ mod trace;
 mod type_aware_config;
 
 pub use audit::run_audit;
-pub use audit::{AuditComparisonRun, AuditRequest, PreparedAudit};
+pub use audit::{
+    AuditComparisonRun, AuditFiles, AuditHost, AuditPass, AuditRequest, PreparedAudit,
+};
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use audit::{analysis_options_for_audit, resolve_audit_run};
 pub use combined::{
@@ -61,7 +63,8 @@ pub use combined::{run_combined, skipped_analyses};
 pub use config_baselines::CONFIG_BASELINE_MISSING;
 pub(crate) use config_baselines::RunBaselines;
 pub use dead_code::{
-    DeadCodeRequest, DeadCodeRetention, DuplicationOnSharedParse, SessionDeadCode,
+    DeadCodeEvidence, DeadCodeHost, DeadCodePipeline, DeadCodeRequest, DeadCodeRetention,
+    DuplicationOnSharedParse, SessionDeadCode,
 };
 pub use dead_code::{
     run_architecture, run_boundary_violations, run_circular_dependencies, run_dead_code,

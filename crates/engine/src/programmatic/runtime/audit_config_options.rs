@@ -22,7 +22,7 @@ pub(super) fn options_with_audit_config(
         gate,
         worsened,
         fail_on_warnings,
-        // The guardrail comparison uses the CLI audit backend.
+        // The CLI applies the guardrail comparison to the retained brief.
         fail_on_weakening: _,
         gate_test_files,
         // The run plan reads these keys.

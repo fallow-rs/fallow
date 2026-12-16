@@ -789,7 +789,7 @@ fn programmatic_base_snapshot_is_unregistered_during_base_analysis() {
     let analysis = analysis_options_for_audit(&options, "HEAD");
     let resolved = audit_section_context(&analysis).expect("context resolves");
     let run = resolve_audit_run(&options, &analysis).expect("run resolves");
-    let backend = ProgrammaticAuditBackend {
+    let host = ReportHost {
         options: &options,
         analysis: &analysis,
         resolved: &resolved,
@@ -797,6 +797,19 @@ fn programmatic_base_snapshot_is_unregistered_during_base_analysis() {
         config: head_config(&run).expect("head config"),
     };
 
+    let backend = PreparedAudit {
+        options: &options,
+        head: &run,
+        host: &host,
+        root,
+        cache_dir: &host.config.cache_dir,
+        base_ref: "HEAD",
+        inherited_base_refs: &[],
+        changed_files: FxHashSet::default(),
+        compare_line_counts: false,
+        include_base_sha: false,
+        retain_modules: false,
+    };
     let checkout = backend
         .create_base_checkout("HEAD", None)
         .unwrap_or_else(|_| panic!("base checkout is created"));

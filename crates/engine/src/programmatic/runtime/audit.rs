@@ -77,15 +77,9 @@ impl AuditRequest for &AuditOptions {
     }
 }
 
-/// An audit whose host has resolved the base and the scope.
-pub struct PreparedAudit<'a, B> {
-    /// Supplies the analysis passes and the base checkout.
-    pub backend: &'a B,
-    /// Scope and gate decisions for both sides.
-    pub input: AuditRunInput<'a>,
-    /// Read the merge base for reports that include both revisions.
-    pub include_base_sha: bool,
-}
+#[path = "audit_backend.rs"]
+mod backend;
+pub use backend::{AuditFiles, AuditHost, AuditPass, PreparedAudit};
 
 /// Comparison and revision identifiers for host rendering.
 pub struct AuditComparisonRun<A> {
@@ -95,29 +89,6 @@ pub struct AuditComparisonRun<A> {
     pub head_sha: Option<String>,
     /// Merge base of the requested ref and HEAD.
     pub base_sha: Option<String>,
-}
-
-impl<B: AuditBackend> AuditRequest for PreparedAudit<'_, B> {
-    type Output = Result<AuditComparisonRun<B::Analyses>, B::Error>;
-
-    fn execute(self) -> Self::Output {
-        let root = self.input.root;
-        let base = self.input.base_ref;
-        std::thread::scope(|scope| {
-            let head = scope.spawn(|| repo_refs::short_head_sha(root));
-            let merge_base = self
-                .include_base_sha
-                .then(|| scope.spawn(|| repo_refs::short_merge_base(root, base)));
-            let comparison = crate::audit::audit_run::run(self.backend, self.input);
-            let head_sha = head.join().unwrap_or(None);
-            let base_sha = merge_base.and_then(|worker| worker.join().unwrap_or(None));
-            Ok(AuditComparisonRun {
-                comparison: comparison?,
-                head_sha,
-                base_sha,
-            })
-        })
-    }
 }
 
 fn run_typed_audit(
@@ -172,7 +143,7 @@ fn audit_in_context(
             type_aware_config::TypeAwareCommand::Audit,
         )?;
     }
-    let backend = ProgrammaticAuditBackend {
+    let host = ReportHost {
         options,
         analysis,
         resolved,
@@ -180,20 +151,17 @@ fn audit_in_context(
         config,
     };
     let audit = run_audit(PreparedAudit {
-        backend: &backend,
+        options,
+        head: &run,
+        host: &host,
+        root: resolved.root(),
+        cache_dir: &config.cache_dir,
+        base_ref: &resolved_base.git_ref,
+        inherited_base_refs: &resolved_base.inherited_refs,
+        changed_files,
         include_base_sha: false,
-        input: AuditRunInput {
-            root: resolved.root(),
-            gate: options.gate.unwrap_or_default(),
-            worsened: options.worsened.unwrap_or_default(),
-            fail_on_warnings: options.fail_on_warnings.unwrap_or(false),
-            gate_test_files: options.gate_test_files.unwrap_or(false),
-            base_ref: &resolved_base.git_ref,
-            cache_dir: Some(&config.cache_dir),
-            changed_files,
-            inherited_base_refs: &resolved_base.inherited_refs,
-            compare_line_counts: config.health.file_lines_check_enabled(),
-        },
+        retain_modules: false,
+        compare_line_counts: config.health.file_lines_check_enabled(),
     })?;
     let Some(AuditRun {
         analyses, outcome, ..
@@ -256,7 +224,7 @@ fn finish_audit(
 }
 
 /// The typed runners of the programmatic audit.
-struct ProgrammaticAuditBackend<'a> {
+struct ReportHost<'a> {
     options: &'a AuditOptions,
     analysis: &'a AnalysisOptions,
     resolved: &'a ProgrammaticAnalysisContext,
@@ -265,69 +233,25 @@ struct ProgrammaticAuditBackend<'a> {
     config: &'a ResolvedConfig,
 }
 
-impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
+impl<'a> AuditHost for ReportHost<'a> {
     type Analyses = ProgrammaticAuditAnalyses<'a>;
     type Checkout = TemporaryBaseWorktree;
     type CacheKey = ();
     type Error = ProgrammaticError;
 
-    fn explicit_config_file(&self) -> Option<&Path> {
-        self.options.analysis.config_path.as_deref()
-    }
-
-    fn policy_evaluator(
-        &self,
-    ) -> Option<Box<dyn crate::diff_risk::policy_witness::PolicyEvaluator + '_>> {
-        Some(Box::new(
-            crate::diff_risk::policy_witness::RunPolicyEvaluator::new(
-                self.run,
-                Some(&self.config.cache_dir),
-            ),
-        ))
-    }
-
-    fn run_head(
-        &self,
-        changed_files: &FxHashSet<PathBuf>,
-    ) -> ProgrammaticResult<ProgrammaticAuditAnalyses<'a>> {
-        let subanalyses = run_audit_subanalyses_in_context(
-            self.options,
-            self.analysis,
-            AuditSide {
-                resolved: self.resolved,
-                run: self.run,
-                role: AuditSideRole::Head,
+    fn base_side(&self, root: &Path) -> crate::resolved_run::BaseSide {
+        crate::resolved_run::BaseSide::base(
+            fallow_types::sourced::Given {
+                value: root.to_path_buf(),
+                origin: fallow_types::sourced::Origin::ApiOption("audit.base"),
             },
-            Some(changed_files),
-        )?;
-        Ok(ProgrammaticAuditAnalyses {
-            subanalyses,
-            config: self.config,
-            own_config_unused_code: None,
-        })
-    }
-
-    fn workspace_patterns(&self) -> Vec<String> {
-        self.config.workspace_patterns.clone()
-    }
-
-    fn ignore_workspaces(&self) -> fallow_config::IgnoreWorkspacesMatcher {
-        self.config.ignore_workspaces.clone()
-    }
-
-    fn workspace_scope(
-        &self,
-        workspaces: &[fallow_config::WorkspaceInfo],
-        ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
-    ) -> Option<crate::workspace_scope::WorkspaceScope> {
-        // The head run already reported an invalid workspace selection.
-        crate::programmatic::analysis_context::workspace_roots_for_workspaces(
-            self.resolved,
-            workspaces,
-            ignore_workspaces,
+            crate::resolved_run::BaseConfig::Head,
+            None,
         )
-        .ok()
-        .flatten()
+    }
+
+    fn resolve_error(&self, error: &crate::resolved_run::ResolveError) -> ProgrammaticError {
+        run::programmatic_error(error)
     }
 
     fn create_base_checkout(
@@ -347,11 +271,18 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
         })
     }
 
-    fn run_base(
-        &self,
-        base_root: &Path,
-        focus: Option<&FxHashSet<PathBuf>>,
-    ) -> ProgrammaticResult<ProgrammaticAuditAnalyses<'a>> {
+    fn analyze(&self, pass: AuditPass<'_>) -> ProgrammaticResult<Self::Analyses> {
+        if !pass.files.snapshot().is_base() {
+            let subanalyses =
+                run_audit_subanalyses_in_context(self.options, self.analysis, self.resolved, pass)?;
+            return Ok(ProgrammaticAuditAnalyses {
+                subanalyses,
+                config: self.config,
+                own_config_unused_code: None,
+            });
+        }
+        let base_root = pass.run.root().value().as_path();
+        let focus = pass.files.focus();
         let head_root = self.resolved.root();
         let config_path = self
             .options
@@ -378,28 +309,8 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
             ..self.options.clone()
         };
         let resolved = audit_section_context(&base_analysis)?;
-        let base_run = crate::resolved_run::resolve_base_run_with_head_decisions(
-            self.run,
-            crate::resolved_run::BaseSide::base(
-                fallow_types::sourced::Given {
-                    value: base_root.to_path_buf(),
-                    origin: fallow_types::sourced::Origin::ApiOption("audit.base"),
-                },
-                crate::resolved_run::BaseConfig::Head,
-                None,
-            ),
-        )
-        .map_err(|err| run::programmatic_error(&err))?;
-        let subanalyses = run_audit_subanalyses_in_context(
-            &base_options,
-            &base_analysis,
-            AuditSide {
-                resolved: &resolved,
-                run: &base_run,
-                role: AuditSideRole::Base,
-            },
-            focus,
-        )?;
+        let subanalyses =
+            run_audit_subanalyses_in_context(&base_options, &base_analysis, &resolved, pass)?;
         let own_config_unused_code = subanalyses.dead_code.as_ref().and_then(|dead_code| {
             own_config::base_own_config_unused_code(&own_config::BaseOwnConfigInput {
                 options: self.options,
@@ -417,19 +328,6 @@ impl<'a> AuditBackend for ProgrammaticAuditBackend<'a> {
             config: self.config,
             own_config_unused_code,
         })
-    }
-
-    fn early_diff_risk_rules(&self) -> Option<crate::diff_risk::DiffRiskRules<'_>> {
-        if self.options.dead_code != Some(false) {
-            return Some(crate::diff_risk::DiffRiskRules::Config(self.config));
-        }
-        if self.options.health != Some(false) {
-            return Some(crate::diff_risk::DiffRiskRules::Config(self.config));
-        }
-        if self.options.duplication != Some(false) {
-            return Some(crate::diff_risk::DiffRiskRules::Config(self.config));
-        }
-        None
     }
 }
 
@@ -778,66 +676,56 @@ fn audit_section_context(
         .with_change_scope_owner(ChangeScopeOwner::CallerKeepingUnusedCode))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AuditSideRole {
-    Head,
-    Base,
-}
-
 /// The context and the run of one audit side.
 #[derive(Clone, Copy)]
 struct AuditSide<'a> {
     resolved: &'a ProgrammaticAnalysisContext,
     run: &'a ResolvedRun,
-    role: AuditSideRole,
+    snapshot: fallow_config::AnalysisSnapshot,
 }
 
 impl AuditSide<'_> {
     const fn is_base(self) -> bool {
-        matches!(self.role, AuditSideRole::Base)
+        self.snapshot.is_base()
     }
 }
 
 fn run_audit_subanalyses(
     options: &AuditOptions,
     analysis: &AnalysisOptions,
-    changed_files: Option<&FxHashSet<PathBuf>>,
-    coverage_relocated: bool,
+    files: AuditFiles<'_>,
 ) -> ProgrammaticResult<AuditSubanalyses> {
     let resolved = audit_section_context(analysis)?;
     let run = resolve_audit_run(options, analysis)?;
-    let role = if coverage_relocated {
-        AuditSideRole::Base
-    } else {
-        AuditSideRole::Head
-    };
     run_audit_subanalyses_in_context(
         options,
         analysis,
-        AuditSide {
-            resolved: &resolved,
-            run: &run,
-            role,
-        },
-        changed_files,
+        &resolved,
+        AuditPass::new(options, &run, files, false),
     )
 }
 
 fn run_audit_subanalyses_in_context(
     options: &AuditOptions,
     analysis: &AnalysisOptions,
-    side: AuditSide<'_>,
-    changed_files: Option<&FxHashSet<PathBuf>>,
+    resolved: &ProgrammaticAnalysisContext,
+    pass: AuditPass<'_>,
 ) -> ProgrammaticResult<AuditSubanalyses> {
+    use crate::programmatic::CombinedPlan;
+    let side = AuditSide {
+        resolved,
+        run: pass.run,
+        snapshot: pass.files.snapshot(),
+    };
+    let changed_files = pass.files.focus();
     let mut subanalysis_options = audit_subanalysis_options(options, analysis, side.is_base());
     type_aware_config::resolve_for_host(&mut subanalysis_options.dead_code.analysis, side.run)?;
-    let production_modes = side.run.production_modes();
 
     // A partial selection runs each chosen domain on its own; the shared
     // sessions below assume all three domains.
-    let dead_code = options.dead_code != Some(false);
+    let dead_code = pass.plan.contains(CombinedPlan::CHECK);
     let health = options.health != Some(false);
-    let duplication = options.duplication != Some(false);
+    let duplication = pass.plan.contains(CombinedPlan::DUPLICATION);
     if !(dead_code && health && duplication) {
         let (dead_code, unscoped_keys) = if dead_code {
             let (output, keys) = run_dead_code_for_audit_in_context(
@@ -871,11 +759,13 @@ fn run_audit_subanalyses_in_context(
         });
     }
 
-    if production_modes.all_match() {
+    if pass.plan.contains(CombinedPlan::SHARE_HEALTH)
+        && pass.plan.contains(CombinedPlan::SHARE_DUPLICATION)
+    {
         return run_shared_project_audit_subanalyses(&subanalysis_options, side, changed_files);
     }
 
-    if production_modes.dead_code_matches_health() {
+    if pass.plan.contains(CombinedPlan::SHARE_HEALTH) {
         return run_shared_dead_code_health_audit_subanalyses(
             &subanalysis_options,
             side,
@@ -883,7 +773,7 @@ fn run_audit_subanalyses_in_context(
         );
     }
 
-    if production_modes.dead_code_matches_duplication() {
+    if pass.plan.contains(CombinedPlan::SHARE_DUPLICATION) {
         return run_shared_dead_code_duplication_audit_subanalyses(
             &subanalysis_options,
             side,

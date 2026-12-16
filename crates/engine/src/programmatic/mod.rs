@@ -48,13 +48,18 @@ pub use runtime::gates::{
     health::{HealthReportOptions, HealthRequest},
 };
 pub use runtime::run_audit_brief;
-pub use runtime::{AuditComparisonRun, AuditRequest, PreparedAudit};
+pub use runtime::{
+    AuditComparisonRun, AuditFiles, AuditHost, AuditPass, AuditRequest, PreparedAudit,
+};
 pub use runtime::{CONFIG_BASELINE_MISSING, layers_turn_on_type_aware};
 pub use runtime::{
     CheckDuplicationSchedule, CombinedPasses, CombinedPlan, CombinedRequest, CombinedResults,
     SessionProject,
 };
-pub use runtime::{DeadCodeRequest, DeadCodeRetention, DuplicationOnSharedParse, SessionDeadCode};
+pub use runtime::{
+    DeadCodeEvidence, DeadCodeHost, DeadCodePipeline, DeadCodeRequest, DeadCodeRetention,
+    DuplicationOnSharedParse, SessionDeadCode,
+};
 pub use runtime::{
     EngineHealthRunner, ProgrammaticHealthAnalysis, ProgrammaticHealthNextStepFacts,
     ProgrammaticHealthRun, ProgrammaticHealthRunner, TraceCloneBenchmarkResult,

@@ -204,7 +204,7 @@ pub(super) fn own_config_run(
 
 /// The side of a worktree at `root`. Without `no_cache`, the side keeps its
 /// caches in the cache directory of the worktree.
-fn worktree_side(
+pub(super) fn worktree_side(
     root: &Path,
     origin: &'static str,
     config: BaseConfig,

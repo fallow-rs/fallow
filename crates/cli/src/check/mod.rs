@@ -40,6 +40,7 @@ use baseline_compare::load_and_compare_baseline;
 mod benchmark;
 mod configuration;
 mod finding_filters;
+mod host;
 mod public_signatures;
 mod type_aware_summary;
 pub use benchmark::benchmark_dead_code_json;
@@ -397,7 +398,6 @@ fn check_data_from_shared_artifacts(
     output: fallow_engine::dead_code::SharedDeadCodeAnalysisArtifacts,
     session: &fallow_engine::programmatic::AnalysisSession,
 ) -> CheckAnalysisData {
-    crate::requests::measure_changed_since_scope(session.files());
     CheckAnalysisData {
         results: output.results,
         trace_graph: output.graph,
@@ -412,38 +412,28 @@ fn check_data_from_shared_artifacts(
     }
 }
 
-fn run_check_analysis(
+fn open_check_session(
     opts: &CheckOptions<'_>,
     adjustments: fallow_engine::resolved_run::SessionAdjustments,
-) -> Result<(ResolvedConfig, CheckAnalysisData), ExitCode> {
+) -> fallow_engine::programmatic::AnalysisSession {
     let walked = opts
         .handover
         .walked_files
         .and_then(|slot| slot.lock().ok().and_then(|mut walked| walked.take()));
-    let session = match walked {
+    match walked {
         Some(walked) => opts
             .run
             .open_session_adjusted_with_walk(adjustments, walked),
         None => crate::cli_production::open_session(opts.run, adjustments),
-    };
-    let config = session.config();
-    // Resolve the package map before the analysis, so a map that names no
-    // workspace fails fast. The run-wide memo keeps the result for the scope.
-    fallow_engine::change_scope::ChangeScope::resolve(
-        fallow_engine::change_scope::ChangeScopeRequest {
-            owner: opts.change_scope_owner,
-            global_ref: opts.changed_since.is_some(),
-            files: None,
-            cache: Some(crate::requests::package_baseline_cache()),
-            no_package_baselines: opts.flags.contains(CheckFlags::NO_PACKAGE_BASELINES),
-        },
-        config,
-        session.workspaces(),
-    )
-    .map_err(|err| emit_input_error(&format!("Workspace baseline error: {err}"), opts.output))?;
+    }
+}
 
-    use fallow_engine::programmatic::{DeadCodeRetention, SessionDeadCode};
-    let retention = if opts.flags.contains(CheckFlags::RETAIN_MODULES_FOR_HEALTH) {
+fn retention<'a>(
+    opts: &'a CheckOptions<'_>,
+    config: &ResolvedConfig,
+) -> fallow_engine::programmatic::DeadCodeRetention<'a> {
+    use fallow_engine::programmatic::DeadCodeRetention;
+    if opts.flags.contains(CheckFlags::RETAIN_MODULES_FOR_HEALTH) {
         DeadCodeRetention::Health {
             duplication: opts.handover.duplication_on_parse,
             delta: opts.handover.delta_base,
@@ -454,16 +444,7 @@ fn run_check_analysis(
         }
     } else {
         DeadCodeRetention::findings(opts.trace_opts.any_active() || config.type_aware.enabled)
-    };
-    let result = fallow_engine::programmatic::run_dead_code(SessionDeadCode {
-        session: &session,
-        retention,
-    })
-    .map(|output| check_data_from_shared_artifacts(output, &session))
-    .map_err(|e| emit_input_error(&format!("Analysis error: {e}"), opts.output));
-    let parts = session.into_parts();
-    drop_in_background((parts.files, parts.workspaces, parts.workspace_diagnostics));
-    result.map(|data| (parts.config, data))
+    }
 }
 
 /// Free a large value, such as a session or the parsed modules, on a helper
@@ -484,10 +465,11 @@ pub fn drop_in_background<T: Send + 'static>(value: T) {
 fn handle_trace_side_effects(
     opts: &CheckOptions<'_>,
     config: &ResolvedConfig,
-    data: &CheckAnalysisData,
+    data: &fallow_engine::dead_code::SharedDeadCodeAnalysisArtifacts,
+    workspaces: &[WorkspaceInfo],
 ) -> Result<(), ExitCode> {
-    let trace_timings = data.trace_timings.as_ref();
-    let trace_exit = data.trace_graph.as_ref().and_then(|graph| {
+    let trace_timings = data.timings.as_ref();
+    let trace_exit = data.graph.as_ref().and_then(|graph| {
         crate::run_facts::observe(|facts| {
             facts.note_graph_structure_counts(graph.module_count(), graph.edge_count());
         });
@@ -502,7 +484,7 @@ fn handle_trace_side_effects(
                     &output::TraceFacts {
                         script_used_packages: &data.script_used_packages,
                         provenance: &data.trace_provenance,
-                        workspaces: &data.workspaces,
+                        workspaces,
                         results: &data.results,
                         ignore_patterns: &config.ignore_patterns,
                     },
@@ -521,49 +503,13 @@ fn handle_trace_side_effects(
     trace_exit.map_or(Ok(()), Err)
 }
 
-fn apply_scope_filters(
-    opts: &CheckOptions<'_>,
-    config: &ResolvedConfig,
-    data: &mut CheckAnalysisData,
-    ws_roots: Option<&fallow_engine::workspace_scope::WorkspaceScope>,
-    change_scope: &fallow_engine::change_scope::ChangeScope,
-) {
-    let diff_index = match opts.diff_index {
+fn diff_index<'a>(opts: &'a CheckOptions<'_>) -> Option<&'a fallow_output::DiffIndex> {
+    match opts.diff_index {
         Some(index) => Some(index),
         None if opts.flags.contains(CheckFlags::USE_SHARED_DIFF_INDEX) => {
             crate::report::ci::diff_filter::shared_diff_index()
         }
         None => None,
-    };
-    let files = file_scope(opts);
-    let scope = fallow_engine::dead_code::DeadCodeScope {
-        workspace_roots: ws_roots,
-        changes: Some(change_scope),
-        diff: diff_index.map(|index| (index, opts.root)),
-        files: files.as_ref(),
-    };
-    fallow_engine::dead_code::apply_scope(&mut data.results, &scope, config);
-    fallow_engine::dead_code::scope_workspace_diagnostics(&mut data.workspace_diagnostics, &scope);
-}
-
-fn apply_rules_and_filters(
-    opts: &CheckOptions<'_>,
-    config: &ResolvedConfig,
-    results: &mut AnalysisResults,
-) {
-    // The rule filter runs first, as in the programmatic runtime, so the
-    // rule pass counts `cascade_hidden` over the same selected kinds there.
-    opts.filters.apply(results);
-    if let Some(hidden) = results.misplaced_dependencies_hidden
-        && (hidden > 0 || opts.regression_opts.fail_on_regression)
-    {
-        eprintln!(
-            "Note: This selection excludes misplaced dependencies ({hidden} before baseline comparison). Use --only-rules unused-deps,misplaced-deps to keep the v3 selection."
-        );
-    }
-    rules::apply_rules(results, config);
-    if opts.flags.contains(CheckFlags::FAIL_ON_FINDINGS) {
-        rules::promote_finding_warns(results, config);
     }
 }
 
@@ -877,27 +823,10 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
             None
         };
 
-    let (mut config, mut data) = process_clock::time(ProcessSpan::Analysis, || {
-        run_check_analysis(opts, adjustments)
-    })?;
-    let _post_analysis = process_clock::start(ProcessSpan::PostAnalysis);
-
-    if let Err(code) = handle_trace_side_effects(opts, &config, &data) {
-        // Focused reports bypass CheckResult. A partial trace can fail the
-        // completeness gate after analysis finishes, so it still has a finding
-        // count for telemetry (#6557).
-        if code == ExitCode::SUCCESS || code == crate::exit_codes::exit_gate_failed() {
-            crate::run_facts::observe(|facts| {
-                facts.note_result_count(data.results.total_findings());
-            });
-        }
-        return Err(code);
-    }
-    let unfiltered_unused_files = data.results.unused_files.clone();
-    let mut finding_id_trace = opts.finding_ids.map(|filter| {
-        fallow_engine::dead_code::FindingIdTrace::start(filter.clone(), &mut data.results)
+    let session = process_clock::time(ProcessSpan::Analysis, || {
+        open_check_session(opts, adjustments)
     });
-
+    let config = session.config();
     let change_scope = process_clock::time(ProcessSpan::Git, || {
         fallow_engine::change_scope::ChangeScope::resolve(
             fallow_engine::change_scope::ChangeScopeRequest {
@@ -907,171 +836,53 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
                 cache: Some(crate::requests::package_baseline_cache()),
                 no_package_baselines: opts.flags.contains(CheckFlags::NO_PACKAGE_BASELINES),
             },
-            &config,
-            &data.workspaces,
+            config,
+            session.workspaces(),
         )
     })
     .map_err(|err| emit_input_error(&format!("Workspace baseline error: {err}"), opts.output))?;
-    crate::requests::warn_if_package_baselines_stood_down(&change_scope);
-
-    apply_scope_filters(opts, &config, &mut data, ws_roots.as_ref(), &change_scope);
-
-    apply_rules_and_filters(opts, &config, &mut data.results);
-    if let Some(trace) = finding_id_trace.as_mut() {
-        trace.end_stage(&mut data.results);
-    }
-
-    // Capture the pre-refinement dead-code keys so the audit gate can fall
-    // back to identity-independent syntactic attribution when base and head
-    // semantic identities differ. Must run after scope/rule filters and before
-    // the refinement below mutates `data.results`.
-    let syntactic_dead_code_keys = config
-        .type_aware
-        .enabled
-        .then(|| fallow_engine::audit::audit_keys::dead_code_keys(&data.results, &config.root));
-    let (type_aware, type_coupling, public_api_signatures) = if config.type_aware.enabled {
-        let include_symbol_use = if opts.filters.any_active() {
-            let selected = opts.filters.selection.selected();
-            [
-                Selector::UnusedExports,
-                Selector::UnusedTypes,
-                Selector::UnusedClassMembers,
-                Selector::TestOnlyExports,
-                Selector::StaleSuppressions,
-            ]
-            .into_iter()
-            .any(|selector| selected.includes(selector))
-        } else {
-            fallow_config::any_symbol_use_rule_active(&config.rules)
-        };
-        let type_aware_projects = config
-            .type_aware
-            .projects
-            .iter()
-            .map(std::path::PathBuf::from)
-            .collect::<Vec<_>>();
-        let entry_points = data
-            .trace_graph
-            .as_ref()
-            .map_or_else(Default::default, |graph| {
-                fallow_engine::programmatic::public_api_entry_points_for_graph(
-                    graph,
-                    &config,
-                    &data.workspaces,
-                )
-            });
-        let signature_paths = public_signatures::query_paths(
-            opts.flags.contains(CheckFlags::PUBLIC_API_SIGNATURES),
-            &entry_points,
-        );
-        let reported_unused_files =
-            std::mem::replace(&mut data.results.unused_files, unfiltered_unused_files);
-        let outcome = fallow_type_aware::refine_type_aware_results_with_signatures(
-            &config,
-            &mut data.results,
-            &type_aware_projects,
-            &entry_points.paths,
-            include_symbol_use,
-            config.rules.private_type_leaks != Severity::Off,
-            opts.flags.contains(CheckFlags::RETAIN_MODULES_FOR_HEALTH),
-            signature_paths.as_deref(),
-        );
-        let signature_root = config.root.clone();
-        let signatures = |outcome: Option<&mut fallow_type_aware::SemanticDeadCodeOutcome>| {
-            let paths = signature_paths.as_deref();
-            PublicApiSignatures::from_outcome(outcome, paths, &entry_points, &signature_root)
-        };
-        data.results.unused_files = reported_unused_files;
-        match outcome {
-            Ok(outcome) => outcome.map_or_else(
-                || (None, None, signatures(None)),
-                |mut outcome| {
-                    let signatures = signatures(Some(&mut outcome));
-                    (Some(outcome.type_aware), outcome.type_coupling, signatures)
-                },
-            ),
-            Err(error) => {
-                let meta = crate::type_aware_degrade::degrade_dead_code(
-                    &error,
-                    &mut config,
-                    opts.flags.contains(CheckFlags::QUIET),
-                    opts.output,
-                )?;
-                // `degrade_or_fail` already put this on stderr, honoring
-                // `--quiet`. Copying it into the outcome would print the same
-                // sentence a second time from `print_type_aware_warnings`,
-                // which has no quiet or format guard. The warning still travels
-                // in `meta` for `_meta.type_aware.warnings`.
-                (
-                    Some(fallow_type_aware::TypeAwareOutcome {
-                        meta,
-                        warnings: Vec::new(),
-                    }),
-                    None,
-                    PublicApiSignatures::from_degraded(
-                        signature_paths.as_deref(),
-                        &entry_points,
-                        &signature_root,
-                    ),
-                )
-            }
-        }
-    } else {
-        (None, None, PublicApiSignatures::Absent)
+    let files = file_scope(opts);
+    let scope = fallow_engine::dead_code::DeadCodeScope {
+        workspace_roots: ws_roots.as_ref(),
+        changes: Some(&change_scope),
+        diff: diff_index(opts).map(|index| (index, opts.root)),
+        files: files.as_ref(),
     };
-    if config.type_aware.enabled {
-        // Reconciliation can add findings anywhere in the project, such as
-        // private-type leaks. Every scope filter (workspace, change scope,
-        // diff, file list) narrows the final result, so they run again over
-        // the refined set. They only remove findings, so this pass keeps what
-        // the first pass kept. The first pass only saves sidecar work.
-        apply_scope_filters(opts, &config, &mut data, ws_roots.as_ref(), &change_scope);
-        opts.filters.selection.retain_rules(&mut data.results);
-        // Reconciliation can add findings a syntactic pass never produced, so
-        // effective severities are resolved once more over the refined set.
-        // The pass removes findings and writes each gate severity again, so a
-        // run that reconciled nothing is unchanged. It also resets the
-        // --fail-on-findings promotion, which is applied again below. Mirrors
-        // EditorAnalysisSession, which keeps the CLI and the editor reporting
-        // the same set for an overridden path.
-        rules::apply_rules(&mut data.results, &config);
-        if opts.flags.contains(CheckFlags::FAIL_ON_FINDINGS) {
-            rules::promote_finding_warns(&mut data.results, &config);
-        }
+    let analysis_timer = process_clock::start(ProcessSpan::Analysis);
+    let mut host = host::CheckHost::new(opts, &session, &change_scope, start, analysis_timer);
+    let (artifacts, evidence) = fallow_engine::programmatic::DeadCodePipeline {
+        scope,
+        selection: &opts.filters.selection,
+        architecture: opts.filters.architecture_selection,
+        finding_ids: opts.finding_ids.cloned(),
+        strict: opts.flags.contains(CheckFlags::FAIL_ON_FINDINGS),
+        retain_for_health: opts.flags.contains(CheckFlags::RETAIN_MODULES_FOR_HEALTH),
     }
-    // Type-aware refinement is analysis, not a filter: a finding it removes
-    // is gone. Only the baseline stage below counts as filtering again.
-    if let Some(trace) = finding_id_trace.as_mut() {
-        trace.start_stage(&mut data.results);
-    }
-    let elapsed = start.elapsed();
-    let analysis_identity = type_aware
-        .as_ref()
-        .and_then(|outcome| outcome.meta.identity.clone())
-        .unwrap_or_default();
-    refuse_degraded_baseline_saves(opts, type_aware.as_ref())?;
-
-    let baseline_staleness = handle_baseline(
-        &mut data.results,
-        &BaselineIo {
-            save_path: opts.save_baseline,
-            load_path: opts.baseline,
-            command: opts.surface.command(),
-            config: &config,
-            quiet: opts.flags.contains(CheckFlags::QUIET),
-            output: opts.output,
-            analysis_identity: &analysis_identity,
-            scope_reasons: baseline_scope_reasons(opts, &config, &change_scope),
-            filters: opts.filters,
-            selectors: &opts.surface.replay_selectors(opts.filters),
-            production: opts.run.production(),
+    .run(
+        fallow_engine::programmatic::SessionDeadCode {
+            session: &session,
+            retention: retention(opts, config),
         },
+        &mut host,
     )?;
-
-    // The bare `--only-analyses architecture` / `--skip-analyses architecture` selection narrows
-    // the report only. Health keeps the findings a run without it would see.
-    let health_results = select_architecture_findings(opts, &mut data.results);
-
+    let mut data = check_data_from_shared_artifacts(artifacts, &session);
+    fallow_engine::dead_code::scope_workspace_diagnostics(&mut data.workspace_diagnostics, &scope);
+    let host::CheckHost {
+        type_aware,
+        type_coupling,
+        public_api_signatures,
+        syntactic_dead_code_keys,
+        baseline_staleness,
+        elapsed,
+        analysis_identity,
+        degraded_config,
+        timer: _post_analysis,
+        ..
+    } = host;
+    let parts = session.into_parts();
+    drop_in_background((parts.files, parts.workspaces, parts.workspace_diagnostics));
+    let config = degraded_config.map_or(parts.config, |value| *value);
+    let health_results = evidence.health_results;
     let syntactic_fallback = type_aware
         .as_ref()
         .is_some_and(|outcome| outcome.meta.identity.is_none());
@@ -1083,8 +894,7 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         syntactic_fallback,
     )?;
 
-    let finding_id_query = finding_id_trace.map(|mut trace| {
-        trace.end_stage(&mut data.results);
+    let finding_id_query = evidence.finding_id_trace.map(|trace| {
         trace.finish(
             &mut data.results,
             &config,
@@ -1173,24 +983,6 @@ fn extract_health_type_coupling_meta(
     meta.warning_count = 0;
     meta.warnings.clear();
     meta
-}
-
-/// Apply the architecture selection of the run. Returns the results before the
-/// selection when it removed a finding type, for the health input.
-fn select_architecture_findings(
-    opts: &CheckOptions<'_>,
-    results: &mut AnalysisResults,
-) -> Option<AnalysisResults> {
-    let selection = opts.filters.architecture_selection;
-    if selection == ArchitectureSelection::All {
-        return None;
-    }
-    let unselected = opts
-        .flags
-        .contains(CheckFlags::RETAIN_MODULES_FOR_HEALTH)
-        .then(|| results.clone());
-    selection.apply(results);
-    unselected
 }
 
 /// The options of this run that can hide a finding without a fix: every
