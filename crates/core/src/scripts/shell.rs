@@ -955,6 +955,10 @@ pub fn advance_past_package_manager(tokens: &[&str], mut idx: usize) -> Option<u
         idx += 1;
         while idx < tokens.len() && tokens[idx].starts_with('-') {
             let flag = tokens[idx];
+            if flag == "--" {
+                idx += 1;
+                break;
+            }
             idx += 1;
             if matches!(flag, "--package" | "-p") && idx < tokens.len() {
                 idx += 1;
@@ -973,6 +977,17 @@ pub fn advance_past_package_manager(tokens: &[&str], mut idx: usize) -> Option<u
         let subcmd = tokens[idx];
         if subcmd == "exec" || subcmd == "x" {
             idx += 1;
+            while idx < tokens.len() && tokens[idx].starts_with('-') {
+                let flag = tokens[idx];
+                if flag == "--" {
+                    idx += 1;
+                    break;
+                }
+                idx += 1;
+                if matches!(flag, "--package" | "-p") && idx < tokens.len() {
+                    idx += 1;
+                }
+            }
         } else if matches!(subcmd, "run" | "run-script") || !saw_runtime_flag {
             return None;
         }
