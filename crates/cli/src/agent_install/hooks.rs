@@ -1,5 +1,5 @@
 //! Hooks step: the commit and push gate, delegated to the
-//! `hooks install --target agent` engine so both entry points stay
+//! `setup hooks install --target agent` engine so both entry points stay
 //! byte-identical.
 
 use super::{Ctx, Harness, Mode, Reason, Scope, Step, StepReport, StepStatus};

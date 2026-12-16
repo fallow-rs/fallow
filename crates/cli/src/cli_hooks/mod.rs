@@ -132,7 +132,7 @@ fn run_hooks_install(
         prune_baselines,
     } = *install
     else {
-        unreachable!("hooks install handler only handles install commands");
+        unreachable!("setup hooks install handler only handles install commands");
     };
 
     match target {
@@ -190,7 +190,7 @@ fn run_hooks_uninstall(
         user,
     } = *uninstall
     else {
-        unreachable!("hooks uninstall handler only handles uninstall commands");
+        unreachable!("setup hooks uninstall handler only handles uninstall commands");
     };
 
     match target {

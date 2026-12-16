@@ -464,7 +464,7 @@ pub struct GlobalArgs {
     /// Exit with code 1 if finding counts increase beyond `--tolerance`
     /// compared to a regression baseline.
     ///
-    /// With `list --entry-weight`, fails if any entry point's eager source
+    /// With `project info --entry-weight`, fails if any entry point's eager source
     /// bytes grow beyond the tolerance instead of only reporting the change.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_regression: bool,
@@ -524,7 +524,7 @@ pub struct GlobalArgs {
 
     /// Allowed finding count increase before flagging a regression (default: 0).
     ///
-    /// With `list --entry-weight`, sets the allowed growth in eager source
+    /// With `project info --entry-weight`, sets the allowed growth in eager source
     /// bytes per entry point as a byte count (for example `1024`) or percentage
     /// (for example `5%`).
     #[arg(

@@ -76,7 +76,7 @@ mod tests {
             backend_version: Some("7.0.2".to_string()),
             remediation: None,
         })
-        .expect("type-aware status should serialize");
+        .expect("setup type-aware status should serialize");
 
         assert_eq!(value["kind"], "type-aware-status");
         assert_eq!(

@@ -94,7 +94,7 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
         .filter(|_| args.flags.contains(ListDispatchArgsFlags::AFFECTED_TESTS));
     if args.flags.contains(ListDispatchArgsFlags::AFFECTED_TESTS) && affected_tests_base.is_none() {
         return emit_input_error(
-            "list --affected-tests requires --base <REF>, the git ref to compare with (for example `--base main`)",
+            "project info --affected-tests requires --base <REF>, the git ref to compare with (for example `--base main`)",
             dispatch.output,
         );
     }
@@ -102,7 +102,7 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
         && cli.changed_workspaces.is_some()
     {
         return emit_input_error(
-            "list --affected-tests does not accept --changed-workspaces; pass one package with --workspace <NAME>",
+            "project info --affected-tests does not accept --changed-workspaces; pass one package with --workspace <NAME>",
             dispatch.output,
         );
     }

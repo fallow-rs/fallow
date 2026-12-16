@@ -360,7 +360,7 @@ pub fn command_run_inputs(cli: &Cli, env: EnvSnapshot) -> Option<RunInputs> {
             );
         }
     }
-    // `list --affected-tests` reads the test files, which production mode
+    // `project info --affected-tests` reads the test files, which production mode
     // removes, so the listing always analyzes the whole project.
     if matches!(
         &cli.command, Some(Command::Project(crate::cli_args::ProjectCli::Info(args))) if args.affected_tests

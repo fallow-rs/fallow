@@ -1284,7 +1284,7 @@ enum OwnerGate {
 /// decision order of [`reclaim_reusable_cache_entry`] /
 /// [`reclaim_foreign_cache_entry`] exactly, minus locks and mutation, so a
 /// preview predicts what an apply run would do (modulo concurrent runs, the
-/// same caveat `cache clear --dry-run` accepts).
+/// same caveat `config cache clear --dry-run` accepts).
 fn classify_entry_dry_run(
     path: &Path,
     max_age: Option<Duration>,

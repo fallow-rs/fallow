@@ -44,7 +44,7 @@ pub fn run_cleanup(input: &CleanupInput) -> ExitCode {
         |message: &str, code| emit_error_with_style(message, code, input.output, input.json_style);
     if !matches!(input.output, OutputFormat::Human) {
         return fail(
-            "type-aware cleanup supports human output only",
+            "setup type-aware cleanup supports human output only",
             INVALID_INPUT,
         );
     }
@@ -75,7 +75,7 @@ pub fn run_cleanup(input: &CleanupInput) -> ExitCode {
         let _ = std::io::stderr().flush();
         let mut confirmation = String::new();
         if std::io::stdin().read_line(&mut confirmation).is_err() || confirmation.trim() != "yes" {
-            return fail("type-aware cleanup cancelled", INVALID_INPUT);
+            return fail("setup type-aware cleanup cancelled", INVALID_INPUT);
         }
     }
     match remove_all(&plan.remove) {

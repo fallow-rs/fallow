@@ -15,7 +15,7 @@ fn backend_label(family: Option<&str>) -> &str {
     }
 }
 
-/// The message of the human `type-aware status` line for an available companion.
+/// The message of the human `setup type-aware status` line for an available companion.
 fn available_message(status: &TypeAwareStatus) -> String {
     format!(
         "Type-aware companion: available ({}, protocol {}, {} {})",
@@ -62,7 +62,7 @@ pub(super) fn dispatch_status(dispatch: &DispatchContext<'_>) -> ExitCode {
             ExitCode::SUCCESS
         }
         _ => emit_input_error(
-            "type-aware status supports human and json output",
+            "setup type-aware status supports human and json output",
             dispatch.output,
         ),
     }

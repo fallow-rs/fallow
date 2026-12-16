@@ -153,7 +153,7 @@ pub fn run_setup(input: &SetupInput<'_>) -> ExitCode {
         let _ = std::io::stderr().flush();
         let mut confirmation = String::new();
         if std::io::stdin().read_line(&mut confirmation).is_err() || confirmation.trim() != "yes" {
-            return fail("type-aware setup cancelled", INVALID_INPUT);
+            return fail("setup type-aware setup cancelled", INVALID_INPUT);
         }
     }
 

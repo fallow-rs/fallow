@@ -1239,11 +1239,11 @@ fn global_filter_error(cli: &Cli) -> Option<&'static str> {
             && cli.skip.is_empty()
         {
             return Some(
-                "Pass --only-analyses after `baselines prune`, as in `fallow config baselines prune --only-analyses dead-code`",
+                "Pass --only-analyses after `config baselines prune`, as in `fallow config baselines prune --only-analyses dead-code`",
             );
         }
         return Some(
-            "Use --only-analyses or --skip-analyses on the bare run, after `audit` or after `config --resolved`. For baselines, pass --only-analyses after `baselines prune`.",
+            "Use --only-analyses or --skip-analyses on the bare run, after `audit` or after `config show --resolved`. For baselines, pass --only-analyses after `config baselines prune`.",
         );
     }
     if (cli.production_dead_code || cli.production_health || cli.production_duplication)
@@ -1523,6 +1523,7 @@ mod tests {
 
     #[test]
     fn project_views_and_audit_modes_have_one_spelling() {
+        use clap::Parser as _;
         for args in [
             &["project", "info", "--boundaries"][..],
             &["project", "info", "--workspaces"],

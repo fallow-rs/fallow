@@ -495,7 +495,7 @@ fn run_command() -> ExitCode {
     let run_inputs = run_inputs::dispatch_inputs(&cli, env, output, quiet);
 
     // The agent and hooks commands manage the Claude Code setup themselves.
-    // A plugin hint after `agent uninstall` would ask the user to install
+    // A plugin hint after `setup agent uninstall` would ask the user to install
     // again at once, so these commands never write the hint.
     let hint_root = (!matches!(
         cli.command,

@@ -15,7 +15,7 @@ use crate::state_file::{Existing, read_optional_text};
 #[serde(rename_all = "snake_case")]
 enum SurfaceState {
     Installed,
-    /// Installed by an older fallow; rerun `agent install` to refresh.
+    /// Installed by an older fallow; rerun `setup agent install` to refresh.
     Stale,
     Absent,
     /// Present but not written by fallow.
@@ -345,7 +345,10 @@ pub fn run_agent_status(
             print!("{}", render_human(&report));
             ExitCode::SUCCESS
         }
-        _ => crate::error::emit_input_error("agent status supports human and json output", output),
+        _ => crate::error::emit_input_error(
+            "setup agent status supports human and json output",
+            output,
+        ),
     }
 }
 
@@ -479,7 +482,7 @@ fn user_mcp_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
             let fix = if harness == Harness::Claude {
                 "run the claude mcp add command that agent install --user prints"
             } else {
-                "agent install --user writes an absolute launcher"
+                "setup agent install --user writes an absolute launcher"
             };
             row.state = SurfaceState::Stale;
             row.detail = Some(format!(

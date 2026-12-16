@@ -187,7 +187,7 @@ pub fn set_global_default(on: bool) -> Result<bool, StoreWriteError> {
 }
 
 /// The per-project store directory (`<config-dir>/fallow/impact/`), for the
-/// `impact --all` human discoverability footer. `None` when no config dir.
+/// `project impact --all` human discoverability footer. `None` when no config dir.
 #[must_use]
 pub fn store_dir() -> Option<PathBuf> {
     impact_config_dir().map(|d| d.join("impact"))

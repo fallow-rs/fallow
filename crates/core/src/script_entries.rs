@@ -37,7 +37,7 @@ impl<'a> ScriptEntryFiles<'a> {
 /// reported source of the entry.
 ///
 /// `ci_sources` maps an entry of a CI file to the path of that CI file. The
-/// CI file path is then the source of the entry, so `list --entry-points`
+/// CI file path is then the source of the entry, so `project info --entry-points`
 /// names the file that runs it.
 ///
 /// A file argument without a glob resolves against `root`, the project root,

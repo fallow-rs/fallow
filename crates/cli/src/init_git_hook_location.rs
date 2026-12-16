@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use crate::exit_codes::exit_invalid_input;
 
-/// The hook manager that `hooks install --target git` writes for.
+/// The hook manager that `setup hooks install --target git` writes for.
 pub(super) enum HookTarget {
     Husky(PathBuf),
     Lefthook,

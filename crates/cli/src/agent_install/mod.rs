@@ -1,7 +1,7 @@
 //! `fallow setup agent`: one-shot onboarding of coding-agent harnesses.
 //!
 //! `fallow setup agent install` composes the pieces that previously lived behind
-//! separate entry points (`init --agents`, `hooks install --target agent`,
+//! separate entry points (`init --agents`, `setup hooks install --target agent`,
 //! the README's MCP snippet, and the skills shipped under
 //! `node_modules/fallow/skills/`) into one idempotent pass per detected
 //! harness. Every file or block it writes carries a versioned
@@ -31,7 +31,7 @@ pub use status::run_agent_status;
 pub const MARKER_VERSION: &str = "v1";
 /// Common prefix of every marker this command writes.
 pub const MARKER_PREFIX: &str = "fallow:agent-install";
-/// JSON envelope version of `agent install|status|uninstall`.
+/// JSON envelope version of `setup agent install|status|uninstall`.
 pub const SCHEMA_VERSION: u32 = 2;
 
 /// A coding-agent harness fallow knows how to wire up.

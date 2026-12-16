@@ -2,14 +2,14 @@
 //! (R2/R3). The row data lives in `fallow_types::task_matrix` so the MCP
 //! server can project it as the `fallow://task-matrix` resource without a
 //! dependency on this crate; this module keeps the Markdown renderer used by
-//! the `init --agents` AGENTS.md template and the `hooks install --target
+//! the `init --agents` AGENTS.md template and the `setup hooks install --target
 //! agent` managed block, plus the re-export the `fallow schema` manifest, the
 //! root `--help` cheat sheet test, and the clap probe drift test read.
 
 pub use fallow_types::task_matrix::TASK_MATRIX;
 
 /// Render the task-to-command matrix as a Markdown table. Used by the
-/// `init --agents` template and the `hooks install --target agent` managed
+/// `init --agents` template and the `setup hooks install --target agent` managed
 /// block so the two surfaces never drift; the `.mjs` generator emits the same
 /// shape into SKILL.md from the schema JSON.
 #[must_use]

@@ -200,7 +200,7 @@ pub struct ImpactStore {
     recent_resolved: Vec<StoredResolution>,
     #[serde(default)]
     pub onboarding_declined: bool,
-    /// Whether the user ever ran an explicit `impact enable` or `impact
+    /// Whether the user ever ran an explicit `project impact enable` or `impact
     /// disable`. Distinguishes "deliberately declined" from "never asked" so
     /// the agent skill asks for the impact opt-in exactly once per project.
     #[serde(default)]

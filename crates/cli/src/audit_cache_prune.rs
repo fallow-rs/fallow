@@ -94,7 +94,7 @@ pub fn run_audit_cache_prune(opts: &AuditCachePruneOptions<'_>) -> ExitCode {
     let counts = PruneCounts::tally(&report.entries);
     if matches!(opts.output, fallow_config::OutputFormat::Json) {
         // `--quiet` never suppresses the JSON envelope (`emit_report_json`
-        // precedent shared with `cache clear`).
+        // precedent shared with `config cache clear`).
         return emit_prune_json(opts, &scan_root, &limits, &report.entries, &counts);
     }
     if !opts.quiet {

@@ -1,4 +1,4 @@
-//! Project files that `fallow init` and `hooks install --target git` write
+//! Project files that `fallow init` and `setup hooks install --target git` write
 //! next to the source tree, and the guard that keeps those writes inside the
 //! project.
 

@@ -312,7 +312,7 @@ fn render_impact_status(
         | fallow_config::OutputFormat::GithubAnnotations
         | fallow_config::OutputFormat::GithubSummary => {
             return crate::emit_known_failure(
-                "impact supports human, json, and markdown output",
+                "project impact supports human, json, and markdown output",
                 INVALID_INPUT,
                 output,
                 telemetry::FailureReason::UnsupportedFormat,
@@ -359,7 +359,7 @@ fn render_impact_all(
         | fallow_config::OutputFormat::GithubAnnotations
         | fallow_config::OutputFormat::GithubSummary => {
             return crate::emit_known_failure(
-                "impact --all supports human, json, and markdown output",
+                "project impact --all supports human, json, and markdown output",
                 INVALID_INPUT,
                 output,
                 telemetry::FailureReason::UnsupportedFormat,

@@ -556,7 +556,7 @@ fn validate_entry_weight_gate(
     gate.validate(opts.output)?;
     if gate.save_file.is_some() && opts.scope.is_some() {
         return Err(crate::error::emit_input_error(
-            "list --entry-weight --save-regression-baseline saves every entry; drop the PATH \
+            "project info --entry-weight --save-regression-baseline saves every entry; drop the PATH \
              scope to save a baseline",
             opts.output,
         ));

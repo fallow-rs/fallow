@@ -9,7 +9,7 @@
 //! exit 2 ([`Support::Rejected`]).
 //!
 //! A row names a command by its path, for example `duplication` or
-//! `impact statusline`. A subcommand without an entry of its own has the
+//! `project impact statusline`. A subcommand without an entry of its own has the
 //! support of its parent command.
 //!
 //! The startup check ([`rejected_option`]), the capability manifest
@@ -66,7 +66,7 @@ pub enum Support {
 /// The support of one global option for one command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandSupport {
-    /// The command path, such as `duplication` or `impact statusline`, or
+    /// The command path, such as `duplication` or `project impact statusline`, or
     /// [`BARE_RUN`].
     pub command: &'static str,
     /// What the command does with the option.
@@ -87,7 +87,7 @@ pub struct GlobalOptionSupport {
 
 impl GlobalOptionSupport {
     /// The support of `command`, which is a command path such as
-    /// `impact statusline`, or [`BARE_RUN`].
+    /// `project impact statusline`, or [`BARE_RUN`].
     #[must_use]
     pub fn support_for(&self, command: &str) -> Support {
         self.lookup(command).0
@@ -786,7 +786,7 @@ fn formats_text(support: Support) -> String {
     }
 }
 
-/// The subcommand path of `matches`, such as `impact statusline`, and the
+/// The subcommand path of `matches`, such as `project impact statusline`, and the
 /// matches of the deepest subcommand. clap copies the value of a global
 /// option to the matches of each subcommand level.
 fn command_path(matches: &ArgMatches) -> (String, &ArgMatches) {

@@ -212,7 +212,7 @@ pub fn run_hooks_status(
             println!("Codex block: {}", describe_status(&report.codex));
             ExitCode::SUCCESS
         }
-        _ => crate::error::emit_input_error("hooks status supports human and json output", output),
+        _ => crate::error::emit_input_error("setup hooks status supports human and json", output),
     }
 }
 

@@ -211,7 +211,7 @@ fn is_multiple(arg: &Arg) -> bool {
 /// The `--x` flag that a `--no-x` flag turns off, or the `--no-x` flag that
 /// turns `--x` off, when the command has both. Both flags take no value and
 /// have the same scope: a command option never pairs with a global option,
-/// so `rule-pack init --no-config` does not negate the global `--config <PATH>`.
+/// so `config rule-pack init --no-config` does not negate the global `--config <PATH>`.
 fn negation_pair(cmd: &Command, arg: &Arg) -> (Value, Value) {
     let Some(long) = arg.get_long().filter(|_| !arg.get_action().takes_values()) else {
         return (Value::Null, Value::Null);
