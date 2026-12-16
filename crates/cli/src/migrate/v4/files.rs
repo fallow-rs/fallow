@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use fallow_io::path_guard::{is_protected_link_target, outside_link};
 use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_inside};
-use similar::TextDiff;
 
 pub(super) struct Edit {
     pub path: PathBuf,
@@ -106,10 +105,12 @@ impl Plan {
             .iter()
             .map(|edit| {
                 let path = edit.path.to_string_lossy().replace('\\', "/");
-                let diff = TextDiff::from_lines(&edit.before, &edit.after)
-                    .unified_diff()
-                    .header(&format!("v3/{path}"), &format!("v4/{path}"))
-                    .to_string();
+                let diff = fallow_output::text_diff::unified_diff(
+                    &edit.before,
+                    &edit.after,
+                    &format!("v3/{path}"),
+                    &format!("v4/{path}"),
+                );
                 Change { path, diff }
             })
             .collect()

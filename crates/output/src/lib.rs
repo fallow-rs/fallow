@@ -90,6 +90,8 @@ mod json_paths;
 mod json_paths_stream;
 mod json_writer;
 pub mod released_skills;
+#[cfg(feature = "text-diff")]
+pub mod text_diff;
 pub use json_writer::write_json;
 mod lean_pass;
 mod lean_profile;

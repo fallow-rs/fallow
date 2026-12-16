@@ -1,7 +1,7 @@
 //! An approval describes the local planner's output. Only the local plan can write.
 
 use fallow_output::ProgrammaticError;
-use std::fmt::Write as _;
+use fallow_output::text_diff::replacements;
 use std::io;
 use std::path::Path;
 
@@ -12,7 +12,7 @@ use crate::fix_plan::{CapturedHashes, GraphFacts};
 use crate::resolved_run::Runnable;
 use crate::workspace_scope::WorkspaceScope;
 use fallow_config::{ResolvedConfig, WorkspaceInfo};
-use fallow_output::{FixEditPlan, FixFileEdit, FixRecheck, FixReplacement};
+use fallow_output::{FixEditPlan, FixFileEdit, FixRecheck};
 use fallow_types::identity::dead_code_finding_ids;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
@@ -56,31 +56,6 @@ pub(super) fn file_edit(
         result_hash: hash(content),
         edits: replacements(before, after),
     })
-}
-
-/// Keep unchanged lines out of the approval document.
-fn replacements(before: &str, after: &str) -> Vec<FixReplacement> {
-    let diff = similar::TextDiff::from_lines(before, after);
-    let mut offset = 0;
-    let mut edits = Vec::new();
-    for op in diff.ops() {
-        let start = offset;
-        offset += op
-            .old_range()
-            .map(|index| diff.old_lookup()[index].len())
-            .sum::<usize>();
-        if op.tag() != similar::DiffTag::Equal {
-            edits.push(FixReplacement {
-                start,
-                end: offset,
-                text: op
-                    .new_range()
-                    .map(|index| &diff.new_lookup()[index])
-                    .collect(),
-            });
-        }
-    }
-    edits
 }
 
 pub(super) fn build(
@@ -325,13 +300,12 @@ pub(super) struct AnalyzedProject {
 
 /// Render a unified diff between current and proposed file contents.
 pub(super) fn render_unified_diff(path_display: &str, current: &str, proposed: &str) -> String {
-    let diff = similar::TextDiff::from_lines(current, proposed);
-    let mut out = String::new();
-    let _ = writeln!(out, "--- {path_display} (current)");
-    let _ = writeln!(out, "+++ {path_display} (proposed)");
-    let unified = diff.unified_diff().context_radius(3).to_string();
-    out.push_str(&unified);
-    out
+    fallow_output::text_diff::unified_diff(
+        current,
+        proposed,
+        &format!("{path_display} (current)"),
+        &format!("{path_display} (proposed)"),
+    )
 }
 
 #[cfg(test)]
