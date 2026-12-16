@@ -288,6 +288,21 @@ pub(super) fn checkout_base(root: &Path, source: &Path, base: &Path) -> PathBuf 
         .to_owned()
 }
 
+fn project_file(field: &str, text: &str, base: &Path, root: &Path, policy_base: &Path) -> String {
+    // Both sides of an audit use the head rule packs. Other inputs,
+    // including automatic plugins, belong to the checkout under analysis.
+    let path = match field {
+        "rulePacks" => policy_base.join(text),
+        "plugins" => base.join(text),
+        _ => {
+            let path = base.join(text);
+            path.strip_prefix(root)
+                .map_or_else(|_| path.clone(), Path::to_owned)
+        }
+    };
+    path.to_string_lossy().replace('\\', "/")
+}
+
 pub(super) fn project(
     value: &mut Value,
     base: PathBuf,
@@ -299,19 +314,7 @@ pub(super) fn project(
     let prefix = root.strip_prefix(&base).unwrap_or(root);
     visit_paths(value, &mut |field, kind, text, zone| {
         if kind == File {
-            // Both sides of an audit use the head rule packs. Other inputs,
-            // including automatic plugins, belong to the checkout under analysis.
-            let dir = if field == "rulePacks" {
-                policy_base
-            } else {
-                &base
-            };
-            let path = dir.join(text);
-            let target = match field {
-                "plugins" | "rulePacks" => path.as_path(),
-                _ => path.strip_prefix(root).unwrap_or(&path),
-            };
-            return Some(target.to_string_lossy().replace('\\', "/"));
+            return Some(project_file(field, text, &base, root, policy_base));
         }
         let prefix = if let Some(zone) = zone {
             // Zone patterns are relative to the zone root. Keep that base

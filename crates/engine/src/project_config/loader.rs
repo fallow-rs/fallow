@@ -201,7 +201,7 @@ pub fn load_config_file(
     load_snapshot_config(root, config_path, options, None)
 }
 
-pub(crate) fn load_snapshot_config(
+pub fn load_snapshot_config(
     root: &Path,
     config_path: Option<&Path>,
     options: ConfigFileOptions,
