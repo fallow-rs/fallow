@@ -1605,6 +1605,19 @@ mod tests {
     }
 
     #[test]
+    fn gitlab_keeps_summary_when_security_inherits_the_arguments() {
+        let source = "variables:\n  FALLOW_COMMAND: duplication\n  FALLOW_ARGS: --summary\nscan:\n  variables:\n    FALLOW_COMMAND: security\n";
+        let mut notes = Vec::new();
+        assert_eq!(
+            gitlab(source, &mut notes, &mut CommandMode::default()),
+            source
+        );
+        assert!(notes.iter().any(|(line, note)| {
+            *line == 3 && note.contains("--summary") && note.contains("security")
+        }));
+    }
+
+    #[test]
     fn gitlab_audit_args_in_another_mapping_need_a_manual_check() {
         for source in [
             "variables:\n  FALLOW_COMMAND: audit\nlint:\n  variables:\n    FALLOW_ARGS: --ci\n",
