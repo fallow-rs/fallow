@@ -274,7 +274,7 @@ A combined run treats `dead-code` and `architecture` as separate reports.
 An audit includes architecture in the dead-code check. To check only
 architecture in an audit, set `only_analyses` to `["architecture"]`.
 
-Use `only_rules` or `skip_rules` to choose rules on `dead-code` and `architecture`.
+Use `only_rules` or `skip_rules` to choose rules on `dead-code`, `architecture`, `duplication` and `health`.
 Pass one list per call. Use a report code such as `unused-export` or a group
 such as `unused-deps`, `misplaced-deps`, `cycles`, `boundaries` or `suppressions`.
 Replace `only` and `skip` on MCP audits with `only_analyses` and `skip_analyses`.

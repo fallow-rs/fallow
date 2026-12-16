@@ -262,6 +262,8 @@ pub struct FeatureFlagsRetirementOptions {
 pub struct DuplicationOptions {
     /// Shared analysis options.
     pub analysis: AnalysisOptions,
+    /// Include or exclude duplication rules or groups. An empty inclusion selects no findings.
+    pub selection: Selection<RuleSet>,
     /// Detection mode; `None` defers to the project config.
     pub mode: Option<DetectionMode>,
     /// Detect function-scoped near-miss clones in addition to exact clones.

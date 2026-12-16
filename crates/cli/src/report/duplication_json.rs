@@ -64,8 +64,7 @@ pub(super) fn api_duplication_json_document(
     )
 }
 
-/// Build the duplication payload once and either stream JSON directly to the
-/// active sink (`Compact` / `Pretty`) or materialize a `Value` for `--lean`.
+/// Build the duplication payload once and write the report to the active sink.
 pub(super) fn print_duplication_json(
     report: &DuplicationReport,
     root: &Path,

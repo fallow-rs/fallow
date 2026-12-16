@@ -308,6 +308,7 @@ pub(super) fn run_duplication_report_with_session(
         },
         session.root(),
     );
+    crate::duplication::filter_rules(&mut report, options.selection.selected(), session.root());
     if let Some(top) = options.top {
         crate::duplication::apply_top(&mut report, top, session.root());
     }
@@ -369,7 +370,7 @@ pub(super) fn run_duplication_report_with_session(
         groups,
         baseline_staleness,
         meta: resolved.explain_enabled().then(duplication_meta),
-        workspace_diagnostics: session.workspace_diagnostics().to_vec(),
+        workspace_diagnostics: duplication_diagnostics(session, options),
         next_steps,
     });
     output.package_baselines = change_scope.package_baselines();
@@ -387,6 +388,22 @@ pub(super) fn run_duplication_report_with_session(
         ignored_clone_groups: run_report.ignored_clone_groups,
         telemetry_analysis_run_id: None,
     })
+}
+
+fn duplication_diagnostics(
+    session: &AnalysisSession,
+    options: &DuplicationOptions,
+) -> Vec<fallow_config::WorkspaceDiagnostic> {
+    let mut diagnostics = session.workspace_diagnostics().to_vec();
+    let requested = options.selection.explicit();
+    if !requested.is_empty() {
+        diagnostics.extend(crate::requested_rule_off::requested_rule_off_diagnostics(
+            session.config(),
+            requested.intersection(fallow_types::rules::RuleSurface::Duplication.rules()),
+            false,
+        ));
+    }
+    diagnostics
 }
 
 /// Hide the clone groups of the duplication baseline of the run, if it has

@@ -8,6 +8,7 @@ use fallow_engine::programmatic::run::EnvSnapshot;
 use fallow_engine::programmatic::{
     DuplicationOptions, run_duplication, serialize_duplication_programmatic_json,
 };
+use fallow_types::rules::RuleSurface;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
@@ -68,6 +69,12 @@ pub fn build_find_duplication_args(params: &FindDuplicationParams) -> Result<Vec
     if params.no_package_baselines == Some(true) {
         args.push("--no-package-baselines".to_string());
     }
+    super::analyze::push_rules(
+        &mut args,
+        params.only_rules.as_deref(),
+        params.skip_rules.as_deref(),
+        RuleSurface::Duplication,
+    )?;
     push_duplication_detection_flags(&mut args, params)?;
     push_duplication_toggle_flags(&mut args, params);
     push_baseline(&mut args, params.baseline.as_deref());
@@ -101,6 +108,11 @@ pub(super) fn duplication_options_from_params(
         cancellation,
     );
     Ok(DuplicationOptions {
+        selection: super::analyze::selection(
+            params.only_rules.as_deref(),
+            params.skip_rules.as_deref(),
+            RuleSurface::Duplication,
+        )?,
         analysis: AnalysisOptions {
             gates,
             changed_since: non_empty_string(params.changed_since.as_deref()),

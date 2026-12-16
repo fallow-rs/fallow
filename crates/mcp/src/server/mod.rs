@@ -591,7 +591,7 @@ pub fn invalid_for_tool(
 }
 #[tool_router]
 impl FallowMcp {
-    /// Find code issues by kind. Use only_analyses for combined (default). For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. Omit only_rules for all dead code. Use only_rules for architecture (cycles, boundaries), max_cyclomatic and top for health, min_tokens and top for duplication, retirement for flags. See fallow://tools/analyze.
+    /// Find issues by kind. Use only_analyses for combined (default). For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. Use only_rules for architecture, health or duplication (code-duplication, suppressions). Use max_cyclomatic for health, min_tokens for duplication and retirement for flags. See fallow://tools/analyze.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn analyze(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("analyze", params.0).await

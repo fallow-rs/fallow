@@ -89,6 +89,77 @@ fn duplication_threshold() {
 }
 
 #[test]
+fn duplication_rule_selection() {
+    const CLONE: &str = "code-duplication";
+    const INVALID: &str = "invalid-suppression-marker";
+    const STALE: &str = "stale-suppression";
+    let run = fixture();
+    fs::write(
+        run.root.join("src/tiny.ts"),
+        "// fallow-ignore-end code-duplication\n// fallow-ignore-next-line code-duplication\nexport const tiny = 1;\n",
+    )
+    .unwrap();
+    let config = run.root.join(".fallowrc.json");
+    fs::write(
+        &config,
+        r#"{"rules":{"invalid-suppression-marker":"error","stale-suppression":"warn"}}"#,
+    )
+    .unwrap();
+    let check = |action: &str, names: &[&str], expected: &[&str]| {
+        let flag = format!("--{action}-rules={}", names.join(","));
+        let mut params = json!({"kind":"duplication","threshold":0,"include_fragments":true});
+        params[format!("{action}_rules")] = json!(names);
+        let report = compare(
+            &run,
+            &["duplication", "--explain", "--threshold", "0", &flag],
+            "analyze",
+            params,
+        );
+        let rules: Vec<_> = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| finding["rule"].as_str().unwrap())
+            .collect();
+        assert_eq!(rules, expected, "{flag}");
+        let gates = &report["gate_outcomes"];
+        assert_eq!(
+            gates["duplication-threshold"]["status"] == "fail",
+            expected.contains(&CLONE),
+            "{flag}"
+        );
+        assert_eq!(
+            gates["error-severity-findings"]["status"] == "fail",
+            expected.contains(&INVALID),
+            "{flag}"
+        );
+        report
+    };
+    check("only", &[CLONE], &[CLONE]);
+    check("only", &[STALE], &[STALE]);
+    check("only", &[INVALID], &[INVALID]);
+    check("only", &["suppressions"], &[INVALID, STALE]);
+    check("skip", &["suppressions"], &[CLONE]);
+    check("skip", &[CLONE], &[INVALID, STALE]);
+    check("only", &[], &[]);
+    check("skip", &[], &[CLONE, INVALID, STALE]);
+
+    fs::write(
+        config,
+        r#"{"rules":{"invalid-suppression-marker":"off","stale-suppression":"off"}}"#,
+    )
+    .unwrap();
+    let off = check("only", &["suppressions", INVALID], &[]);
+    let notes = off["workspace_diagnostics"].as_array().unwrap();
+    assert_eq!(notes.len(), 2);
+    for (rule, name) in [(STALE, "suppressions"), (INVALID, INVALID)] {
+        assert!(notes.iter().any(|note| note["kind"] == "requested-rule-off"
+            && note["rule"] == rule
+            && note["flag"] == format!("--only-rules {name}")));
+    }
+}
+
+#[test]
 fn explain_skipped() {
     let run = fixture();
     let skipped = run.root.join("storybook-static");

@@ -53,6 +53,18 @@ fn selector_and_legacy_hints_cover_common_misuse() {
         ),
         (
             "analyze",
+            json!({ "kind": "duplication", "only_rules": [], "skip_rules": [] }),
+            &["Use only_rules or skip_rules"],
+            "only_rules, skip_rules",
+        ),
+        (
+            "analyze",
+            json!({ "only": ["code-duplication"] }),
+            &["Use 'only_rules'", "duplication"],
+            "only",
+        ),
+        (
+            "analyze",
             json!({ "kind": "combined", "only": ["health"] }),
             &["Unknown parameter 'only'", "Use 'only_analyses'"],
             "only",
@@ -77,7 +89,7 @@ fn selector_and_legacy_hints_cover_common_misuse() {
             json!({ "kind": "combined", "select": ["unused-export"] }),
             &[
                 "Unknown parameter 'select' for analyze (kind = combined)",
-                "Use 'only_rules' with kind = dead-code, architecture, or health.",
+                "Use 'only_rules' with kind = dead-code, architecture, duplication, or health.",
             ],
             "select",
         ),
@@ -86,7 +98,7 @@ fn selector_and_legacy_hints_cover_common_misuse() {
             json!({ "kind": "combined", "only": ["unused-exports"] }),
             &[
                 "Unknown parameter 'only' for analyze (kind = combined)",
-                "Use 'only_rules' with kind = dead-code, architecture, or health.",
+                "Use 'only_rules' with kind = dead-code, architecture, duplication, or health.",
             ],
             "only",
         ),
