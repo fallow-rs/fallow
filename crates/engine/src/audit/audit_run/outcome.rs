@@ -394,23 +394,9 @@ pub fn styling_finding_gates(finding: &fallow_output::StylingFinding) -> bool {
 /// one copy gates the group, and `off` applies only when it matches every
 /// copy.
 fn clone_group_severity(config: &ResolvedConfig, group: &CloneGroup) -> Severity {
-    if config.overrides.is_empty() {
-        return config.rules.introduced_clone_group;
-    }
-    group
-        .instances
-        .iter()
-        .map(|instance| {
-            config
-                .resolve_rules_for_path(&instance.file)
-                .introduced_clone_group
-        })
-        .max_by_key(|severity| match severity {
-            Severity::Error => 2,
-            Severity::Warn => 1,
-            Severity::Off => 0,
-        })
-        .unwrap_or(config.rules.introduced_clone_group)
+    crate::effective_severity::clone_group_severity(config, group, |rules| {
+        rules.introduced_clone_group
+    })
 }
 
 /// The `introduced-clone-group` severity of one clone group as the wire value

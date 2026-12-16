@@ -390,11 +390,7 @@ fn run_fails(ctx: &ReportContext<'_>) -> bool {
         .is_none_or(fallow_output::GateOutcomes::fails_run)
 }
 
-/// Whether a gate of a duplication run fails it, for the mark of the human
-/// status line.
-///
-/// `duplication` has no default rule: a run that armed no gate has no gate
-/// outcomes and always exits 0, so clones then show the warning mark.
+/// Show a failure on the human status line when an enforced gate fails.
 fn duplication_run_fails(ctx: &ReportContext<'_>) -> bool {
     ctx.gate_outcomes
         .as_ref()

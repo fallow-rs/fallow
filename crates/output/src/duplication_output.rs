@@ -118,6 +118,9 @@ pub struct AttributedCloneGroup<M: CloneMetadata> {
     pub similarity: Option<f64>,
     /// Where the instances of the group are: `source`, `test` or `mixed`.
     pub location: CloneLocation,
+    /// The severity of the whole group across all owners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_severity: Option<fallow_types::output_dead_code::EffectiveSeverity>,
     /// Each instance carries its own `owner` field alongside the standard
     /// CloneInstance shape.
     pub instances: Vec<M::Instance>,
@@ -376,7 +379,7 @@ pub struct CloneGroupFinding<M: CloneMetadata> {
     /// this group in `clone_regions[]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<usize>,
-    /// Set only by `fallow audit`: the `introduced-clone-group` severity that
+    /// The severity of `code-duplication`. In audit, the `introduced-clone-group` severity
     /// applies to this group. With `overrides`, the rule resolves for the
     /// file of each instance, and the most severe result applies. A group
     /// that counts for the verdict fails the audit when it is `error`.
@@ -396,12 +399,12 @@ impl<M: CloneMetadata> CloneGroupFinding<M> {
             fingerprint,
             spread,
             suggested_name,
+            effective_severity: group.effective_severity,
             group,
             actions,
             introduced: None,
             demotion_reason: None,
             region: None,
-            effective_severity: None,
         }
     }
 }
@@ -674,6 +677,7 @@ fn clone_groups_equal(left: &CloneGroup, right: &CloneGroup) -> bool {
         line_count: left_lines,
         similarity: left_sim,
         location: left_loc,
+        ..
     } = left;
     let CloneGroup {
         instances: right_instances,
@@ -681,6 +685,7 @@ fn clone_groups_equal(left: &CloneGroup, right: &CloneGroup) -> bool {
         line_count: right_lines,
         similarity: right_sim,
         location: right_loc,
+        ..
     } = right;
     if left_tokens != right_tokens
         || left_lines != right_lines
@@ -728,6 +733,7 @@ fn clone_group_for_payload(group: &CloneGroup, include_fragments: bool) -> Clone
         line_count: group.line_count,
         similarity: group.similarity,
         location: group.location,
+        effective_severity: group.effective_severity,
     }
 }
 
@@ -748,7 +754,7 @@ fn build_clone_group_finding<M: CloneMetadata>(
         introduced: None,
         demotion_reason: None,
         region: None,
-        effective_severity: None,
+        effective_severity: group.effective_severity,
     }
 }
 
@@ -844,7 +850,13 @@ pub fn build_duplication_codeclimate<M: CloneMetadata>(
                     group.line_count,
                     group.instances.len()
                 ),
-                severity: CodeClimateSeverity::Minor,
+                severity: if group.effective_severity
+                    == Some(fallow_types::output_dead_code::EffectiveSeverity::Error)
+                {
+                    CodeClimateSeverity::Major
+                } else {
+                    CodeClimateSeverity::Minor
+                },
                 category: "Duplication",
                 path: &path,
                 begin_line: Some(instance.start_line as u32),

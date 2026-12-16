@@ -104,6 +104,7 @@ fn build_duplication_sarif_with_group(
     let mut sarif_results = Vec::new();
     let mut snippets = SourceSnippetCache::with_root(root);
 
+    let mut highest = "warning";
     for (i, group) in report.clone_groups.iter().enumerate() {
         let group_value = group_for_clone(group);
         let grade = audit.and_then(|grades| grades.get(i));
@@ -112,7 +113,18 @@ fn build_duplication_sarif_with_group(
             let source_snippet = snippets.line(&instance.file, instance.start_line as u32);
             let level = grade
                 .and_then(|grade| grade.levels.get(position).copied())
-                .unwrap_or("warning");
+                .unwrap_or_else(|| {
+                    if group.effective_severity
+                        == Some(fallow_types::output_dead_code::EffectiveSeverity::Error)
+                    {
+                        "error"
+                    } else {
+                        "warning"
+                    }
+                });
+            if level == "error" {
+                highest = "error";
+            }
             let mut result = sarif_result_with_snippet(
                 "fallow/code-duplication",
                 level,
@@ -145,7 +157,7 @@ fn build_duplication_sarif_with_group(
     let mut rules = vec![rule_builder(
         "fallow/code-duplication",
         "Duplicated code block",
-        "warning",
+        highest,
     )];
     if !report.range_marker_problems.is_empty() {
         let id = fallow_types::rules::Rule::InvalidSuppressionMarker.report_id();
@@ -942,7 +954,7 @@ mod tests {
                 token_count: 10,
                 line_count: 4,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
@@ -981,7 +993,7 @@ mod tests {
                 token_count: 10,
                 line_count: 4,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             ..DuplicationReport::default()
         };
@@ -1018,7 +1030,7 @@ mod tests {
                 token_count: 10,
                 line_count: 4,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             ..DuplicationReport::default()
         }

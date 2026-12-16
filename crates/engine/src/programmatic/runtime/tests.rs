@@ -1762,7 +1762,7 @@ fn group(instances: Vec<CloneInstance>) -> fallow_types::duplication::CloneGroup
         token_count: 10,
         line_count: 3,
         similarity: None,
-        location: fallow_types::duplication::CloneLocation::Source,
+        ..Default::default()
     }
 }
 

@@ -189,6 +189,7 @@ fn exceeds_threshold(threshold: f64, duplication_percentage: f64) -> bool {
 
 /// Result of executing duplication analysis without printing.
 pub struct DuplicationResult {
+    pub(crate) clones: fallow_engine::duplication::CloneMeasurement,
     pub package_baselines: Vec<fallow_output::PackageBaselineStatus>,
     pub report: DuplicationReport,
     pub default_ignore_skips: DefaultIgnoreSkips,
@@ -220,8 +221,7 @@ pub fn execute_duplication(opts: &DuplicationOptions<'_>) -> Result<DuplicationR
 
 pub use analysis::{execute_duplication_with_files, shared_parse_tokens};
 
-/// Apply the changed-files, diff-index, workspace-scope, and top-N filters to
-/// the duplication report in order. Mirrors the standalone scoping pipeline.
+/// Apply the scope and rule filters before the display limit.
 fn filter_duplication_report(
     report: &mut DuplicationReport,
     opts: &DuplicationOptions<'_>,
@@ -254,15 +254,6 @@ fn filter_duplication_report(
         &config.root,
     );
 
-    fallow_engine::duplication::filter_rules(report, opts.overrides.rules.selected(), &config.root);
-    if let Some(n) = opts.top {
-        apply_top(report, n, &config.root);
-    }
-    fallow_engine::duplication::apply_duplication_marker_severities(
-        report,
-        config,
-        opts.flags.contains(DuplicationFlags::FAIL_ON_FINDINGS),
-    );
     Ok(())
 }
 
@@ -417,6 +408,7 @@ fn execute_duplication_inner(
     let baseline_staleness =
         apply_duplication_baseline(&mut report, &config, opts, effective_changed_files)?;
     filter_duplication_report(&mut report, opts, &config, &change_scope)?;
+    let clones = analysis::measure_clones(&mut report, opts, &config, &mut workspace_diagnostics);
 
     let elapsed = start.elapsed();
 
@@ -427,6 +419,7 @@ fn execute_duplication_inner(
     });
 
     Ok(DuplicationResult {
+        clones,
         package_baselines: change_scope.package_baselines(),
         report,
         default_ignore_skips,
@@ -664,12 +657,7 @@ fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<
     let flags = &result.flags;
     let gate_outcomes =
         crate::gates::duplication_gate_outcomes(&crate::gates::DuplicationGateInputs {
-            threshold: result.threshold,
-            duplication_percentage: result.report.stats.duplication_percentage,
-            clone_groups: result.report.stats.clone_groups,
-            fail_on_findings: crate::gates::duplication_findings_enabled(
-                flags.contains(DuplicationResultFlags::FAIL_ON_FINDINGS),
-            ),
+            clones: result.clones,
             baseline_staleness: baseline_staleness.as_ref(),
             fail_on_stale_baseline: flags.contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
             marker_errors: result.report.marker_errors(),

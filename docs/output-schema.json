@@ -37,7 +37,7 @@
               "type": "null"
             }
           ],
-          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the default exit rule of each section that ran\n(`error-severity-findings`, `health-findings`). A coverage rule\nat `error` adds `health-coverage-gaps`. Every format exits 1 if any\nenforced gate fails. `--fail-on-findings` and `--ci` promote warnings\nand add `duplication-findings` for clone groups. `--report-only`\nkeeps the verdicts and sets `enforced` to false for every gate.\nThe typed programmatic API leaves this field absent. See [`crate::GateOutcomes`]."
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the default exit rule of each section that ran\n(`error-severity-findings`, `duplication-findings`, `health-findings`). A coverage rule\nat `error` adds `health-coverage-gaps`. Every format exits 1 if any\nenforced gate fails. `--fail-on-findings` and `--ci` promote warnings\nto errors. `--report-only`\nkeeps the verdicts and sets `enforced` to false for every gate.\nThe typed programmatic API leaves this field absent. See [`crate::GateOutcomes`]."
         },
         "request_outcomes": {
           "anyOf": [
@@ -3100,7 +3100,7 @@
               "type": "null"
             }
           ],
-          "description": "The verdict of every gate this run armed, keyed by name, absent when\nit armed none. `duplication` has no default exit rule: a run with no armed\ngate always exits 0, so an absent object means that the run passed.\n`--fail-on-findings` and `--ci` arm `duplication-findings`, which fails\non any clone group. A gate fails the build when `status` is `fail` and\n`enforced` is true. See [`crate::GateOutcomes`]."
+          "description": "The duplication-findings gate counts clone groups at error severity.\nThe flags `--fail-on-findings` and `--ci` promote warnings to errors.\nIf the rule is off or excluded, both duplication gates are skipped.\nA failed gate stops the build only when `enforced` is true."
         },
         "request_outcomes": {
           "anyOf": [
@@ -3262,6 +3262,17 @@
         "location": {
           "description": "Where the instances of the group are: `source`, `test` or `mixed`.",
           "$ref": "#/definitions/CloneLocation"
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The severity of the whole group across all owners."
         },
         "instances": {
           "type": "array",
@@ -5880,6 +5891,18 @@
     "CloneGroup": {
       "type": "object",
       "properties": {
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The highest severity of the instance files. The finding wrapper writes\nthis field to JSON so audit can supply its own verdict severity.",
+          "writeOnly": true
+        },
         "instances": {
           "type": "array",
           "items": {
@@ -13071,6 +13094,17 @@
           "description": "Where the instances of the group are: `source`, `test` or `mixed`.",
           "$ref": "#/definitions/CloneLocation"
         },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The severity of the whole group across all owners."
+        },
         "instances": {
           "type": "array",
           "items": {
@@ -13199,6 +13233,17 @@
     "CloneGroupFinding": {
       "type": "object",
       "properties": {
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The severity of `code-duplication`. In audit, the `introduced-clone-group` severity\napplies to this group. With `overrides`, the rule resolves for the\nfile of each instance, and the most severe result applies. A group\nthat counts for the verdict fails the audit when it is `error`.\nOmitted when the rule is `off`."
+        },
         "instances": {
           "type": "array",
           "items": {
@@ -13272,17 +13317,6 @@
             "null"
           ],
           "description": "Set only by `fallow audit` with a base: the index of the region of\nthis group in `clone_regions[]`."
-        },
-        "effective_severity": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/EffectiveSeverity"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Set only by `fallow audit`: the `introduced-clone-group` severity that\napplies to this group. With `overrides`, the rule resolves for the\nfile of each instance, and the most severe result applies. A group\nthat counts for the verdict fails the audit when it is `error`.\nOmitted when the rule is `off`."
         }
       },
       "required": [
@@ -14398,6 +14432,19 @@
             "reason"
           ],
           "description": "An `overrides` rule cannot change the result (issue #4065). `reason` is\n`project-level` (fallow reads only the top-level severity of the rule)\nor `base-rule-off` (the top-level rule is off after CLI flags, so its\ndetector does not run). The token set is open. `path` is the root. Not\ndegraded, and no finding or exit code changes."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "duplication-threshold-skipped"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "The project sets a threshold but disables clone groups."
         },
         {
           "type": "object",
@@ -31101,7 +31148,7 @@
         {
           "type": "string",
           "const": "duplication-findings",
-          "description": "`--fail-on-findings` or `--ci` on `duplication` and on the bare run: at least\none clone group remains after the baseline and suppression filters.\n`observed` is the number of clone groups and `threshold` is zero."
+          "description": "The number of clone groups at error severity after baseline and\nsuppression filters. The threshold is zero. When the rule is off\nor excluded, this gate and the percentage gate are skipped."
         },
         {
           "type": "string",
@@ -31189,7 +31236,7 @@
           "description": "`health --fail-on-stale-threshold-override` or the\n`health.failOnStaleThresholdOverride` config key: a\n`thresholdOverrides` entry is out of date. At level `no-match`, an\nentry fails when it matches no analyzed file or function. At level\n`stale`, an entry also fails when its ceilings for one threshold\ndimension change no result on every unit that it matches. `observed`\nis the number of failing entries, `threshold` is zero, and\n`threshold_label` is the level. `threshold_overrides[]` holds the rows\nof each entry. `skipped` when the run analyzed part of the project\n(`--changed-since`, `--workspace`, a diff, or production mode)."
         }
       ],
-      "description": "Which gate an outcome describes.\n\nTaken from the exit-code sites rather than from any integration's input\nlist, because a gate a consumer cannot name is exactly the one whose verdict\ngoes missing. Serialized as kebab-case and published as an open set: a name\nthat a consumer does not recognize means \"some gate\", not an error.\n\nThe default exit rule of a command is always in `gate_outcomes`, also when\nno flag armed a gate: `error-severity-findings` on `dead-code`, `check` and\nthe combined run (with `health-findings` when the combined run analyzed\nhealth), `health-findings` on `health`, `security-advisory` on `security`\nand `audit-verdict` on `audit`. `duplication` has no default exit rule, so a\n`duplication` run that armed no gate carries no object and always exits 0. The\ntyped programmatic API runs no CLI gate and leaves the object absent.\n\nA change-scoped baseline check or a security advisory that a configured\n`--gate` shadows can report `skipped`. A shallow clone with no base\nreports a skipped audit verdict and exits 2. `type-aware-fallback`\nis always `skipped`. `--report-only` keeps each computed verdict\nand sets `enforced` to false.\nOnly `audit-verdict` reports `warn`."
+      "description": "Which gate an outcome describes.\n\nTaken from the exit-code sites rather than from any integration's input\nlist, because a gate a consumer cannot name is exactly the one whose verdict\ngoes missing. Serialized as kebab-case and published as an open set: a name\nthat a consumer does not recognize means \"some gate\", not an error.\n\nEach analysis includes its default verdict. The duplication section\nreports `duplication-findings`, even when the rule is off or excluded.\nThe bare run includes the verdict of each section it ran.\n\nA change-scoped baseline check or a security advisory that a configured\n`--gate` shadows can report `skipped`. A shallow clone with no base\nreports a skipped audit verdict and exits 2. `type-aware-fallback`\nis always `skipped`. `--report-only` keeps each computed verdict\nand sets `enforced` to false.\nOnly `audit-verdict` reports `warn`."
     },
     "GateOutcomes": {
       "type": "object",
@@ -47666,6 +47713,19 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "duplication-threshold-skipped"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "The project sets a threshold but disables clone groups."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "requested-rule-off"
             },
             "rule": {
@@ -54639,6 +54699,17 @@
     "CloneGroupFindingDetails": {
       "type": "object",
       "properties": {
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The severity of `code-duplication`. In audit, the `introduced-clone-group` severity\napplies to this group. With `overrides`, the rule resolves for the\nfile of each instance, and the most severe result applies. A group\nthat counts for the verdict fails the audit when it is `error`.\nOmitted when the rule is `off`."
+        },
         "instances": {
           "type": "array",
           "items": {
@@ -54705,17 +54776,6 @@
             "null"
           ],
           "description": "Set only by `fallow audit` with a base: the index of the region of\nthis group in `clone_regions[]`."
-        },
-        "effective_severity": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/EffectiveSeverity"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Set only by `fallow audit`: the `introduced-clone-group` severity that\napplies to this group. With `overrides`, the rule resolves for the\nfile of each instance, and the most severe result applies. A group\nthat counts for the verdict fails the audit when it is `error`.\nOmitted when the rule is `off`."
         }
       },
       "required": [
@@ -54914,6 +54974,17 @@
         "location": {
           "description": "Where the instances of the group are: `source`, `test` or `mixed`.",
           "$ref": "#/definitions/CloneLocation"
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The severity of the whole group across all owners."
         },
         "instances": {
           "type": "array",

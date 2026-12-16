@@ -808,6 +808,7 @@ fn run_base_duplication_delta(
         Some(focus),
         base_sources,
     );
+    fallow_engine::duplication::apply_clone_severities(&mut analysis.report, base_config);
     if ws_roots.is_some() {
         fallow_engine::duplication::apply_scope(
             &mut analysis.report,

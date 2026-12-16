@@ -421,23 +421,32 @@ pub fn sections_parse_error_outcome(
 
 pub use fallow_output::duplication_threshold_outcome;
 
-/// The clone-group gate, `None` unless `--fail-on-findings` (or `--ci`) armed it.
-///
-/// `clone_groups` is the count after the baseline and suppression filters,
-/// which is the count the report shows. Any clone group fails the gate.
-/// Always enforced when armed: `duplication` and every format of the bare run exit
-/// on it.
-pub fn duplication_findings_outcome(
-    clone_groups: usize,
-    fail_on_findings: bool,
-) -> Option<GateOutcome> {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "clone group counts never approach the f64 integer limit"
-    )]
-    let observed = clone_groups as f64;
-    fail_on_findings
-        .then(|| GateOutcome::measured(status_of(clone_groups > 0), true, observed, 0.0))
+/// Both gates use the same measurement. An excluded rule has no percentage.
+fn add_clone_gates(gates: &mut GateOutcomes, measurement: crate::duplication::CloneMeasurement) {
+    use crate::duplication::CloneMeasurement;
+    match measurement {
+        CloneMeasurement::Skipped => {
+            for name in [
+                GateName::DuplicationThreshold,
+                GateName::DuplicationFindings,
+            ] {
+                gates.insert(name, GateOutcome::new(GateStatus::Skipped, false));
+            }
+        }
+        CloneMeasurement::Checked {
+            errors,
+            percentage,
+            threshold,
+        } => {
+            gates.insert_if(
+                GateName::DuplicationThreshold,
+                duplication_threshold_outcome(threshold, percentage, true),
+            );
+            let mut outcome = error_severity_outcome(errors, true);
+            outcome.threshold = Some(0.0);
+            gates.insert(GateName::DuplicationFindings, outcome);
+        }
+    }
 }
 
 /// Collect the gates a dead-code or check run evaluated.
@@ -496,14 +505,8 @@ pub fn check_gate_outcomes(
 /// The inputs of [`duplication_gate_outcomes`].
 #[derive(Clone, Copy)]
 pub struct DuplicationGateInputs<'a> {
-    /// Maximum permitted duplication percentage.
-    pub threshold: Option<f64>,
-    /// Percentage of duplicate lines in the report.
-    pub duplication_percentage: f64,
-    /// Number of clone groups after filtering.
-    pub clone_groups: usize,
-    /// Treat warnings and clone groups as blocking findings.
-    pub fail_on_findings: bool,
+    /// Clone results before the display limit.
+    pub clones: crate::duplication::CloneMeasurement,
     /// Matches and stale entries in the loaded baseline.
     pub baseline_staleness: Option<&'a fallow_output::BaselineStaleness>,
     /// Enforce the stale baseline verdict.
@@ -516,18 +519,14 @@ pub struct DuplicationGateInputs<'a> {
 ///
 /// The threshold verdict is the same [`fallow_output::duplication_threshold_outcome`] call
 /// that the exit path makes, so the published status and the process status
-/// cannot disagree. `duplication` has no default rule: a run that arms no gate
-/// publishes no object.
+/// cannot disagree.
 pub fn duplication_gate_outcomes(
     input: &DuplicationGateInputs<'_>,
     growth: Option<GateOutcome>,
     advisory: bool,
 ) -> Option<GateOutcomes> {
     let DuplicationGateInputs {
-        threshold,
-        duplication_percentage,
-        clone_groups,
-        fail_on_findings,
+        clones,
         baseline_staleness,
         fail_on_stale_baseline,
         marker_errors,
@@ -537,16 +536,7 @@ pub fn duplication_gate_outcomes(
         GateName::ErrorSeverityFindings,
         (marker_errors > 0).then(|| error_severity_outcome(marker_errors, true)),
     );
-    gates.insert_if(
-        GateName::DuplicationThreshold,
-        // Armed, not the verdict: the standalone command exits on this gate,
-        // so a passing threshold still reports `enforced: true`.
-        duplication_threshold_outcome(threshold, duplication_percentage, true),
-    );
-    gates.insert_if(
-        GateName::DuplicationFindings,
-        duplication_findings_outcome(clone_groups, fail_on_findings),
-    );
+    add_clone_gates(&mut gates, clones);
     gates.insert_if(
         GateName::StaleBaseline,
         stale_baseline_outcome(baseline_staleness, fail_on_stale_baseline),
@@ -754,11 +744,8 @@ pub struct CombinedGateInputs<'a> {
     /// No type-aware sidecar was found for the dead-code section. See
     /// [`type_aware_fallback_outcome`].
     pub type_aware_sidecar_missing: bool,
-    /// The duplication threshold and the measured percentage, when the duplication
-    /// section ran.
-    pub duplication: Option<(f64, f64)>,
-    /// The number of clone groups the duplication section reports, when it ran.
-    pub clone_groups: Option<usize>,
+    /// Clone results when the duplication section ran.
+    pub duplication: Option<crate::duplication::CloneMeasurement>,
     /// The number of findings at `error` severity in the dead-code section,
     /// when it ran.
     pub error_findings: Option<usize>,
@@ -771,12 +758,9 @@ pub struct CombinedGateInputs<'a> {
     /// The `parse-error` gate, when it is armed. The combined run applies it
     /// in every output format, so it keeps `enforced: true`.
     pub parse_error: Option<GateOutcome>,
-    /// Arm the clone count gate with `--fail-on-findings` or `--ci`.
-    pub fail_on_findings: bool,
 }
 
-/// All formats use the same section gates. Only the clone count gate
-/// requires `--fail-on-findings` or `--ci`.
+/// All formats use the same section gates.
 pub fn combined_gate_outcomes(
     input: &CombinedGateInputs<'_>,
     growth: Option<GateOutcome>,
@@ -803,17 +787,8 @@ pub fn combined_gate_outcomes(
         type_aware_fallback_outcome(input.type_aware_sidecar_missing),
     );
     gates.insert_if(GateName::ParseError, input.parse_error.clone());
-    if let Some((threshold, percentage)) = input.duplication {
-        gates.insert_if(
-            GateName::DuplicationThreshold,
-            duplication_threshold_outcome(Some(threshold), percentage, true),
-        );
-    }
-    if let Some(clone_groups) = input.clone_groups {
-        gates.insert_if(
-            GateName::DuplicationFindings,
-            duplication_findings_outcome(clone_groups, input.fail_on_findings),
-        );
+    if let Some(measurement) = input.duplication {
+        add_clone_gates(&mut gates, measurement);
     }
     if let Some(error_findings) = input.error_findings {
         gates.insert(

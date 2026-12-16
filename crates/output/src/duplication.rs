@@ -87,12 +87,10 @@ pub struct DuplicationOutput<Report, Group> {
     /// can report `matched_entries: 0` on a healthy baseline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_staleness: Option<crate::BaselineStaleness>,
-    /// The verdict of every gate this run armed, keyed by name, absent when
-    /// it armed none. `duplication` has no default exit rule: a run with no armed
-    /// gate always exits 0, so an absent object means that the run passed.
-    /// `--fail-on-findings` and `--ci` arm `duplication-findings`, which fails
-    /// on any clone group. A gate fails the build when `status` is `fail` and
-    /// `enforced` is true. See [`crate::GateOutcomes`].
+    /// The duplication-findings gate counts clone groups at error severity.
+    /// The flags `--fail-on-findings` and `--ci` promote warnings to errors.
+    /// If the rule is off or excluded, both duplication gates are skipped.
+    /// A failed gate stops the build only when `enforced` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_outcomes: Option<crate::GateOutcomes>,
     /// Every narrowing or shaping request this run received, keyed by name,

@@ -66,8 +66,80 @@ pub(crate) fn refresh_scoped_report(report: &mut DuplicationReport, root: &Path)
     report.sort();
 }
 
+/// The clone count and percentage before a display limit. A disabled rule
+/// has no measurement, even when the report still has marker findings.
+#[derive(Clone, Copy)]
+pub enum CloneMeasurement {
+    /// The rule is off or excluded.
+    Skipped,
+    /// The run checked clone groups.
+    Checked {
+        /// Groups at error severity after warning promotion.
+        errors: usize,
+        /// Percentage of duplicated lines.
+        percentage: f64,
+        /// Configured limit, if any.
+        threshold: Option<f64>,
+    },
+}
+
+/// A path override can enable the rule even when the project default is off.
+pub(crate) fn clones_disabled(config: &fallow_config::ResolvedConfig) -> bool {
+    use fallow_config::Severity;
+    config.rules.code_duplication == Severity::Off
+        && !config.overrides.iter().any(|entry| {
+            entry
+                .rules
+                .code_duplication
+                .is_some_and(|level| level != Severity::Off)
+        })
+}
+
+/// Apply the gate policy after baseline and scope filters and before `--top`.
+pub fn measure_clones(
+    report: &mut DuplicationReport,
+    config: &fallow_config::ResolvedConfig,
+    selected: fallow_types::rules::RuleSet,
+    threshold: Option<f64>,
+    promote: bool,
+    diagnostics: &mut Vec<fallow_config::WorkspaceDiagnostic>,
+) -> CloneMeasurement {
+    use fallow_config::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
+    use fallow_types::output_dead_code::EffectiveSeverity;
+    filter_rules(report, selected, &config.root);
+    apply_duplication_marker_severities(report, config, promote);
+    if clones_disabled(config) {
+        if threshold.is_some() {
+            diagnostics.push(
+                WorkspaceDiagnostic::new(
+                    &config.root,
+                    config.root.clone(),
+                    WorkspaceDiagnosticKind::DuplicationThresholdSkipped,
+                )
+                .into_root_relative(&config.root),
+            );
+        }
+        return CloneMeasurement::Skipped;
+    }
+    if !selected.contains(fallow_types::rules::Rule::CodeDuplication) {
+        return CloneMeasurement::Skipped;
+    }
+    let mut errors = 0;
+    for group in &mut report.clone_groups {
+        if promote {
+            group.effective_severity = Some(EffectiveSeverity::Error);
+        }
+        errors += usize::from(group.effective_severity == Some(EffectiveSeverity::Error));
+    }
+    CloneMeasurement::Checked {
+        errors,
+        percentage: report.stats.duplication_percentage,
+        threshold,
+    }
+}
+
 /// Keep only findings selected for the duplication command.
-pub fn filter_rules(
+fn filter_rules(
     report: &mut DuplicationReport,
     selected: fallow_types::rules::RuleSet,
     root: &Path,
@@ -246,7 +318,7 @@ pub(crate) fn source_token_kinds_equivalent(
         })
 }
 
-pub use crate::effective_severity::apply_duplication_marker_severities;
+pub use crate::effective_severity::{apply_clone_severities, apply_duplication_marker_severities};
 
 /// `config` with the stale-marker check of clone detection turned off when
 /// the `stale-suppression` rule of `project` is `off` for every file.
@@ -410,7 +482,7 @@ mod tests {
             token_count: 50,
             line_count: 10,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         };
         let mut report = report(vec![group("src/a.ts"), group("src/b.ts")]);
         report.mirrored_directories = vec![fallow_types::duplication::MirroredDirectory {
@@ -436,14 +508,14 @@ mod tests {
                 token_count: 30,
                 line_count: 10,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             },
             CloneGroup {
                 instances: vec![instance("src/a.ts", 5, 12), instance("src/c.ts", 40, 44)],
                 token_count: 20,
                 line_count: 8,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             },
         ]);
 
@@ -468,7 +540,7 @@ mod tests {
             token_count: 5,
             line_count: 1,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }]);
         report.stats.total_lines = 0;
 
@@ -494,7 +566,7 @@ mod tests {
             token_count: 5,
             line_count: 1,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }];
         let fingerprints = CloneFingerprintSet::from_groups(&groups);
         let fingerprint = fingerprints.fingerprint_for_group(&groups[0]);
@@ -509,7 +581,7 @@ mod tests {
             token_count,
             line_count: 0,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }
     }
 

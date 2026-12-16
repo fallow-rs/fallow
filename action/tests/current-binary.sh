@@ -65,13 +65,19 @@ INPUT_ROOT="$work/empty" INPUT_COMMAND=duplication INPUT_REPORT_ONLY=false \
 test "$status" = 1
 jq -e '.exit_code == 1 and .gate_outcomes["empty-analysis"].enforced' "$file" >/dev/null
 
-# Both forms of the command must enforce the CI clone count gate.
+# The default findings gate counts errors. Only promotion makes warnings fail.
 for command in duplication ""; do
-  status=0
-  INPUT_COMMAND="$command" INPUT_ONLY_ANALYSES=duplication INPUT_ROOT=tests/fixtures/duplicate-code \
-    INPUT_REPORT_ONLY=false INPUT_FINDINGS_GATE=true bash action/scripts/analyze.sh || status=$?
-  test "$status" = 1
-  jq -e '.exit_code == 1 and .gate_outcomes["duplication-findings"].enforced' "$file" >/dev/null
+  for promote in false true; do
+    status=0
+    INPUT_COMMAND="$command" INPUT_ONLY_ANALYSES=duplication INPUT_ROOT=tests/fixtures/duplicate-code \
+      INPUT_REPORT_ONLY=false INPUT_FINDINGS_GATE=true INPUT_FAIL_ON_FINDINGS="$promote" \
+      bash action/scripts/analyze.sh || status=$?
+    jq -e --argjson promote "$promote" --argjson code "$status" '
+      .exit_code == $code and $code == (if $promote then 1 else 0 end) and
+      (.gate_outcomes["duplication-findings"] |
+        .enforced and (.observed > 0) == $promote)
+    ' "$file" >/dev/null
+  done
 done
 
 status=0

@@ -294,10 +294,10 @@ pub struct CombinedOutput<Check, Duplication, Health> {
     pub elapsed_ms: ElapsedMs,
     /// The verdict of every gate this run evaluated, keyed by name. The CLI
     /// always emits it, with the default exit rule of each section that ran
-    /// (`error-severity-findings`, `health-findings`). A coverage rule
+    /// (`error-severity-findings`, `duplication-findings`, `health-findings`). A coverage rule
     /// at `error` adds `health-coverage-gaps`. Every format exits 1 if any
     /// enforced gate fails. `--fail-on-findings` and `--ci` promote warnings
-    /// and add `duplication-findings` for clone groups. `--report-only`
+    /// to errors. `--report-only`
     /// keeps the verdicts and sets `enforced` to false for every gate.
     /// The typed programmatic API leaves this field absent. See [`crate::GateOutcomes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]

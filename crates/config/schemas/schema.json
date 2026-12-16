@@ -324,6 +324,7 @@
         "untested-export": "off",
         "feature-flag": "off",
         "stale-suppression": "warn",
+        "code-duplication": "warn",
         "invalid-suppression-marker": "warn",
         "invalid-threshold-override": "warn",
         "missing-suppression-reason": "off",
@@ -2411,6 +2412,11 @@
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
+        "code-duplication": {
+          "description": "Repeated code. Each group uses the highest severity of its files.",
+          "$ref": "#/$defs/Severity",
+          "default": "warn"
+        },
         "invalid-suppression-marker": {
           "description": "Invalid range markers for code duplication.",
           "$ref": "#/$defs/Severity",
@@ -4479,6 +4485,17 @@
         },
         "stale-suppression": {
           "description": "Override severity for `stale-suppression` on matching files. Omit to inherit from top-level `rules`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code-duplication": {
+          "description": "Set the severity of repeated code in matching files.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"

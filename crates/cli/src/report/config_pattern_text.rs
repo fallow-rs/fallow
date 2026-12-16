@@ -219,6 +219,15 @@ pub fn stderr_notes(diagnostics: &[WorkspaceDiagnostic]) -> Vec<String> {
                     "Note: overrides[].files {noun} matched no file this run: {patterns} ({hint})."
                 )
             });
+    let threshold_notes = diagnostics
+        .iter()
+        .filter(|note| {
+            matches!(
+                note.kind,
+                fallow_config::WorkspaceDiagnosticKind::DuplicationThresholdSkipped
+            )
+        })
+        .map(|note| format!("Note: {}", single_line(&note.message)));
     let requested_notes = diagnostics.iter().filter_map(|diagnostic| {
         let (rule, flag) = diagnostic.kind.requested_rule_off()?;
         Some(format!(
@@ -266,6 +275,7 @@ pub fn stderr_notes(diagnostics: &[WorkspaceDiagnostic]) -> Vec<String> {
         })
         .chain(override_notes)
         .chain(override_glob_notes)
+        .chain(threshold_notes)
         .chain(requested_notes)
         .chain(candidate_note)
         .collect()
@@ -327,6 +337,17 @@ pub fn markdown_section(diagnostics: &[WorkspaceDiagnostic]) -> Option<String> {
              without them. Remove the entry from the config.\n\n{}",
             redundant.join("\n")
         ));
+    }
+    for note in diagnostics {
+        if matches!(
+            note.kind,
+            fallow_config::WorkspaceDiagnosticKind::DuplicationThresholdSkipped
+        ) {
+            sections.push(format!(
+                "\n## Duplication threshold\n\n{}",
+                markdown_value(&note.message)
+            ));
+        }
     }
     let requested: Vec<String> = diagnostics
         .iter()

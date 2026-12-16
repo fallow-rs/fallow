@@ -575,6 +575,8 @@ files: string[]
  */
 reason: string
 } | {
+kind: "duplication-threshold-skipped"
+} | {
 kind: "requested-rule-off"
 /**
  * The canonical rule name in `rules`.
@@ -1282,6 +1284,8 @@ files: string[]
  * Why the rule has no effect, as a kebab-case token.
  */
 reason: string
+} | {
+kind: "duplication-threshold-skipped"
 } | {
 kind: "requested-rule-off"
 /**
@@ -9611,6 +9615,14 @@ summary: RuleSummary
  */
 export interface CloneGroupFinding {
 /**
+ * The severity of `code-duplication`. In audit, the `introduced-clone-group` severity
+ * applies to this group. With `overrides`, the rule resolves for the
+ * file of each instance, and the most severe result applies. A group
+ * that counts for the verdict fails the audit when it is `error`.
+ * Omitted when the rule is `off`.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
  * All instances where this duplicated code appears.
  */
 instances: CloneInstance[]
@@ -9670,14 +9682,6 @@ demotion_reason?: (CloneDemotionReason | null)
  * this group in `clone_regions[]`.
  */
 region?: (number | null)
-/**
- * Set only by `fallow audit`: the `introduced-clone-group` severity that
- * applies to this group. With `overrides`, the rule resolves for the
- * file of each instance, and the most severe result applies. A group
- * that counts for the verdict fails the audit when it is `error`.
- * Omitted when the rule is `off`.
- */
-effective_severity?: (EffectiveSeverity | null)
 }
 /**
  * A single instance of duplicated code at a specific location.
@@ -10014,6 +10018,14 @@ added?: (boolean | null)
  */
 export interface CloneGroupFindingDetails {
 /**
+ * The severity of `code-duplication`. In audit, the `introduced-clone-group` severity
+ * applies to this group. With `overrides`, the rule resolves for the
+ * file of each instance, and the most severe result applies. A group
+ * that counts for the verdict fails the audit when it is `error`.
+ * Omitted when the rule is `off`.
+ */
+effective_severity?: (EffectiveSeverity | null)
+/**
  * All instances where this duplicated code appears.
  */
 instances: CloneInstance[]
@@ -10067,14 +10079,6 @@ demotion_reason?: (CloneDemotionReason | null)
  * this group in `clone_regions[]`.
  */
 region?: (number | null)
-/**
- * Set only by `fallow audit`: the `introduced-clone-group` severity that
- * applies to this group. With `overrides`, the rule resolves for the
- * file of each instance, and the most severe result applies. A group
- * that counts for the verdict fails the audit when it is `error`.
- * Omitted when the rule is `off`.
- */
-effective_severity?: (EffectiveSeverity | null)
 }
 /**
  * A `fallow-ignore-start` or `fallow-ignore-end` marker with a problem, in
@@ -18042,12 +18046,10 @@ groups?: (DuplicationGroup[] | null)
  */
 baseline_staleness?: (BaselineStaleness | null)
 /**
- * The verdict of every gate this run armed, keyed by name, absent when
- * it armed none. `duplication` has no default exit rule: a run with no armed
- * gate always exits 0, so an absent object means that the run passed.
- * `--fail-on-findings` and `--ci` arm `duplication-findings`, which fails
- * on any clone group. A gate fails the build when `status` is `fail` and
- * `enforced` is true. See [`crate::GateOutcomes`].
+ * The duplication-findings gate counts clone groups at error severity.
+ * The flags `--fail-on-findings` and `--ci` promote warnings to errors.
+ * If the rule is off or excluded, both duplication gates are skipped.
+ * A failed gate stops the build only when `enforced` is true.
  */
 gate_outcomes?: (GateOutcomes | null)
 /**
@@ -18143,6 +18145,10 @@ line_count: number
  */
 similarity?: number
 location: CloneLocation
+/**
+ * The severity of the whole group across all owners.
+ */
+effective_severity?: (EffectiveSeverity | null)
 /**
  * Each instance carries its own `owner` field alongside the standard
  * CloneInstance shape.
@@ -20721,10 +20727,10 @@ elapsed_ms: ElapsedMs
 /**
  * The verdict of every gate this run evaluated, keyed by name. The CLI
  * always emits it, with the default exit rule of each section that ran
- * (`error-severity-findings`, `health-findings`). A coverage rule
+ * (`error-severity-findings`, `duplication-findings`, `health-findings`). A coverage rule
  * at `error` adds `health-coverage-gaps`. Every format exits 1 if any
  * enforced gate fails. `--fail-on-findings` and `--ci` promote warnings
- * and add `duplication-findings` for clone groups. `--report-only`
+ * to errors. `--report-only`
  * keeps the verdicts and sets `enforced` to false for every gate.
  * The typed programmatic API leaves this field absent. See [`crate::GateOutcomes`].
  */
@@ -29197,6 +29203,10 @@ line_count: number
  */
 similarity?: number
 location: CloneLocation
+/**
+ * The severity of the whole group across all owners.
+ */
+effective_severity?: (EffectiveSeverity | null)
 /**
  * Each instance carries its own `owner` field alongside the standard
  * CloneInstance shape.

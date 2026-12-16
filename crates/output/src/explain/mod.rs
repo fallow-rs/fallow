@@ -1002,7 +1002,7 @@ fn duplication_rule_guide(id: &str) -> Option<RuleGuide> {
         },
         "fallow/code-duplication" => RuleGuide {
             example: "Two files contain the same normalized token sequence across a multi-line block.",
-            how_to_fix: "Extract the shared logic if the duplicated behavior should evolve together, or leave it as-is if the similarity is coincidental and likely to diverge. Suppress an intentional instance with `// fallow-ignore-next-line code-duplication`. To fail `fallow audit` on new clone groups, set `introduced-clone-group` to `error`.",
+            how_to_fix: "Extract the shared logic when the copies must change together. The default is `warn`. Set `rules.code-duplication` to `error` to fail on a group or `off` to hide it. Each group uses the highest severity of its files. Suppress an intentional instance with `// fallow-ignore-next-line code-duplication`. To fail `fallow audit` on new clone groups, set `introduced-clone-group` to `error`.",
         },
         _ => return None,
     })
@@ -1420,7 +1420,7 @@ pub const DUPLICATION_RULES: &[RuleDef] = &[
         category: "Duplication",
         name: "Code Duplication",
         short: "Duplicated code block",
-        full: "A code block that appears in two or more locations with identical or near-identical token sequences. `duplication.mode` selects exact AST tokens, structural matching with consistent local renames, or loose matching with normalized names and literals. Near matches are advisory. Individual `duplication.normalization` settings override those mode defaults. Duplicated line counts and percentages include every instance (including the first), counting overlapping ranges in the same file once, while redundant token counts exclude one retained instance per clone group. In `fallow audit`, `introduced-clone-group` sets the verdict impact (`warn` by default, `error` to fail, or `off` to ignore). Under `--gate new-only`, only clone groups introduced by the change count; under `--gate all`, every clone group in changed files counts. When `overrides` match multiple instance files, the strictest severity applies. The `duplication.threshold` gate works independently of this rule.",
+        full: "A code block that appears in two or more locations with identical or near-identical token sequences. `duplication.mode` selects exact AST tokens, structural matching with consistent local renames, or loose matching with normalized names and literals. The code-duplication rule defaults to warn. Set it to error to fail on a clone group, or off to hide the group and skip the duplication gates. Near matches are advisory. Individual `duplication.normalization` settings override those mode defaults. Duplicated line counts and percentages include every instance (including the first), counting overlapping ranges in the same file once, while redundant token counts exclude one retained instance per clone group. In `fallow audit`, `introduced-clone-group` sets the verdict impact (`warn` by default, `error` to fail, or `off` to ignore). Under `--gate new-only`, only clone groups introduced by the change count; under `--gate all`, every clone group in changed files counts. When `overrides` match multiple instance files, the strictest severity applies. The `duplication.threshold` gate checks the percentage when code-duplication is enabled.",
         docs_path: "rules/code-duplication",
     },
     RuleDef {

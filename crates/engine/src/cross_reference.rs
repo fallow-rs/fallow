@@ -182,7 +182,7 @@ mod tests {
                 token_count: 50,
                 line_count: 10,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             near_clone_groups: Vec::new(),
             clone_families: Vec::new(),

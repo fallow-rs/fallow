@@ -1377,6 +1377,7 @@ fn collect_clone_groups(
             let level = match levels.and_then(|grade| grade.levels.get(position)) {
                 Some(&"error") => AnnotationLevel::Error,
                 Some(&"note") => AnnotationLevel::Notice,
+                None if s(group, "effective_severity") == "error" => AnnotationLevel::Error,
                 _ => AnnotationLevel::Warning,
             };
             out.push(Annotation {

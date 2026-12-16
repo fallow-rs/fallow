@@ -200,7 +200,11 @@ pub fn summary_line(envelope: &Value) -> Option<String> {
 /// `error` severity. An unenforced gate of another kind, for example a stale
 /// baseline, leaves the verdict at "Review needed", as in the comment.
 pub fn verdict_gate_failed(envelope: &Value) -> bool {
-    const FINDINGS_GATES: [&str; 2] = ["error-severity-findings", "health-findings"];
+    const FINDINGS_GATES: [&str; 3] = [
+        "error-severity-findings",
+        "health-findings",
+        "duplication-findings",
+    ];
     envelope
         .get("gate_outcomes")
         .and_then(Value::as_object)
@@ -291,7 +295,7 @@ fn exit_hint(name: &str) -> Option<&'static str> {
             "To report health findings without a failure, set the affected rules to \"warn\", \
              or run `fallow health --report-only`.",
         ),
-        "error-severity-findings" => {
+        "error-severity-findings" | "duplication-findings" => {
             Some("To report a finding type without a failure, set its rule to \"warn\".")
         }
         _ => None,

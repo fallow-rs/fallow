@@ -645,8 +645,7 @@ mod tests {
     #[test]
     fn with_payload_duplication_serializers_enforce_include_fragments_false() {
         use fallow_types::duplication::{
-            CloneFamily, CloneGroup, CloneInstance, CloneLocation, DuplicationReport,
-            DuplicationStats,
+            CloneFamily, CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
         };
 
         let root = Path::new("/project");
@@ -665,7 +664,7 @@ mod tests {
             token_count: 50,
             line_count: 5,
             similarity: None,
-            location: CloneLocation::Source,
+            ..Default::default()
         };
         let report = DuplicationReport {
             clone_groups: vec![group.clone()],

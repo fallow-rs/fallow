@@ -161,6 +161,7 @@ impl AnalysisSession {
             &duplication::with_stale_marker_check(config, &self.config),
             cache_dir,
         );
+        crate::effective_severity::apply_clone_severities(&mut analysis.report, &self.config);
         duplication::apply_duplication_marker_severities(&mut analysis.report, &self.config, false);
         analysis
     }
@@ -182,6 +183,7 @@ impl AnalysisSession {
             changed_files,
             cache_dir,
         );
+        crate::effective_severity::apply_clone_severities(&mut analysis.report, &self.config);
         duplication::apply_duplication_marker_severities(&mut analysis.report, &self.config, false);
         analysis
     }

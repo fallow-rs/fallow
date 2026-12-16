@@ -103,7 +103,7 @@ impl DuplicationRequest for PreparedDuplication<'_> {
                 delta_slot,
             } => {
                 let detector = &crate::duplication::with_stale_marker_check(self.config, config);
-                match (shared_parse, changed.as_deref()) {
+                let mut analysis = match (shared_parse, changed.as_deref()) {
                     (Some(tokens), focus) => {
                         crate::duplication::find_duplication_sharing_parse_with_delta(
                             &crate::duplication::SharedParseDuplicationRequest {
@@ -132,7 +132,9 @@ impl DuplicationRequest for PreparedDuplication<'_> {
                         detector,
                         cache,
                     ),
-                }
+                };
+                crate::effective_severity::apply_clone_severities(&mut analysis.report, config);
+                analysis
             }
         }
     }
@@ -149,11 +151,13 @@ pub struct CrossReferenceDuplication<'a> {
 impl DuplicationRequest for CrossReferenceDuplication<'_> {
     type Output = crate::duplication::DuplicationReport;
     fn execute(self) -> Self::Output {
-        crate::duplication::find_duplication(
+        let mut report = crate::duplication::find_duplication(
             &self.config.root,
             self.files,
             &self.config.duplication,
-        )
+        );
+        crate::effective_severity::apply_clone_severities(&mut report, self.config);
+        report
     }
 }
 
@@ -308,17 +312,20 @@ pub(super) fn run_duplication_report_with_session(
         },
         session.root(),
     );
-    crate::duplication::filter_rules(&mut report, options.selection.selected(), session.root());
+    let mut workspace_diagnostics = duplication_diagnostics(session, options);
+    let clones = crate::duplication::measure_clones(
+        &mut report,
+        session.config(),
+        options.selection.selected(),
+        duplication_config.threshold,
+        options.analysis.gates.fail_on_findings,
+        &mut workspace_diagnostics,
+    );
     if let Some(top) = options.top {
         crate::duplication::apply_top(&mut report, top, session.root());
     }
 
     let settings = &options.analysis.gates;
-    crate::duplication::apply_duplication_marker_severities(
-        &mut report,
-        session.config(),
-        settings.fail_on_findings,
-    );
     let root = session.root();
     let groups = duplication_groups(options, session, &report)?;
     let payload = DuplicationReportPayload::<EngineCloneMetadata>::from_report_with_fragments(
@@ -340,10 +347,7 @@ pub(super) fn run_duplication_report_with_session(
     });
     let gates = super::gates::duplication_gate_outcomes(
         &super::gates::DuplicationGateInputs {
-            threshold: duplication_config.threshold,
-            duplication_percentage: report.stats.duplication_percentage,
-            clone_groups: report.stats.clone_groups,
-            fail_on_findings: settings.fail_on_findings,
+            clones,
             baseline_staleness: baseline_staleness.as_ref(),
             fail_on_stale_baseline: settings.fail_on_stale_baseline,
             marker_errors: report.marker_errors(),
@@ -371,7 +375,7 @@ pub(super) fn run_duplication_report_with_session(
         groups,
         baseline_staleness,
         meta: resolved.explain_enabled().then(duplication_meta),
-        workspace_diagnostics: duplication_diagnostics(session, options),
+        workspace_diagnostics,
         next_steps,
     });
     output.package_baselines = change_scope.package_baselines();

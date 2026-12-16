@@ -128,7 +128,7 @@ fn clone_group(instances: Vec<CloneInstance>) -> CloneGroup {
         token_count: 12,
         line_count: 3,
         similarity: None,
-        location: fallow_types::duplication::CloneLocation::Source,
+        ..Default::default()
     }
 }
 

@@ -2334,8 +2334,6 @@ enum VerdictShard {
 /// One command of the I7 comparison.
 struct VerdictCommand {
     args: &'static [&'static str],
-    /// `duplication` has no default exit rule, so its object can be absent.
-    requires_object: bool,
     /// Also compare the `--group-by directory` envelope.
     grouped: bool,
     arm: Arm,
@@ -2345,63 +2343,54 @@ struct VerdictCommand {
 const VERDICT_COMMANDS: &[VerdictCommand] = &[
     VerdictCommand {
         args: &["dead-code"],
-        requires_object: true,
         grouped: true,
         arm: Arm::Default,
         shard: VerdictShard::Standalone,
     },
     VerdictCommand {
         args: &["architecture"],
-        requires_object: true,
         grouped: true,
         arm: Arm::Default,
         shard: VerdictShard::Standalone,
     },
     VerdictCommand {
         args: &["duplication"],
-        requires_object: false,
         grouped: true,
         arm: Arm::Default,
         shard: VerdictShard::Standalone,
     },
     VerdictCommand {
         args: &["health"],
-        requires_object: true,
         grouped: true,
         arm: Arm::Default,
         shard: VerdictShard::Standalone,
     },
     VerdictCommand {
         args: &["security"],
-        requires_object: true,
         grouped: false,
         arm: Arm::Default,
         shard: VerdictShard::CombinedAndRegression,
     },
     VerdictCommand {
         args: &["audit", "--base", BASE_REF],
-        requires_object: true,
         grouped: false,
         arm: Arm::Default,
         shard: VerdictShard::GitGates,
     },
     VerdictCommand {
         args: &[],
-        requires_object: true,
         grouped: true,
         arm: Arm::Default,
         shard: VerdictShard::CombinedAndRegression,
     },
     VerdictCommand {
         args: &["--report-only"],
-        requires_object: true,
         grouped: true,
         arm: Arm::Default,
         shard: VerdictShard::CombinedAndRegression,
     },
     VerdictCommand {
         args: &["--fail-on-findings"],
-        requires_object: true,
         grouped: true,
         arm: Arm::Default,
         shard: VerdictShard::CombinedAndRegression,
@@ -2415,21 +2404,18 @@ const VERDICT_COMMANDS: &[VerdictCommand] = &[
             "--changed-since",
             BASE_REF,
         ],
-        requires_object: true,
         grouped: false,
         arm: Arm::Default,
         shard: VerdictShard::GitGates,
     },
     VerdictCommand {
         args: &["dead-code"],
-        requires_object: true,
         grouped: false,
         arm: Arm::Regression,
         shard: VerdictShard::CombinedAndRegression,
     },
     VerdictCommand {
         args: &[],
-        requires_object: true,
         grouped: false,
         arm: Arm::Regression,
         shard: VerdictShard::CombinedAndRegression,
@@ -2582,7 +2568,6 @@ fn verdict_runs(
             .copied()
             .filter(|arg| !arg.starts_with('-'))
             .unwrap_or("fallow"),
-        requires_object: command.requires_object,
         machine,
         human_code: cli_human_verdict_code(&project.root, &args),
     }

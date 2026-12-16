@@ -3,8 +3,7 @@
 //! One shape for every command that can fail a build, so a consumer reads the
 //! same members whether the envelope came from `dead-code`, `duplication`, `health`,
 //! `audit` or `security`. Carried as `gate_outcomes` at the envelope root. The
-//! CLI always emits it with the command's default exit rule, except on `duplication`,
-//! which has no default rule.
+//! CLI always emits it with the default exit rule of each active section.
 //!
 //! Every entry is a projection of the rule that decides the exit code, computed
 //! once and then read by the exit path, so nothing here restates a rule that
@@ -48,13 +47,9 @@ pub use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStat
 /// goes missing. Serialized as kebab-case and published as an open set: a name
 /// that a consumer does not recognize means "some gate", not an error.
 ///
-/// The default exit rule of a command is always in `gate_outcomes`, also when
-/// no flag armed a gate: `error-severity-findings` on `dead-code`, `check` and
-/// the combined run (with `health-findings` when the combined run analyzed
-/// health), `health-findings` on `health`, `security-advisory` on `security`
-/// and `audit-verdict` on `audit`. `duplication` has no default exit rule, so a
-/// `duplication` run that armed no gate carries no object and always exits 0. The
-/// typed programmatic API runs no CLI gate and leaves the object absent.
+/// Each analysis includes its default verdict. The duplication section
+/// reports `duplication-findings`, even when the rule is off or excluded.
+/// The bare run includes the verdict of each section it ran.
 ///
 /// A change-scoped baseline check or a security advisory that a configured
 /// `--gate` shadows can report `skipped`. A shallow clone with no base
@@ -88,9 +83,9 @@ pub enum GateName {
     /// `--threshold`: duplication exceeded the configured percentage.
     /// `observed` is the duplication percentage.
     DuplicationThreshold,
-    /// `--fail-on-findings` or `--ci` on `duplication` and on the bare run: at least
-    /// one clone group remains after the baseline and suppression filters.
-    /// `observed` is the number of clone groups and `threshold` is zero.
+    /// The number of clone groups at error severity after baseline and
+    /// suppression filters. The threshold is zero. When the rule is off
+    /// or excluded, this gate and the percentage gate are skipped.
     DuplicationFindings,
     /// `--min-score`: the health score fell below the configured minimum.
     /// `observed` is the health score.

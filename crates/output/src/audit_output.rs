@@ -777,7 +777,7 @@ mod tests {
                 token_count: 40,
                 line_count: 12,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             ..DuplicationReport::default()
         };

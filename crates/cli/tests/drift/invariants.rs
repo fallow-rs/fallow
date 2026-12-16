@@ -302,15 +302,6 @@ pub struct StatedVerdict {
     pub enforced_code: i32,
 }
 
-impl StatedVerdict {
-    /// The verdict of a run that armed no gate.
-    pub const PASS: Self = Self {
-        failed: false,
-        enforced_failure: false,
-        enforced_code: 0,
-    };
-}
-
 /// The exit code that a failed gate gives the process, as the CLI documents
 /// it: `security --gate` exits 8, every other gate exits 1.
 fn gate_failure_code(gate: &str) -> i32 {
@@ -340,9 +331,6 @@ pub fn stated_verdict(envelope: &serde_json::Value) -> Option<StatedVerdict> {
 /// One command of an I7 comparison: its machine runs and its human run.
 pub struct VerdictRuns<'a> {
     pub command: &'a str,
-    /// Whether the envelope must carry `gate_outcomes`. `duplication` has no default
-    /// exit rule, so its object is absent when no gate armed.
-    pub requires_object: bool,
     /// Each machine envelope with its exit code, labelled.
     pub machine: Vec<(String, serde_json::Value, i32)>,
     pub human_code: i32,
@@ -353,13 +341,9 @@ pub struct VerdictRuns<'a> {
 pub fn i7_verdicts_agree(runs: &VerdictRuns<'_>) -> Verdict {
     let mut problems = Vec::new();
     for (label, envelope, code) in &runs.machine {
-        let stated = match stated_verdict(envelope) {
-            Some(stated) => stated,
-            None if runs.requires_object => {
-                problems.push(format!("{label}: the envelope has no gate_outcomes"));
-                continue;
-            }
-            None => StatedVerdict::PASS,
+        let Some(stated) = stated_verdict(envelope) else {
+            problems.push(format!("{label}: the envelope has no gate_outcomes"));
+            continue;
         };
         let expected_code = stated.enforced_code;
         if *code != expected_code {

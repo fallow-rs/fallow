@@ -476,7 +476,7 @@ mod tests {
             token_count: 20,
             line_count: 8,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         };
         DuplicationReportPayload::<EngineCloneMetadata>::from_report(&DuplicationReport {
             clone_groups: vec![group],

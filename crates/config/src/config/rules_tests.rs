@@ -31,7 +31,7 @@ fn severity_for_kind_maps_configured_fields_and_default() {
     );
     assert_eq!(
         rules.severity_for_kind(Rule::CodeDuplication),
-        Severity::Error
+        Severity::Warn
     );
 }
 
@@ -401,6 +401,7 @@ fn apply_partial_all_fields_set() {
         untested_file: Some(Severity::Off),
         feature_flags: Some(Severity::Off),
         stale_suppressions: Some(Severity::Off),
+        code_duplication: Some(Severity::Off),
         invalid_suppression_marker: Some(Severity::Off),
         invalid_threshold_override: Some(Severity::Off),
         require_suppression_reason: Some(Severity::Off),

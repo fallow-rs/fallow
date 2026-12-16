@@ -37,6 +37,7 @@ pub fn requested_rule_off_diagnostics(
     for rule in requested.iter() {
         let row = rule.descriptor();
         if config.rules.severity_for_kind(rule) != Severity::Off
+            || (rule == Rule::CodeDuplication && !crate::duplication::clones_disabled(config))
             || (matches!(
                 row.surface(),
                 Some(RuleSurface::Health | RuleSurface::Security)
@@ -87,7 +88,7 @@ mod tests {
         let off = serde_json::Map::from_iter(
             RULES
                 .iter()
-                .filter(|row| row.surface().is_some() && row.rule != Rule::CodeDuplication)
+                .filter(|row| row.surface().is_some())
                 .map(|row| row.code)
                 .map(|key| (key.to_owned(), serde_json::json!("off"))),
         );

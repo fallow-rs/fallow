@@ -301,8 +301,8 @@ fn regressed_orphan_project() -> (TempDir, std::path::PathBuf) {
 }
 
 /// The default exit rule of each command, which its envelope always carries.
-/// `duplication` has none: a run with no armed gate always exits 0.
 const DEFAULT_RULES: &[(&str, &str)] = &[
+    ("duplication", "duplication-findings"),
     ("dead-code", "error-severity-findings"),
     ("architecture", "error-severity-findings"),
     ("health", "health-findings"),
@@ -337,19 +337,6 @@ fn every_envelope_carries_its_default_exit_rule() {
             envelope["gate_outcomes"]
         );
     }
-    let duplication = parse_json(&run(&[
-        "duplication",
-        "--root",
-        root,
-        "--format",
-        "json",
-        "--quiet",
-    ]));
-    assert!(
-        duplication.get("gate_outcomes").is_none(),
-        "`duplication` has no default exit rule and armed no gate: {}",
-        duplication["gate_outcomes"]
-    );
 }
 
 #[test]

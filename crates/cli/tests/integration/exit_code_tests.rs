@@ -106,11 +106,11 @@ fn duplication_fail_on_findings_publishes_the_duplication_findings_gate() {
         &["--format", "json", "--quiet"],
     );
     let json = parse_json(&plain);
-    assert!(
-        json["gate_outcomes"].get("duplication-findings").is_none(),
-        "the gate is armed only by --fail-on-findings or --ci: {}",
-        json["gate_outcomes"]
-    );
+    let gate = &json["gate_outcomes"]["duplication-findings"];
+    assert_eq!(gate["status"], "pass");
+    assert_eq!(gate["observed"], 0.0);
+    assert_eq!(gate["threshold"], 0.0);
+    assert_eq!(gate["threshold_label"], "error");
 }
 
 #[test]

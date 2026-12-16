@@ -35,7 +35,7 @@ fn group(instances: Vec<CloneInstance>) -> CloneGroup {
         token_count: 40,
         line_count: 6,
         similarity: None,
-        location: fallow_types::duplication::CloneLocation::Source,
+        ..Default::default()
     }
 }
 

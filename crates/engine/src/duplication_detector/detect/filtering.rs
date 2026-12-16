@@ -238,7 +238,7 @@ fn build_clone_group(
         token_count: rg.length,
         line_count,
         similarity: None,
-        location: fallow_types::duplication::CloneLocation::Source,
+        ..Default::default()
     })
 }
 
@@ -848,7 +848,7 @@ mod tests {
             token_count,
             line_count: 0, // not used by remove_line_subsets
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }
     }
 

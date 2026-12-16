@@ -113,7 +113,7 @@ mod tests {
             token_count,
             line_count,
             similarity: None,
-            location: CloneLocation::Source,
+            ..Default::default()
         }
     }
 

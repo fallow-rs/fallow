@@ -479,6 +479,9 @@ pub struct RulesConfig {
     /// any finding. Defaults to `warn`.
     #[serde(default = "Severity::default_warn", rename = "stale-suppression")]
     pub stale_suppressions: Severity,
+    /// Repeated code. Each group uses the highest severity of its files.
+    #[serde(default = "Severity::default_warn")]
+    pub code_duplication: Severity,
     /// Invalid range markers for code duplication.
     #[serde(default = "Severity::default_warn")]
     pub invalid_suppression_marker: Severity,
@@ -744,6 +747,7 @@ impl Default for RulesConfig {
             untested_export: Severity::Off,
             feature_flags: Severity::Off,
             stale_suppressions: Severity::Warn,
+            code_duplication: Severity::Warn,
             invalid_suppression_marker: Severity::Warn,
             invalid_threshold_override: Severity::Warn,
             require_suppression_reason: Severity::Off,
@@ -783,12 +787,11 @@ macro_rules! apply_partial_rules {
 macro_rules! rule_severities {
     ($($rule:pat => $field:ident,)*) => {
         impl RulesConfig {
-            /// The configured severity. Complexity and duplication use command gates.
+            /// The configured severity.
             #[must_use]
             pub const fn severity_for_kind(&self, rule: Rule) -> Severity {
                 match rule {
                     Rule::SharedState => Severity::Off,
-                    Rule::CodeDuplication => Severity::Error,
                     $($rule => self.$field,)*
                     _ => match self.security.get(rule) { Some(level) => level, None => Severity::Off },
                 }
@@ -796,7 +799,7 @@ macro_rules! rule_severities {
 
             fn severity_mut(&mut self, rule: Rule) -> Option<&mut Severity> {
                 match rule {
-                    Rule::SharedState | Rule::CodeDuplication => None,
+                    Rule::SharedState => None,
                     $($rule => Some(&mut self.$field),)*
                     _ => None,
                 }
@@ -846,6 +849,7 @@ rule_severities! {
     Rule::LongFile => complexity_file_lines,
     Rule::FeatureFlag => feature_flags,
     Rule::StaleSuppression => stale_suppressions,
+    Rule::CodeDuplication => code_duplication,
     Rule::InvalidSuppressionMarker => invalid_suppression_marker,
     Rule::InvalidThresholdOverride => invalid_threshold_override,
     Rule::UnusedCatalogEntry => unused_catalog_entries,
@@ -1023,6 +1027,7 @@ impl RulesConfig {
                 untested_export,
                 feature_flags,
                 stale_suppressions,
+                code_duplication,
                 invalid_suppression_marker,
                 invalid_threshold_override,
                 require_suppression_reason,
@@ -1546,6 +1551,9 @@ pub struct PartialRulesConfig {
         rename = "stale-suppression"
     )]
     pub stale_suppressions: Option<Severity>,
+    /// Set the severity of repeated code in matching files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_duplication: Option<Severity>,
     /// Override the severity of invalid range markers in matching files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invalid_suppression_marker: Option<Severity>,
@@ -1652,6 +1660,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "circular-dependency",
     "cleartext-transport",
     "client-server-leak",
+    "code-duplication",
     "code-injection",
     "command-injection",
     "complexity",

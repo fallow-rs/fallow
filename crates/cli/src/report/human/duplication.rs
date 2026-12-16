@@ -899,7 +899,7 @@ mod tests {
             token_count: 50,
             line_count: 10,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }
     }
 
@@ -1082,7 +1082,7 @@ mod tests {
                 token_count: 50,
                 line_count: 10,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             near_clone_groups: Vec::new(),
             clone_families: vec![],
@@ -1124,7 +1124,7 @@ mod tests {
                 token_count: 50,
                 line_count: 10,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             near_clone_groups: Vec::new(),
             clone_families: vec![],
@@ -1148,7 +1148,7 @@ mod tests {
             token_count: 30,
             line_count: 5,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         };
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
@@ -1165,7 +1165,7 @@ mod tests {
                 token_count: 30,
                 line_count: 5,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             near_clone_groups: Vec::new(),
             clone_families: vec![CloneFamily {
@@ -1209,7 +1209,7 @@ mod tests {
                 token_count: 30,
                 line_count: 5,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             near_clone_groups: Vec::new(),
             clone_families: vec![CloneFamily {
@@ -1219,7 +1219,7 @@ mod tests {
                     token_count: 30,
                     line_count: 5,
                     similarity: None,
-                    location: fallow_types::duplication::CloneLocation::Source,
+                    ..Default::default()
                 }],
                 total_duplicated_lines: 5,
                 total_duplicated_tokens: 30,
@@ -1243,7 +1243,7 @@ mod tests {
             token_count: 30,
             line_count: 5,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         };
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
@@ -1260,7 +1260,7 @@ mod tests {
                 token_count: 30,
                 line_count: 5,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             near_clone_groups: Vec::new(),
             clone_families: vec![CloneFamily {
@@ -1300,14 +1300,14 @@ mod tests {
                     token_count: 100,
                     line_count: 10,
                     similarity: None,
-                    location: fallow_types::duplication::CloneLocation::Source,
+                    ..Default::default()
                 },
                 CloneGroup {
                     instances: vec![instance("packages/a/a.ts"), instance("packages/b/b.ts")],
                     token_count: 100,
                     line_count: 10,
                     similarity: None,
-                    location: fallow_types::duplication::CloneLocation::Source,
+                    ..Default::default()
                 },
             ],
             near_clone_groups: Vec::new(),
@@ -1342,7 +1342,7 @@ mod tests {
             token_count: line_count * 5,
             line_count,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         };
         let mirror_family = |name: &str| CloneFamily {
             files: vec![

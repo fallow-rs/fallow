@@ -31,7 +31,7 @@ fn merges_duplication_stats_and_recomputes_percentage() {
                 token_count: 8,
                 line_count: 4,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             near_clone_groups: Vec::new(),
             clone_families: Vec::new(),

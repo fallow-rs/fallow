@@ -607,6 +607,7 @@ where
         line_count: group.line_count,
         similarity: group.similarity,
         location: group.location,
+        effective_severity: group.effective_severity,
         instances,
     }
 }

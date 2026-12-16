@@ -24327,9 +24327,9 @@
       "fixable": false,
       "suppressible": true,
       "suppress_comment": "// fallow-ignore-next-line code-duplication",
-      "configurable": false,
-      "default_severity": null,
-      "opt_in": null,
+      "configurable": true,
+      "default_severity": "warn",
+      "opt_in": false,
       "frameworks": [],
       "note": "Reported by fallow duplication (and bare fallow / fallow audit)",
       "license": "free",
@@ -24352,7 +24352,7 @@
           }
         ],
         "example_base_files": [],
-        "how_to_fix": "Extract the shared logic if the duplicated behavior should evolve together, or leave it as-is if the similarity is coincidental and likely to diverge. Suppress an intentional instance with `// fallow-ignore-next-line code-duplication`. To fail `fallow audit` on new clone groups, set `introduced-clone-group` to `error`.",
+        "how_to_fix": "Extract the shared logic when the copies must change together. The default is `warn`. Set `rules.code-duplication` to `error` to fail on a group or `off` to hide it. Each group uses the highest severity of its files. Suppress an intentional instance with `// fallow-ignore-next-line code-duplication`. To fail `fallow audit` on new clone groups, set `introduced-clone-group` to `error`.",
         "docs": "https://fallow.tools/docs/rules/code-duplication/"
       },
       "display_label": "Code duplication"

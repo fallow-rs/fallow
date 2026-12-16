@@ -65,6 +65,7 @@ impl WorkspaceDiagnosticKind {
                 "circular-dependencies-allow-unmatched"
             }
             Self::OverrideRuleIneffective { .. } => "override-rule-ineffective",
+            Self::DuplicationThresholdSkipped => "duplication-threshold-skipped",
             Self::RequestedRuleOff { .. } => "requested-rule-off",
             Self::BaselineInstallStateMismatch { .. } => "baseline-install-state-mismatch",
             Self::InertFlag { .. } => "inert-flag",
@@ -131,6 +132,7 @@ impl WorkspaceDiagnosticKind {
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
             | Self::OverrideRuleIneffective { .. }
+            | Self::DuplicationThresholdSkipped
             | Self::RequestedRuleOff { .. }
             | Self::InertFlag { .. }
             | Self::UnknownSecurityCategory { .. }
@@ -323,6 +325,7 @@ impl WorkspaceDiagnosticKind {
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
             | Self::OverrideRuleIneffective { .. }
+            | Self::DuplicationThresholdSkipped
             | Self::RequestedRuleOff { .. }
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }
@@ -406,6 +409,7 @@ impl WorkspaceDiagnosticKind {
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
             | Self::OverrideRuleIneffective { .. }
+            | Self::DuplicationThresholdSkipped
             | Self::RequestedRuleOff { .. }
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }
@@ -491,6 +495,7 @@ impl WorkspaceDiagnosticKind {
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
             | Self::OverrideRuleIneffective { .. }
+            | Self::DuplicationThresholdSkipped
             | Self::RequestedRuleOff { .. }
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }
@@ -577,6 +582,7 @@ impl WorkspaceDiagnosticKind {
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
             | Self::OverrideRuleIneffective { .. }
+            | Self::DuplicationThresholdSkipped
             | Self::RequestedRuleOff { .. }
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }

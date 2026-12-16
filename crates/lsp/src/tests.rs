@@ -3476,7 +3476,7 @@ fn muted_analysis_output(source: &Path) -> BlockingAnalysisOutput {
             token_count: 5,
             line_count: 1,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }],
         stats: DuplicationStats {
             clone_groups: 1,

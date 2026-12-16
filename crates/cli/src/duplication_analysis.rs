@@ -114,6 +114,27 @@ pub fn shared_parse_tokens(
     }
 }
 
+/// Count all errors before the display limit removes any groups.
+pub(super) fn measure_clones(
+    report: &mut super::DuplicationReport,
+    opts: &DuplicationOptions<'_>,
+    config: &ResolvedConfig,
+    diagnostics: &mut Vec<fallow_config::WorkspaceDiagnostic>,
+) -> fallow_engine::duplication::CloneMeasurement {
+    let clones = fallow_engine::duplication::measure_clones(
+        report,
+        config,
+        opts.overrides.rules.selected(),
+        config.duplication.threshold,
+        opts.flags.contains(DuplicationFlags::FAIL_ON_FINDINGS),
+        diagnostics,
+    );
+    if let Some(n) = opts.top {
+        super::apply_top(report, n, &config.root);
+    }
+    clones
+}
+
 /// The diagnostics of a duplication walk, with each `duplication.ignore` glob
 /// that matches no file. A run that reuses the discovery of the dead-code
 /// pass takes neither: the dead-code section states them.

@@ -596,7 +596,7 @@ fn hover_on_duplication() {
             token_count: 50,
             line_count: 6,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }],
         near_clone_groups: Vec::new(),
         clone_families: vec![],
@@ -658,7 +658,7 @@ fn hover_outside_duplication_range_returns_none() {
             token_count: 30,
             line_count: 6,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }],
         near_clone_groups: Vec::new(),
         clone_families: vec![],
@@ -835,7 +835,7 @@ fn hover_duplication_multiple_instances() {
             token_count: 30,
             line_count: 5,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }],
         near_clone_groups: Vec::new(),
         clone_families: vec![],
@@ -1125,7 +1125,7 @@ fn hover_duplication_with_more_than_10_other_instances() {
             token_count: 30,
             line_count: 5,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }],
         near_clone_groups: Vec::new(),
         clone_families: vec![],
