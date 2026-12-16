@@ -202,15 +202,24 @@ impl Group {
             result.insert("required".into(), Value::Array(required));
         }
         result.insert("properties".into(), Value::Object(properties));
+        if self.name == "inspect" {
+            result.insert(
+                "examples".into(),
+                json!([
+                    {"kind":"export","file":"src/lib.ts","export_name":"parse"},
+                    {"kind":"file","file":"src/lib.ts"}
+                ]),
+            );
+        }
         if self.name == "trace" {
             result.insert(
                 "examples".into(),
                 json!([
-                    {"kind":"symbol","file":"src/lib.ts","export_name":"parse"},
                     {"kind":"import-path","from":"src/main.ts","to":"src/lib.ts"},
                     {"kind":"dependency","package_name":"react"},
                     {"kind":"clone","file":"src/lib.ts","line":10},
                     {"kind":"error","trace":"at parse (src/lib.ts:10:2)"},
+                    {"kind":"symbol","file":"src/lib.ts","export_name":"parse"},
                     {"kind":"symbol-impact","file":"src/lib.ts","export_name":"parse"}
                 ]),
             );

@@ -370,6 +370,31 @@ async fn apply_without_a_form(client: &mut Client, request: Value) -> Value {
 }
 
 #[tokio::test]
+async fn approved_apply_disables_the_cache_even_if_the_client_enables_it() {
+    for no_cache in [None, Some(false)] {
+        let (_dir, root) = project();
+        let mut client = Client::start();
+        client.initialize(form_capabilities()).await;
+        let mut request = call(2, &root);
+        let args = request["params"]["arguments"].as_object_mut().unwrap();
+        args.remove("no_cache");
+        if let Some(value) = no_cache {
+            args.insert("no_cache".into(), json!(value));
+        }
+        client.send(request).await;
+        let form = client.next(2).await;
+        assert_eq!(form["method"], "elicitation/create", "{form}");
+        assert!(library(&root).contains(UNUSED_EXPORT));
+        client
+            .send(json!({ "jsonrpc": "2.0", "id": form["id"], "result": accept() }))
+            .await;
+        let response = client.next(2).await;
+        assert_eq!(body(&response)["total_fixed"], 1, "{response}");
+        assert!(!library(&root).contains(UNUSED_EXPORT));
+    }
+}
+
+#[tokio::test]
 async fn a_client_without_elicitation_applies_without_a_question() {
     let (_dir, root) = project();
     let mut client = Client::start();

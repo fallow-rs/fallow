@@ -141,9 +141,10 @@ pub async fn run_fix_apply_confirmed(
     confirm_timeout: Duration,
 ) -> Result<CallToolResponse, McpError> {
     let crate::params::FixApplyParams {
-        options: params,
+        options: mut params,
         plan: preview,
     } = request;
+    params.no_cache = Some(true);
     let route = confirm_route(
         context.protocol_version().as_ref(),
         context.client_capabilities().as_ref(),
@@ -152,8 +153,10 @@ pub async fn run_fix_apply_confirmed(
     if plan.counts.is_none()
         || preview["protocol_version"] != fallow_output::wire::REPORT_PROTOCOL_VERSION
     {
-        return Ok(crate::server::invalid(
-            "Expected a complete fix_preview plan for this report protocol.",
+        return Ok(crate::server::invalid_for_tool(
+            "fix_apply",
+            "Pass the full fix_preview report for the current protocol.",
+            "plan",
         )
         .into());
     }

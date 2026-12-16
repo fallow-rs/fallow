@@ -141,6 +141,41 @@ fn e2e_code_execute_runs_project_info_on_basic_project() {
     assert_eq!(json["calls"][0]["tool"].as_str(), Some("project"));
 }
 
+#[test]
+fn code_execute_examples_return_unused_export_names() {
+    let tools = super::super::FallowMcp::new().tool_router.list_all();
+    let tool = tools.iter().find(|t| t.name == "code_execute").unwrap();
+    let guide = crate::tool_guides::tool_guide("code_execute").unwrap();
+    let root = fixture_path("basic-project");
+    for text in [
+        tool.description.as_deref().unwrap(),
+        guide.sections[0].detail,
+    ] {
+        let code = text
+            .split('`')
+            .find(|part| part.contains("=>"))
+            .expect("JavaScript example");
+        let output = execute_code_mode(
+            fallow_binary(),
+            crate::params::CodeExecuteParams {
+                code: code.to_owned(),
+                root: Some(root.to_string_lossy().into_owned()),
+                timeout_ms: None,
+                max_output_bytes: None,
+            },
+            None,
+        )
+        .expect("the published example must run");
+        let json: serde_json::Value = serde_json::from_str(&output).unwrap();
+        let names = json["result"].as_array().expect("export names");
+        assert!(
+            names.iter().any(|name| name == "unusedFunction"),
+            "{output}"
+        );
+        assert!(!names.iter().any(|name| name == "usedFunction"), "{output}");
+    }
+}
+
 /// A real fan-out over the real binary: one in-process element and two
 /// subprocess-backed ones, positionally aligned, with the repeat served from
 /// the snippet's memo instead of a third analysis.

@@ -370,12 +370,20 @@ pub(super) fn typed_api_value(
 }
 
 pub(super) fn programmatic_error_body(error: &ProgrammaticError) -> String {
+    let help = match (error.code.as_deref(), error.context.as_deref()) {
+        (Some("FALLOW_MUTATION_NO_REPORT"), _) => Some(crate::tool_guides::MUTATION_HINT),
+        (_, Some("inspect.trace_export" | "inspect.symbol_impact")) => error
+            .help
+            .as_deref()
+            .or(Some(crate::tool_guides::TRACE_HINT)),
+        _ => error.help.as_deref(),
+    };
     serde_json::json!({
         "error": true,
         "message": error.message,
         "exit_code": error.exit_code,
         "code": error.code,
-        "help": error.help,
+        "help": help,
         "context": error.context,
     })
     .to_string()
