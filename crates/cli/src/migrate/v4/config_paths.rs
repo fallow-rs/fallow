@@ -22,11 +22,20 @@ pub(super) fn merged(dir: &Path, path: &Path, source: &str) -> Result<Value, Str
 pub(super) struct PathSettings {
     keys: Vec<String>,
     plugins: Vec<String>,
+    baselines: Vec<String>,
 }
 
 pub(super) fn root_sensitive(value: &Value) -> Result<PathSettings, String> {
     let mut paths = value.clone();
     super::config_names::to_v4(&mut paths)?;
+    super::config::move_paths(&mut paths, &mut Vec::new())?;
+    let baselines = paths["baselines"]
+        .as_object()
+        .into_iter()
+        .flat_map(|map| map.values())
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
     let plugins = paths["plugins"]
         .as_array()
         .into_iter()
@@ -37,14 +46,64 @@ pub(super) fn root_sensitive(value: &Value) -> Result<PathSettings, String> {
     Ok(PathSettings {
         keys: support::root_sensitive_paths(&paths),
         plugins,
+        baselines,
     })
 }
 
-fn note(root: &Path, file: &Path, settings: &PathSettings) -> Option<String> {
+/// Leave unreadable or unsafe paths to the guarded reader. Only a file
+/// known to be absent can be omitted from this root's migration.
+fn saved(root: &Path, name: &str) -> Option<bool> {
+    let path = fallow_io::path_guard::lexically_normalized(&root.join(name));
+    if !path.starts_with(root) || fallow_io::path_guard::outside_link(root, &path).is_some() {
+        return None;
+    }
+    path.try_exists().ok()
+}
+
+pub(super) fn retain_saved(root: &Path, settings: &mut Value) {
+    if let Some(paths) = settings.get_mut("baselines").and_then(Value::as_object_mut) {
+        paths.retain(|key, value| {
+            !matches!(key.as_str(), "dead_code" | "health" | "duplication")
+                || value.as_str().and_then(|name| saved(root, name)) != Some(false)
+        });
+    }
+}
+
+fn state_note(project: &Path, root: &Path, settings: &PathSettings) -> Option<String> {
+    if project == root
+        || !settings
+            .baselines
+            .iter()
+            .map(String::as_str)
+            .chain([super::REGRESSION_FILE])
+            .any(|name| saved(root, name) == Some(true))
+    {
+        return None;
+    }
+    let path = root
+        .strip_prefix(project)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let arg = if path
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        path
+    } else {
+        format!("'{}'", path.replace('\'', "'\\''"))
+    };
+    Some(format!(
+        "Run `fallow migrate v4 --root {arg}` to upgrade the baselines of that root."
+    ))
+}
+
+fn note(project: &Path, root: &Path, file: &Path, settings: &PathSettings) -> Option<String> {
     let base = file.parent()?;
     let ignored = support::unlisted_package_plugins(root, base, &settings.plugins);
+    let state = state_note(project, root, settings);
     if settings.keys.is_empty() && ignored.is_empty() {
-        return None;
+        return state;
     }
     let root = root
         .strip_prefix(base)
@@ -68,6 +127,10 @@ fn note(root: &Path, file: &Path, settings: &PathSettings) -> Option<String> {
             " No run with this config loads `{files}`. List these files in `plugins` in the config to load them."
         );
     }
+    if let Some(state) = state {
+        message.push(' ');
+        message.push_str(&state);
+    }
     Some(message)
 }
 
@@ -84,7 +147,7 @@ pub(super) fn owner_note(root: &Path, file: &Path, settings: &PathSettings) -> S
     let mut message = format!(
         "`{owner}/{name}` belongs to `{owner}`. This run does not change it. Run `fallow migrate v4` in that directory."
     );
-    if let Some(detail) = note(root, file, settings) {
+    if let Some(detail) = note(root, root, file, settings) {
         message.push(' ');
         message.push_str(&detail);
     }
@@ -127,7 +190,7 @@ impl SharedConfigs {
         // Reuse the ancestor already read for the migration itself. A
         // command in a project file cannot authorize more reads outside it.
         if !base.starts_with(project) {
-            return note(&root, &path, self.0.get(&path)?);
+            return note(project, &root, &path, self.0.get(&path)?);
         }
         let affected = self.0.entry(path.clone()).or_insert_with(|| {
             Edit::read(project, &path)
@@ -136,7 +199,7 @@ impl SharedConfigs {
                 .and_then(|doc| root_sensitive(&doc).ok())
                 .unwrap_or_default()
         });
-        note(&root, &path, affected)
+        note(project, &root, &path, affected)
     }
 
     pub(super) fn source_notes(&mut self, project: &Path, path: &Path, source: &str) -> Vec<Note> {

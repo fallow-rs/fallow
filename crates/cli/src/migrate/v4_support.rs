@@ -93,6 +93,17 @@ pub(super) fn load_upgraded_settings(merged: Value) -> Result<FallowConfig, Stri
     serde_json::from_value(merged).map_err(|e| format!("Invalid Fallow config: {e}"))
 }
 
+pub(super) fn load_package_settings(
+    mut merged: Value,
+    base: &Path,
+    root: &Path,
+) -> Result<FallowConfig, String> {
+    let paths = FallowConfig::project_migration_paths(&mut merged, base, root);
+    let mut settings = load_upgraded_settings(merged)?;
+    settings.paths = paths;
+    Ok(settings)
+}
+
 pub(super) struct DuplicationSettings {
     pub mode: &'static str,
     pub pin: bool,

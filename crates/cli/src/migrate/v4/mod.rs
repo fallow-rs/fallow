@@ -206,28 +206,29 @@ fn ancestor_config_dir(root: &Path, path: &Path) -> Option<PathBuf> {
 /// The package owns its saved results even when a parent owns the config.
 /// Derive the settings in memory. A shared key can name a baseline that
 /// only some packages have saved.
-fn add_package_baselines(plan: &mut Plan, effective: &Value, preserve: bool) -> Result<(), String> {
+fn add_package_baselines(
+    plan: &mut Plan,
+    dir: &Path,
+    effective: &Value,
+    preserve: bool,
+) -> Result<(), String> {
     let mut upgraded = effective.clone();
-    take_ignored_clones(&mut upgraded)?;
+    let ignored = take_ignored_clones(&mut upgraded)?;
     config::upgrade(&mut upgraded, effective, preserve, &mut Vec::new())?;
-    let Some(paths) = upgraded.get_mut("baselines").and_then(Value::as_object_mut) else {
-        return Ok(());
-    };
-    paths.retain(|_, value| {
-        let Some(name) = value.as_str() else {
-            return true;
-        };
-        let path = fallow_io::path_guard::lexically_normalized(&plan.root.join(name));
-        !path.starts_with(&plan.root)
-            || fallow_io::path_guard::outside_link(&plan.root, &path).is_some()
-            || !matches!(path.try_exists(), Ok(false))
-    });
-    if paths.is_empty() {
+    config_paths::retain_saved(&plan.root, &mut upgraded);
+    if upgraded["baselines"]
+        .as_object()
+        .is_none_or(serde_json::Map::is_empty)
+    {
         return Ok(());
     }
-    let settings = support::load_upgraded_settings(upgraded)?;
     let root = plan.root.clone();
-    support::add_baselines(plan, &settings, &mut support::CloneKeys::new(&root))?;
+    let mut settings = support::load_package_settings(upgraded, dir, &root)?;
+    let mut clones = support::CloneKeys::new(&root);
+    if let Some(keys) = ignored {
+        support::recover_ignored(&mut clones, &mut settings, &keys)?;
+    }
+    support::add_baselines(plan, &settings, &mut clones)?;
     Ok(())
 }
 
@@ -249,7 +250,7 @@ fn plan_below_config(
         .push(config_paths::owner_note(&plan.root, &path, &settings));
     plan.shared.remember(path, settings);
     add_regressions(&mut plan, regression)?;
-    add_package_baselines(&mut plan, &effective, preserve)?;
+    add_package_baselines(&mut plan, dir, &effective, preserve)?;
     let gates = health_gates::HealthGateOptions::from_config(preserve, &effective);
     invocation_files::add(
         &mut plan,
@@ -321,6 +322,7 @@ fn plan(
         .remove("extends");
     let private_leak_off = promoted::private_leak_off(&merged);
     let health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
+    config_paths::retain_saved(&root, &mut merged);
     let mut settings = support::load_upgraded_settings(merged)?;
     let mut clones = support::CloneKeys::new(&root);
     if let Some(keys) = ignored {

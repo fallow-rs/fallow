@@ -83,7 +83,7 @@ pub(super) fn section<'a>(config: &'a mut Value, key: &str) -> Result<&'a mut Ob
         .ok_or_else(|| format!("{key} must be an object"))
 }
 
-fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<(), String> {
+pub(super) fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<(), String> {
     for name in ["deadCode", "health", "dupes"] {
         let old = format!("{name}Baseline");
         let Some(path) = config

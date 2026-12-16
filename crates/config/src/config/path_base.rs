@@ -185,6 +185,13 @@ impl FallowConfig {
         }
     }
 
+    /// Project the merged, upgraded settings before deriving the thresholds
+    /// that a package run compares with its saved baseline.
+    #[must_use]
+    pub fn project_migration_paths(value: &mut Value, base: &Path, root: &Path) -> ConfigPaths {
+        project(value, base.to_owned(), root, base, &OutsideKeys::default())
+    }
+
     /// Config keys whose paths can change meaning under a narrower root.
     /// Migration reads the merged document before it upgrades v3 keys.
     #[must_use]
