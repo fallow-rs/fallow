@@ -771,6 +771,16 @@ fn forwards_old_flags(tokens: &[Token<'_>]) -> bool {
 
 /// Rewrite each Fallow invocation in a shell command line.
 pub fn rewrite_command(line: &str) -> Rewrite {
+    rewrite_command_inner(line, false, false)
+}
+
+/// Rewrite each Fallow invocation for `fallow migrate v4`, including v4 health
+/// gate notes and `--preserve-v3-defaults` `--report-only` rewrites.
+pub(super) fn rewrite_command_for_migration(line: &str, preserve: bool) -> Rewrite {
+    rewrite_command_inner(line, true, preserve)
+}
+
+fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
     let mut skipped = Vec::new();
     let continued = line.trim_end().ends_with('\\');
@@ -813,6 +823,9 @@ pub fn rewrite_command(line: &str) -> Rewrite {
             Ok(found) => changes.extend(found),
             Err(reason) => skipped.push(reason),
         }
+        if include_health_gates && command_position(&tokens[..launcher]) {
+            apply_health_gate_migration(args, variable, preserve, &mut changes, &mut skipped);
+        }
     }
     if changes.is_empty() {
         return Rewrite {
@@ -828,6 +841,30 @@ pub fn rewrite_command(line: &str) -> Rewrite {
     Rewrite {
         text: Some(text),
         skipped,
+    }
+}
+
+fn apply_health_gate_migration(
+    args: &[Token<'_>],
+    variable: bool,
+    preserve: bool,
+    changes: &mut Vec<Change>,
+    skipped: &mut Vec<String>,
+) {
+    let opt_tokens = options_part(args);
+    let Some(sub_index) = first_subcommand(opt_tokens) else {
+        return;
+    };
+    let words: Vec<(&str, usize)> = opt_tokens
+        .iter()
+        .map(|token| (token.text, token.end))
+        .collect();
+    match super::health_gates::classify_cli_words(&words, sub_index, variable, preserve) {
+        super::health_gates::CliHealthAction::None => {}
+        super::health_gates::CliHealthAction::AddReportOnly { insert_at } => {
+            changes.push((insert_at, insert_at, " --report-only".to_owned()));
+        }
+        super::health_gates::CliHealthAction::Note(note) => skipped.push(note),
     }
 }
 

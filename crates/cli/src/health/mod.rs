@@ -579,6 +579,17 @@ impl std::ops::DerefMut for HealthResult {
 }
 
 impl HealthResult {
+    /// Count the blocking findings from the findings this result still lists.
+    ///
+    /// `audit` lowers gate severities after health analysis, so it calls this
+    /// to keep the findings gate aligned with its adjusted list.
+    #[must_use]
+    pub fn with_listed_findings_gate(mut self) -> Self {
+        self.analysis.findings_gate =
+            fallow_engine::health::HealthFindingsGate::from_findings(self.report.findings.iter());
+        self
+    }
+
     /// The view of this result that the audit attribution reads.
     pub fn audit_view(&self) -> fallow_engine::audit::audit_run::HealthView<'_> {
         fallow_engine::audit::audit_run::HealthView {
@@ -677,17 +688,21 @@ pub fn print_health_result(result: &HealthResult, options: HealthPrintOptions<'_
             maybe_print_score_gate_note(result, options);
         }
     } else if options.flags.contains(HealthPrintFlags::EXIT_REASON) {
-        crate::gates::print_exit_reason(&crate::gates::ExitReason {
-            gates: ctx.gate_outcomes.as_ref(),
-            code,
-            fail_on_findings: options
-                .gates
-                .flags
-                .contains(HealthGateFlags::FAIL_ON_FINDINGS),
-            quiet: options.flags.contains(HealthPrintFlags::QUIET),
-            output: result.config.output,
-            own_lines: &[],
-        });
+        let list_hint = unlisted_findings_list_hint(result, ctx.gate_outcomes.as_ref());
+        crate::gates::print_exit_reason_with_hint(
+            &crate::gates::ExitReason {
+                gates: ctx.gate_outcomes.as_ref(),
+                code,
+                fail_on_findings: options
+                    .gates
+                    .flags
+                    .contains(HealthGateFlags::FAIL_ON_FINDINGS),
+                quiet: options.flags.contains(HealthPrintFlags::QUIET),
+                output: result.config.output,
+                own_lines: &[],
+            },
+            list_hint,
+        );
     }
     crate::exit_codes::run_exit_code([code])
 }
@@ -835,6 +850,48 @@ fn print_health_gate_notes(
             hs.score, hs.grade, threshold
         );
     }
+    if !options.flags.contains(HealthPrintFlags::QUIET)
+        && matches!(result.config.output, OutputFormat::Human)
+        && !result
+            .report
+            .findings
+            .iter()
+            .any(|finding| finding.blocks())
+    {
+        if let (Some(outcome), Some(floor)) = (
+            failed(GateName::HealthMinSeverity),
+            options.gates.min_severity,
+        ) {
+            let count = result.findings_gate.blocking_at_or_above(floor);
+            let noun = if count == 1 { "finding" } else { "findings" };
+            let label = outcome.threshold_label.as_deref().unwrap_or("threshold");
+            eprintln!(
+                "{}",
+                crate::report::human_status_line(
+                    crate::report::HumanStatus::Failure,
+                    format_args!(
+                        "Gate health-min-severity failed ({count} blocking {noun} at or above \
+                         {label} not listed). Run `fallow health --complexity` to list them, or \
+                         pass `--report-only`."
+                    )
+                )
+            );
+        } else if failed(GateName::HealthFindings).is_some() && result.findings_gate.blocking() > 0
+        {
+            let count = result.findings_gate.blocking();
+            let noun = if count == 1 { "finding" } else { "findings" };
+            eprintln!(
+                "{}",
+                crate::report::human_status_line(
+                    crate::report::HumanStatus::Failure,
+                    format_args!(
+                        "Gate health-findings failed ({count} blocking {noun} not listed). Run \
+                         `fallow health --complexity` to list them, or pass `--report-only`."
+                    )
+                )
+            );
+        }
+    }
     crate::baseline_gate::health_gate_failed(
         result,
         options.baseline_path,
@@ -845,6 +902,28 @@ fn print_health_gate_notes(
     );
     stale_threshold_override_gate_failed(result, options);
     unmatched_coverage_gate_failed(result, options);
+}
+
+/// Hint for non-human or `--quiet` failing runs when complexity findings failed
+/// a gate without any finding row being listed.
+fn unlisted_findings_list_hint(
+    result: &HealthResult,
+    gates: Option<&fallow_output::GateOutcomes>,
+) -> Option<&'static str> {
+    use fallow_output::GateName;
+    if !result.report.findings.is_empty() && !matches!(result.config.output, OutputFormat::Badge) {
+        return None;
+    }
+    let gates = gates?;
+    let severity_failed = gates
+        .get(&GateName::HealthMinSeverity)
+        .is_some_and(fallow_output::GateOutcome::fails_run);
+    let findings_failed = gates
+        .get(&GateName::HealthFindings)
+        .is_some_and(fallow_output::GateOutcome::fails_run)
+        && result.findings_gate.blocking() > 0;
+    (severity_failed || findings_failed)
+        .then_some("Run `fallow health --complexity` to list the findings.")
 }
 
 /// Say what this run made of the loaded baseline, and record it for the
@@ -1143,6 +1222,8 @@ mod tests {
         findings: Vec<fallow_output::HealthFinding>,
         score: Option<fallow_output::HealthScore>,
     ) -> HealthResult {
+        let findings_gate =
+            fallow_engine::health::HealthFindingsGate::from_findings(findings.iter());
         let analysis = fallow_engine::health::HealthAnalysisResult {
             branching_by_file: fallow_engine::health::BranchingByFile::default(),
             split_facts_by_file: fallow_engine::health::SplitFactsByFile::default(),
@@ -1163,6 +1244,7 @@ mod tests {
             should_fail_on_coverage_gaps: false,
             changed_files_analyzed: None,
             judged_threshold_overrides: None,
+            findings_gate,
         };
         HealthResult {
             analysis,
@@ -1356,6 +1438,7 @@ mod tests {
             should_fail_on_coverage_gaps: false,
             changed_files_analyzed: None,
             judged_threshold_overrides: None,
+            findings_gate: fallow_engine::health::HealthFindingsGate::default(),
         };
         HealthResult {
             analysis,

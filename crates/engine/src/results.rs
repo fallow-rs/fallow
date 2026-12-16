@@ -225,6 +225,102 @@ pub struct DuplicationAnalysis {
     pub ignored_clone_groups: Vec<duplication::IgnoredCloneGroup>,
 }
 
+/// Counts of blocking complexity findings per severity band, measured after the
+/// baseline filter and before `--top` truncation or section omission.
+///
+/// Each count reflects the post-split per-rule findings (`split_thresholds`),
+/// so `--score`, `--hotspots`, `--top`, and `--format badge` report the exact
+/// same gate verdict and `observed` count as a full `fallow health` run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HealthFindingsGate {
+    moderate: usize,
+    high: usize,
+    critical: usize,
+}
+
+impl HealthFindingsGate {
+    /// Count already-split blocking findings from a rendered list (used by
+    /// `audit` after it adjusts gate severities, and by unit tests).
+    #[must_use]
+    pub fn from_findings<'a>(
+        findings: impl IntoIterator<Item = &'a fallow_output::HealthFinding>,
+    ) -> Self {
+        let mut gate = Self::default();
+        for finding in findings {
+            if finding.blocks() {
+                gate.record(finding.severity);
+            }
+        }
+        gate
+    }
+
+    /// Count blocking findings from pre-split violations using the same
+    /// per-dimension rule semantics as `split_thresholds`.
+    #[must_use]
+    pub fn from_violations<'a>(
+        violations: impl IntoIterator<Item = &'a fallow_output::ComplexityViolation>,
+        config: &ResolvedConfig,
+        fail_on_findings: bool,
+    ) -> Self {
+        use fallow_config::Severity;
+        use fallow_output::ExceededThreshold as Limit;
+
+        let mut gate = Self::default();
+        for violation in violations {
+            let limit = violation.exceeded;
+            if !matches!(
+                limit,
+                Limit::Both | Limit::All | Limit::CyclomaticCrap | Limit::CognitiveCrap
+            ) {
+                if violation.blocks() {
+                    gate.record(violation.severity);
+                }
+                continue;
+            }
+            let rules = config.resolve_rules_for_path(&violation.path);
+            for (included, level) in [
+                (limit.includes_cyclomatic(), rules.complexity_cyclomatic),
+                (limit.includes_cognitive(), rules.complexity_cognitive),
+                (limit.includes_crap(), rules.complexity_crap),
+            ] {
+                if included
+                    && level != Severity::Off
+                    && (fail_on_findings || level == Severity::Error)
+                {
+                    gate.record(violation.severity);
+                }
+            }
+        }
+        gate
+    }
+
+    /// Total blocking complexity findings across all severity bands.
+    #[must_use]
+    pub const fn blocking(&self) -> usize {
+        self.moderate + self.high + self.critical
+    }
+
+    /// Blocking complexity findings at or above `floor`.
+    #[must_use]
+    pub const fn blocking_at_or_above(&self, floor: fallow_output::FindingSeverity) -> usize {
+        use fallow_output::FindingSeverity::{Critical, High, Moderate};
+        match floor {
+            Moderate => self.moderate + self.high + self.critical,
+            High => self.high + self.critical,
+            Critical => self.critical,
+        }
+    }
+
+    const fn record(&mut self, severity: fallow_output::FindingSeverity) {
+        use fallow_output::FindingSeverity::{Critical, High, Moderate};
+        match severity {
+            Moderate => self.moderate += 1,
+            High => self.high += 1,
+            Critical => self.critical += 1,
+        }
+    }
+}
+
 /// Typed health analysis result shared by CLI, API, NAPI, and future embedders.
 ///
 /// The result contract belongs at the engine boundary so downstream callers can
@@ -283,6 +379,9 @@ pub struct HealthAnalysisResult<GroupResolver = ()> {
     /// production mode). There an entry can match nothing only because its
     /// file was not analyzed. The gate reads this field.
     pub judged_threshold_overrides: Option<Vec<fallow_output::ThresholdOverrideState>>,
+    /// Blocking complexity finding counts after baseline filtering and before
+    /// `--top` truncation or section selection.
+    pub findings_gate: HealthFindingsGate,
 }
 
 impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
@@ -306,6 +405,7 @@ impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
             should_fail_on_coverage_gaps: self.should_fail_on_coverage_gaps,
             changed_files_analyzed: self.changed_files_analyzed,
             judged_threshold_overrides: self.judged_threshold_overrides,
+            findings_gate: self.findings_gate,
         }
     }
 }
@@ -351,6 +451,7 @@ mod tests {
             type_aware_meta: None,
             changed_files_analyzed: None,
             judged_threshold_overrides: None,
+            findings_gate: HealthFindingsGate::default(),
         };
 
         let neutral = result.without_group_resolver();

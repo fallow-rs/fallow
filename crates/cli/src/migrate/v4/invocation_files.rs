@@ -5,9 +5,12 @@ use super::support;
 use rustc_hash::FxHashSet;
 
 use super::files::{Edit, Plan};
+use super::health_gates::{
+    CiHealthAction, MappingEntry, classify_action_step, classify_gitlab_variables,
+};
 use super::invocations::{
-    Command, analysis_list, private_leak_list, rewrite_command, rule_list, selects_coverage,
-    selects_private_leak,
+    Command, analysis_list, private_leak_list, rewrite_command_for_migration, rule_list,
+    selects_coverage, selects_private_leak,
 };
 use super::yaml_commands::{Found, command_spans};
 
@@ -42,7 +45,12 @@ fn invocation_targets(
 }
 
 /// Add the rewrites of the project files to the plan.
-pub(super) fn add(plan: &mut Plan, patterns: &[String], disabled: &Disabled) -> Result<(), String> {
+pub(super) fn add(
+    plan: &mut Plan,
+    patterns: &[String],
+    disabled: &Disabled,
+    preserve: bool,
+) -> Result<(), String> {
     let root = plan.root.clone();
     let targets = invocation_targets(&root, patterns);
     let mut changed = false;
@@ -76,8 +84,8 @@ pub(super) fn add(plan: &mut Plan, patterns: &[String], disabled: &Disabled) -> 
         }
         let mut notes = Vec::new();
         let after = match kind {
-            Kind::PackageJson => package_json(&edit.before, &mut notes),
-            Kind::Workflow => workflow(&edit.before, &mut notes),
+            Kind::PackageJson => package_json(&edit.before, &mut notes, preserve),
+            Kind::Workflow => workflow(&edit.before, &mut notes, preserve),
             Kind::GitLab => {
                 let includes = super::gitlab_includes::local_files(
                     &edit.before,
@@ -86,7 +94,7 @@ pub(super) fn add(plan: &mut Plan, patterns: &[String], disabled: &Disabled) -> 
                     &mut notes,
                 );
                 pending.extend(includes.into_iter().map(|path| (path, Kind::GitLab)));
-                gitlab(&edit.before, &mut notes)
+                gitlab(&edit.before, &mut notes, preserve)
             }
         };
         let display = edit.path.to_string_lossy().replace('\\', "/");
@@ -107,7 +115,7 @@ pub(super) fn add(plan: &mut Plan, patterns: &[String], disabled: &Disabled) -> 
             changed = true;
         }
     }
-    for (path, line, suggestion) in other_files(&root, candidates, &handled, disabled)? {
+    for (path, line, suggestion) in other_files(&root, candidates, &handled, disabled, preserve)? {
         plan.notes.push(format!(
             "{}:{line}: left unchanged. {suggestion}",
             path.strip_prefix(&root)
@@ -261,7 +269,7 @@ fn manual_replacements(line: &str) -> String {
 }
 
 fn manual_note(reason: &str, command: &str) -> String {
-    if reason.starts_with("Replace `fallow ") {
+    if reason.starts_with("Replace `fallow ") || reason.starts_with("In v4, ") {
         return reason.to_owned();
     }
     let replacement = manual_replacements(command);
@@ -274,14 +282,14 @@ fn manual_note(reason: &str, command: &str) -> String {
     }
 }
 
-fn package_json(source: &str, notes: &mut Vec<Note>) -> String {
+fn package_json(source: &str, notes: &mut Vec<Note>, preserve: bool) -> String {
     let mut out = source.to_owned();
     for (start, end) in script_values(source).into_iter().rev() {
         let Ok(script) = serde_json::from_str::<String>(&source[start..end]) else {
             continue;
         };
         let line = line_of(source, start);
-        let rewrite = rewrite_command(&script);
+        let rewrite = rewrite_command_for_migration(&script, preserve);
         notes.extend(
             rewrite
                 .skipped
@@ -442,6 +450,7 @@ fn command_lines(
     keys: &[&str],
     headers: &FxHashSet<usize>,
     notes: &mut Vec<Note>,
+    preserve: bool,
 ) {
     let mut resume = 0;
     for found in command_spans(lines, keys, |index| headers.contains(&index)) {
@@ -465,7 +474,7 @@ fn command_lines(
                     }
                     continue;
                 }
-                let rewrite = rewrite_command(command);
+                let rewrite = rewrite_command_for_migration(command, preserve);
                 notes.extend(
                     rewrite
                         .skipped
@@ -671,7 +680,7 @@ fn conflicting_input(lines: &[String], indices: &[usize], name: &str) -> bool {
     })
 }
 
-fn workflow(source: &str, notes: &mut Vec<Note>) -> String {
+fn workflow(source: &str, notes: &mut Vec<Note>, preserve: bool) -> String {
     let Some(document) = yaml_document(source, notes) else {
         return source.to_owned();
     };
@@ -682,15 +691,38 @@ fn workflow(source: &str, notes: &mut Vec<Note>) -> String {
         lines = after.split_inclusive('\n').map(str::to_owned).collect();
     }
     groups.exclude_anchors(&shared);
-    command_lines(&mut lines, &["run"], &groups.headers, notes);
+    command_lines(&mut lines, &["run"], &groups.headers, notes, preserve);
     for step in groups.inputs {
-        rewrite_step(&mut lines, &step, notes);
+        rewrite_step(&mut lines, &step, notes, preserve);
     }
     lines.concat()
 }
 
+/// Append a new YAML mapping entry after `after_index` without shifting line
+/// indices of subsequent mapping blocks.
+fn append_mapping_line(lines: &mut [String], after_index: usize, line_body: &str) {
+    let indent = key_line(&lines[after_index])
+        .map(|key| key.indent.to_owned())
+        .unwrap_or_default();
+    let crlf = lines.iter().any(|line| line.ends_with("\r\n"));
+    let target = &mut lines[after_index];
+    if target.ends_with("\r\n") {
+        target.push_str(&indent);
+        target.push_str(line_body);
+        target.push_str("\r\n");
+    } else if target.ends_with('\n') {
+        target.push_str(&indent);
+        target.push_str(line_body);
+        target.push('\n');
+    } else {
+        target.push_str(if crlf { "\r\n" } else { "\n" });
+        target.push_str(&indent);
+        target.push_str(line_body);
+    }
+}
+
 /// Rewrite the inputs of one Fallow Action step.
-fn rewrite_step(lines: &mut [String], step: &[usize], notes: &mut Vec<Note>) {
+fn rewrite_step(lines: &mut [String], step: &[usize], notes: &mut Vec<Note>, preserve: bool) {
     let command_line = step
         .iter()
         .copied()
@@ -741,6 +773,24 @@ fn rewrite_step(lines: &mut [String], step: &[usize], notes: &mut Vec<Note>) {
         if let Some(key) = key_line(&line) {
             lines[index] = render(&line, &key, "command", command.name());
         }
+    }
+    let entries: Vec<MappingEntry<'_>> = step
+        .iter()
+        .filter_map(|&index| {
+            key_line(&lines[index]).map(|key| MappingEntry {
+                index,
+                key: key.key,
+                value: key.value,
+            })
+        })
+        .collect();
+    match classify_action_step(&entries, preserve) {
+        Some(CiHealthAction::InsertLine {
+            after_index,
+            line_body,
+        }) => append_mapping_line(lines, after_index, line_body),
+        Some(CiHealthAction::Note(line, note)) => notes.push((line, note.to_owned())),
+        None => {}
     }
 }
 
@@ -807,7 +857,7 @@ fn referenced(source: &str, name: &str) -> bool {
             })
 }
 
-fn gitlab(source: &str, notes: &mut Vec<Note>) -> String {
+fn gitlab(source: &str, notes: &mut Vec<Note>, preserve: bool) -> String {
     let Some(document) = yaml_document(source, notes) else {
         return source.to_owned();
     };
@@ -819,14 +869,21 @@ fn gitlab(source: &str, notes: &mut Vec<Note>) -> String {
         &["script", "before_script", "after_script"],
         &groups.headers,
         notes,
+        preserve,
     );
     for indices in groups.inputs {
-        rewrite_variables(source, &mut lines, &indices, notes);
+        rewrite_variables(source, &mut lines, &indices, notes, preserve);
     }
     lines.concat()
 }
 
-fn rewrite_variables(source: &str, lines: &mut [String], indices: &[usize], notes: &mut Vec<Note>) {
+fn rewrite_variables(
+    source: &str,
+    lines: &mut [String],
+    indices: &[usize],
+    notes: &mut Vec<Note>,
+    preserve: bool,
+) {
     let command_name = indices.iter().find_map(|&at| {
         key_line(&lines[at])
             .filter(|key| key.key == "FALLOW_COMMAND")
@@ -880,6 +937,24 @@ fn rewrite_variables(source: &str, lines: &mut [String], indices: &[usize], note
             lines[index] = render(&line, &key, new_key, &value);
         }
     }
+    let entries: Vec<MappingEntry<'_>> = indices
+        .iter()
+        .filter_map(|&index| {
+            key_line(&lines[index]).map(|key| MappingEntry {
+                index,
+                key: key.key,
+                value: key.value,
+            })
+        })
+        .collect();
+    match classify_gitlab_variables(&entries, preserve) {
+        Some(CiHealthAction::InsertLine {
+            after_index,
+            line_body,
+        }) => append_mapping_line(lines, after_index, line_body),
+        Some(CiHealthAction::Note(line, note)) => notes.push((line, note.to_owned())),
+        None => {}
+    }
 }
 
 fn gitlab_rules(command_name: Option<&str>, value: &str) -> Result<String, String> {
@@ -923,6 +998,7 @@ fn other_files(
     candidates: Vec<std::path::PathBuf>,
     handled: &rustc_hash::FxHashSet<std::path::PathBuf>,
     disabled: &Disabled,
+    preserve: bool,
 ) -> Result<Vec<(std::path::PathBuf, usize, String)>, String> {
     let mut found = Vec::new();
     for path in candidates {
@@ -939,7 +1015,7 @@ fn other_files(
                 requests.script(&source);
                 disabled.check(path.strip_prefix(root).unwrap_or(&path), requests)?;
             }
-            for (line, suggestion) in old_selection_lines(&source) {
+            for (line, suggestion) in old_selection_lines(&source, preserve) {
                 found.push((path.clone(), line, suggestion));
             }
         }
@@ -967,8 +1043,9 @@ fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-/// The 1-based lines of a file that run Fallow with a v3 selection flag.
-fn old_selection_lines(source: &str) -> Vec<(usize, String)> {
+/// The 1-based lines of a file that run Fallow with a v3 selection flag or an
+/// affected v3 advisory health invocation.
+fn old_selection_lines(source: &str, preserve: bool) -> Vec<(usize, String)> {
     source
         .lines()
         .enumerate()
@@ -976,7 +1053,7 @@ fn old_selection_lines(source: &str) -> Vec<(usize, String)> {
             if !line.contains("fallow") {
                 return None;
             }
-            let rewrite = rewrite_command(line);
+            let rewrite = rewrite_command_for_migration(line, preserve);
             let suggestion = rewrite
                 .text
                 .map(|text| format!("Use `{}`.", text.trim()))
@@ -1037,7 +1114,7 @@ mod tests {
         let source = "{\n  \"scripts\": {\n    \"lint\": \"eslint .\",\n    \"dead\": \"fallow dead-code --unused-exports\"\n  }\n}\n";
         let mut notes = Vec::new();
         assert_eq!(
-            package_json(source, &mut notes),
+            package_json(source, &mut notes, false),
             "{\n  \"scripts\": {\n    \"lint\": \"eslint .\",\n    \"dead\": \"fallow dead-code --only-rules unused-export\"\n  }\n}\n"
         );
         assert!(notes.is_empty());
@@ -1064,7 +1141,7 @@ jobs:
           only: dupes
 ";
         let mut notes = Vec::new();
-        let after = workflow(source, &mut notes);
+        let after = workflow(source, &mut notes, false);
         assert_eq!(
             after,
             "\
@@ -1117,7 +1194,7 @@ jobs:
 ";
         let mut notes = Vec::new();
         assert_eq!(
-            workflow(source, &mut notes),
+            workflow(source, &mut notes, false),
             source.replace(" --unused-exports", " --only-rules unused-export")
         );
         for (line, replacement) in [
@@ -1142,7 +1219,7 @@ jobs:
                 "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@{pin}\n        id: report\n        with:\n          command: dupes\n      - if: steps.report.outputs.issues == '1'\n        run: exit 1\n"
             );
             let mut notes = Vec::new();
-            assert_eq!(workflow(&source, &mut notes), source);
+            assert_eq!(workflow(&source, &mut notes, false), source);
             assert_eq!(notes.len(), 1);
             assert_eq!(notes[0].0, 4);
             assert!(notes[0].1.contains(pin));
@@ -1171,7 +1248,7 @@ jobs:
         run: echo one
 ";
         let mut notes = Vec::new();
-        let after = workflow(source, &mut notes);
+        let after = workflow(source, &mut notes, false);
         assert!(
             after.contains(
                 "echo 'steps.report.outputs.issues' ${{ steps.report.outputs.findings }}"
@@ -1205,7 +1282,7 @@ fallow:
     - if: '$FALLOW_COMMAND == \"dupes\"'
 ";
         let mut notes = Vec::new();
-        assert_eq!(gitlab(source, &mut notes), source);
+        assert_eq!(gitlab(source, &mut notes, false), source);
         assert_eq!(notes.len(), 1);
         assert!(referenced("${FALLOW_ONLY}", "FALLOW_ONLY"));
         assert!(!referenced("$FALLOW_ONLY_RULES", "FALLOW_ONLY"));
@@ -1223,7 +1300,7 @@ variables:
 ";
         let mut notes = Vec::new();
         assert_eq!(
-            gitlab(source, &mut notes),
+            gitlab(source, &mut notes, false),
             "\
 variables:
   FALLOW_COMMAND: \"dead-code\"
@@ -1234,7 +1311,7 @@ variables:
 "
         );
         let source = "variables:\n  FALLOW_ISSUE_TYPES: circular-deps\n";
-        assert_eq!(gitlab(source, &mut notes), source);
+        assert_eq!(gitlab(source, &mut notes, false), source);
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].0, 2);
     }
@@ -1263,7 +1340,14 @@ variables:
         .unwrap();
         std::fs::write(root.join("verify"), "fallow dupes --fail-on-issues\n").unwrap();
         let handled = FxHashSet::from_iter([root.join("package.json")]);
-        let found = other_files(root, command_files(root), &handled, &Disabled::default()).unwrap();
+        let found = other_files(
+            root,
+            command_files(root),
+            &handled,
+            &Disabled::default(),
+            false,
+        )
+        .unwrap();
         assert_eq!(
             found,
             vec![
@@ -1279,5 +1363,53 @@ variables:
                 )
             ]
         );
+    }
+
+    #[test]
+    fn preserve_health_view_rewrites_are_idempotent_and_keep_multiline_siblings_intact() {
+        let pkg = "{\n  \"scripts\": {\n    \"score\": \"fallow health --score\"\n  }\n}\n";
+        let mut notes = Vec::new();
+        let pkg_once = package_json(pkg, &mut notes, true);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(pkg_once.contains("\"fallow health --score --report-only\""));
+        let pkg_twice = package_json(&pkg_once, &mut notes, true);
+        assert_eq!(pkg_twice, pkg_once);
+        assert!(notes.is_empty(), "{notes:?}");
+
+        let wf = "\
+jobs:
+  health:
+    steps:
+      - uses: fallow-rs/fallow@v3
+        with:
+          command: health
+          score: true
+          workspace: |
+            apps/web
+            apps/api
+";
+        let wf_once = workflow(wf, &mut notes, true);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(
+            support::yaml::parse_with_locations(&wf_once).is_ok(),
+            "multiline sibling must stay valid YAML:\n{wf_once}"
+        );
+        assert!(wf_once.contains("command: health\n          report-only: true\n"));
+        let wf_twice = workflow(&wf_once, &mut notes, true);
+        assert_eq!(wf_twice, wf_once);
+        assert!(notes.is_empty(), "{notes:?}");
+
+        let gl = "\
+health:
+  variables:
+    FALLOW_COMMAND: health
+    FALLOW_SCORE: \"true\"
+";
+        let gl_once = gitlab(gl, &mut notes, true);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(gl_once.contains("FALLOW_COMMAND: health\n    FALLOW_REPORT_ONLY: \"true\"\n"));
+        let gl_twice = gitlab(&gl_once, &mut notes, true);
+        assert_eq!(gl_twice, gl_once);
+        assert!(notes.is_empty(), "{notes:?}");
     }
 }

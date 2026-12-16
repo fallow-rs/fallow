@@ -268,14 +268,9 @@ pub fn inputs<'a, R>(
                 result.report.health_score.as_ref().map(|score| score.score),
             )
         }),
-        min_severity: options.min_severity.map(|floor| {
-            (
-                floor,
-                blocking_findings(result)
-                    .filter(|finding| finding.severity >= floor)
-                    .count(),
-            )
-        }),
+        min_severity: options
+            .min_severity
+            .map(|floor| (floor, result.findings_gate.blocking_at_or_above(floor))),
         coverage_gaps: result
             .should_fail_on_coverage_gaps
             .then_some(result.coverage_gaps_has_error_findings),
@@ -371,23 +366,13 @@ fn health_parse_error_outcome<R>(
     )
 }
 
-/// The findings whose `complexity-*` rule is `error`.
-///
-/// The rule applies first. `--min-severity` then filters these findings by
-/// band, so a `warn` finding never fails the run, whatever its band.
-fn blocking_findings<R>(
-    result: &HealthAnalysisResult<R>,
-) -> impl Iterator<Item = &fallow_output::HealthFinding> {
-    result
-        .report
-        .findings
-        .iter()
-        .filter(|finding| finding.blocks())
-}
-
 /// Complexity and styling findings with error severity for the default health gate.
+///
+/// The complexity count comes from `findings_gate` (measured after baseline
+/// filtering and before `--top` truncation or section selection), so displayed
+/// sections, `--top`, and output format never change the gate verdict.
 pub fn blocking_findings_count<R>(result: &HealthAnalysisResult<R>) -> usize {
-    blocking_findings(result).count()
+    result.findings_gate.blocking()
         + result
             .report
             .styling_findings

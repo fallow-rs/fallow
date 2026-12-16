@@ -5,7 +5,7 @@
     reason = "human stderr note for auto-detected coverage is part of the CLI health contract"
 )]
 
-use crate::health::HealthExecutionFlags;
+use crate::health::{HealthExecutionFlags, HealthGateFlags};
 use std::path::Path;
 
 use fallow_config::{ResolvedConfig, Severity};
@@ -58,9 +58,32 @@ pub(super) fn coverage_gap_severity(
     }
 }
 
+/// The severity that the coverage gap gate judges for a gap in `path`.
+///
+/// `--fail-on-findings` raises a configured `warn` to `error`, as it does for
+/// every other rule. A gap that only the `--coverage-gaps` flag or an explicit
+/// selection reports (the top-level rule is `off`) stays `warn`.
+pub(super) fn coverage_gap_gate_severity(
+    config: &ResolvedConfig,
+    path: &Path,
+    export: bool,
+    fail_on_findings: bool,
+) -> Severity {
+    let base = if export {
+        config.rules.untested_export
+    } else {
+        config.rules.untested_file
+    };
+    match coverage_gap_severity(config, path, export) {
+        Severity::Warn if fail_on_findings && base != Severity::Off => Severity::Error,
+        severity => severity,
+    }
+}
+
 /// Whether a coverage gap can fail the gate: the top-level rule is `error`,
-/// or it is `warn` and an override raises a path to `error`.
-fn can_gate_coverage_gaps(config: &ResolvedConfig) -> bool {
+/// or it is `warn` and either `--fail-on-findings` or an override raises a
+/// path to `error`.
+fn can_gate_coverage_gaps(config: &ResolvedConfig, fail_on_findings: bool) -> bool {
     [false, true].into_iter().any(|export| {
         let level = if export {
             config.rules.untested_export
@@ -69,13 +92,14 @@ fn can_gate_coverage_gaps(config: &ResolvedConfig) -> bool {
         };
         level == Severity::Error
             || (level == Severity::Warn
-                && config.overrides.iter().any(|entry| {
-                    (if export {
-                        entry.rules.untested_export
-                    } else {
-                        entry.rules.untested_file
-                    }) == Some(Severity::Error)
-                }))
+                && (fail_on_findings
+                    || config.overrides.iter().any(|entry| {
+                        (if export {
+                            entry.rules.untested_export
+                        } else {
+                            entry.rules.untested_file
+                        }) == Some(Severity::Error)
+                    })))
     })
 }
 
@@ -108,7 +132,10 @@ pub(super) fn prepare_health_coverage_settings(
     let enforce_coverage_gaps = opts
         .flags
         .contains(HealthExecutionFlags::ENFORCE_COVERAGE_GAP_GATE)
-        && can_gate_coverage_gaps(config);
+        && can_gate_coverage_gaps(
+            config,
+            opts.gates.flags.contains(HealthGateFlags::FAIL_ON_FINDINGS),
+        );
     let istanbul_coverage = load_health_coverage(opts, config, file_paths)?;
 
     Ok(HealthCoverageSettings {
@@ -220,7 +247,7 @@ mod tests {
 
     use fallow_config::{ConfigOverride, FallowConfig, PartialRulesConfig, RulesConfig, Severity};
 
-    use super::{can_gate_coverage_gaps, coverage_gap_severity};
+    use super::{can_gate_coverage_gaps, coverage_gap_gate_severity, coverage_gap_severity};
 
     const SEVERITIES: [Severity; 3] = [Severity::Off, Severity::Warn, Severity::Error];
 
@@ -289,7 +316,29 @@ mod tests {
 
                 let gates = base == Severity::Error
                     || (base == Severity::Warn && overridden == Some(Severity::Error));
-                assert_eq!(can_gate_coverage_gaps(&config), gates, "{label}");
+                assert_eq!(can_gate_coverage_gaps(&config, false), gates, "{label}");
+                // `--fail-on-findings` arms the gate for a configured `warn`,
+                // and never for a rule that is `off`.
+                assert_eq!(
+                    can_gate_coverage_gaps(&config, true),
+                    base != Severity::Off,
+                    "{label}"
+                );
+                let promoted = match (base, expected) {
+                    (Severity::Off, severity) => severity,
+                    (_, Severity::Warn) => Severity::Error,
+                    (_, severity) => severity,
+                };
+                assert_eq!(
+                    coverage_gap_gate_severity(&config, matched, false, true),
+                    promoted,
+                    "{label}"
+                );
+                assert_eq!(
+                    coverage_gap_gate_severity(&config, matched, false, false),
+                    expected,
+                    "{label}"
+                );
             }
         }
     }

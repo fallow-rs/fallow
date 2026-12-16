@@ -86,7 +86,7 @@ mod timings;
 mod vital_data;
 mod vital_signs_scope;
 
-pub use crate::results::HealthAnalysisResult;
+pub use crate::results::{HealthAnalysisResult, HealthFindingsGate};
 pub use churn_file::validate_health_churn_file;
 pub use css_analytics::{
     AuditCssDeltaSlot, AuditCssDeltaState, HealthDeltaMode, StylingAnalysisArtifacts,

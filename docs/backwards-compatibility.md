@@ -2,6 +2,33 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Health exit gates in v4 (2026-12-16)
+
+Section flags (`--score`, `--trend`, `--file-scores`, `--hotspots`,
+`--ownership`, `--targets`, `--coverage-gaps`, `--shallow-directories`,
+`--type-coupling`), `--top`, and `--format` (including `--format badge`)
+select output only. They never scope the gate
+([#6730](https://github.com/fallow-rs/fallow/issues/6730)).
+
+- The default `health-findings` gate judges every blocking complexity finding
+  after the baseline in every run, regardless of which sections or format the
+  run displays. `gate_outcomes` reports the same verdict and `observed` count
+  for every section selection and output format.
+- Pass `--report-only` for advisory output without failing the run.
+  `--min-score` alone keeps its documented score-only rule (complexity findings
+  stay informational unless `--min-severity` is also set).
+- When a failing run displays no finding row, Fallow names the failed gate and
+  blocking count on stderr and tells how to list the findings
+  (`fallow health --complexity`).
+- `--fail-on-findings` and `--ci` promote configured `warn` rules, including
+  `untested-file` and `untested-export`, while rules set to `off` never gate.
+- `fallow migrate v4` flags affected view-only and badge `fallow health`
+  invocations in `package.json`, GitHub workflows, `.gitlab-ci.yml`, and
+  scripts. Under `--preserve-v3-defaults`, gate-free views are rewritten to add
+  `--report-only`, `report-only: true`, or `FALLOW_REPORT_ONLY: "true"`; runs
+  that already configure another gate emit a manual review note instead so no
+  existing gate is weakened.
+
 ## Fix previews in v4 (2026-12-16)
 
 A removal that needs a trailing `export {};` carries `adds_module_marker: true`.

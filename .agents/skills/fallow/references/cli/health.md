@@ -17,7 +17,7 @@ Angular templates contribute synthetic `<template>` complexity findings whenever
 | `--max-file-lines` | `string` | - | Maximum physical lines per file (overrides `health.maxFileLines`; default: `0`, off). Longer files are reported as complexity findings with `exceeded: "file_lines"` |
 | `--complexity` | `bool` | `false` | Show only complexity findings for functions exceeding thresholds. By default all sections are shown |
 | `--complexity-breakdown` | `bool` | `false` | Include per-decision-point complexity weights (`contributions[]`) on each complexity finding in `--format json` output. Lists each construct (`if`, `else if`, loop, boolean operator) and its cyclomatic and cognitive weight. Used by the VS Code inline breakdown; off by default to keep output small |
-| `--top` | `string` | - | Show only the N most complex functions. Also limits file scores, hotspots and refactoring targets to N entries |
+| `--top` | `string` | - | List only the N most complex functions, file scores, hotspots and refactoring targets. Never changes the exit code |
 | `--sort` | `severity\|cyclomatic\|cognitive\|lines` | `cyclomatic` | Sort complexity findings by `cyclomatic` (default), `cognitive`, `lines`, or `severity` |
 | `--file-scores` | `bool` | `false` | Show only per-file health scores (fan-in, fan-out, dead-code ratio, and maintainability index), sorted by lowest maintainability index and highest CRAP risk first. `--sort` and `--baseline` apply to complexity findings only, not file scores |
 | `--coverage-gaps` | `bool` | `false` | Show only static test coverage gaps: runtime files and exports with no import path from any test entry point |
@@ -59,17 +59,17 @@ With `--group-by`, JSON adds `grouped_by` plus a `groups` array. Each group has 
 
 ## Exit Codes
 
-The gate flag in play determines what drives the exit code. Plain `fallow health` (no gate flag) stays advisory but still fails on any finding (back-compat).
+Section flags (`--score`, `--trend`, `--file-scores`, `--hotspots`, `--ownership`, `--targets`, `--coverage-gaps`, `--shallow-directories`, `--type-coupling`), `--top`, and `--format` (including `--format badge`) select output only; they never scope the gate. The default `health-findings` gate judges every blocking finding after the baseline in every run, and `gate_outcomes` reports the same verdict and `observed` count regardless of displayed sections or format.
 
 | Invocation | Exit 0 when | Exit 1 when |
 |------------|-------------|-------------|
-| `fallow health` (no gate flag) | no function exceeds a threshold | any function exceeds a threshold |
+| `fallow health` (any section or format) | no blocking finding after baseline | any blocking finding after baseline |
 | `--min-score N` | score >= N (findings informational) | score < N |
-| `--min-severity LEVEL` | no finding at or above LEVEL | any finding at or above LEVEL |
-| `--min-score N --min-severity LEVEL` | score >= N AND no finding >= LEVEL | score < N OR a finding >= LEVEL |
+| `--min-severity LEVEL` | no blocking finding at or above LEVEL | any blocking finding at or above LEVEL |
+| `--min-score N --min-severity LEVEL` | score >= N AND no blocking finding >= LEVEL | score < N OR a blocking finding >= LEVEL |
 | `--report-only` | analysis completed | never |
 
-`--report-only` keeps the score and severity verdicts with `enforced: false`. Input and comparison errors still exit 2. The `--runtime-coverage` and coverage-gap gates stay independent and are not demoted by `--min-score`. For gating only newly-introduced complexity, use `fallow audit --gate new-only`.
+`--report-only` keeps every gate verdict with `enforced: false` and is the single advisory opt-out. Input and comparison errors still exit 2. `--fail-on-findings` and `--ci` promote configured `warn` rules (including `untested-file` and `untested-export`) while rules set to `off` never gate. The `--runtime-coverage` and coverage-gap gates stay independent and are not demoted by `--min-score`. When a failing run displays no finding row, stderr names the failed gate, blocking count, and `fallow health --complexity`. For gating only newly-introduced complexity, use `fallow audit --gate new-only`.
 
 ## Examples
 

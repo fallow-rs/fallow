@@ -47,8 +47,8 @@ pub struct HealthArgs {
     #[arg(long, help_heading = "Output")]
     pub complexity_breakdown: bool,
 
-    /// Show only the N most complex functions. Also limits file scores,
-    /// hotspots and refactoring targets to N entries.
+    /// List only the N most complex functions, file scores, hotspots and
+    /// refactoring targets. Never changes the exit code.
     #[arg(long, help_heading = "Output")]
     pub top: Option<usize>,
 

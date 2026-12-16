@@ -3,6 +3,7 @@ mod config;
 mod config_names;
 pub(super) mod files;
 mod gitlab_includes;
+mod health_gates;
 mod invocation_files;
 pub mod invocations;
 #[cfg(test)]
@@ -176,7 +177,12 @@ fn plan_without_config(
         plan.create(PathBuf::from(".fallowrc.json"), format!("{content}\n"))?;
     }
     add_regressions(&mut plan, regression)?;
-    invocation_files::add(&mut plan, &[], &invocation_files::Disabled::default())?;
+    invocation_files::add(
+        &mut plan,
+        &[],
+        &invocation_files::Disabled::default(),
+        preserve,
+    )?;
     suppressions::add_edits(&mut plan, &FallowConfig::default())?;
     Ok(plan)
 }
@@ -289,6 +295,7 @@ fn plan(
             private_leak_off,
             coverage_parent,
         },
+        preserve,
     )?;
     suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
