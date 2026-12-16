@@ -977,7 +977,10 @@ fn check_flags_parity(root: &std::path::Path, root_str: &str) {
 }
 
 fn check_suppressions_parity(root: &std::path::Path, root_str: &str) {
-    let cli_supps = cli_envelope(&run_cli(root, &["suppressions".to_string()]));
+    let cli_supps = cli_envelope(&run_cli(
+        root,
+        &["project".to_string(), "suppressions".to_string()],
+    ));
     let mcp_supps = with_server(|server| {
         server.call_tool(
             "project",
@@ -998,7 +1001,8 @@ fn check_decision_surface_parity(root: &std::path::Path, root_str: &str) {
     let cli_ds = cli_envelope(&run_cli(
         root,
         &[
-            "decision-surface".to_string(),
+            "audit".to_string(),
+            "--decisions".to_string(),
             "--base".to_string(),
             BASE_REF.to_string(),
         ],

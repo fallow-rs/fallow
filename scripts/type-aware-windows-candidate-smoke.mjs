@@ -153,9 +153,13 @@ const main = () => {
     const wrapper = join(installedFallow, "bin", "fallow");
     const environment = { ...process.env, FALLOW_SKIP_BINARY_VERIFY: "1" };
     const status = JSON.parse(
-      run(process.execPath, [wrapper, "type-aware", "status", "--format", "json", "--quiet"], {
-        env: environment,
-      }),
+      run(
+        process.execPath,
+        [wrapper, "setup", "type-aware", "status", "--format", "json", "--quiet"],
+        {
+          env: environment,
+        },
+      ),
     );
     assertStatusReport(status, backendVersion);
 
