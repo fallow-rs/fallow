@@ -109,7 +109,9 @@ pub type SemanticRefinement =
         &mut fallow_types::results::AnalysisResults,
     ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, ProgrammaticError>;
 
-pub use crate::project_analysis::{ProjectAnalysisArtifactOptions, ProjectAnalysisOutput};
+pub use crate::project_analysis::{
+    ProjectAnalysisArtifactOptions, ProjectAnalysisOutput, SourceHashes,
+};
 pub use crate::public_api::{
     PublicApiEntryPoints, public_api_entry_paths_for_graph, public_api_entry_points_for_graph,
 };

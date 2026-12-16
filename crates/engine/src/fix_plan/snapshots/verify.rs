@@ -6,7 +6,10 @@
 //! edits remove is an export that the analysis found unused, and that no kept
 //! re-export of another file still reads it. The check drops each group of
 //! edits that fails, and keeps the other groups of the file. A file that the
-//! check cannot parse before the edit keeps all its text.
+//! check cannot parse before the edit keeps all its text. When the kept groups
+//! remove the last `import` or `export` statement of a file, the check marks
+//! the file, and the rewrite adds `export {};` so that the file stays a
+//! module.
 
 use std::path::{Path, PathBuf};
 
@@ -49,6 +52,8 @@ struct FileCheck {
     accepted: Vec<bool>,
     /// The exports of the text with the accepted groups applied.
     exports: FxHashSet<String>,
+    /// True when the text with the accepted groups applied is a module.
+    is_module: bool,
     /// The position of each dropped group, with the violation.
     dropped: Vec<(usize, PostEditViolation)>,
 }
@@ -109,6 +114,7 @@ impl SourceSnapshots {
                 accepted: vec![true; groups.len()],
                 groups,
                 exports: FxHashSet::default(),
+                is_module: true,
                 dropped: Vec::new(),
             };
             check.settle(snapshot, |_, _| Ok(()));
@@ -178,6 +184,7 @@ impl SourceSnapshots {
             let Some(snapshot) = self.by_path.get_mut(&check.path) else {
                 continue;
             };
+            snapshot.module_marker = check.before.is_module() && !check.is_module;
             for (position, violation) in check.dropped {
                 let group = check.groups[position];
                 snapshot.edits.retain(|(number, _)| *number != group);
@@ -212,6 +219,7 @@ impl FileCheck {
         let failure = match run(&self.accepted) {
             Ok(facts) => {
                 self.exports.clone_from(facts.exports());
+                self.is_module = facts.is_module();
                 return;
             }
             Err(violation) => violation,
@@ -232,7 +240,10 @@ impl FileCheck {
         );
         self.drop_shared_lines(&mut mask, &mut dropped);
         match run(&mask) {
-            Ok(facts) => self.exports.clone_from(facts.exports()),
+            Ok(facts) => {
+                self.exports.clone_from(facts.exports());
+                self.is_module = facts.is_module();
+            }
             Err(violation) => {
                 for (position, accepted) in mask.iter_mut().enumerate() {
                     if *accepted {
@@ -241,6 +252,7 @@ impl FileCheck {
                     }
                 }
                 self.exports.clone_from(self.before.exports());
+                self.is_module = self.before.is_module();
             }
         }
         self.accepted = mask;
@@ -446,16 +458,22 @@ fn group_lines(snapshot: &SourceSnapshot, line_starts: &[usize], group: usize) -
     lines
 }
 
-/// The names of the exports that the analysis found unused, by absolute path.
+/// The names of the value and type exports that the analysis found unused,
+/// by absolute path.
 pub fn unused_export_names(
     results: &fallow_types::results::AnalysisResults,
 ) -> FxHashMap<PathBuf, FxHashSet<String>> {
     let mut names: FxHashMap<PathBuf, FxHashSet<String>> = FxHashMap::default();
-    for finding in &results.unused_exports {
+    let exports = results
+        .unused_exports
+        .iter()
+        .map(|finding| &finding.export)
+        .chain(results.unused_types.iter().map(|finding| &finding.export));
+    for export in exports {
         names
-            .entry(finding.export.path.clone())
+            .entry(export.path.clone())
             .or_default()
-            .insert(finding.export.export_name.clone());
+            .insert(export.export_name.clone());
     }
     names
 }

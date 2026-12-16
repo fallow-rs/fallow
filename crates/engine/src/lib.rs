@@ -916,6 +916,7 @@ mod tests {
                     retain_graph: true,
                     changed_files: Some(changed_files),
                     collect_source_fingerprints: true,
+                    source_hashes: crate::project_analysis::SourceHashes::WithGraph,
                 },
             )
             .expect("project analysis succeeds");

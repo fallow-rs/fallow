@@ -125,7 +125,9 @@ pub struct FixJsonOutput<'a> {
     pub recheck: Option<&'a FixRecheck>,
     /// True when `--dry-run` was passed and no files were modified.
     pub dry_run: bool,
-    /// Per-fix entries, applied and skipped alike.
+    /// Per-fix entries, applied and skipped alike. A skipped edit carries
+    /// `skip_reason`. A removal that needs a trailing `export {};` to keep
+    /// its file a module carries `adds_module_marker: true`.
     pub fixes: &'a [Value],
     /// Number of entries in `fixes` whose `applied` flag is true.
     pub total_fixed: usize,

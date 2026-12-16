@@ -41,6 +41,8 @@ proptest = { workspace = true }
 tempfile = { workspace = true }
 
 [features]
+# Give parallel CLI unit tests separate report writers.
+testing = []
 text-diff = ["dep:similar"]
 # Command hosts opt into terminal styling. Analysis libraries stay color-free.
 host-color = ["dep:colored"]

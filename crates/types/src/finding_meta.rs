@@ -85,6 +85,7 @@ pub use lookup::*;
 /// MCP resource so the two surfaces never disagree on fixability.
 pub const FIXABLE_FINDING_CODES: &[&str] = &[
     "unused-export",
+    "unused-type",
     "unused-enum-member",
     "unused-dependency",
     "unused-dev-dependency",

@@ -112,6 +112,7 @@ fn analyze_in(root: &Path, options: &Value, sessions: &SharedSessionStore) -> Ou
         config_messages: &mut messages,
         package_scopes: &mut Vec::new(),
         unmatched_config_patterns: &mut Vec::new(),
+        source_hashes: &mut FxHashMap::default(),
     })
     .map_err(|err| err.to_string());
     Outcome {

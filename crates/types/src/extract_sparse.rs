@@ -179,6 +179,26 @@ sparse_group!(
     }
 );
 
+/// A Svelte context site with a stable module-level key. Names are local
+/// to the module so analysis can resolve imports and re-exports.
+#[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub enum SvelteContextSite {
+    /// An unknown value still participates in the ambiguity check.
+    Provider {
+        /// The first argument to `setContext`.
+        key: String,
+        /// The class constructed or named by the provided value's annotation.
+        class: Option<String>,
+    },
+    /// A function that directly returns an interface-typed context read.
+    Accessor {
+        /// The first argument to `getContext`.
+        key: String,
+        /// The function that returns the context value.
+        name: String,
+    },
+}
+
 /// Component declarations, injection keys and Svelte events.
 #[derive(Debug, Clone, Default, bitcode::Encode, bitcode::Decode)]
 #[expect(
@@ -195,6 +215,8 @@ pub struct SfcComponentFacts {
     /// Vue `provide` and `inject` calls and Svelte `setContext` and `getContext`
     /// calls with identifier keys.
     pub di_key_sites: Vec<DiKeySite>,
+    /// Context sites used to resolve structural receivers for member reads.
+    pub svelte_context_sites: Vec<SvelteContextSite>,
     /// A provider can supply an unknown key. The `unprovided-inject` check skips the
     /// project if a reachable module has this flag.
     pub has_dynamic_provide: bool,
@@ -235,6 +257,7 @@ sparse_group!(
         component_props: ComponentProp,
         component_emits: ComponentEmit,
         di_key_sites: DiKeySite,
+        svelte_context_sites: SvelteContextSite,
         svelte_dispatched_events: DispatchedEvent,
         svelte_listened_events: String,
     }

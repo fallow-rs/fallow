@@ -33,7 +33,8 @@ fn script_arguments_are_data_not_entry_points() {
     // `api-docs/build-openapi.js`, the `mocha` file `checks/run.js`, and the
     // literal `jscodeshift -t` value `codemods/transform.js` stay entry
     // points, so `src/lib/spec-target.js` and `src/lib/codemod-helper.js`
-    // are reachable.
+    // are reachable. The Windows command `start /B checks/launch` keeps
+    // `checks/launch.js` reachable through its extensionless path.
     assert_eq!(
         unused_files,
         vec![

@@ -397,18 +397,14 @@ pub fn blocking_findings_count<R>(result: &HealthAnalysisResult<R>) -> usize {
 }
 
 fn has_failing_runtime_coverage<R>(result: &HealthAnalysisResult<R>) -> bool {
+    // Signals cover every finding left after the baseline, before `--top`.
     result
         .report
         .runtime_coverage
         .as_ref()
-        .is_some_and(|report| report.findings.iter().any(is_failing_runtime_coverage))
-}
-
-fn is_failing_runtime_coverage(finding: &fallow_output::RuntimeCoverageFinding) -> bool {
-    matches!(
-        finding.verdict,
-        fallow_output::RuntimeCoverageVerdict::SafeToDelete
-            | fallow_output::RuntimeCoverageVerdict::ReviewRequired
-            | fallow_output::RuntimeCoverageVerdict::LowTraffic
-    )
+        .is_some_and(|report| {
+            report
+                .signals
+                .contains(&fallow_output::RuntimeCoverageSignal::ColdCodeDetected)
+        })
 }

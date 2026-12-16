@@ -8,6 +8,7 @@
     "input": "node tool.js --input src/lib/flag.js",
     "docs": "sh api-docs/build-docs.sh",
     "test": "mocha checks/run.js",
+    "launch": "start /B checks/launch",
     "codemod": "time jscodeshift -t codemods/transform.js"
   },
   "devDependencies": {

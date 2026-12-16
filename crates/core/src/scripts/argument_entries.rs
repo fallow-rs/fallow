@@ -748,6 +748,38 @@ mod tests {
     }
 
     #[test]
+    fn windows_switches_preserve_file_arguments_and_child_paths() {
+        for (script, expected) in [
+            (
+                r"start /D .\release\%npm_package_version%\win-unpacked STMng.exe",
+                &[][..],
+            ),
+            (
+                r#"CMD.exe /Q /S /E:ON /C start "Test App" /b /Wait /D./release /HIGH tools/app.js"#,
+                &["tools/app.js"],
+            ),
+            (
+                "xcopy ./assets/logo.svg out /I /S /EXCLUDE:list.txt",
+                &["./assets/logo.svg"],
+            ),
+            (
+                "robocopy ./src ./out /MIR /XD node_modules /MT:8",
+                &["./src", "./out"],
+            ),
+            (r#"start "assets/logo.svg""#, &["assets/logo.svg"]),
+            ("start /B /Data/tool.js", &["/Data/tool.js"]),
+            ("start /B node /D", &["/D"]),
+            ("cmd /C /X", &["/X"]),
+            (
+                "tool /X /WAIT /usr/bin/test.js",
+                &["/X", "/WAIT", "/usr/bin/test.js"],
+            ),
+        ] {
+            assert_eq!(entries(script), expected, "{script}");
+        }
+    }
+
+    #[test]
     fn unknown_program_keeps_literal_files_and_option_values() {
         for (script, expected) in [
             (

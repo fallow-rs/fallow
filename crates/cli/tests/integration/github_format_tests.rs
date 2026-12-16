@@ -1396,6 +1396,40 @@ fn fix_summary_does_not_report_a_test_imported_export_as_removed() {
     );
 }
 
+/// A skip entry without a counter of its own counts in `skipped`. The CI
+/// gate counts the entry, so the summary states it and does not call the run
+/// clean.
+#[test]
+fn fix_summary_states_a_skip_that_has_no_counter_of_its_own() {
+    let env = json!({
+        "dry_run": true,
+        "total_fixed": 0,
+        "skipped": 1,
+        "fixes": [
+            {
+                "type": "remove_enum_member",
+                "path": "src/e.ts",
+                "line": 1,
+                "parent": "E",
+                "name": "B",
+                "applied": false,
+                "skipped": true,
+                "skip_reason": "no_safe_edit"
+            }
+        ]
+    });
+    let rendered = fallow_cli::report::github_summary::render_fix_summary(&env);
+
+    assert!(
+        !rendered.contains("No fixable findings found"),
+        "a finding that fix leaves is not a clean run: {rendered}"
+    );
+    assert!(
+        rendered.contains("skipped 1 other fix(es), each with its reason in the JSON output"),
+        "the skip has to be stated: {rendered}"
+    );
+}
+
 /// An export removal that a kept import holds back is stated in the summary
 /// and not listed as removed.
 #[test]

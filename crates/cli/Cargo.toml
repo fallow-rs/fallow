@@ -133,6 +133,8 @@ oxc_semantic = { workspace = true }
 oxc_span = { workspace = true }
 # The permutation oracle runs the test build of the binary with the hook on.
 fallow-config = { workspace = true, features = ["permutation-hook"] }
+# The report writer lives in a dependency, where CLI tests do not set cfg(test).
+fallow-output = { workspace = true, features = ["testing"] }
 # The run parity matrix harness.
 fallow-engine = { workspace = true, default-features = false, features = ["testing"] }
 insta = { workspace = true }

@@ -263,9 +263,6 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
                 ));
             }
             approval::validate(approved, &current, &fixes).map_err(approval::error)?;
-            if matches!(opts.output, OutputFormat::Human) {
-                messages.extend(fixes.iter().filter_map(config_skip_message));
-            }
             None
         } else {
             Some(current)
@@ -273,6 +270,9 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
     };
 
     let outcome = commit_fix_plan(opts, plan, &mut fixes);
+    if opts.mode.is_approved() && matches!(opts.output, OutputFormat::Human) {
+        append_apply_messages(&fixes, &mut messages);
+    }
     strip_target_sidechannel(&mut fixes);
     failed |= outcome.had_failures();
     for (path, err) in &outcome.failed {
@@ -306,13 +306,32 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
     })
 }
 
-/// Approved edits use JSON records. Restore the reason for a skipped config
-/// edit when the host asks for the human report.
-fn config_skip_message(fix: &serde_json::Value) -> Option<String> {
-    if fix["type"] == "add_ignore_exports" && fix["skipped"] == true {
-        fix["description"].as_str().map(str::to_owned)
-    } else {
-        None
+/// Approved plans use JSON records. Restore human explanations for withheld
+/// edits and report each module marker only after its file was written.
+fn append_apply_messages(fixes: &[serde_json::Value], messages: &mut Vec<String>) {
+    let mut marked = rustc_hash::FxHashSet::default();
+    for fix in fixes {
+        if fix["type"] == "add_ignore_exports" && fix["skipped"] == true {
+            if let Some(message) = fix["description"].as_str() {
+                messages.push(message.to_owned());
+            }
+            continue;
+        }
+        let Some(path) = fix["path"].as_str() else {
+            continue;
+        };
+        if fix["applied"] == true && fix["adds_module_marker"] == true && marked.insert(path) {
+            messages.push(format!(
+                "Added `export {{}};` at the end of {path} to keep the file a module."
+            ));
+        }
+        if matches!(
+            fix["skip_reason"].as_str(),
+            Some("post_edit_check" | "no_safe_edit")
+        ) && let Some(help) = fix["help"].as_str()
+        {
+            messages.push(format!("Kept {path}:{} as it is. {help}", fix["line"]));
+        }
     }
 }
 

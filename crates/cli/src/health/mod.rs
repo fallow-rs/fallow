@@ -1315,7 +1315,7 @@ mod tests {
                     cloud_context: None,
                     schema_version: fallow_output::RuntimeCoverageSchemaVersion::V1,
                     verdict: fallow_output::RuntimeCoverageReportVerdict::ColdCodeDetected,
-                    signals: Vec::new(),
+                    signals: vec![fallow_output::RuntimeCoverageSignal::ColdCodeDetected],
                     summary: fx_summary(1, 0, 1, 0),
                     findings: vec![fallow_output::RuntimeCoverageFinding {
                         cloud_context: None,

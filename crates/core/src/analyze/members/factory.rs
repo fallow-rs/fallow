@@ -88,25 +88,23 @@ pub(super) fn credit_factory_return_class_member(
 
 /// Credit member accesses produced by cross-module free-function factory
 /// bindings (`const x = importedFactory(); x.member`) onto the class the factory
-/// returns. Each link in the resolution chain is also an over-credit guard, and
-/// a wrong credit is a silent false-negative, so every link must hold:
-///
-///   1. the fact's callee resolves through the consumer's imports/exports to an
-///      export key (`local_to_export_keys`);
-///   2. that key walks (re-export aware) to an origin module that actually
-///      declares an `exported_factory_returns` entry for the export, i.e. an
-///      internal exported factory proven to return a single class;
-///   3. the entry's `class_local_name` resolves through THAT factory module's own
-///      imports/exports to a class export;
-///   4. the resolved export is a class with members.
+/// returns. Resolve the callee through re-exports, then resolve the class
+/// from the factory's declared or inferred return, or from the single
+/// provider of a Svelte context accessor. Each path must lead to a class
+/// export with members.
 ///
 /// See issue #1441 (Part A).
 pub(super) fn propagate_factory_fn_accesses(
-    graph: &ModuleGraph,
+    input: UnusedMemberScanInput<'_>,
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
-    if !indexes.has_exported_factory_returns || indexes.facts.factory_fn_accesses.is_empty() {
+    if indexes.facts.factory_fn_accesses.is_empty() {
+        return;
+    }
+    let graph = input.graph;
+    let contexts = svelte_context_classes(input, indexes);
+    if !indexes.has_exported_factory_returns && contexts.is_empty() {
         return;
     }
     // A file reads many members of one factory call, and many files call the
@@ -123,6 +121,14 @@ pub(super) fn propagate_factory_fn_accesses(
             let classes = classes_by_use
                 .entry((seed_key, access.awaited, access.element))
                 .or_insert_with(|| {
+                    if !access.element
+                        && !contexts.is_empty()
+                        && let Some(origin) =
+                            walk_re_export_origins(graph, seed_key.file_id, &seed_key.export_name)
+                        && let Some(classes) = contexts.get(&origin)
+                    {
+                        return classes.clone();
+                    }
                     factory_return_classes_for_callee(
                         graph,
                         indexes,
@@ -141,6 +147,73 @@ pub(super) fn propagate_factory_fn_accesses(
             }
         }
     }
+}
+
+/// A structural interface alone cannot identify its implementing class.
+/// Join context readers with their provider by the key's resolved identity.
+/// A second provider, including one in a different component, makes that
+/// identity insufficient to tell which instance the reader receives.
+fn svelte_context_classes(
+    input: UnusedMemberScanInput<'_>,
+    indexes: &MemberPassIndexes<'_>,
+) -> FxHashMap<ExportKey, Vec<ExportKey>> {
+    use fallow_types::extract::SvelteContextSite;
+
+    let mut providers = FxHashMap::default();
+    let mut readers = Vec::new();
+    for module in input.modules {
+        for site in module.svelte_context_sites() {
+            let file = module.file_id;
+            let locals = indexes.local_keys(file);
+            let key = match site {
+                SvelteContextSite::Provider { key, .. }
+                | SvelteContextSite::Accessor { key, .. } => key,
+            };
+            let Some(origin) = context_key_origin(input.graph, file, locals, key) else {
+                continue;
+            };
+            match site {
+                SvelteContextSite::Provider { class, .. } => {
+                    let source = class.as_deref().map(|name| (file, name));
+                    providers
+                        .entry(origin)
+                        .and_modify(|previous| *previous = None)
+                        .or_insert(source);
+                }
+                SvelteContextSite::Accessor { name, .. } => {
+                    if let Some(exports) = locals.get(name.as_str()) {
+                        readers.push((origin, exports));
+                    }
+                }
+            }
+        }
+    }
+    let mut contexts = FxHashMap::default();
+    for (key, exports) in readers {
+        let Some(Some((file, class))) = providers.get(&key) else {
+            continue;
+        };
+        let classes = factory_return_class_origins(input.graph, indexes, *file, class);
+        if !classes.is_empty() {
+            for export in exports {
+                contexts.insert(export.clone(), classes.clone());
+            }
+        }
+    }
+    contexts
+}
+
+fn context_key_origin(
+    graph: &ModuleGraph,
+    file: FileId,
+    locals: &FxHashMap<&str, Vec<ExportKey>>,
+    key: &str,
+) -> Option<ExportKey> {
+    let Some(keys) = locals.get(key) else {
+        return Some(ExportKey::new(file, key.to_string()));
+    };
+    let [seed] = keys.as_slice() else { return None };
+    walk_re_export_origins(graph, seed.file_id, &seed.export_name)
 }
 
 /// Credit member accesses produced by cross-module OBJECT-LITERAL factory bindings

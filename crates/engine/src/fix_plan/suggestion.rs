@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::post_edit::{PostEditViolation, SourceFacts};
+use crate::post_edit::SourceFacts;
 use crate::source_edits::{SourceEditIndex, SpanEdit};
 
 use super::SourceEdit;
@@ -47,7 +47,9 @@ fn replacement<'a>(
         return deletable.then_some("");
     }
     let (fixed, edit, name) = unused_export_line(&index, line, line_start, line_text)?;
-    check_edits(path, source, &[edit], |removed| removed == name).ok()?;
+    if !can_suggest_edit(path, source, edit, |removed| removed == name) {
+        return None;
+    }
     Some(fixed)
 }
 /// The byte offset of the start of the 1-based `line` of `source`.
@@ -163,19 +165,18 @@ fn line_deletion_keeps_meaning(
         end,
         replacement: String::new(),
     };
-    check_edits(path, source, &[edit], |_| false).is_ok()
+    can_suggest_edit(path, source, edit, |_| false)
 }
 
-/// The post-edit check of `edits`, with the facts of the text before the
-/// edit kept for the next finding of the same file. The comment builders
-/// visit the findings of one file one after the other, so one entry is
-/// enough.
-fn check_edits(
+/// A one-line suggestion cannot append the `export {};` that keeps the file
+/// a module after its last export is removed (#6728).
+fn can_suggest_edit(
     path: &Path,
     source: &str,
-    edits: &[SpanEdit],
+    edit: SpanEdit,
     removable: impl Fn(&str) -> bool,
-) -> Result<(), PostEditViolation> {
+) -> bool {
+    // The comment builders visit the findings of one file together.
     type Cached = (PathBuf, u64, std::rc::Rc<Option<SourceFacts>>);
     thread_local! {
         static BEFORE: std::cell::RefCell<Option<Cached>> = const { std::cell::RefCell::new(None) };
@@ -191,11 +192,13 @@ fn check_edits(
             facts
         }
     });
-    facts
-        .as_ref()
-        .as_ref()
-        .ok_or(PostEditViolation::DoesNotParse)?
-        .check_edits(path, source, edits, removable)
+    let Some(facts) = facts.as_ref() else {
+        return false;
+    };
+    matches!(
+        facts.check_edits_keeping_module(path, source, &[edit], removable),
+        Ok(None)
+    )
 }
 
 fn unused_import_suggestion(line: &str) -> Option<&'static str> {

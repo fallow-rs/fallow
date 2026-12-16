@@ -20,6 +20,25 @@ use super::{
 };
 
 impl PluginResult {
+    /// An ignored config can credit packages, but must not introduce entry
+    /// points, aliases, diagnostics or rules for the files outside its folder.
+    pub(super) fn for_discovered_config(
+        self,
+        path: &Path,
+        index: Option<&ConfigCandidateIndex>,
+    ) -> Self {
+        if index.is_some_and(|index| index.credit_only.contains(path)) {
+            Self {
+                referenced_dependencies: self.referenced_dependencies,
+                package_referenced_dependencies: self.package_referenced_dependencies,
+                required_dependencies: self.required_dependencies,
+                ..Self::default()
+            }
+        } else {
+            self
+        }
+    }
+
     /// Whether this result contributes nothing, so the registry can skip it.
     /// Diagnostics and bundling verdicts count as non-empty so they are kept.
     #[must_use]
@@ -419,10 +438,10 @@ pub fn process_external_plugins(
 /// files), keyed by absolute directory, used to resolve plugin config patterns
 /// without re-walking the filesystem.
 ///
-/// The index uses the source walk's results, so it respects `.gitignore`,
-/// `ignorePatterns`, and the hidden-directory allowlist. The filesystem lookup
-/// in production mode does not use this index or the walk's traversal rules.
+/// The walk respects `.gitignore` and the hidden-directory allowlist.
+/// A config excluded by `ignorePatterns` can still credit dependencies.
 pub struct ConfigCandidateIndex {
+    credit_only: FxHashSet<PathBuf>,
     dirs: FxHashMap<PathBuf, FxHashSet<OsString>>,
     /// The keys of `dirs` in `Path` order, built on the first descendant query.
     /// `Path` orders by component, so the folders at or below a root form one
@@ -432,9 +451,33 @@ pub struct ConfigCandidateIndex {
 }
 
 impl ConfigCandidateIndex {
-    /// Build the index from absolute file paths (discovered source files unioned
-    /// with non-source config candidates). Files with no parent or no file name
-    /// are skipped.
+    /// Source-extension patterns such as `webpack.config.js` are matched
+    /// only against the plugin file list. Keep ignored source configs there
+    /// too. Non-source configs stay in the index so ignoring one cannot
+    /// turn its directory into a new config search root.
+    pub(crate) fn for_project(
+        config: &fallow_config::ResolvedConfig,
+        plugin_files: &mut Vec<PathBuf>,
+        candidates: &[PathBuf],
+    ) -> Self {
+        let mut index = Self::build(plugin_files.iter().chain(candidates).map(PathBuf::as_path));
+        if config.user_ignore_pattern_count > 0 {
+            for path in candidates {
+                if path
+                    .strip_prefix(&config.root)
+                    .is_ok_and(|rel| config.ignore_patterns.is_match(rel))
+                {
+                    index.credit_only.insert(path.clone());
+                    if crate::discover::has_source_extension(path) {
+                        plugin_files.push(path.clone());
+                    }
+                }
+            }
+        }
+        index
+    }
+
+    /// Build the index from absolute source and config paths.
     #[must_use]
     pub(crate) fn build<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Self {
         let mut dirs: FxHashMap<PathBuf, FxHashSet<OsString>> = FxHashMap::default();
@@ -446,6 +489,7 @@ impl ConfigCandidateIndex {
             }
         }
         Self {
+            credit_only: FxHashSet::default(),
             dirs,
             sorted_dirs: std::sync::OnceLock::new(),
         }

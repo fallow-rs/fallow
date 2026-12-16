@@ -1291,8 +1291,8 @@ fn resolve_workspace_plugin_configs(
     resolve_configs(
         matched,
         &fallback,
-        input.root,
-        input.project_root,
+        input.candidate_index,
+        (input.root, input.project_root),
         result,
         regex_errors,
     );
@@ -1497,8 +1497,8 @@ fn resolve_plugin_config_files(input: &mut PluginConfigResolutionInput<'_>) {
     resolve_configs(
         matched,
         &fallback,
-        input.root,
-        input.root,
+        input.candidate_index,
+        (input.root, input.root),
         input.result,
         input.regex_errors,
     );
@@ -1507,8 +1507,8 @@ fn resolve_plugin_config_files(input: &mut PluginConfigResolutionInput<'_>) {
 fn resolve_configs<'a>(
     mut matched: Vec<(&'a Path, &'a dyn Plugin)>,
     fallback: &'a [(PathBuf, &'a dyn Plugin)],
-    root: &Path,
-    project_root: &Path,
+    candidate_index: Option<&ConfigCandidateIndex>,
+    (root, project_root): (&Path, &Path),
     result: &mut AggregatedPluginResult,
     regex_errors: &mut Vec<PluginRegexValidationError>,
 ) {
@@ -1525,7 +1525,10 @@ fn resolve_configs<'a>(
         ConfigMode::Discovered(discovered),
     );
     for (index, ((abs_path, plugin), resolved)) in matched.into_iter().zip(results).enumerate() {
-        let Some(plugin_result) = resolved.filter(|result| !result.is_empty()) else {
+        let Some(plugin_result) = resolved
+            .map(|result| result.for_discovered_config(abs_path, candidate_index))
+            .filter(|result| !result.is_empty())
+        else {
             continue;
         };
         let (message, display) = if index < discovered {

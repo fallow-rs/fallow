@@ -13,6 +13,9 @@
 //! - no reference that resolved before the edit is unresolved after it;
 //! - no import stays behind whose binding only a removed export list used.
 //!
+//! [`SourceFacts::is_module`] tells whether the text is a module, so that a
+//! caller can keep a file a module when an edit removes its last export.
+//!
 //! [`SourceFacts::exports`] gives the exported names of the text, so that a
 //! caller can also check the exports that other files use.
 
@@ -211,7 +214,22 @@ impl SourceFacts {
                 return None;
             }
         }
+        facts.is_module |= fallow_extract::is_sfc_file(path)
+            || path
+                .extension()
+                .is_some_and(|extension| extension == "astro");
         Some(facts)
+    }
+
+    /// True when TypeScript and the JavaScript module detection of Node.js
+    /// read the text as a module: it has a top-level `import` or `export`
+    /// statement. Without one, TypeScript reads a file as a global script,
+    /// and its top-level declarations share one scope with every other
+    /// script (TS2451 for two files that declare the same name). A Vue,
+    /// Svelte or Astro file is always a module.
+    #[must_use]
+    pub fn is_module(&self) -> bool {
+        self.is_module
     }
 
     /// Each name that the text exports. A default export has the name
@@ -312,6 +330,7 @@ impl SourceFacts {
     ///
     /// Return the first violation. Invalid or overlapping byte ranges and
     /// invalid syntax cause the parse check to fail.
+    #[cfg(test)]
     pub(crate) fn check_edits(
         &self,
         path: &Path,
@@ -319,6 +338,25 @@ impl SourceFacts {
         edits: &[SpanEdit],
         removable: impl Fn(&str) -> bool,
     ) -> Result<(), PostEditViolation> {
+        self.check_edits_keeping_module(path, source, edits, removable)
+            .map(|_| ())
+    }
+
+    /// Check the edits against the original source facts. When the edits remove
+    /// the last `import` or `export` statement of a module, also return the
+    /// edit that appends `export {};`, so that the file stays a module
+    /// (issue #6706).
+    ///
+    /// # Errors
+    ///
+    /// The first violation that the check finds.
+    pub fn check_edits_keeping_module(
+        &self,
+        path: &Path,
+        source: &str,
+        edits: &[SpanEdit],
+        removable: impl Fn(&str) -> bool,
+    ) -> Result<Option<SpanEdit>, PostEditViolation> {
         let after = apply(source, edits).ok_or(PostEditViolation::DoesNotParse)?;
         let deleted: Vec<(u32, u32)> = edits
             .iter()
@@ -328,11 +366,47 @@ impl SourceFacts {
         let facts = self.check(path, &after, &deleted)?;
         let mut removed: Vec<&String> = self.exports.difference(&facts.exports).collect();
         removed.sort();
-        match removed.into_iter().find(|name| !removable(name)) {
-            Some(name) => Err(PostEditViolation::ExportInUse { name: name.clone() }),
-            None => Ok(()),
+        if let Some(name) = removed.into_iter().find(|name| !removable(name)) {
+            return Err(PostEditViolation::ExportInUse { name: name.clone() });
         }
+        if !self.is_module || facts.is_module {
+            return Ok(None);
+        }
+        let line_ending = if source.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let end = u32::try_from(source.len()).map_err(|_| PostEditViolation::DoesNotParse)?;
+        Ok(Some(SpanEdit {
+            start: end,
+            end,
+            replacement: module_marker_suffix(source, &after, line_ending),
+        }))
     }
+}
+
+/// The text that goes after `edited` so that it ends with the statement
+/// `export {}` on a line of its own. `original` is the text before the
+/// edit: the statement ends with `;` when a line of `original` does, and
+/// the result ends with a line ending when `original` does.
+#[must_use]
+pub(crate) fn module_marker_suffix(original: &str, edited: &str, line_ending: &str) -> String {
+    let mut suffix = String::new();
+    if !edited.is_empty() && !edited.ends_with(line_ending) {
+        suffix.push_str(line_ending);
+    }
+    suffix.push_str("export {}");
+    if original
+        .split(line_ending)
+        .any(|line| line.trim_end().ends_with(';'))
+    {
+        suffix.push(';');
+    }
+    if original.ends_with(line_ending) {
+        suffix.push_str(line_ending);
+    }
+    suffix
 }
 
 /// True for a file type that the check parses: JavaScript, TypeScript, and

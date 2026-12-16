@@ -2,6 +2,15 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Fix previews in v4 (2026-12-16)
+
+A removal that needs a trailing `export {};` carries `adds_module_marker: true`.
+The plan includes the insertion. Unused type exports can now have an edit.
+Read `skipped` before counting edits in `fixes`. The reasons `no_safe_edit`
+and `post_edit_check` count toward the top-level `skipped` total. A config
+above the analysis root gets `config_above_root` and `config_root`. See the
+[fix reference](../npm/fallow/skills/fallow/references/cli/fix.md).
+
 ## Rule registry in v4 (2026-12-16)
 
 `fallow schema rules` prints the version 2 document packaged as

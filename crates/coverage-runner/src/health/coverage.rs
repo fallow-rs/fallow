@@ -211,7 +211,6 @@ pub(super) fn analyze_with_transport(
         low_traffic_threshold,
     );
     super::coverage_rows::push_untracked_warning(&mut report);
-    apply_top_limit(&mut report, input.top);
     let mut inner_iterations = prepared_sources.inner_iterations;
     attach_local_optimization_targets(&mut report, input, &mut inner_iterations);
     Ok(report)
@@ -1534,14 +1533,14 @@ fn map_runtime_finding(
 }
 
 /// Join each hot path with its static function and the V8 block totals, and
-/// report the hot paths that have no static counterpart. Runs after the
-/// `--top` limit, so only the hot paths in the output read a source file.
+/// report the hot paths that have no static counterpart. A diff can select
+/// any hot path, so only a zero display limit rules out every target.
 fn attach_local_optimization_targets(
     report: &mut RuntimeCoverageReport,
     input: &RuntimeCoverageRequest,
     inner_iterations: &mut InnerIterationIndex,
 ) {
-    if report.hot_paths.is_empty() {
+    if input.top == Some(0) || report.hot_paths.is_empty() {
         return;
     }
     let statics = build_static_targets(input);
@@ -1576,16 +1575,6 @@ fn build_static_targets(input: &RuntimeCoverageRequest) -> FxHashMap<String, Sta
         }
     }
     targets
-}
-
-fn apply_top_limit(report: &mut RuntimeCoverageReport, top: Option<usize>) {
-    let Some(top) = top else {
-        return;
-    };
-    report.findings.truncate(top);
-    report.hot_paths.truncate(top);
-    report.blast_radius.truncate(top);
-    report.importance.truncate(top);
 }
 
 const fn map_verdict(verdict: Verdict) -> RuntimeCoverageVerdict {

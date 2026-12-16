@@ -442,6 +442,61 @@ fn unused_dev_dependency_names(results: &AnalysisResults) -> Vec<&str> {
         .collect()
 }
 
+/// An ignored config still names packages, but neither the config nor its
+/// neighbors enter source analysis (issue #6633).
+#[test]
+fn ignored_plugin_configs_credit_dependencies_without_analyzing_sources() {
+    let (_dir, root) = temp_root();
+    write(
+        &root.join("package.json"),
+        r#"{"name":"app","private":true,"main":"src/index.ts","devDependencies":{
+            "storybook":"10","@storybook/addon-a11y":"10","@storybook/addon-docs":"10",
+            "webpack":"5","example-loader":"1","typescript":"5","@acme/ts-plugin":"1",
+            "preview-only":"1","orphan-plugin":"1"
+        }}"#,
+    );
+    write(&root.join("src/index.ts"), r#"import "visible-unlisted";"#);
+    write(&root.join("src/unused.ts"), "export const unused = 1;");
+    write(
+        &root.join(".storybook/main.ts"),
+        r#"import "missing-package";
+           export default { addons: ["@storybook/addon-a11y", "@storybook/addon-docs"] };"#,
+    );
+    write(
+        &root.join(".storybook/preview.ts"),
+        r#"import "preview-only";"#,
+    );
+    write(
+        &root.join("tools/webpack.config.js"),
+        r#"module.exports = { entry: "./src/unused.ts", module: { rules: [{ loader: "example-loader" }] } };"#,
+    );
+    write(&root.join("tools/tsconfig.json"), TSCONFIG_WITH_PLUGINS);
+
+    // A non-source config alone does not make its directory a search root.
+    write(
+        &root.join("orphan/tsconfig.json"),
+        r#"{"compilerOptions":{"plugins":[{"name":"orphan-plugin"}]}}"#,
+    );
+    let config = create_config_with_ignore_patterns(
+        root.clone(),
+        &[".storybook/**", "tools/**", "orphan/**"],
+    );
+    let results = crate::run(&config).expect("analysis");
+    let mut unused = unused_dev_dependency_names(&results);
+    unused.sort_unstable();
+    assert_eq!(unused, ["orphan-plugin", "preview-only"]);
+    assert_eq!(
+        unlisted_sites(&results, &root),
+        [(
+            "visible-unlisted".to_string(),
+            "src/index.ts".to_string(),
+            1
+        )]
+    );
+    assert_eq!(results.unused_files.len(), 1);
+    assert!(results.unused_files[0].file.path.ends_with("src/unused.ts"));
+}
+
 #[test]
 fn tsgo_package_provides_the_effect_plugin_name() {
     let (_dir, root) = temp_root();

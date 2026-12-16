@@ -73,11 +73,14 @@ pub(super) fn apply_runtime_coverage_filters(
 
     let changed_review = retain_hot_paths_in_change_scope(report, ctx);
 
+    // The runtime gate reads the cold-code signal even when no rows are shown.
     refresh_runtime_coverage_verdict(report, changed_review);
 
     if let Some(top) = ctx.top {
         report.findings.truncate(top);
         report.hot_paths.truncate(top);
+        report.blast_radius.truncate(top);
+        report.importance.truncate(top);
     }
     report.refresh_optimization_target_warning();
 }

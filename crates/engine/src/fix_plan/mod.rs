@@ -18,6 +18,7 @@ mod export_list;
 mod plan;
 mod snapshot_input;
 mod suggestion;
+mod unplanned;
 pub use document::plan_at;
 use exports::{ExportCandidates, blocked_export_names};
 use plan::FixPlan;
@@ -352,15 +353,7 @@ pub fn plan(opts: &PlanRequest<'_>) -> EditPlan {
         fixes: &mut *fixes,
     });
 
-    let mut had_write_error = config::apply_config_fixes(config::ConfigFixInput {
-        root: opts.root,
-        target: opts.config_target,
-        results,
-        output: opts.output,
-        dry_run: opts.dry_run,
-        plan: &mut *plan,
-        fixes,
-    });
+    let config_position = fixes.len();
 
     apply_unused_enum_member_fixes(&mut FixApplicationInput {
         root: opts.root,
@@ -385,36 +378,72 @@ pub fn plan(opts: &PlanRequest<'_>) -> EditPlan {
         dry_run: opts.dry_run,
         fixes,
     });
-    had_write_error |= catalog.write_error;
-    check_source_edits(opts, (results, graph_facts), plan, fixes);
-    let mut output = builder.finish();
-    output.records = records;
-    output.catalog = catalog;
-    output.had_error = had_write_error;
-    output.bind_records(opts.root);
-    output
-}
-
-/// Withdraw records for rejected edits and collect the remaining previews.
-fn check_source_edits(
-    opts: &PlanRequest<'_>,
-    (results, graph_facts): (&fallow_types::results::AnalysisResults, &GraphFacts),
-    plan: &mut FixPlan<'_>,
-    fixes: &mut Vec<serde_json::Value>,
-) {
-    let unused_exports = unused_export_names(results);
-    let dropped = plan.sources_mut().check_edits(&PostEditInput {
-        unused_exports: &unused_exports,
-        re_exports: &graph_facts.re_exports,
-    });
-    withdraw_dropped_fixes((opts.root, &mut *plan), fixes, &dropped);
+    let dropped = check_source_edits(opts, (results, graph_facts), plan, fixes);
+    let had_write_error = plan_config_fixes(opts, results, plan, fixes, config_position);
+    unplanned::record_unplanned_findings(opts.root, results, opts.output, plan, fixes);
     let previews = plan.take_previews(|path, line| {
         dropped
             .iter()
             .any(|edit| edit.path == path && edit.lines.contains(&line))
     });
-
     plan.messages.extend(previews);
+    let mut output = builder.finish();
+    output.records = records;
+    output.had_error = had_write_error || catalog.write_error;
+    output.catalog = catalog;
+    output.bind_records(opts.root);
+    output
+}
+
+fn plan_config_fixes(
+    opts: &PlanRequest<'_>,
+    results: &AnalysisResults,
+    plan: &mut FixPlan<'_>,
+    fixes: &mut Vec<serde_json::Value>,
+    config_position: usize,
+) -> bool {
+    // Only the duplicate exports left after the source edits need config rules.
+    let removed_exports = fixes
+        .iter()
+        .filter(|fix| fix["type"] == "remove_export" && fix.get("skipped").is_none())
+        .filter_map(|fix| {
+            Some((
+                opts.root.join(fix["path"].as_str()?),
+                fix["name"].as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+    let mut config_fixes = Vec::new();
+    let had_write_error = config::apply_config_fixes(config::ConfigFixInput {
+        root: opts.root,
+        target: opts.config_target,
+        results,
+        removed_exports: &removed_exports,
+        output: opts.output,
+        dry_run: opts.dry_run,
+        plan: &mut *plan,
+        fixes: &mut config_fixes,
+    });
+
+    fixes.splice(config_position..config_position, config_fixes);
+    had_write_error
+}
+
+/// Keep a skip record for each rejected edit and mark files that stay modules.
+fn check_source_edits(
+    opts: &PlanRequest<'_>,
+    (results, graph_facts): (&AnalysisResults, &GraphFacts),
+    plan: &mut FixPlan<'_>,
+    fixes: &mut [serde_json::Value],
+) -> Vec<DroppedEdit> {
+    let unused_exports = unused_export_names(results);
+    let dropped = plan.sources_mut().check_edits(&PostEditInput {
+        unused_exports: &unused_exports,
+        re_exports: &graph_facts.re_exports,
+    });
+    withdraw_dropped_fixes((opts.root, plan), fixes, &dropped, opts.output);
+    snapshot_input::mark_module_markers(opts, plan, fixes);
+    dropped
 }
 
 /// SHA-256 of the exact source bytes in a fix guard or approval record.
@@ -655,7 +684,10 @@ mod tests {
             } else {
                 assert_eq!(single[0].fixes.len(), results.unused_exports.len());
                 assert_eq!(single[0].after, rewrites[0].2);
-                assert_eq!(single[0].edits.len(), 1);
+                assert_eq!(single[0].edits.len(), 2);
+                let marker = &single[0].edits[1];
+                assert_eq!(marker.start..marker.end, source.len()..source.len());
+                assert_eq!(marker.replacement, "export {};\r\n");
                 let edit = &single[0].edits[0];
                 assert_eq!(
                     edit.start..edit.end,

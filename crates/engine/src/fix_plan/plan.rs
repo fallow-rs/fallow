@@ -250,7 +250,6 @@ impl<'r> FixPlan<'r> {
         });
     }
 
-    #[cfg(test)]
     pub(super) fn skipped(&self) -> &[SkippedFile] {
         &self.skipped
     }

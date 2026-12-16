@@ -1275,6 +1275,7 @@ pub(crate) struct ModuleInfoExtractor {
     /// Vue `provide`/`inject` and Svelte `setContext`/`getContext` call sites
     /// keyed by a stable identifier symbol. Consumed by the `unprovided-inject` detector.
     di_key_sites: Vec<DiKeySite>,
+    pub(crate) svelte_context_sites: Vec<fallow_types::extract::SvelteContextSite>,
     /// Global-scope declaration classification, set in `visit_program`.
     declaration_scope: fallow_types::extract::DeclarationScope,
     /// `/// <reference path>` values, set in `visit_program`.

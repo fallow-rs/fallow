@@ -958,6 +958,7 @@ fn component_engine_project_analysis_artifacts(c: &mut Criterion) {
                             retain_complexity_artifacts: true,
                             retain_graph: true,
                             collect_source_fingerprints: true,
+                            source_hashes: fallow_engine::project_analysis::SourceHashes::WithGraph,
                             ..ProjectAnalysisArtifactOptions::default()
                         },
                     )

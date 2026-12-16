@@ -529,6 +529,49 @@ error by suppressing a downstream detector.
   `export { default } from` chain carries that credit hop by hop. A plain
   `export *` still never forwards `default`, so the shape that reaches a
   default through a star is the namespace object, not the star surface.
+- A named re-export whose source forwards the name only through `export *`
+  credits every re-export on the way, not only the declaration (issue #6691).
+  `effective_declaration_route` walks the star hops from that source. The
+  walk stops at each module that names the binding in a re-export of its own
+  (`export { x } from`, `export { y as x } from`, `export * as x from`, or a
+  re-export of an external package). Such a module is a forwarder. Its
+  export slot receives the references, and the scheduler visits its
+  re-export entries again, so the hops behind it get their credit from the
+  normal named propagation. Only when star hops alone reach the declaration
+  do the references go straight to the declaration slot. Without the stop,
+  the forwarder is reported as an unused export, and `fallow fix` removes a
+  line that an import resolves through.
+- An import binding that a module only re-exports
+  (`import { x } from './a'; export { x };`) does not credit `a.x` through
+  the import (issue #6694). The extractor records the specifier as a
+  re-export and emits `SemanticFact::ForwardOnlyImportBinding` when every
+  reference to the binding is a local `export { x }` specifier.
+  `attach_symbol_reference` then skips the import, and the re-export edge
+  carries the credit when something uses the re-exported name. The named
+  propagation then also passes the import of the forwarder to `a.x`, as a
+  reference from the forwarding file, so `--trace` and `--impact-closure`
+  list a used forwarder as a `pass-through` consumer. The unused-export
+  result equals the result of `export { x } from './a'`. A binding that the module
+  also reads, or exports with `export default x`, gets no fact and keeps the
+  direct credit. `unused_import_bindings` does not list such a binding: the
+  import still loads the module at run time, and import elision reads that
+  list.
+- The namespace object walk of Phase 2c (`credit_namespace_object`) follows
+  a named re-export that resolves to a namespace object of another module
+  (issue #6692). With `export * as inner from './m1'`, `export { deep } from
+  './m4'` in `m1` and `export * as deep from './m2'` in `m4`, a whole-object
+  use of `inner` credits every export of `m2`, because `inner.deep` is the
+  namespace object of `m2`.
+- The module that holds an `export * as ns` line is a consumer of that
+  namespace when it imports the name from another barrel that forwards it
+  back (issue #6714). Phase 2c skips only an import of the seed barrel from
+  itself.
+- `export {} from './x'` records a side-effect import of `./x`, as
+  `import {} from './x'` does (issue #6695). The statement binds no name, but
+  it loads the module.
+- A file that only re-exports has no exemption from `unused-file` (issue
+  #6693). When no reachable module imports it, it is reported, also when its
+  re-export sources are reachable, and for every re-export syntax.
 - That name collapse is scoped to modules whose `default` really is a default
   export. A CSS Module exports one `ExportName::Named` per class and never an
   `ExportName::Default`, so a class spelled `.default` stays an ordinary name:

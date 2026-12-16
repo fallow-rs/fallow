@@ -334,6 +334,13 @@ fn svelte_template_event_handlers_mark_class_members_used() {
         })
         .collect();
 
+    let mut panel: Vec<_> = unused_members
+        .iter()
+        .filter_map(|m| m.strip_prefix("Panel."))
+        .collect();
+    panel.sort_unstable();
+    assert_eq!(panel, ["shadowed", "unused"]);
+
     assert!(
         !unused_members.contains(&"Counter.bump".to_string()),
         "Counter.bump should be used from a Svelte event handler arrow function, found: {unused_members:?}"

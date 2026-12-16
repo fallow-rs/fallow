@@ -562,9 +562,9 @@ pub struct FallowConfig {
     #[serde(default)]
     pub entry: Vec<String>,
 
-    /// Project-root-relative glob patterns for files to exclude from analysis completely. Entries are added to fallow's built-in defaults (`**/node_modules/**`, `**/dist/**`, `**/build/**`, `**/.git/**`, `**/coverage/**`, `**/*.min.js`, `**/*.min.mjs`, `**/*.min.cjs`, `**/*.bundle.js`, and the root `fallow-viz.html` written by `fallow viz`).
+    /// Project-root-relative glob patterns for files to exclude from source analysis. Plugins can still read matching config files to count the packages they name as used. Entries are added to fallow's built-in defaults (`**/node_modules/**`, `**/dist/**`, `**/build/**`, `**/.git/**`, `**/coverage/**`, `**/*.min.js`, `**/*.min.mjs`, `**/*.min.cjs`, `**/*.bundle.js`, and the root `fallow-viz.html` written by `fallow viz`).
     ///
-    /// Use this (for example, `["generated/**"]`) to exclude generated or vendored trees from all analyses. A `!`-prefixed pattern creates an exception applied after the defaults and positive patterns: `"!src/policy/coverage/**"` restores source under `**/coverage/**`, and `"!.config/**"` includes a hidden directory. Paths under `node_modules` or `.git` cannot be re-included, and a `!` pattern naming either segment fails config load. Patterns are validated at load. A single `*` matches within one path segment; use `**` to match across directories.
+    /// Use this (for example, `["generated/**"]`) to exclude generated or vendored source files. A `!`-prefixed pattern creates an exception applied after the defaults and positive patterns: `"!src/policy/coverage/**"` restores source under `**/coverage/**`, and `"!.config/**"` includes a hidden directory. Paths under `node_modules` or `.git` cannot be re-included, and a `!` pattern naming either segment fails config load. Patterns are validated at load. A single `*` matches within one path segment; use `**` to match across directories.
     #[serde(default)]
     pub ignore_patterns: Vec<String>,
 
