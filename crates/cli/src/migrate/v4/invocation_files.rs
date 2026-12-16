@@ -1,6 +1,9 @@
 //! Apply the invocation rewrite to the project files that run Fallow:
 //! `package.json` scripts, GitHub workflows and `.gitlab-ci.yml`.
 
+#[path = "gitlab_audit.rs"]
+mod gitlab_audit;
+
 use super::support;
 
 #[path = "clone_gates.rs"]
@@ -49,6 +52,32 @@ fn invocation_targets(
     targets
 }
 
+fn display_path(root: &std::path::Path, path: &std::path::Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn add_file_notes(plan: &mut Plan, display: &str, notices: Vec<Note>, notes: Vec<Note>) {
+    plan.notes.extend(
+        notices
+            .into_iter()
+            .map(|(line, notice)| format!("{display}:{line}: {notice}")),
+    );
+    plan.notes.extend(notes.into_iter().map(|(line, note)| {
+        format!(
+            "{display}:{line}: left unchanged. {}.",
+            note.trim_end_matches('.')
+        )
+    }));
+    if display == ".gitlab-ci.yml" {
+        plan.notes.push(format!(
+            "{display}: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES."
+        ));
+    }
+}
+
 /// Add the rewrites of the project files to the plan.
 pub(super) fn add(
     plan: &mut Plan,
@@ -60,6 +89,7 @@ pub(super) fn add(
     let targets = invocation_targets(&root, patterns);
     let mut changed = false;
     let candidates = command_files(&root);
+    let mut audit_jobs = gitlab_audit::AuditJobs::default();
     let mut pending = std::collections::VecDeque::from(targets);
     let mut handled = rustc_hash::FxHashSet::default();
     while let Some((path, kind)) = pending.pop_front() {
@@ -70,11 +100,7 @@ pub(super) fn add(
             continue;
         };
         if meta.file_type().is_symlink() {
-            let display = path
-                .strip_prefix(&root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
+            let display = display_path(&root, &path);
             plan.notes.push(format!(
                 "{display}: left unchanged. The file is a symbolic link. Check its target by hand."
             ));
@@ -96,43 +122,36 @@ pub(super) fn add(
         };
         plan.shared
             .collect(&root, &path, kind, &edit.before, &mut notes);
+        let display = edit.path.to_string_lossy().replace('\\', "/");
         let after = match kind {
             Kind::PackageJson => package_json(&edit.before, &mut notes, &mut mode),
             Kind::Workflow => workflow(&edit.before, &mut notes, &mut mode),
             Kind::GitLab => {
-                let includes = super::gitlab_includes::local_files(
-                    &edit.before,
-                    &root,
-                    &candidates,
-                    &mut notes,
-                );
-                pending.extend(includes.into_iter().map(|path| (path, Kind::GitLab)));
-                gitlab(&edit.before, &mut notes, &mut mode)
+                if let Some(document) = yaml_document(&edit.before, &mut notes) {
+                    let yaml = document.root();
+                    let global_args = audit_jobs.collect(&edit.before, &display, yaml);
+                    let includes = super::gitlab_includes::local_files(
+                        &edit.before,
+                        yaml,
+                        &root,
+                        &candidates,
+                        &mut notes,
+                    );
+                    pending.extend(includes.into_iter().map(|path| (path, Kind::GitLab)));
+                    gitlab_document(&edit.before, yaml, global_args, &mut notes, &mut mode)
+                } else {
+                    edit.before.clone()
+                }
             }
         };
-        let display = edit.path.to_string_lossy().replace('\\', "/");
-        plan.notes.extend(
-            mode.notices
-                .into_iter()
-                .map(|(line, notice)| format!("{display}:{line}: {notice}")),
-        );
-        plan.notes.extend(notes.into_iter().map(|(line, note)| {
-            format!(
-                "{display}:{line}: left unchanged. {}.",
-                note.trim_end_matches('.')
-            )
-        }));
-        if path == root.join(".gitlab-ci.yml") {
-            plan.notes.push(format!(
-                "{display}: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES."
-            ));
-        }
+        add_file_notes(plan, &display, mode.notices, notes);
         if after != edit.before {
             edit.after = after;
             plan.add(edit)?;
             changed = true;
         }
     }
+    audit_jobs.warn(&mut plan.notes);
     for (path, line, suggestion) in other_files(
         &root,
         candidates,
@@ -143,10 +162,7 @@ pub(super) fn add(
     )? {
         plan.notes.push(format!(
             "{}:{line}: left unchanged. {suggestion}",
-            path.strip_prefix(&root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/")
+            display_path(&root, &path)
         ));
     }
     if changed {
@@ -342,12 +358,7 @@ impl CommandMode {
             let Some(key) = key_line(line).filter(|key| key.key == args) else {
                 continue;
             };
-            if !key.value.split_whitespace().any(|word| {
-                matches!(
-                    word,
-                    "--fail-on-warnings" | "--no-fail-on-warnings" | "--fail-on-issues" | "--ci"
-                )
-            }) {
+            if !gitlab_audit::has_audit_flags(key.value) {
                 continue;
             }
             if shared {
@@ -1070,12 +1081,15 @@ fn referenced(source: &str, name: &str) -> bool {
             })
 }
 
-fn gitlab(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String {
-    let Some(document) = yaml_document(source, notes) else {
-        return source.to_owned();
-    };
+fn gitlab_document(
+    source: &str,
+    root: support::yaml::YamlNode<'_>,
+    global_args: Option<usize>,
+    notes: &mut Vec<Note>,
+    mode: &mut CommandMode,
+) -> String {
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
-    let mut groups = gitlab_variables(source, document.root(), mode.gitlab_include);
+    let mut groups = gitlab_variables(source, root, mode.gitlab_include);
     groups.exclude_anchors(&anchored_lines(&lines, notes));
     command_lines(
         &mut lines,
@@ -1090,7 +1104,7 @@ fn gitlab(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String
             &mut lines,
             &indices,
             ["FALLOW_COMMAND", "FALLOW_ARGS"],
-            shared,
+            shared || global_args.is_some_and(|line| indices.contains(&line)),
             notes,
         );
         rewrite_variables(
@@ -1335,6 +1349,15 @@ fn old_selection_lines(source: &str, preserve: bool) -> Vec<(usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gitlab(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String {
+        let Some(document) = yaml_document(source, notes) else {
+            return source.to_owned();
+        };
+        let mut jobs = gitlab_audit::AuditJobs::default();
+        let global_args = jobs.collect(source, ".gitlab-ci.yml", document.root());
+        gitlab_document(source, document.root(), global_args, notes, mode)
+    }
 
     #[test]
     fn private_leak_conflicts_require_a_selection_in_an_invocation() {

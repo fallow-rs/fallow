@@ -4,20 +4,18 @@
 use super::support;
 use std::path::{Component, Path, PathBuf};
 
-use support::yaml::{YamlNode, parse_with_locations};
+use support::yaml::YamlNode;
 
 use super::invocation_files::Note;
 
 pub(super) fn local_files(
     source: &str,
+    document: YamlNode<'_>,
     root: &Path,
     candidates: &[PathBuf],
     notes: &mut Vec<Note>,
 ) -> Vec<PathBuf> {
-    let Ok(document) = parse_with_locations(source) else {
-        return Vec::new();
-    };
-    let Some(include) = document.root().get("include") else {
+    let Some(include) = document.get("include") else {
         return Vec::new();
     };
     let mut paths = Vec::new();
