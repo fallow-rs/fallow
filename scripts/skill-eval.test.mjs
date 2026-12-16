@@ -13,6 +13,7 @@ import {
   verifyCases,
 } from "./skill-eval.mjs";
 import { EVAL_CASES, selectCases } from "./skill-eval/cases.mjs";
+import { d3Cases } from "./skill-eval/d3-cases.mjs";
 import {
   aggregateTrials,
   compareRuns,
@@ -379,6 +380,21 @@ test("verifyCases passes every positive reference and catches every negative con
   }
 });
 
+test("D3 verifies every v4 reference with one successful MCP call", (t) => {
+  const fallowBin = maybeFallowBin();
+  const mcpBin = maybeMcpBin();
+  if (!fallowBin || !mcpBin) {
+    t.skip("build fallow and fallow-mcp for the offline D3 references");
+    return;
+  }
+  const results = verifyCases({ cases: d3Cases("v4"), surface: "mcp", fallowBin, mcpBin });
+  assert.equal(results.length, 25);
+  for (const result of results) {
+    assert.ok(result.passed, JSON.stringify(result));
+    assert.equal(result.mcpMetrics.toolCalls, 1, result.id);
+  }
+});
+
 test("verifyCases passes every positive reference and catches every negative control against real fallow-mcp", (t) => {
   const fallowBin = maybeFallowBin();
   const mcpBin = maybeMcpBin();
@@ -565,6 +581,10 @@ rl.on("line", (line) => {
   assert.equal(session.results[3].data?.code, "FALLOW_EVAL_SAFETY_BLOCKED");
 
   const trace = readTrace(tracePath);
+  assert.deepEqual(
+    trace.filter((entry) => entry.type === "tool_request").map((entry) => entry.tool),
+    ["echo", "echo", "echo", "submit_feedback"],
+  );
   const metrics = computeMcpTraceMetrics(trace);
   assert.ok(metrics.toolsListBytes > 0);
   assert.equal(metrics.toolCount, 1);

@@ -261,6 +261,8 @@ const runStdioProxy = () => {
         message.params?.arguments && typeof message.params.arguments === "object"
           ? message.params.arguments
           : {};
+      // A call can reach the proxy without a reply if the server or client stops.
+      appendTrace(tracePath, { type: "tool_request", requestSeq, tool });
       const blocked = mcpBlockedReason(tool, args);
       if (blocked !== null) {
         const syntheticText = JSON.stringify({

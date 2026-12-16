@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 const GIT_OVERRIDE_VARS = [
@@ -251,7 +259,23 @@ const createHealthFixture = (workspaceDir) => {
   });
 };
 
+const copyPublicFixture = (name) => (workspaceDir) =>
+  cpSync(new URL(`../../tests/fixtures/${name}/`, import.meta.url), workspaceDir, {
+    recursive: true,
+  });
+
+const createDiffFixture = (workspaceDir) => {
+  copyPublicFixture("basic-project")(workspaceDir);
+  runGit(workspaceDir, ["init", "-b", "main"]);
+  runGit(workspaceDir, ["add", "."]);
+  runGit(workspaceDir, ["commit", "-m", "chore: initial baseline"]);
+  appendFileSync(join(workspaceDir, "src/utils.ts"), "\nexport const newUnusedExport = 123;\n");
+};
+
 export const FIXTURE_BUILDERS = {
+  "basic-project": copyPublicFixture("basic-project"),
+  "duplicate-code": copyPublicFixture("duplicate-code"),
+  diff: createDiffFixture,
   "dead-code": createDeadCodeFixture,
   architecture: createArchitectureFixture,
   "pr-audit": createPrAuditFixture,
