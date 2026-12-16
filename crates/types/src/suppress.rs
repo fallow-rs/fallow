@@ -158,6 +158,7 @@ pub const NON_CORE_KINDS: &[Rule] = &[
     Rule::UntestedExport,
     Rule::FeatureFlag,
     Rule::CodeDuplication,
+    Rule::InvalidSuppressionMarker,
     Rule::CssTokenDrift,
     Rule::CssDuplicateBlock,
     Rule::CssSelectorComplexity,

@@ -329,6 +329,10 @@ fn sarif_rule_list_is_backed_by_finding_contracts() {
         .collect::<BTreeSet<_>>();
     let expected_ids = finding_output_contracts()
         .flat_map(|contract| contract.sarif_rule_ids)
+        // The missing reason rule shares the stale suppression result array.
+        .chain([fallow_types::rules::Rule::MissingSuppressionReason
+            .report_id()
+            .to_owned()])
         .collect::<BTreeSet<_>>();
 
     assert_eq!(actual_ids, expected_ids);

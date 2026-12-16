@@ -38,6 +38,10 @@ fn codeclimate_check_names_match_finding_contracts() {
     let from_emitter = codeclimate_check_name_literals();
     let from_contracts = finding_output_contracts()
         .flat_map(|contract| contract.codeclimate_check_names)
+        // The missing reason rule shares the stale suppression result array.
+        .chain([fallow_types::rules::Rule::MissingSuppressionReason
+            .report_id()
+            .to_owned()])
         .collect::<BTreeSet<_>>();
 
     assert_eq!(from_emitter, from_contracts);
