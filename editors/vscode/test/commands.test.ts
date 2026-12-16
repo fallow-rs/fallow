@@ -178,6 +178,7 @@ import { AnalysisFailureBackoff } from "../src/analysisBackoff.js";
 import { resetBinarySkewToast } from "../src/binary-skew.js";
 import { resetTypeAwareDegradationNotice } from "../src/typeAwareDegradation.js";
 import type { FallowCheckResult } from "../src/types.js";
+import { combinedReport } from "./reportFixtures.js";
 
 const context = {} as unknown as vscode.ExtensionContext;
 const workspaceContext = {
@@ -197,7 +198,7 @@ beforeEach(() => {
   mockChangedSince = "";
 });
 
-const emptyCheck = {
+const legacyCheck = {
   schema_version: 13,
   version: "0.0.0-test",
   elapsed_ms: 0,
@@ -253,7 +254,7 @@ const emptyCheck = {
   },
 };
 
-const emptyDuplication = {
+const legacyDuplication = {
   clone_groups: [],
   summary: { by_rule: {}, total_findings: 0 },
   near_clone_groups: [],
@@ -592,7 +593,7 @@ describe("runAnalysis retry backoff", () => {
     vi.clearAllMocks();
   });
 
-  describe("rule filtering", () => {
+  describe("rule filtering for grouped v3 reports", () => {
     // Each rule toggle and the check result arrays that it controls.
     const TOGGLED_ARRAYS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
       ["unused-file", ["unused_files"]],
@@ -666,7 +667,7 @@ describe("runAnalysis retry backoff", () => {
     const countedSize = (keys: ReadonlyArray<string>): number =>
       keys.filter((key) => !UNCOUNTED_ARRAYS.has(key)).reduce((sum, key) => sum + sizeOf(key), 0);
     const fullCheck = {
-      ...emptyCheck,
+      ...legacyCheck,
       deprecated_exports_in_use: [{ untouched: true }],
       ...Object.fromEntries(
         ARRAY_KEYS.map((key) => [
@@ -802,12 +803,12 @@ describe("runAnalysis retry backoff", () => {
     });
 
     it("adds filtered arrays that an older CLI omits after the arrays it emits", async () => {
-      await withAnalysisOutput(emptyCheck, async () => {
+      await withAnalysisOutput(legacyCheck, async () => {
         mockRules = { "unused-store-member": true };
         const check = await analyze();
-        const omitted = ARRAY_KEYS.filter((key) => !(key in emptyCheck));
+        const omitted = ARRAY_KEYS.filter((key) => !(key in legacyCheck));
 
-        expect(Object.keys(check ?? {})).toEqual([...Object.keys(emptyCheck), ...omitted]);
+        expect(Object.keys(check ?? {})).toEqual([...Object.keys(legacyCheck), ...omitted]);
         expect(check?.unused_store_members).toBeUndefined();
         expect("unused_store_members" in (check ?? {})).toBe(true);
         expect(check?.unused_server_actions).toEqual([]);
@@ -824,7 +825,7 @@ describe("runAnalysis retry backoff", () => {
       error: true,
       message: "error: unexpected argument '--skip-analyses' found",
     });
-    const output = JSON.stringify({ check: emptyCheck, duplication: emptyDuplication });
+    const output = JSON.stringify({ check: legacyCheck, dupes: legacyDuplication });
     try {
       await writeFile(
         script,
@@ -861,8 +862,7 @@ describe("runAnalysis retry backoff", () => {
     const script = join(dir, "fallow-cli.js");
     const logPath = join(dir, "spawn.log");
     const output = JSON.stringify({
-      check: emptyCheck,
-      duplication: emptyDuplication,
+      ...combinedReport,
       package_baselines: [{ workspace_root: "packages/web", reference: "main" }],
     });
 
@@ -906,7 +906,7 @@ describe("runAnalysis retry backoff", () => {
     const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-analysis-timeout-"));
     const script = join(dir, "fallow-cli.js");
     const logPath = join(dir, "spawn.log");
-    const output = JSON.stringify({ check: emptyCheck, duplication: emptyDuplication });
+    const output = JSON.stringify(combinedReport);
 
     try {
       await writeFile(
@@ -940,9 +940,8 @@ describe("runAnalysis retry backoff", () => {
     const script = join(dir, "fallow-cli.js");
     const warning = "type-aware refinement unavailable for /repo: sidecar timed out";
     const output = JSON.stringify({
-      _meta: { check: { type_aware: { executed: false, warnings: [warning, warning] } } },
-      check: emptyCheck,
-      duplication: emptyDuplication,
+      _meta: { dead_code: { type_aware: { executed: false, warnings: [warning, warning] } } },
+      ...combinedReport,
     });
 
     try {

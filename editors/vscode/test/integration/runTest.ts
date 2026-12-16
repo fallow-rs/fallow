@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { runTests } from "@vscode/test-electron";
+import { combinedReport, securityReport } from "../reportFixtures.js";
 
 const extensionDevelopmentPath = path.resolve(__dirname, "../../..");
 const extensionTestsPath = path.resolve(__dirname, "suite/index.js");
@@ -45,7 +46,7 @@ const args = process.argv.slice(2);
 // log the assertions read. Reported version is current, so version-gated flags
 // are not skipped in these fixtures.
 if (args[0] === "--version" || args[0] === "-V") {
-  process.stdout.write("fallow 3.15.0\\n");
+  process.stdout.write("fallow ${combinedReport.version}\\n");
   process.exit(0);
 }
 
@@ -71,114 +72,8 @@ if (approved?.plan.files.some((file) => file.content_hash !== planFile(file.path
   process.exit(2);
 }
 const outputs = {
-  "security": {
-    schema_version: "3",
-    version: "3.15.0",
-    elapsed_ms: 0,
-    config: { rules: {} },
-    security_findings: [{
-      kind: "tainted-sink",
-      category: "dangerous-html",
-      cwe: 79,
-      path: "src/index.ts",
-      line: 1,
-      col: 0,
-      severity: "low",
-      finding_id: "security:fixture",
-      evidence: "untrusted input reaches innerHTML",
-      trace: [],
-      actions: [],
-    }],
-    unresolved_edge_files: 0,
-    unresolved_callee_sites: 0,
-  },
-  "combined": {
-    schema_version: 3,
-    version: "2.45.0",
-    elapsed_ms: 12,
-    check: {
-      unused_files: [{ path: "src/orphan.ts" }],
-      unused_exports: [{ path: "src/index.ts", export_name: "unusedExport", line: 3, col: 1 }],
-      unused_types: [],
-      unused_dependencies: [],
-      unused_dev_dependencies: [],
-      unused_optional_dependencies: [{ path: "package.json", package_name: "fsevents" }],
-      unused_enum_members: [],
-      unused_class_members: [],
-      unresolved_imports: [],
-      unlisted_dependencies: [],
-      duplicate_exports: [],
-      type_only_dependencies: [],
-      circular_dependencies: [],
-    },
-    duplication: {
-      clone_groups: [{
-        instances: [{
-          file: "src/index.ts",
-          start_line: 1,
-          end_line: 3,
-          start_col: 1,
-          end_col: 1,
-          fragment: "const value = 1;",
-        }],
-        token_count: 8,
-        line_count: 3,
-      }],
-      clone_families: [],
-      stats: {
-        total_files: 1,
-        files_with_clones: 1,
-        total_lines: 3,
-        duplicated_lines: 3,
-        total_tokens: 8,
-        duplicated_tokens: 8,
-        clone_groups: 1,
-        clone_instances: 1,
-        duplication_percentage: 100,
-      },
-    },
-  },
-  "dead-code": {
-    unused_files: [{ path: "src/orphan.ts" }],
-    unused_exports: [{ path: "src/index.ts", export_name: "unusedExport", line: 3, col: 1 }],
-    unused_types: [],
-    unused_dependencies: [],
-    unused_dev_dependencies: [],
-    unused_optional_dependencies: [{ path: "package.json", package_name: "fsevents" }],
-    unused_enum_members: [],
-    unused_class_members: [],
-    unresolved_imports: [],
-    unlisted_dependencies: [],
-    duplicate_exports: [],
-    type_only_dependencies: [],
-    circular_dependencies: [],
-  },
-  "duplication": {
-    clone_groups: [{
-      instances: [{
-        file: "src/index.ts",
-        start_line: 1,
-        end_line: 3,
-        start_col: 1,
-        end_col: 1,
-        fragment: "const value = 1;",
-      }],
-      token_count: 8,
-      line_count: 3,
-    }],
-    clone_families: [],
-    stats: {
-      total_files: 1,
-      files_with_clones: 1,
-      total_lines: 3,
-      duplicated_lines: 3,
-      total_tokens: 8,
-      duplicated_tokens: 8,
-      clone_groups: 1,
-      clone_instances: 1,
-      duplication_percentage: 100,
-    },
-  },
+  "security": ${JSON.stringify(securityReport)},
+  "combined": ${JSON.stringify(combinedReport)},
   "fix": command === "fix" && args.includes("--dry-run")
     ? {
         dry_run: true,
