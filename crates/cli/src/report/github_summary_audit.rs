@@ -122,35 +122,34 @@ pub(super) fn render_audit_summary(env: &Value) -> String {
 
 fn invalid_comment_sections(env: &Value, rows: &mut String) -> String {
     let mut comments = String::new();
-    for (name, section, key) in [
+    for (name, section, key, prefix) in [
         (
             "Invalid suppression markers",
             "duplication",
             "range_marker_problems",
+            "invalid_suppression_marker",
         ),
         (
             "Invalid threshold overrides",
             "complexity",
             "threshold_findings",
+            "invalid_threshold_override",
         ),
     ] {
+        let total = u(&env["summary"], &format!("{prefix}_findings"));
+        if total == 0 {
+            continue;
+        }
+        let _ = write!(
+            rows,
+            "\n| {name} | {total} | {} | {} |",
+            u(&env["attribution"], &format!("{prefix}_introduced")),
+            u(&env["attribution"], &format!("{prefix}_inherited"))
+        );
         let findings = sorted_audit_findings(env, &env[section], key);
         if findings.is_empty() {
             continue;
         }
-        let count = |introduced: bool| {
-            findings
-                .iter()
-                .filter(|row| row["introduced"] == introduced)
-                .count()
-        };
-        let _ = write!(
-            rows,
-            "\n| {name} | {} | {} | {} |",
-            findings.len(),
-            count(true),
-            count(false)
-        );
         let _ = writeln!(
             comments,
             "### {name}\n\n| Location | Problem | Status | Rule severity |\n|:---------|:--------|:-------|:--------------|"

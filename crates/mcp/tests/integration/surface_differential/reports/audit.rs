@@ -254,16 +254,17 @@ fn invalid_comments_follow_the_audit_gate_on_every_surface() {
             "// fallow-override-threshold-next-line maxCognitive=no -- parser",
         ),
     ] {
-        for (severity, override_level, changed, gate, promote, verdict) in [
-            ("error", None, true, "new-only", false, "fail"),
-            ("error", None, false, "new-only", false, "pass"),
-            ("error", None, false, "all", false, "fail"),
-            ("error", Some("warn"), true, "new-only", false, "warn"),
-            ("warn", None, true, "new-only", true, "fail"),
-            ("warn", None, false, "new-only", true, "pass"),
-            ("off", None, true, "all", true, "pass"),
-            ("error", Some("off"), true, "new-only", true, "pass"),
-            ("off", Some("error"), true, "new-only", false, "fail"),
+        for (severity, override_level, edit, gate, promote, verdict) in [
+            ("error", None, "token", "new-only", false, "fail"),
+            ("error", None, "shift", "new-only", false, "pass"),
+            ("error", None, "shift", "all", false, "fail"),
+            ("error", Some("warn"), "token", "new-only", false, "warn"),
+            ("warn", None, "token", "new-only", true, "fail"),
+            ("warn", None, "shift", "new-only", true, "pass"),
+            ("warn", None, "copy", "new-only", true, "fail"),
+            ("off", None, "token", "all", true, "pass"),
+            ("error", Some("off"), "token", "new-only", true, "pass"),
+            ("off", Some("error"), "token", "new-only", false, "fail"),
         ] {
             let mut project = super::Project::default();
             let mut config = json!({"rules":{(rule):severity,"added-suppression":"off"}});
@@ -278,13 +279,13 @@ fn invalid_comments_follow_the_audit_gate_on_every_surface() {
             let source = format!("{comment}\nexport const f = () => 1;\n");
             project.file("src/index.ts", &source);
             let run = super::materialize(&project);
-            // Change only the invalid token, or keep the same comment in a changed file.
-            let head = if changed {
-                source
+            let head = match edit {
+                "token" => source
                     .replace("unused-export", "unused-type")
-                    .replace("=no", "=bad")
-            } else {
-                source.replace("=> 1", "=> 2")
+                    .replace("=no", "=bad"),
+                "shift" => format!("\n{source}"),
+                "copy" => format!("{source}{comment}\nexport const g = () => 2;\n"),
+                _ => unreachable!(),
             };
             std::fs::write(run.root.join("src/index.ts"), head).unwrap();
             let mut args = vec!["audit", "--explain", "--base", "HEAD", "--gate", gate];
@@ -307,17 +308,35 @@ fn invalid_comments_follow_the_audit_gate_on_every_surface() {
             assert_eq!(report["exit_code"], i32::from(verdict == "fail"));
             let level = override_level.unwrap_or(severity);
             let rows = report[section]["findings"].as_array().unwrap();
-            if level == "off" {
-                assert!(rows.is_empty(), "{report}");
-                continue;
-            }
-            assert_eq!(rows.len(), 1, "{report}");
-            assert_eq!(rows[0]["rule"], rule);
-            assert_eq!(rows[0]["severity"], level);
+            let total = if level == "off" {
+                0
+            } else if edit == "copy" {
+                2
+            } else {
+                1
+            };
+            assert_eq!(rows.len(), total, "{report}");
+            let compared = gate == "new-only";
+            let introduced = usize::from(compared && total > 0 && edit != "shift");
+            let inherited = if compared { total - introduced } else { 0 };
+            let prefix = rule.replace('-', "_");
+            assert_eq!(report["summary"][format!("{prefix}_findings")], total);
             assert_eq!(
-                rows[0]["details"]["introduced"].as_bool(),
-                (gate == "new-only").then_some(changed)
+                report["attribution"][format!("{prefix}_introduced")],
+                introduced
             );
+            assert_eq!(
+                report["attribution"][format!("{prefix}_inherited")],
+                inherited
+            );
+            for (index, row) in rows.iter().enumerate() {
+                assert_eq!(row["rule"], rule);
+                assert_eq!(row["severity"], level);
+                assert_eq!(
+                    row["details"]["introduced"].as_bool(),
+                    compared.then_some(index >= inherited)
+                );
+            }
         }
     }
 }

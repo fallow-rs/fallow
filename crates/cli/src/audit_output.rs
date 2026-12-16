@@ -1102,6 +1102,14 @@ fn build_status_parts(
         let n = summary.duplication_clone_groups;
         parts.push(format!("duplication: {n} clone group{}", plural(n)));
     }
+    let markers = summary.invalid_suppression_marker_findings;
+    if markers > 0 {
+        parts.push(format!("invalid suppression markers: {markers}"));
+    }
+    let thresholds = summary.invalid_threshold_override_findings;
+    if thresholds > 0 {
+        parts.push(format!("invalid threshold overrides: {thresholds}"));
+    }
     if !diff_risk.is_empty() {
         let n = diff_risk.findings.len();
         parts.push(format!("diff risk: {n} finding{}", plural(n)));
@@ -1130,7 +1138,7 @@ fn print_audit_status_line(result: &AuditResult) {
             AuditVerdict::Pass => format!("0 {} in {files_str}", pass_finding_noun(result)),
             AuditVerdict::Warn | AuditVerdict::Fail => format!(
                 "{}{} \u{00b7} {files_str}",
-                verdict_line::status_summary(result),
+                build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} "),
                 fail_on_findings_reason(result)
             ),
         };
@@ -1552,7 +1560,7 @@ mod tests {
     use fallow_config::{AuditGate, OutputFormat};
     use fallow_output::PrDecisionConclusion;
 
-    use crate::audit::test_fixture::audit_result;
+    use crate::audit::test_fixture::{audit_result, empty_summary};
     use crate::audit::{AuditAttribution, AuditResult, AuditSummary, AuditVerdict};
     use crate::exit_codes::{exit_gate_failed, exit_invalid_input};
 
@@ -1637,12 +1645,12 @@ mod tests {
         let summary = AuditSummary {
             dead_code_findings: 1,
             dead_code_has_errors: true,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
             complexity_findings: 2,
             max_cyclomatic: Some(12),
             duplication_clone_groups: 3,
+            invalid_suppression_marker_findings: 2,
+            invalid_threshold_override_findings: 1,
+            ..empty_summary()
         };
 
         let no_diff_risk = fallow_output::DiffRiskReport::default();
@@ -1652,34 +1660,18 @@ mod tests {
                 "dead code: 1 finding".to_string(),
                 "complexity: 2 findings".to_string(),
                 "duplication: 3 clone groups".to_string(),
+                "invalid suppression markers: 2".to_string(),
+                "invalid threshold overrides: 1".to_string(),
             ]
         );
 
-        let empty = AuditSummary {
-            dead_code_findings: 0,
-            dead_code_has_errors: false,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
-            complexity_findings: 0,
-            max_cyclomatic: None,
-            duplication_clone_groups: 0,
-        };
+        let empty = empty_summary();
         assert!(build_status_parts(&empty, &no_diff_risk).is_empty());
     }
 
     #[test]
     fn build_status_parts_names_diff_risk_when_it_is_the_only_signal() {
-        let empty = AuditSummary {
-            dead_code_findings: 0,
-            dead_code_has_errors: false,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
-            complexity_findings: 0,
-            max_cyclomatic: None,
-            duplication_clone_groups: 0,
-        };
+        let empty = empty_summary();
         let finding = fallow_output::DiffRiskFinding {
             rule: fallow_output::DiffRiskRule::AddedSuppression,
             kind: None,
@@ -1710,12 +1702,10 @@ mod tests {
         let summary = AuditSummary {
             dead_code_findings: 0,
             dead_code_has_errors: false,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
             complexity_findings: 2,
             max_cyclomatic: Some(18),
             duplication_clone_groups: 1,
+            ..empty_summary()
         };
 
         assert_eq!(
@@ -1733,12 +1723,10 @@ mod tests {
         let summary = AuditSummary {
             dead_code_findings: 3,
             dead_code_has_errors: false,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
             complexity_findings: 0,
             max_cyclomatic: None,
             duplication_clone_groups: 0,
+            ..empty_summary()
         };
 
         assert_eq!(
@@ -1762,6 +1750,7 @@ mod tests {
             complexity_findings: 1,
             max_cyclomatic: None,
             duplication_clone_groups: 0,
+            ..empty_summary()
         };
 
         assert_eq!(
@@ -1820,12 +1809,10 @@ mod tests {
         result.summary = AuditSummary {
             dead_code_findings: 2,
             dead_code_has_errors: true,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
             complexity_findings: 1,
             max_cyclomatic: Some(14),
             duplication_clone_groups: 3,
+            ..empty_summary()
         };
         result.changed_files_count = 4;
         result

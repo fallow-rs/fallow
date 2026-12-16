@@ -591,6 +591,8 @@ fn empty_audit_output(
             complexity_findings: 0,
             max_cyclomatic: None,
             duplication_clone_groups: 0,
+            invalid_suppression_marker_findings: 0,
+            invalid_threshold_override_findings: 0,
         },
         attribution: AuditAttribution {
             gate: options.gate.unwrap_or_default(),

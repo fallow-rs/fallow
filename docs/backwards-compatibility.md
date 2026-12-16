@@ -8,7 +8,10 @@ Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 `invalid-threshold-override` in health
 ([#6789](https://github.com/fallow-rs/fallow/issues/6789)).
 With `--gate new-only`, each row has `details.introduced`. The audit compares
-the rule, relative path, line, problem and optional token with the base.
+the rule, relative path, problem, optional token and occurrence with the base.
+A line shift preserves attribution. Each extra copy of the same problem in
+a file counts as new. The summary gives the total for each rule. The
+attribution gives the number of new and inherited findings for each rule.
 Only new findings affect the verdict. With `--gate all`, the audit skips the
 base comparison and counts all findings in changed files.
 

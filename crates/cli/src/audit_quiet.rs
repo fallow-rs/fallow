@@ -89,6 +89,7 @@ fn retain_actionable(result: &mut AuditResult) {
     if let Some(health) = result.health.as_mut() {
         retain_actionable_health(&mut health.report, attributed);
         result.summary.complexity_findings = health.report.findings.len();
+        result.summary.invalid_threshold_override_findings = health.report.threshold_findings.len();
     }
     if !attributed {
         return;
@@ -113,6 +114,8 @@ fn retain_actionable(result: &mut AuditResult) {
             .clone_groups
             .retain(|_| introduced.next().unwrap_or(true));
         result.summary.duplication_clone_groups = duplication.report.clone_groups.len();
+        result.summary.invalid_suppression_marker_findings =
+            duplication.report.range_marker_problems.len();
     }
 }
 

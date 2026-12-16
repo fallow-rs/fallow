@@ -8929,6 +8929,14 @@
           "type": "integer",
           "description": "Clone groups touching the changed files."
         },
+        "invalid_suppression_marker_findings": {
+          "type": "integer",
+          "description": "Invalid suppression markers in changed files."
+        },
+        "invalid_threshold_override_findings": {
+          "type": "integer",
+          "description": "Invalid threshold overrides in changed files."
+        },
         "total_findings": {
           "type": "integer",
           "minimum": 0
@@ -8946,6 +8954,8 @@
         "dead_code_has_errors",
         "complexity_findings",
         "duplication_clone_groups",
+        "invalid_suppression_marker_findings",
+        "invalid_threshold_override_findings",
         "total_findings",
         "by_rule"
       ],
@@ -8997,6 +9007,22 @@
           "type": "integer",
           "description": "Clone regions that do not fail the new-only gate, also the regions\nwhose copies the change edited."
         },
+        "invalid_suppression_marker_introduced": {
+          "type": "integer",
+          "description": "Invalid suppression markers absent from the base snapshot."
+        },
+        "invalid_suppression_marker_inherited": {
+          "type": "integer",
+          "description": "Invalid suppression markers present in the base snapshot."
+        },
+        "invalid_threshold_override_introduced": {
+          "type": "integer",
+          "description": "Invalid threshold overrides absent from the base snapshot."
+        },
+        "invalid_threshold_override_inherited": {
+          "type": "integer",
+          "description": "Invalid threshold overrides present in the base snapshot."
+        },
         "styling_introduced": {
           "type": "integer"
         },
@@ -9018,6 +9044,10 @@
         "complexity_inherited",
         "duplication_introduced",
         "duplication_inherited",
+        "invalid_suppression_marker_introduced",
+        "invalid_suppression_marker_inherited",
+        "invalid_threshold_override_introduced",
+        "invalid_threshold_override_inherited",
         "styling_introduced",
         "styling_inherited",
         "duplication_demoted",

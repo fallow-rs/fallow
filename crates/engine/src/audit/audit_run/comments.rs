@@ -8,14 +8,20 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{AuditAnalysesView, AuditComparison};
 use crate::module_graph::relative_key_path;
 
-// Keep the path first so a rename can replace it without reading the token.
-// A path cannot contain a NUL. The last field can contain any separator.
-fn key(rule: Rule, path: &str, line: u32, problem: u8, token: Option<&str>) -> String {
-    let code = rule.descriptor().code;
-    format!(
-        "{path}\0{code}:{line}:{problem}:{}",
-        token.unwrap_or_default()
-    )
+// A line shift must not introduce a finding. Number identical problems in
+// file order so a second copy counts as one new finding. The NUL after the
+// path lets a rename replace the path without reading the token.
+#[derive(Default)]
+struct Occurrences(FxHashMap<String, usize>);
+
+impl Occurrences {
+    fn key(&mut self, rule: Rule, path: &str, problem: u8, token: Option<&str>) -> String {
+        let code = rule.descriptor().code;
+        let identity = format!("{path}\0{code}:{problem}:{}", token.unwrap_or_default());
+        let occurrence = self.0.entry(identity.clone()).or_default();
+        *occurrence += 1;
+        format!("{identity}:{occurrence}")
+    }
 }
 
 pub(super) fn remap(keys: &mut FxHashSet<String>, renames: &FxHashMap<String, String>) {
@@ -34,11 +40,11 @@ pub(super) fn remap(keys: &mut FxHashSet<String>, renames: &FxHashMap<String, St
 
 pub(super) fn invalid_markers(view: &AuditAnalysesView<'_>) -> impl Iterator<Item = String> {
     view.duplication.iter().flat_map(|run| {
-        run.range_marker_problems.iter().map(|row| {
-            key(
+        let mut occurrences = Occurrences::default();
+        run.range_marker_problems.iter().map(move |row| {
+            occurrences.key(
                 Rule::InvalidSuppressionMarker,
                 &relative_key_path(&row.path, run.root),
-                row.problem.line,
                 row.problem.kind.to_code(),
                 row.problem.token.as_deref(),
             )
@@ -48,11 +54,11 @@ pub(super) fn invalid_markers(view: &AuditAnalysesView<'_>) -> impl Iterator<Ite
 
 pub(super) fn invalid_thresholds(view: &AuditAnalysesView<'_>) -> impl Iterator<Item = String> {
     view.health.iter().flat_map(|run| {
-        run.report.threshold_findings.iter().map(|row| {
-            key(
+        let mut occurrences = Occurrences::default();
+        run.report.threshold_findings.iter().map(move |row| {
+            occurrences.key(
                 Rule::InvalidThresholdOverride,
                 &relative_key_path(&row.path, run.root),
-                row.line,
                 row.problem.to_code(),
                 row.token.as_deref(),
             )

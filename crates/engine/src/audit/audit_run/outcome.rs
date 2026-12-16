@@ -677,11 +677,17 @@ fn attribution(
         complexity_inherited: comparison.health.inherited_count(),
         duplication_introduced: comparison.duplication_introduced_count(),
         duplication_inherited: comparison.duplication_inherited_count(),
+        invalid_suppression_marker_introduced: comparison.invalid_markers.introduced_count(),
+        invalid_suppression_marker_inherited: comparison.invalid_markers.inherited_count(),
+        invalid_threshold_override_introduced: comparison.invalid_thresholds.introduced_count(),
+        invalid_threshold_override_inherited: comparison.invalid_thresholds.inherited_count(),
     }
 }
 
 fn summary(view: &AuditAnalysesView<'_>, comparison: &AuditComparison) -> AuditSummary {
     AuditSummary {
+        invalid_suppression_marker_findings: comparison.invalid_markers.keys().len(),
+        invalid_threshold_override_findings: comparison.invalid_thresholds.keys().len(),
         dead_code_findings: comparison.dead_code.visible_count(),
         dead_code_has_errors: dead_code_has_errors(view),
         dead_code_skipped: view.dead_code.is_none(),
