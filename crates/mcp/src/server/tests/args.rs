@@ -691,7 +691,7 @@ fn find_duplication_args_min_occurrences_rejects_one() {
 #[test]
 fn project_info_args_minimal() {
     let args = build_project_info_args(&ProjectInfoParams::default());
-    assert_eq!(args, ["list", "--format", "json", "--quiet"]);
+    assert_eq!(args, ["project", "info", "--format", "json", "--quiet"]);
 }
 
 #[test]
@@ -699,19 +699,19 @@ fn project_info_args_with_all_options() {
     let params = ProjectInfoParams {
         root: Some("/workspace".to_string()),
         config: Some("fallow.toml".to_string()),
-        allow_remote_extends: None,
         entry_points: Some(true),
         files: Some(true),
         plugins: Some(true),
-        boundaries: Some(true),
         no_cache: Some(true),
         threads: Some(2),
+        ..Default::default()
     };
     let args = build_project_info_args(&params);
     assert_eq!(
         args,
         [
-            "list",
+            "project",
+            "info",
             "--format",
             "json",
             "--quiet",
@@ -725,7 +725,6 @@ fn project_info_args_with_all_options() {
             "--entry-points",
             "--files",
             "--plugins",
-            "--boundaries",
         ]
     );
 }
@@ -2104,8 +2103,8 @@ fn list_boundaries_args_all_options() {
     assert_eq!(
         args,
         [
-            "list",
-            "--boundaries",
+            "project",
+            "boundaries",
             "--format",
             "json",
             "--quiet",
@@ -2174,7 +2173,8 @@ fn feature_flags_args_with_all_options() {
 #[test]
 fn list_suppressions_args_minimal_produces_base_args() {
     let args = build_list_suppressions_args(&ListSuppressionsParams::default()).unwrap();
-    assert_eq!(args, ["suppressions", "--format", "json", "--quiet"]);
+    let expected = ["project", "suppressions", "--format", "json", "--quiet"];
+    assert_eq!(args, expected);
 }
 
 #[test]

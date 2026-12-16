@@ -54,8 +54,8 @@ pub fn run_list_boundaries_api_value(
 #[cfg(test)]
 pub fn build_list_boundaries_args(params: &ListBoundariesParams) -> Vec<String> {
     let mut args = vec![
-        "list".to_string(),
-        "--boundaries".to_string(),
+        "project".to_string(),
+        "boundaries".to_string(),
         "--format".to_string(),
         "json".to_string(),
         "--quiet".to_string(),
