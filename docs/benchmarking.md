@@ -78,6 +78,11 @@ the `profile` artifact ID of a trusted Linux x86_64 musl release. The
 In the recorded calibration, the stripped minimal gate build was
 2,015,144 bytes smaller than the minimal release with PGO.
 
+Each build records the 300 largest symbols by default. For a detailed
+comparison, add `--symbols 100000` after `--measure "$BUILD"` in the hosted
+job on both test branches. Compare symbols by name and add the sizes of
+entries with the same name. The symbol limit does not affect group totals.
+
 Crate sizes estimate machine code after LTO. Groups can overlap.
 `clapRuntime` excludes the symbols in `clapDerive`.
 Skill and rule totals include compressed files and matching

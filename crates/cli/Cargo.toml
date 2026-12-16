@@ -60,7 +60,7 @@ fallow-io = { workspace = true }
 fallow-mutation-runner = { workspace = true, optional = true }
 fallow-mutation = { workspace = true, optional = true }
 fallow-config = { workspace = true }
-fallow-output = { workspace = true, features = ["host-color"] }
+fallow-output = { workspace = true, features = ["host-color", "text-diff"] }
 fallow-process = { workspace = true, features = ["extension"] }
 fallow-security = { workspace = true }
 fallow-types = { workspace = true }
@@ -87,7 +87,6 @@ rustc-hash = { workspace = true }
 fallow-viz = { version = "3.58.0", path = "../viz", default-features = false }
 xxhash-rust = { workspace = true }
 sha2 = { workspace = true }
-similar = { version = "3", default-features = false, features = ["text"] }
 
 # The output schema generator calls schemars directly.
 schemars = { workspace = true, optional = true }
@@ -121,6 +120,7 @@ path = "src/lib.rs"
 doctest = false
 
 [dev-dependencies]
+similar = { version = "3", default-features = false, features = ["text"] }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 # Decode captured coverage uploads in integration fixtures.
 flate2.workspace = true
