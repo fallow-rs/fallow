@@ -268,9 +268,18 @@ fn a_command_flag_does_not_negate_a_global_option_with_a_value() {
 }
 
 #[test]
-fn gate_protocol_is_absent_from_the_public_reference() {
+fn hidden_commands_stay_in_the_reference_except_the_gate_protocol() {
+    let mut root = crate::ext_dispatch::reference_command();
+    root.build();
     let doc = reference();
     let commands = commands_by_path(&doc);
+    for sub in root
+        .get_subcommands()
+        .filter(|sub| sub.is_hide_set() && sub.get_name() != "hooks")
+    {
+        let name = sub.get_name();
+        assert_eq!(commands[name]["hidden"], true, "{name}");
+    }
     assert!(!commands.contains_key("hooks"));
     assert!(!commands.contains_key("setup hooks gate-runtime"));
 }

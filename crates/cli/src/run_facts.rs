@@ -226,7 +226,7 @@ fn telemetry_run_scope_for_command(cli: &Cli, command: Option<&Command>) -> tele
     if cli.changed_since.is_some()
         || cli.diff_file.is_some()
         || cli.diff_stdin
-        || matches!(command, Some(Command::Audit(_)))
+        || matches!(command, Some(Command::Audit(args)) if !args.decisions)
     {
         return telemetry::RunScope::ChangedOnly;
     }
@@ -297,6 +297,7 @@ fn telemetry_output_destination_for_command(
 
 fn telemetry_analysis_mode_for_command(command: Option<&Command>) -> telemetry::AnalysisMode {
     match command {
+        Some(Command::Audit(args)) if args.decisions => telemetry::AnalysisMode::Unknown,
         Some(Command::Security(_)) => telemetry::AnalysisMode::Security,
         Some(Command::SimilarCode { .. }) => telemetry::AnalysisMode::SimilarCode,
         Some(Command::Fix(_)) => telemetry::AnalysisMode::Fix,
@@ -411,4 +412,24 @@ pub fn telemetry_workflow_for_command(
             | Command::Config(_),
         ) => telemetry::Workflow::Setup,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn decisions_keep_the_standalone_telemetry() {
+    use clap::Parser as _;
+    let cli = Cli::try_parse_from(["fallow", "audit", "--decisions"]).unwrap();
+    let command = cli.command.as_ref();
+    assert_eq!(
+        telemetry_run_scope_for_command(&cli, command),
+        telemetry::RunScope::Unknown
+    );
+    assert_eq!(
+        telemetry_analysis_mode_for_command(command),
+        telemetry::AnalysisMode::Unknown
+    );
+    assert_eq!(
+        telemetry_audit_mode_for_command(command),
+        Some(telemetry::AuditMode::DecisionSurface)
+    );
 }

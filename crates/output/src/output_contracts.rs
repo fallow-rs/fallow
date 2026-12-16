@@ -18,12 +18,12 @@ pub type CombinedOutput<M> = crate::CombinedOutput<
     crate::HealthReportSection,
 >;
 
-/// Concrete `fallow project info boundaries` envelope with config-crate group and
+/// Concrete `fallow project boundaries` envelope with config-crate group and
 /// rule payloads.
 pub type ListBoundariesOutput =
     crate::ListBoundariesOutput<fallow_config::LogicalGroupStatus, fallow_config::AuthoredRule>;
 
-/// Concrete `fallow project info workspaces` envelope with config-crate diagnostics.
+/// Concrete `fallow project workspaces` envelope with config-crate diagnostics.
 pub type WorkspacesOutput = crate::WorkspacesOutput<fallow_config::WorkspaceDiagnostic>;
 
 /// Concrete boundaries listing body used inside list envelopes.

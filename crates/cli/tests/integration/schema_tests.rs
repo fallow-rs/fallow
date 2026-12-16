@@ -969,17 +969,47 @@ fn config_schema_accepts_extends_as_string_and_array() {
 }
 
 #[test]
+fn analysis_help_identifies_optional_commands_and_test_execution() {
+    let help = run_fallow_raw(&["--help"]);
+    for (command, marker) in [
+        ("security", "opt-in"),
+        ("similar-code", "opt-in, local"),
+        ("mutation", "opt-in, runs tests"),
+    ] {
+        assert!(
+            help.stdout
+                .lines()
+                .any(|line| line.trim_start().starts_with(command) && line.contains(marker)),
+            "{command}"
+        );
+    }
+}
+
+#[test]
 fn bare_command_groups_print_help_to_stderr_even_for_json() {
     for (group, child) in [
         ("setup", "hooks"),
         ("project", "info"),
         ("config", "fallow config show"),
     ] {
-        for args in [vec![group], vec!["--format", "json", group]] {
+        for args in [
+            vec![group],
+            vec!["--format", "json", group],
+            vec![group, "--format", "json"],
+            vec![group, "-q"],
+            vec![group, "--root", "."],
+        ] {
             let result = run_fallow_raw(&args);
             assert_eq!(result.code, 2, "{args:?}");
             assert!(result.stdout.is_empty(), "{args:?}: {}", result.stdout);
             assert!(result.stderr.contains(child), "{args:?}: {}", result.stderr);
+            if group == "config" {
+                assert!(result.stderr.contains("plugins"));
+                assert!(result.stderr.contains(&format!(
+                    "fallow {}",
+                    args.join(" ").replace("config", "config show")
+                )));
+            }
         }
         let help = run_fallow_raw(&[group, "--help"]);
         assert_eq!(help.code, 0);

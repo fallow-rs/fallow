@@ -738,8 +738,21 @@ pub fn rejected_option(
     } else {
         path.as_str()
     };
+    let decisions = command == "audit" && leaf.get_flag("decisions");
     GLOBAL_OPTION_SUPPORT.iter().find_map(|row| {
-        let (support, decided_by) = row.lookup(command);
+        // The decision report accepts the base global options and two
+        // analysis options. It does not use the audit baseline or file sinks.
+        let (support, decided_by) = if decisions {
+            let support = match row.option {
+                "--report-only" | "--type-aware-project" => Support::Supported,
+                _ => row.default,
+            };
+            (support, "audit --decisions")
+        } else if command.starts_with("hooks gate-runtime") {
+            (row.support_for("setup hooks"), "hooks gate-runtime")
+        } else {
+            row.lookup(command)
+        };
         let message = match support {
             Support::Rejected { message } => message,
             Support::SupportedWithFormats { formats, message }

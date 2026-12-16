@@ -428,9 +428,10 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     if paths::preserved(row, child.as_deref())
         || (name == "config"
             && (help
+                || tail.first().is_some_and(|arg| arg == "help")
                 || tail
                     .iter()
-                    .all(|arg| matches!(arg.as_ref(), "--help" | "-h" | "--quiet" | "-q"))))
+                    .any(|arg| matches!(arg.as_ref(), "--help" | "-h"))))
     {
         return None;
     }
@@ -641,6 +642,17 @@ fn parse_host_args(
     if first.is_some()
         && let Some(message) = removed_command(&argv, start, help == Some(true))
     {
+        if first.as_deref() == Some("config") {
+            let mut config = root
+                .find_subcommand("config")
+                .unwrap()
+                .clone()
+                .bin_name("fallow config");
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand,
+                format!("{}\n{message}\n", config.render_help()),
+            ));
+        }
         return Err(clap::Error::raw(
             clap::error::ErrorKind::InvalidSubcommand,
             message,
@@ -1033,20 +1045,24 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
             return ExitCode::SUCCESS;
         }
         filtered_err = crate::subcommand_help::filtered_help_error(&request);
-    } else if err.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
+    } else if err.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        && first_subcommand_token(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
+            .as_deref()
+            != Some("config")
+    {
         filtered_err =
             crate::subcommand_help::filtered_missing_subcommand_error(std::env::args_os().skip(1));
     }
     let err = filtered_err.as_ref().unwrap_or(err);
-    if err.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-        && matches!(
-            first_subcommand_token(
-                std::env::args_os().map(|arg| arg.to_string_lossy().into_owned())
-            )
+    if matches!(
+        err.kind(),
+        clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            | clap::error::ErrorKind::MissingSubcommand
+    ) && matches!(
+        first_subcommand_token(std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()))
             .as_deref(),
-            Some("config" | "project" | "setup")
-        )
-    {
+        Some("config" | "project" | "setup")
+    ) {
         eprint!("{err}");
         return crate::exit_codes::exit_invalid_input();
     }
@@ -1493,6 +1509,28 @@ mod tests {
     #[test]
     fn retired_paths_match_migration_and_parse_at_the_destination() {
         use crate::migrate::v4::{invocations, paths};
+        for line in [
+            "fallow config plugin",
+            "fallow config baseline prune",
+            "fallow config rule-packs list",
+        ] {
+            let err = parse_host_args(line.split_whitespace().map(Into::into).collect(), &[])
+                .err()
+                .unwrap();
+            assert!(!err.to_string().contains("moved to"), "{err}");
+            assert_eq!(
+                invocations::rewrite_command(line),
+                invocations::Rewrite::default()
+            );
+        }
+        for line in ["fallow config --format json", "fallow --format json config"] {
+            let err = parse_host_args(line.split_whitespace().map(Into::into).collect(), &[])
+                .err()
+                .unwrap();
+            let new = line.replace("config", "config show");
+            assert!(err.to_string().contains(&new), "{err}");
+            assert_eq!(invocations::rewrite_command(line).text, Some(new));
+        }
         for row in paths::ROWS {
             let suffix = match row.old {
                 "hooks" | "agent" | "type-aware" | "audit-cache" => " status",

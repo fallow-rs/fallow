@@ -22,10 +22,10 @@ Analyze:
   duplication    Find exact and structural code duplication
   health         Analyze complexity, maintainability, hotspots and coverage gaps
   architecture   Check import cycles, boundaries and policy rules
-  security       Find local security candidates for verification
+  security       Find local security candidates for verification (opt-in)
   flags          Detect feature flag usage
-  similar-code   Find similar functions for verification
-  mutation       Measure how well tests detect code changes
+  similar-code   Find semantically similar functions for verification (opt-in, local)
+  mutation       Measure how well tests detect code changes (opt-in, runs tests)
 
 Review:
   audit          Review changed code (--brief, --decisions)"

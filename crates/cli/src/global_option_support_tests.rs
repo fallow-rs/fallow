@@ -667,3 +667,76 @@ fn a_command_that_does_not_read_a_file_option_rejects_it() {
         None
     );
 }
+
+#[test]
+fn gate_runtime_rejects_output_files() {
+    assert!(rejection(&["hooks", "gate-runtime", "probe", "--output-file", "out"]).is_some());
+}
+
+#[test]
+fn decision_report_preserves_the_standalone_options() {
+    use crate::migrate::v4::{invocations, paths};
+    let mut root = Cli::command();
+    root.build();
+    let audit = root.find_subcommand("audit").unwrap();
+    let decisions = audit
+        .get_arguments()
+        .find(|arg| arg.get_id() == "decisions")
+        .unwrap();
+    let conflicts = audit.get_arg_conflicts_with(decisions);
+    for arg in audit.get_arguments().filter(|arg| !arg.is_global_set()) {
+        if matches!(
+            arg.get_id().as_str(),
+            "decisions" | "max_decisions" | "help" | "version"
+        ) {
+            continue;
+        }
+        assert!(
+            conflicts.iter().any(|other| other.get_id() == arg.get_id()),
+            "{}",
+            arg.get_id()
+        );
+        if let Some(long) = arg.get_long() {
+            let line = format!("fallow decision-surface --{long}");
+            let rewrite = invocations::rewrite_command(&line);
+            assert!(
+                rewrite.text.is_none() && !rewrite.skipped.is_empty(),
+                "{line}"
+            );
+        }
+    }
+    for (name, value) in [
+        ("--gate", "all"),
+        ("--dead-code-baseline", "x.json"),
+        ("--runtime-coverage", "cov.json"),
+    ] {
+        assert!(
+            root.clone()
+                .try_get_matches_from(["fallow", "audit", "--decisions", name, value])
+                .is_err()
+        );
+    }
+    for row in GLOBAL_OPTION_SUPPORT {
+        let expected = matches!(row.option, "--report-only" | "--type-aware-project")
+            || !matches!(row.default, Support::Rejected { .. });
+        assert_eq!(
+            paths::decision_option(row.option),
+            expected,
+            "{}",
+            row.option
+        );
+    }
+    for args in [
+        "--json-file x",
+        "--no-baseline",
+        "--fail-on-baseline-growth",
+        "--baseline-base main",
+    ] {
+        let argv = ["audit", "--decisions"]
+            .into_iter()
+            .chain(args.split_whitespace())
+            .collect::<Vec<_>>();
+        assert!(rejection(&argv).is_some(), "{args}");
+    }
+    assert!(rejection(&["audit", "--decisions", "--output-file", "x"]).is_none());
+}
