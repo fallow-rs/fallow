@@ -16,6 +16,7 @@
     "check:agent-adapters": "node scripts/generate-agent-adapters.mjs --check",
     "eval:skills": "node scripts/skill-eval.mjs",
     "check:skill-evals": "cargo build -p fallow-cli --bin fallow && node scripts/skill-eval.mjs --verify-cases",
+    "check:mcp-evals": "cargo build -p fallow-cli --bin fallow -p fallow-mcp --bin fallow-mcp && node scripts/skill-eval.mjs --verify-cases --surface mcp",
     "check:knowledge-architecture": "node scripts/check-knowledge-architecture.mjs",
     "check:dep-closures": "node scripts/check-dep-closures.mjs",
     "check:contract-surfaces": "node scripts/check-contract-surfaces.mjs --github-actions .github/workflows/ci.yml",

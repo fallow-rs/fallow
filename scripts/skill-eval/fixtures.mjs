@@ -194,11 +194,69 @@ const createSetupFixture = (workspaceDir) => {
   });
 };
 
+/** Create a project with a deliberately complex function for health threshold checks. */
+const createHealthFixture = (workspaceDir) => {
+  writeFiles(workspaceDir, {
+    "package.json": JSON.stringify(
+      {
+        name: "eval-health",
+        version: "1.0.0",
+        type: "module",
+        main: "src/index.ts",
+      },
+      null,
+      2,
+    ),
+    "tsconfig.json": BASE_TSCONFIG,
+    "src/index.ts":
+      'import { evaluatePricingTier } from "./pricing";\n\nconsole.log(evaluatePricingTier("pro", 120, true, false, "EU"));\n',
+    "src/pricing.ts": [
+      "export function evaluatePricingTier(",
+      "  plan: string,",
+      "  seats: number,",
+      "  annual: boolean,",
+      "  nonprofit: boolean,",
+      "  region: string,",
+      "): number {",
+      "  let base = 10;",
+      '  if (plan === "enterprise") {',
+      "    base = seats > 100 ? 80 : seats > 50 ? 90 : 100;",
+      "    if (annual && !nonprofit) {",
+      "      base *= 0.85;",
+      "    } else if (annual && nonprofit) {",
+      "      base *= 0.7;",
+      "    } else if (nonprofit) {",
+      "      base *= 0.8;",
+      "    }",
+      '  } else if (plan === "pro") {',
+      "    base = seats > 20 ? 35 : 45;",
+      "    if (annual) {",
+      "      base *= 0.9;",
+      "    }",
+      "    if (nonprofit) {",
+      "      base *= 0.75;",
+      "    }",
+      "  } else {",
+      "    base = seats > 5 ? 15 : 0;",
+      "  }",
+      '  if (region === "EU" || region === "UK") {',
+      "    return Math.round(base * 1.2);",
+      '  } else if (region === "APAC") {',
+      "    return Math.round(base * 1.1);",
+      "  }",
+      "  return Math.round(base);",
+      "}",
+      "",
+    ].join("\n"),
+  });
+};
+
 export const FIXTURE_BUILDERS = {
   "dead-code": createDeadCodeFixture,
   architecture: createArchitectureFixture,
   "pr-audit": createPrAuditFixture,
   setup: createSetupFixture,
+  health: createHealthFixture,
 };
 
 /** Build a named fixture inside `workspaceDir`. */
