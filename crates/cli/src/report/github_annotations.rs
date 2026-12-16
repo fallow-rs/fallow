@@ -25,6 +25,10 @@ use super::github::{
 };
 use crate::report::sink::outln;
 
+#[path = "github_annotation_rules.rs"]
+mod rules;
+pub(crate) use rules::validate_saved_rules;
+
 #[path = "github_annotations_members.rs"]
 mod members;
 use members::{collect_check_members, collect_component_shapes, collect_prop_drilling};
@@ -1567,13 +1571,13 @@ fn collect_health(env: &Value, out: &mut Vec<Annotation>) {
             .get("severity")
             .and_then(Value::as_str)
             .unwrap_or("moderate");
-        let Ok(exceeded) = serde_json::from_value(finding["exceeded"].clone()) else {
+        let Some(rule_id) = rules::complexity(finding) else {
             continue;
         };
         let (title, message) = complexity_annotation(finding, &finding_thresholds(finding, &ctx));
         push(
             out,
-            fallow_output::complexity_check_name(exceeded),
+            rule_id,
             complexity_level(finding, severity),
             (s(finding, "path"), Anchor::line_col(finding)),
             title,
@@ -1587,9 +1591,7 @@ fn collect_health(env: &Value, out: &mut Vec<Annotation>) {
 
 fn collect_audit_styling(env: &Value, out: &mut Vec<Annotation>) {
     for finding in arr(env, "styling_findings") {
-        let Some(rule) = Rule::from_code(s(finding, "code"))
-            .filter(|rule| rule.descriptor().code.starts_with("css-"))
-        else {
+        let Some(rule) = rules::styling(finding) else {
             continue;
         };
         push(
@@ -1614,7 +1616,7 @@ fn collect_runtime_coverage(env: &Value, out: &mut Vec<Annotation>) {
     };
     for finding in arr(runtime, "findings") {
         let verdict = s(finding, "verdict");
-        let Ok(verdict_kind) = serde_json::from_value(finding["verdict"].clone()) else {
+        let Some(rule_id) = rules::runtime(finding) else {
             continue;
         };
         let level = if verdict == "coverage_unavailable" {
@@ -1656,7 +1658,7 @@ fn collect_runtime_coverage(env: &Value, out: &mut Vec<Annotation>) {
             .unwrap_or("Review the runtime evidence before changing this path.");
         push(
             out,
-            fallow_output::runtime_coverage_check_name(verdict_kind),
+            rule_id,
             level,
             (s(finding, "path"), Anchor::line_only(finding)),
             format!("Runtime coverage ({verdict})"),
@@ -1680,7 +1682,7 @@ fn collect_coverage_intelligence(env: &Value, out: &mut Vec<Annotation>) {
             continue;
         }
         let recommendation = s(finding, "recommendation");
-        let Ok(action) = serde_json::from_value(finding["recommendation"].clone()) else {
+        let Some(rule_id) = rules::recommendation(finding) else {
             continue;
         };
         let level = if matches!(verdict, "risky-change-detected" | "high-confidence-delete") {
@@ -1694,7 +1696,7 @@ fn collect_coverage_intelligence(env: &Value, out: &mut Vec<Annotation>) {
             .unwrap_or("code");
         push(
             out,
-            fallow_output::coverage_intelligence_check_name(action),
+            rule_id,
             level,
             (s(finding, "path"), Anchor::line_only(finding)),
             format!("Coverage intelligence ({recommendation})"),
@@ -1791,9 +1793,7 @@ fn collect_security(env: &Value, out: &mut Vec<Annotation>) {
 /// gives `::warning`.
 fn collect_diff_risk(env: &Value, out: &mut Vec<Annotation>) {
     for finding in arr(env, "findings") {
-        let Some(rule) = Rule::from_code(s(finding, "rule"))
-            .filter(|rule| rule.descriptor().docs_category == "audit")
-        else {
+        let Some(rule) = rules::diff_risk(finding) else {
             continue;
         };
         let level = if s(finding, "severity") == "error" {

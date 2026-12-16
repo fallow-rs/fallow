@@ -377,6 +377,7 @@ fn validate_saved_report_envelope(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
 ) -> Result<(), String> {
+    github_annotations::validate_saved_rules(kind, envelope)?;
     match kind {
         EnvelopeKind::Security => fallow_output::validate_saved_security_envelope(envelope),
         EnvelopeKind::Fix if envelope["fixes"].is_array() && envelope["total_fixed"].is_u64() => {

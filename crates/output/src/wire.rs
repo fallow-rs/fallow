@@ -574,8 +574,19 @@ fn restore_rows(body: &mut Object, kind: &str) -> Result<Counts, String> {
         let Some((key, _)) =
             families(kind).find(|(key, code)| report_code(key, code, &row) == Some(rule.as_str()))
         else {
+            let field = match kind {
+                "security" => "category",
+                "health" if row.get("code").is_some() => "code",
+                "health" => "exceeded",
+                _ => "rule",
+            };
+            let value = if field == "rule" {
+                json!(rule)
+            } else {
+                row[field].clone()
+            };
             return Err(format!(
-                "unsupported {kind} rule {rule}. Use the Fallow version that wrote the report."
+                "unsupported {kind} rule {rule} with `{field}` value {value}. Use the Fallow version that wrote the report."
             ));
         };
         let Value::Object(fields) = row else {

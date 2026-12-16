@@ -13,7 +13,7 @@ above the analysis root gets `config_above_root` and `config_root`. See the
 
 ## Rule registry in v4 (2026-12-16)
 
-A job that sets `rules.invalid-suppression-marker: error` or gates on all findings can fail for a range marker that v3 reported as a note.
+`rules.suppressions` also sets `invalid-suppression-marker`. A job that sets `rules.invalid-suppression-marker: error` or gates on all findings can fail for a range marker that v3 reported as a note.
 
 `fallow schema rules` prints the version 2 document packaged as
 `fallow/rule-registry.json`. Its top-level fields are `schema_version`,

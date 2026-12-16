@@ -9,6 +9,61 @@ use std::process::{Command, Output};
 use crate::common::{fallow_bin, git, strip_volatile_fields};
 
 #[test]
+fn saved_reports_reject_unknown_rule_fields_before_rendering() {
+    use serde_json::json;
+
+    let root = tempfile::tempdir().expect("report directory");
+    let path = root.path().join("saved.json");
+    for (field, report) in [
+        (
+            "exceeded",
+            json!({"kind":"health","findings":[{"exceeded":"future"}]}),
+        ),
+        (
+            "code",
+            json!({"kind":"audit","complexity":{"styling_findings":[{"code":"future"}]}}),
+        ),
+        (
+            "verdict",
+            json!({"kind":"combined","health":{"runtime_coverage":{"findings":[{"verdict":"future"}]}}}),
+        ),
+        (
+            "recommendation",
+            json!({"kind":"health","coverage_intelligence":{"findings":[{"recommendation":"future"}]}}),
+        ),
+        (
+            "category",
+            json!({"kind":"security","schema_version":"1","security_findings":[{"kind":"tainted-sink","category":"future"}]}),
+        ),
+        (
+            "rule",
+            json!({"kind":"audit","diff_risk":{"findings":[{"rule":"future"}]}}),
+        ),
+    ] {
+        std::fs::write(&path, report.to_string()).expect("write saved report");
+        for format in ["sarif", "codeclimate", "github-annotations"] {
+            let output = run(
+                root.path(),
+                &[
+                    "report".into(),
+                    "--from".into(),
+                    path.display().to_string(),
+                    "--format".into(),
+                    format.into(),
+                    "--quiet".into(),
+                ],
+            );
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{field} {format}: {error}");
+            assert!(
+                error.contains(field) && error.contains("future"),
+                "{format}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn consumer_contract_saved_error_cannot_render_a_successful_kind() {
     assert_saved_error_preserves_failure(&serde_json::json!({
         "kind": "audit", "verdict": "pass", "summary": {}, "attribution": {}
