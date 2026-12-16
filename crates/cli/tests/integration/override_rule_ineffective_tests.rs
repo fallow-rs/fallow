@@ -298,10 +298,9 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported_and_the_remedy_works() 
     }
 }
 
-/// A flag starts the detector after config load, so the override then works.
-/// A static entry would be false in these runs.
+/// A selection lets the path override apply only if the project left the rule enabled or unset.
 #[test]
-fn an_opt_in_flag_keeps_the_override_and_reports_no_entry() {
+fn selection_respects_a_disabled_base_rule_even_with_a_positive_override() {
     let dir = base_off_fixture();
     let root = dir.path();
     for (rule, key, flag, severity) in [
@@ -331,10 +330,26 @@ fn an_opt_in_flag_keeps_the_override_and_reports_no_entry() {
             vec![entry(rule, "src/**", "base-rule-off")],
             "control for {flag}"
         );
-        let with_flag = json_run(root, &[flag]);
-        assert!(entries(&with_flag).is_empty(), "{flag}: {with_flag}");
-        let findings = with_flag[key].as_array().expect("findings");
-        assert_eq!(findings.len(), 1, "{flag}: {with_flag}");
+        let selected = json_run(root, &[flag]);
+        assert_eq!(count(&selected, key), 0, "{flag}: {selected}");
+        assert_eq!(entries(&selected), entries(&without_flag), "{flag}");
+        assert!(
+            selected["workspace_diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .any(|note| note["kind"] == "requested-rule-off" && note["rule"] == rule),
+            "{flag}: {selected}"
+        );
+
+        set_config(
+            root,
+            &json!({"overrides": [{ "files": ["src/**"], "rules": { rule: severity } }]}),
+        );
+        let unset = json_run(root, &[flag]);
+        assert!(entries(&unset).is_empty(), "{flag}: {unset}");
+        let findings = unset[key].as_array().expect("findings");
+        assert_eq!(findings.len(), 1, "{flag}: {unset}");
         assert_eq!(findings[0]["effective_severity"], severity, "{flag}");
     }
 }
