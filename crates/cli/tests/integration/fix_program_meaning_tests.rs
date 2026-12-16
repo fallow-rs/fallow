@@ -1148,7 +1148,13 @@ fn issue_6707_fix_records_each_auto_fixable_finding_that_it_leaves() {
             ("package.json", PACKAGE),
             (
                 "src/index.ts",
-                "import './barrel';\nimport './page';\nimport { k } from './lib';\nimport { E } from './enums';\nconsole.log(k, E.A);\n",
+                "import './barrel';\nimport './page';\nimport './doc.mdx';\nimport { k } from './lib';\nimport { E } from './enums';\nconsole.log(k, E.A);\n",
+            ),
+            // Fix edits an export list of an MDX file by its text, and has
+            // no edit for an export declaration there.
+            (
+                "src/doc.mdx",
+                "export const declared = 1;\nconst listed = 2;\nexport { listed };\n\n# Title\n",
             ),
             ("src/barrel.ts", "export * as ns from './lib';\n"),
             ("src/page.ts", "export default { title: 'page' };\n"),
@@ -1178,7 +1184,14 @@ fn issue_6707_fix_records_each_auto_fixable_finding_that_it_leaves() {
         .collect();
     assert_eq!(
         auto_fixable,
-        BTreeMap::from([("I", true), ("T", true), ("default", false), ("ns", false)])
+        BTreeMap::from([
+            ("I", true),
+            ("T", true),
+            ("declared", false),
+            ("default", false),
+            ("listed", true),
+            ("ns", false)
+        ])
     );
 
     let fixed = fix_json(root, "--yes");
@@ -1200,6 +1213,7 @@ fn issue_6707_fix_records_each_auto_fixable_finding_that_it_leaves() {
             ("remove_enum_member", "B", "no_safe_edit"),
             ("remove_export", "I", "applied"),
             ("remove_export", "T", "applied"),
+            ("remove_export", "listed", "applied"),
         ])
     );
     assert_eq!(fixed["skipped"], 1);

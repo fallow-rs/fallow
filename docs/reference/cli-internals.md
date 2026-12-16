@@ -705,8 +705,9 @@ line states exit code 0.
   (`crates/cli/src/fix/source_edits.rs`) and gets the text that the analysis
   read, also after another fixer queued edits for the file. The fixer queues
   byte edits against that text, and `FixPlan::commit` applies the edits of a
-  file one time. An edit that overlaps a queued edit is not applied and gets
-  no fix record. The fixers of `package.json`, `pnpm-workspace.yaml` and the
+  file one time. An edit that overlaps a queued edit is not applied. Its
+  finding gets the `no_safe_edit` skip entry of
+  `crates/cli/src/fix/unplanned.rs`. The fixers of `package.json`, `pnpm-workspace.yaml` and the
   config file still stage whole files.
 - Module marker of `fallow fix`: `SourceFacts::is_module` is true for a text
   with a top-level `import` or `export` statement, and for each Vue, Svelte
@@ -743,9 +744,10 @@ line states exit code 0.
   checks; after that, each group of a failing half goes. It also drops each group that
   shares a line with a dropped group, because the fix entries are matched to
   a group by their path and line. A file of a parsed type that does not parse
-  before the edit keeps all its text. The JSON output lists no entry for a
-  dropped group, and a human format prints one `Kept <path>:<line>` line on
-  stderr. The source fixers keep their `Would remove` and `Removed` lines
+  before the edit keeps all its text. Each fix entry of a dropped group becomes a skip entry
+  (`applied: false`, `skipped: true`, `skip_reason: "post_edit_check"`, with
+  the violation in `help`), and a human format prints one
+  `Kept <path>:<line>` line on stderr. The source fixers keep their `Would remove` and `Removed` lines
   (`FixPlan::preview`) and their `Would keep` and `Kept` lines
   (`FixPlan::note`) in the plan. The orchestrator prints them after the
   check in path and line order, without the edit lines of dropped edits.

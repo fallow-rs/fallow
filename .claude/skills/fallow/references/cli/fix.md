@@ -70,7 +70,7 @@ Before `fallow fix` writes a file, it applies the planned edits to the text and 
 
 ## Findings that fix leaves
 
-Each finding whose `remove-export`, `remove-enum-member` or `remove-class-member` action has `auto_fixable: true` gets an entry in `fixes`: a planned or applied edit, or an entry with `skipped: true` and a `skip_reason`. When no fixer has an edit for the finding, the reason is `no_safe_edit`, for example for an enum member whose removal drops an initializer that can run code. These entries and the `post_edit_check` entries count in the top-level `skipped`, and they do not change the exit code. A finding that fix can never change has `auto_fixable: false` in the report, with the reason in `note`: `export default <expression>`, `export * as name`, and an export in a file type that fix does not edit, such as `.mdx`. Fix has no entry for such a finding.
+Each finding whose `remove-export`, `remove-enum-member` or `remove-class-member` action has `auto_fixable: true` gets an entry in `fixes`, except in a file that the run skips as a whole, which has one entry for the file: a planned or applied edit, or an entry with `skipped: true` and a `skip_reason`. When no fixer has an edit for the finding, the reason is `no_safe_edit`, for example for an enum member whose removal drops an initializer that can run code. These entries and the `post_edit_check` entries count in the top-level `skipped`, and they do not change the exit code. A finding that fix can never change has `auto_fixable: false` in the report, with the reason in `note`: `export default <expression>`, `export * as name`, and an export in a file type that fix does not edit, such as `.mdx`. Fix has no entry for such a finding.
 
 ## Generated files
 

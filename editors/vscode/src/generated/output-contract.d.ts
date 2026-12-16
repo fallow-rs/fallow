@@ -291,7 +291,14 @@ export type UnknownStateRelation = "unknown"
  *   framework-aware scaffolding and layers the new rules on top).
  *   `false` inside a monorepo subpackage with no workspace-root config
  *   (the applier refuses to fragment per-package configs across the
- *   monorepo and points at the workspace root instead).
+ *   monorepo and points at the workspace root instead). Also `false` when
+ *   the config file is in a directory above the analysis root: fallow reads
+ *   each rule path relative to the analysis root, so a rule written there
+ *   names other files for a run from the directory of the config.
+ * - `remove-export` (`unused-exports`, `unused-types`) in a form that
+ *   `fallow fix` has no edit for: `false`, with the reason in `note`. The
+ *   forms are `export default <expression>`, `export * as name`, and an
+ *   export declaration in a file type that fix does not parse.
  * - `remove-export` (`unused-exports`, `unused-types`) in a generated file:
  *   `false`, with
  *   the reason in `note`. A generator writes the file again, so `fallow fix`
@@ -4748,10 +4755,13 @@ type: FixActionType
  * One flip is RUN-level rather than finding-level: a dead-code finding
  * carrying `reachability_caveats` reports `false` here, because a file
  * this run never fully read may hold the reference that credits it. Every
- * mutation surface honours the same gate, so a plan built from this flag
- * never expects a write `fallow fix`, the MCP fix tools, or the LSP quick
- * fix will refuse. The action stays in the array at the same position and
- * names the reason in [`Self::note`].
+ * mutation surface honours the same gate. The action stays in the array
+ * at the same position and names the reason in [`Self::note`].
+ *
+ * `true` does not promise a write. `fallow fix` checks each edit against
+ * the text of the file, and an edit that it rejects gets an entry in
+ * `fixes` with `skipped: true` and a `skip_reason` (`no_safe_edit` or
+ * `post_edit_check`).
  */
 auto_fixable: boolean
 /**
@@ -4842,7 +4852,8 @@ type: AddToConfigKind
  * creates `.fallowrc.json` from `fallow init`'s framework-aware
  * scaffolding). The action is `false` inside a monorepo subpackage
  * with no workspace-root config because the applier refuses to
- * fragment per-package configs across the monorepo. Older scalar
+ * fragment per-package configs across the monorepo, and when the
+ * config file is in a directory above the analysis root. Older scalar
  * config-ignore actions (e.g. `ignoreDependencies` on dependency
  * findings) are always manual today. Filter on this bool of each
  * individual action, not on the `type` alone. See the [`IssueAction`]

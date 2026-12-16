@@ -116,6 +116,17 @@ export interface FixAction {
    * monorepo root. Relative to the analysis root.
    */
   readonly workspace_root?: string;
+  /**
+   * The analysis root as seen from the config file directory, on
+   * `skip_reason: "config_above_root"` entries.
+   */
+  readonly config_root?: string;
+  /**
+   * True on a `remove_export` entry of a file that also gets `export {};`
+   * at its end, because the removals take away its last `import` or
+   * `export` statement.
+   */
+  readonly adds_module_marker?: boolean;
 }
 
 export interface FallowFixResult {
@@ -126,7 +137,8 @@ export interface FallowFixResult {
    * Count of fixer-logic skips (catalog `hardcoded_consumers`,
    * `multi_document_yaml`, `not_found`, `not_empty`,
    * `unsupported_yaml_style`, `unsafe_edit`, `monorepo_subpackage`,
-   * `no_create_config`, `config_link_outside_scope`). Semantics unchanged
+   * `no_create_config`, `config_link_outside_scope`, `config_above_root`,
+   * `no_safe_edit`, `post_edit_check`). Semantics unchanged
    * since pre-#454; disjoint
    * from `skipped_content_changed`.
    */

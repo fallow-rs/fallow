@@ -135,9 +135,9 @@ struct FileFacts<'a> {
     root: &'a Path,
     generated: FxHashMap<PathBuf, bool>,
     ui_folders: FxHashMap<PathBuf, Option<PathBuf>>,
-    /// The parsed text of each file with a default export or a re-export
-    /// finding. `None` when the file has no text that parses.
-    sources: FxHashMap<PathBuf, Option<(String, SourceEditIndex)>>,
+    /// The text of each file whose finding needs it. `None` when the file
+    /// cannot be read.
+    sources: FxHashMap<PathBuf, Option<String>>,
 }
 
 impl FileFacts<'_> {
@@ -147,30 +147,44 @@ impl FileFacts<'_> {
     }
 
     /// False when `fallow fix` has no edit for the form of `export`. Only a
-    /// default export and a re-export need the text of the file. A file that
-    /// does not parse keeps the answer `true`: fix reads it again and
+    /// default export, a re-export and an export in a file type that fix
+    /// does not parse need the text of the file. A file that cannot be read
+    /// or does not parse keeps the answer `true`: fix reads it again and
     /// records why it leaves the file.
     fn has_export_edit(&mut self, export: &UnusedExport) -> bool {
-        if !crate::post_edit::checks_file(&export.path) {
-            return false;
-        }
-        if export.export_name != "default" && !export.is_re_export {
+        let parses = crate::post_edit::checks_file(&export.path);
+        if parses && export.export_name != "default" && !export.is_re_export {
             return true;
         }
-        let parsed = self.sources.entry(export.path.clone()).or_insert_with(|| {
-            let source = std::fs::read_to_string(&export.path).ok()?;
-            let index = SourceEditIndex::parse(&export.path, &source)?;
-            Some((source, index))
-        });
-        let Some((source, index)) = parsed else {
+        let source = self
+            .sources
+            .entry(export.path.clone())
+            .or_insert_with(|| std::fs::read_to_string(&export.path).ok());
+        let Some(source) = source else {
             return true;
         };
-        if export.is_re_export {
-            let line = source.lines().nth(export.line.saturating_sub(1) as usize);
-            return !line.is_some_and(|line| line.trim_start().starts_with("export *"));
+        let line = source
+            .lines()
+            .nth(export.line.saturating_sub(1) as usize)
+            .unwrap_or_default()
+            .trim_start();
+        if !parses {
+            // Fix edits an export list by its text, in each file type. A
+            // specifier of a list over several lines is on its own line.
+            return line.strip_prefix("export").is_none_or(|rest| {
+                let rest = rest.trim_start();
+                rest.strip_prefix("type")
+                    .map_or(rest, str::trim_start)
+                    .starts_with('{')
+            });
         }
-        crate::fix_plan::exports::resolve_export_statement(index, export)
-            .is_none_or(|statement| statement.keyword_edit().is_some())
+        if export.is_re_export {
+            return !line.starts_with("export *");
+        }
+        SourceEditIndex::parse(&export.path, source).is_none_or(|index| {
+            crate::fix_plan::exports::resolve_export_statement(&index, export)
+                .is_none_or(|statement| statement.keyword_edit().is_some())
+        })
     }
 
     fn is_generated(&mut self, path: &Path) -> bool {
