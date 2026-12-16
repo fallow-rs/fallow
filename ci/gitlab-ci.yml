@@ -626,7 +626,7 @@ variables:
           [ -n "${FALLOW_SECURITY_GATE:-}" ] && ARGS+=(--gate "$FALLOW_SECURITY_GATE")
           ;;
         health)
-          [ -n "${FALLOW_MIN_SCORE:-}" ] && ARGS+=(--min-score "$FALLOW_MIN_SCORE" --complexity)
+          [ -n "${FALLOW_MIN_SCORE:-}" ] && ARGS+=(--min-score "$FALLOW_MIN_SCORE")
           [ -n "${FALLOW_MIN_SEVERITY:-}" ] && ARGS+=(--min-severity "$FALLOW_MIN_SEVERITY")
           [ -n "${FALLOW_PRODUCTION_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$FALLOW_PRODUCTION_COVERAGE")
           ;;
@@ -699,6 +699,25 @@ variables:
         EXTRA_ARGS=("${FILTERED_EXTRA_ARGS[@]}")
         RUN_ARGS+=("${EXTRA_ARGS[@]}")
       fi
+      # Either the score or the severity gate can fail. A section selector
+      # hides complexity findings. Keep all default sections when none is set.
+      if [ "$FALLOW_COMMAND" = health ]; then
+        health_gate=false
+        section_selected=false
+        for arg in "${ARGS[@]}" "${EXTRA_ARGS[@]}"; do
+          case "$arg" in
+            --complexity) section_selected=false; break ;;
+            --min-severity|--min-severity=*) health_gate=true ;;
+            --min-score|--min-score=*) health_gate=true; section_selected=true ;;
+            --score|--trend|--trend-from|--trend-from=*|--file-scores|--hotspots|\
+            --ownership|--targets|--coverage-gaps|--shallow-directories|--type-coupling)
+              section_selected=true ;;
+          esac
+        done
+        if [ "$health_gate" = true ] && [ "$section_selected" = true ]; then
+          RUN_ARGS+=(--complexity)
+        fi
+      fi
       RESULTS_FILE=fallow-results.json
       if ! FALLOW_CI_FINDINGS="${FALLOW_FAIL_ON_FINDINGS:-true}" \
         FALLOW_CI_BASELINE="$CI_BASELINE" \
@@ -740,6 +759,9 @@ variables:
       GATE_PASSED_NAMES=$(gate_names pass)
       if [ -n "$GATE_FAILED_NAMES" ]; then
         echo "Fallow gates with status fail: $GATE_FAILED_NAMES"
+        if jq -e '.gate_outcomes["health-coverage-gaps"] | .status == "fail" and .enforced == true' "$RESULTS_FILE" >/dev/null; then
+          echo "Some files or exports have no test coverage. Run fallow health --coverage-gaps to list them. Add tests that use them."
+        fi
       fi
       ANALYSIS_DEGRADED=false
       DEGRADED_SUMMARY=$(jq -r '

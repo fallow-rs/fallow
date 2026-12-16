@@ -166,7 +166,7 @@ case "$INPUT_COMMAND" in
     [ -n "${INPUT_SECURITY_GATE:-}" ] && ARGS+=(--gate "$INPUT_SECURITY_GATE")
     ;;
   health)
-    [ -n "${INPUT_MIN_SCORE:-}" ] && ARGS+=(--min-score "$INPUT_MIN_SCORE" --complexity)
+    [ -n "${INPUT_MIN_SCORE:-}" ] && ARGS+=(--min-score "$INPUT_MIN_SCORE")
     [ -n "${INPUT_MIN_SEVERITY:-}" ] && ARGS+=(--min-severity "$INPUT_MIN_SEVERITY")
     [ -n "${INPUT_PRODUCTION_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$INPUT_PRODUCTION_COVERAGE")
     ;;
@@ -232,6 +232,25 @@ EXTRA_ARGS=()
 if [ "${#FILTERED_EXTRA_ARGS[@]}" -gt 0 ]; then
   EXTRA_ARGS=("${FILTERED_EXTRA_ARGS[@]}")
 fi
+# Either the score or the severity gate can fail. A section selector
+# hides complexity findings. Keep all default sections when none is set.
+if [ "$INPUT_COMMAND" = health ]; then
+  health_gate=false
+  section_selected=false
+  for arg in "${ARGS[@]}" "${EXTRA_ARGS[@]}"; do
+    case "$arg" in
+      --complexity) section_selected=false; break ;;
+      --min-severity|--min-severity=*) health_gate=true ;;
+      --min-score|--min-score=*) health_gate=true; section_selected=true ;;
+      --score|--trend|--trend-from|--trend-from=*|--file-scores|--hotspots|\
+      --ownership|--targets|--coverage-gaps|--shallow-directories|--type-coupling)
+        section_selected=true ;;
+    esac
+  done
+  if [ "$health_gate" = true ] && [ "$section_selected" = true ]; then
+    ARGS+=(--complexity)
+  fi
+fi
 if [ -n "${GITHUB_ENV:-}" ]; then
   if contains_ascii_control "$FALLOW_RENDER_PATH_PREFIX"; then
     echo "::error::Invalid report path prefix."
@@ -286,6 +305,9 @@ GATE_SKIPPED_NAMES=$(gate_names skipped)
 GATE_PASSED_NAMES=$(gate_names pass)
 if [ -n "$GATE_FAILED_NAMES" ]; then
   echo "Fallow gates with status fail: $GATE_FAILED_NAMES"
+  if jq -e '.gate_outcomes["health-coverage-gaps"] | .status == "fail" and .enforced == true' "$RESULTS_FILE" >/dev/null; then
+    echo "Some files or exports have no test coverage. Run fallow health --coverage-gaps to list them. Add tests that use them."
+  fi
 fi
 if [ -n "$GATE_SKIPPED_NAMES" ]; then
   echo "::warning::Fallow skipped these gates: $GATE_SKIPPED_NAMES."
