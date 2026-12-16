@@ -68,6 +68,36 @@ fn workspace_manifests_are_watched_session_inputs() {
     }
 }
 
+#[test]
+fn gitignore_lockfiles_and_tsconfig_variants_are_watched_session_inputs() {
+    let globs = watched_file_globs();
+    let matchers: Vec<_> = globs
+        .iter()
+        .map(|glob| {
+            fallow_config::extglob::ExtglobMatcher::new(glob, &[]).expect("valid watcher glob")
+        })
+        .collect();
+
+    for path in [
+        ".gitignore",
+        "packages/web/.gitignore",
+        "tsconfig.base.json",
+        "tsconfig.app.jsonc",
+        "jsconfig.json",
+        "deno.lock",
+        "npm-shrinkwrap.json",
+    ] {
+        assert!(
+            matchers.iter().any(|glob| glob.is_match(Path::new(path))),
+            "watcher globs must match {path}: {globs:?}"
+        );
+        assert!(
+            session_store::session_input_file(Path::new(path)),
+            "an edit to {path} must mark kept sessions stale"
+        );
+    }
+}
+
 fn write_source(dir: &Path, name: &str, content: &str) -> Uri {
     let path = dir.join(name);
     std::fs::write(&path, content).expect("write source");

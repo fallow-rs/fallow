@@ -48,19 +48,7 @@ fn type_aware_resolution_file(path: &Path) -> bool {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    name.starts_with("tsconfig")
-        || name.starts_with("jsconfig")
-        || matches!(
-            name,
-            "package.json"
-                | "package-lock.json"
-                | "pnpm-lock.yaml"
-                | "yarn.lock"
-                | "bun.lock"
-                | "bun.lockb"
-        )
-        || fallow_config::config_file_name(name)
-        || name.ends_with(".d.ts")
+    fallow_config::is_session_input_file(path) || name.ends_with(".d.ts")
 }
 
 fn type_aware_source_file(path: &Path) -> bool {
@@ -229,7 +217,7 @@ const SHUTDOWN_CACHE_FLUSH_GRACE: Duration = Duration::from_secs(1);
 /// Resolution inputs with names that are not fixed session inputs.
 const WATCHED_FILE_GLOBS: &[&str] = &[
     "**/*.d.ts",
-    "**/{tsconfig*,jsconfig*}.json",
+    "**/{tsconfig*,jsconfig*}.{json,jsonc}",
     "**/fallow-plugin-*.{toml,json,jsonc}",
     "**/.fallow/plugins/*.{toml,json,jsonc}",
 ];

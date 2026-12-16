@@ -33,6 +33,7 @@ pub fn try_load_analysis_graph_cache(
         plugin_result: input.plugin_result,
         entry_points: &entry_points.entry_points,
         files: input.files,
+        discovered_symlinks: input.discovered_symlinks,
         workspaces: input.workspaces,
         modules,
         declaration_seeding: &declaration_seeding,
