@@ -33,7 +33,7 @@ use super::scheduler::{CachedResult, OutcomeJournal, ResultLookup, ScheduledMuta
 pub const JOURNAL_FILE: &str = "journal.jsonl";
 /// The version of the line format. A change to the header or the line shape
 /// needs a new version.
-pub const JOURNAL_FORMAT: u32 = 4;
+pub const JOURNAL_FORMAT: u32 = 4000;
 /// The length of a run directory hash in a mismatch message.
 const SHOWN_HASH_LEN: usize = 12;
 /// The largest journal that `--resume` reads. A line is about 200 bytes, so

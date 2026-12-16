@@ -47,9 +47,8 @@ struct CacheLocation {
     root: PathBuf,
     path: PathBuf,
     lock_path: PathBuf,
-    /// The store of the per-checkout namespace that releases before the
-    /// repository namespace used. Its entries move to the repository store
-    /// at the next save, and the save then removes it.
+    /// A checkout can acquire a Git repository after its first run.
+    /// Its entries move to the repository store at the next save.
     legacy_path: Option<PathBuf>,
 }
 
@@ -275,37 +274,28 @@ impl VectorCache {
     }
 }
 
-/// Remove the repository store and the legacy store of this checkout.
-///
-/// The repository store is shared, so a clear in one worktree also clears
-/// the vectors of its sibling worktrees. A sibling that still has a legacy
-/// store moves those entries to the repository store at its next run.
+/// Clear both majors' repository and checkout stores. Take all locks before
+/// the first removal so contention leaves every store intact.
 pub(super) fn clear(provider_cache_dir: &Path, project_root: &Path) -> Result<bool, String> {
-    let location = trusted_cache_location(provider_cache_dir, project_root)?;
-    let Some(parent) = location.path.parent() else {
-        return Err("similar-code vector cache has no parent directory".to_owned());
-    };
-    // Take the lock before the first removal, so a contended clear removes
-    // nothing.
-    let lock = if parent.exists() {
-        ensure_secure_parent(&location)?;
-        let Some(lock) = try_cache_lock(&location.lock_path)? else {
-            return Err(
-                "similar-code vector cache lock is contended; retry cache clear".to_owned(),
-            );
-        };
-        Some(lock)
-    } else {
-        None
-    };
-    let mut removed = false;
-    if let Some(legacy) = &location.legacy_path
-        && trusted_existing_parent(&location.root, legacy)?
-    {
-        removed |= remove_cache_file(legacy)?;
+    let current = trusted_cache_location(provider_cache_dir, project_root)?;
+    let previous = trusted_location_for(provider_cache_dir, project_root, VectorLayout::V3)?;
+    let mut locked = Vec::new();
+    for location in [&current, &previous] {
+        for path in std::iter::once(&location.path).chain(&location.legacy_path) {
+            if !trusted_existing_parent(&location.root, path)? {
+                continue;
+            }
+            let Some(lock) = try_cache_lock(&path.with_file_name("vectors.lock"))? else {
+                return Err(
+                    "similar-code vector cache lock is contended; retry cache clear".to_owned(),
+                );
+            };
+            locked.push((path, lock));
+        }
     }
-    if lock.is_some() {
-        removed |= remove_cache_file(&location.path)?;
+    let mut removed = false;
+    for (path, _) in &locked {
+        removed |= remove_cache_file(path)?;
     }
     Ok(removed)
 }
@@ -363,6 +353,20 @@ fn trusted_cache_location(
     provider_cache_dir: &Path,
     project_root: &Path,
 ) -> Result<CacheLocation, String> {
+    trusted_location_for(provider_cache_dir, project_root, VectorLayout::V4)
+}
+
+#[derive(Clone, Copy)]
+enum VectorLayout {
+    V3,
+    V4,
+}
+
+fn trusted_location_for(
+    provider_cache_dir: &Path,
+    project_root: &Path,
+    layout: VectorLayout,
+) -> Result<CacheLocation, String> {
     if !provider_cache_dir.is_absolute() {
         return Err("similar-code vector persistence requires an absolute user cache".to_owned());
     }
@@ -403,11 +407,13 @@ fn trusted_cache_location(
         );
     }
 
+    let vectors = canonical_cache_root.join("vectors");
+    let base = match layout {
+        VectorLayout::V3 => vectors,
+        VectorLayout::V4 => vectors.join("fallow-4"),
+    };
     let namespace_directory = |namespace: String| {
-        canonical_cache_root
-            .join("vectors")
-            .join("fallow-4")
-            .join(format!("v{WIRE_PROTOCOL_VERSION}"))
+        base.join(format!("v{WIRE_PROTOCOL_VERSION}"))
             .join(namespace)
             .join(MODEL_REVISION)
     };
@@ -1299,6 +1305,36 @@ mod tests {
     }
 
     #[test]
+    fn clear_locks_and_removes_both_majors_and_both_namespaces() {
+        let fixture = Fixture::new();
+        let (main, _) = linked_worktree_pair(fixture.temp.path());
+        let current = trusted_cache_location(&fixture.provider_cache_dir, &main).unwrap();
+        let previous =
+            trusted_location_for(&fixture.provider_cache_dir, &main, VectorLayout::V3).unwrap();
+        let paths = [
+            &current.path,
+            current.legacy_path.as_ref().unwrap(),
+            &previous.path,
+            previous.legacy_path.as_ref().unwrap(),
+        ];
+        for path in paths {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"vectors").unwrap();
+        }
+        let held = try_cache_lock(&previous.lock_path).unwrap().unwrap();
+        assert!(
+            clear(&fixture.provider_cache_dir, &main)
+                .unwrap_err()
+                .contains("contended")
+        );
+        assert!(paths.iter().all(|path| path.exists()));
+        drop(held);
+        assert!(clear(&fixture.provider_cache_dir, &main).unwrap());
+        assert!(paths.iter().all(|path| !path.exists()));
+        assert!(!clear(&fixture.provider_cache_dir, &main).unwrap());
+    }
+
+    #[test]
     fn contended_clear_removes_nothing() {
         let fixture = Fixture::new();
         let (main, _) = linked_worktree_pair(fixture.temp.path());
@@ -1324,7 +1360,8 @@ mod tests {
 
         let fixture = Fixture::new();
         let (main, _) = linked_worktree_pair(fixture.temp.path());
-        let location = trusted_cache_location(&fixture.provider_cache_dir, &main).unwrap();
+        let location =
+            trusted_location_for(&fixture.provider_cache_dir, &main, VectorLayout::V3).unwrap();
         let legacy = location.legacy_path.unwrap();
         let outside = fixture.temp.path().join("outside");
         std::fs::create_dir_all(&outside).unwrap();

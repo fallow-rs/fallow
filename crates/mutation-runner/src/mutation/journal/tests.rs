@@ -469,6 +469,29 @@ fn a_run_appends_to_its_own_journal_when_another_run_replaces_the_path() {
 }
 
 #[test]
+fn a_v3_journal_cannot_resume_or_lose_its_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = JournalHeader {
+        journal_format: 2,
+        ..header()
+    };
+    let journal = open(dir.path(), &old, false).unwrap().journal;
+    journal.append("m1", "k1", &killed("add"));
+    drop(journal);
+    let original = lines(dir.path());
+    let Err(mismatch) = open(dir.path(), &header(), true) else {
+        panic!("resumed a 3.x journal")
+    };
+    assert!(
+        mismatch
+            .differences
+            .iter()
+            .any(|message| message.starts_with("journal format"))
+    );
+    assert_eq!(lines(dir.path()), original);
+}
+
+#[test]
 fn an_epoch_one_journal_cannot_resume_or_lose_its_results() {
     let dir = tempfile::tempdir().unwrap();
     let old = JournalHeader {

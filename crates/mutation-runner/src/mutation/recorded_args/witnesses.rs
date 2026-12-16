@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{TIME_TO_LIVE_SECS, write_private};
 
-const WITNESS_FORMAT: u32 = 2;
+const WITNESS_FORMAT: u32 = 4000;
 
 /// The result of one side of a witness replay.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +160,13 @@ mod tests {
         assert!(fresh_witness(&witnesses, "m1", "abc", 100 + TIME_TO_LIVE_SECS + 1).is_none());
         let path = witness_path(dir.path());
         let original = std::fs::read(&path).expect("read store");
+        let mut old = read(&path);
+        old.format = 1;
+        std::fs::write(&path, serde_json::to_vec(&old).expect("encode old store"))
+            .expect("write old store");
+        assert!(read_witnesses(dir.path()).is_empty());
+        store_witnesses(dir.path(), witnesses).expect("replace witnesses");
+        assert!(read_witnesses(dir.path()).contains_key("m1"));
         crate::mutation::id_epoch::change_store_epoch(&path);
         assert!(read_witnesses(dir.path()).is_empty());
         std::fs::write(&path, original).expect("restore store");

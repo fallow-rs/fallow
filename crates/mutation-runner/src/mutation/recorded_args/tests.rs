@@ -97,6 +97,23 @@ fn an_entry_past_its_time_to_live_is_gone_and_a_new_run_replaces_its_functions()
 }
 
 #[test]
+fn v3_arguments_are_replaced_on_the_next_recording() {
+    let dir = tempfile::tempdir().expect("dir");
+    let functions = [function("add", vec![vec![json!(1)]])];
+    let record =
+        || store(dir.path(), RecordArgsMode::Values, &functions, NOW).expect("record inputs");
+    record();
+    let path = store_path(dir.path());
+    let mut old = read_store(&path);
+    old.format = 1;
+    std::fs::write(&path, serde_json::to_vec(&old).expect("encode old store"))
+        .expect("write old store");
+    assert!(load(dir.path(), "add", NOW).is_none());
+    record();
+    assert!(load(dir.path(), "add", NOW).is_some());
+}
+
+#[test]
 fn a_store_that_does_not_parse_reads_as_empty() {
     let dir = tempfile::tempdir().expect("dir");
     std::fs::create_dir_all(dir.path().join("mutation")).expect("dir");

@@ -23,7 +23,7 @@ use crate::mutation::replay::canonical;
 pub const TIME_TO_LIVE_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// The version of the store format.
-const STORE_FORMAT: u32 = 1;
+const STORE_FORMAT: u32 = 4000;
 
 /// The tag key of the replay encoding.
 const TAG: &str = "$replay";
