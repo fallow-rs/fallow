@@ -20,10 +20,21 @@ async function consume() {
   const total: number = counts.summary.total_findings;
   // @ts-expect-error A summary omits the findings array.
   void counts.findings.length;
+  const grouped = await analyze({ kind: "dead-code", groupBy: "directory", summary: true });
+  const emptyGroups: typeof grouped.groups = [];
+  void emptyGroups;
+  for (const group of grouped.groups) {
+    const count: number = group.total_findings;
+    // @ts-expect-error A group in a summary has no individual findings.
+    void [count, group.findings];
+  }
   const flags = await analyze({ kind: "flags", summary: true });
   const flagCount: number = flags.total_flags;
   const auditCounts = await audit({ summary: true });
-  void [total, flagCount, auditCounts.verdict];
+  const introduced: number = auditCounts.attribution.dead_code_introduced;
+  // @ts-expect-error Audit summaries omit the rows but keep attribution counts.
+  void auditCounts.dead_code?.findings;
+  void [total, flagCount, auditCounts.verdict, introduced];
   const combinedReport = await analyze();
   const combined: "combined" = combinedReport.kind;
   void combinedReport.health?.findings;

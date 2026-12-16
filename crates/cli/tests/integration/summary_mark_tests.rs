@@ -334,7 +334,18 @@ fn grouped_human_summaries_omit_the_individual_rows() {
             dir.path(),
             &["--summary", "--quiet", "--group-by", "directory"],
         );
-        assert_eq!(grouped.stdout, regular.stdout, "{command}");
+        assert!(
+            grouped.stdout.starts_with(&regular.stdout),
+            "{command}: {}",
+            grouped.stdout
+        );
+        if matches!(command, "dead-code" | "health") {
+            assert!(
+                grouped.stdout.contains("src: "),
+                "{command}: {}",
+                grouped.stdout
+            );
+        }
         assert!(!grouped.stdout.contains("src/lib.ts"), "{command}");
     }
 }
@@ -366,7 +377,10 @@ fn human_summaries_omit_flags_and_audit_details() {
     assert_exit(&audit, 1);
     let text = format!("{}{}", audit.stdout, audit.stderr);
     assert!(
-        text.contains("Audit fail") && text.contains("dead code") && text.contains("complexity"),
+        text.contains("Audit fail")
+            && text.contains("dead code")
+            && text.contains("complexity")
+            && text.contains("introduced"),
         "{text}"
     );
     assert!(!text.contains("src/lib.ts"), "{text}");

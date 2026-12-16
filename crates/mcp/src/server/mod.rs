@@ -684,7 +684,7 @@ impl FallowMcp {
         self.dispatch("coverage", params.0).await
     }
 
-    /// List project entry points, plugins, architecture boundaries or suppressions. For info (default), sections can list entry_points, files, plugins and boundaries. Use files to filter suppressions by individual file. To find violations, use analyze with kind = architecture. See fallow://tools/project.
+    /// List project entry points, plugins, architecture boundaries or suppressions. For info (default), use the sections list to select entry_points, files, plugins or boundaries. Use files to filter suppressions by individual file. To find violations, use analyze with kind = architecture. See fallow://tools/project.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn project(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("project", params.0).await

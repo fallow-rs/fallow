@@ -471,7 +471,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "project",
-            "For info (default), sections can list entry_points, files, plugins and boundaries. Use files to filter suppressions by individual file. Values for view are info, boundaries, suppressions.",
+            "For info (default), use the sections list to select entry_points, files, plugins or boundaries. Use files to filter suppressions by individual file. Values for view are info, boundaries, suppressions.",
             &[],
         ),
         guide(

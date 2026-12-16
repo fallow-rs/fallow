@@ -182,7 +182,7 @@ test("First choice matches the reference operation even when the tool serves sev
   );
   assert.equal(first("entry-points", "project", { view: "boundaries" }), false);
   assert.equal(first("entry-points", "project", { view: "info" }), true);
-  assert.equal(first("entry-points", "project", { entry_points: true }), true);
+  assert.equal(first("entry-points", "project", { sections: ["entry_points"] }), true);
   assert.equal(first("entry-points", "project", { view: null }), false);
   assert.equal(first("file-evidence", "inspect", { target: { type: "file" } }), true);
   assert.equal(first("file-evidence", "inspect", { target: {} }), false);

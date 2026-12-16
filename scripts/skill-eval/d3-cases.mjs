@@ -180,7 +180,7 @@ const tasks = [
     "entry points",
     "List the project entry points.",
     ["project_info", { entry_points: true }],
-    ["project", { view: "info", entry_points: true }],
+    ["project", { view: "info", sections: ["entry_points"] }],
     (r) => "entry_point_count" in r && "entry_points" in r,
   ),
   task(

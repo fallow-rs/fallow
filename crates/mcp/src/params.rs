@@ -679,18 +679,9 @@ pub struct ProjectInfoParams {
     /// and never grants process-global trust.
     pub allow_remote_extends: Option<bool>,
 
-    /// Include entry-point patterns in the response.
-    pub entry_points: Option<bool>,
-
-    /// Include these sections in addition to the selected switches.
+    /// Select entry_points, files, plugins or boundaries. Omit for the default report.
     #[serde(default)]
     pub sections: Vec<ProjectSection>,
-
-    /// Include active framework plugins in the response.
-    pub plugins: Option<bool>,
-
-    /// Include discovered architecture boundary zones in the response.
-    pub boundaries: Option<bool>,
 
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,

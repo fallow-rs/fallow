@@ -552,24 +552,34 @@ fn summary_format<'a>(tokens: &[Token<'a>]) -> &'a str {
     }
 }
 
+enum SummaryAction {
+    Keep,
+    Remove,
+    Mixed,
+}
+
 /// Keep the option only where 3.59 returned counts.
-fn remove_summary(tokens: &[Token<'_>]) -> bool {
+fn summary_action(tokens: &[Token<'_>]) -> SummaryAction {
     if !tokens.iter().any(|token| token.text == "--summary") {
-        return false;
+        return SummaryAction::Keep;
     }
-    let format = summary_format(tokens);
-    match first_word(tokens).map(|i| tokens[i].text) {
-        Some("security") => !matches!(format, "human" | "json"),
-        None
-        | Some("dead-code" | "check" | "architecture" | "dupes" | "duplication" | "health") => {
-            format != "human"
-        }
-        _ => true,
+    let command = first_word(tokens).map(|i| tokens[i].text);
+    let grouped = tokens
+        .iter()
+        .any(|token| token.text == "--group-by" || token.text.starts_with("--group-by="));
+    match (command, summary_format(tokens)) {
+        (Some("security"), "human" | "json") | (Some("health"), "human") => SummaryAction::Keep,
+        (None, "human") if grouped => SummaryAction::Mixed,
+        (
+            None | Some("dead-code" | "check" | "architecture" | "dupes" | "duplication"),
+            "human",
+        ) if !grouped => SummaryAction::Keep,
+        _ => SummaryAction::Remove,
     }
 }
 
 fn summary_changes(line: &str, tokens: &[Token<'_>]) -> Vec<Change> {
-    if !remove_summary(tokens) {
+    if !matches!(summary_action(tokens), SummaryAction::Remove) {
         return Vec::new();
     }
     tokens
@@ -999,6 +1009,12 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
         if starts_command {
             audit_notices(options_part(args), preserve, &mut notices);
         }
+        if starts_command && matches!(summary_action(options_part(args)), SummaryAction::Mixed) {
+            skipped.push(format!(
+                "`{invocation}` mixes grouped findings for dead code with counts for health in 3.59. No single v4 command keeps both. Run the analyses separately or remove `--summary` to show all findings"
+            ));
+            continue;
+        }
         let edits = invocation_changes(line, args, preserve);
         let renames = edits.as_ref().map_or(true, |found| !found.is_empty());
         if variable && (selects(args) || renames) {
@@ -1017,27 +1033,27 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             apply_health_gate_migration(args, variable, preserve, &mut changes, &mut skipped);
         }
     }
+    Rewrite {
+        text: apply_command_changes(line, changes),
+        notices,
+        skipped,
+    }
+}
+
+fn apply_command_changes(line: &str, mut changes: Vec<Change>) -> Option<String> {
     if changes.is_empty() {
-        return Rewrite {
-            text: None,
-            notices,
-            skipped,
-        };
+        return None;
     }
     changes.sort_by_key(|change| std::cmp::Reverse(change.0));
     let mut text = line.to_owned();
     for (start, end, new) in changes {
         text.replace_range(start..end, &new);
     }
-    Rewrite {
-        text: Some(text),
-        notices,
-        skipped,
-    }
+    Some(text)
 }
 
 fn variable_notice(invocation: &str, args: &[Token<'_>]) -> String {
-    if remove_summary(options_part(args)) {
+    if matches!(summary_action(options_part(args)), SummaryAction::Remove) {
         format!("`{invocation}` uses a variable. {SUMMARY_NOTE}")
     } else {
         format!("`{invocation}` uses a shell or workflow variable. Check its flags by hand")

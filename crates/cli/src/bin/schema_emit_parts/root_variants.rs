@@ -283,7 +283,7 @@ pub fn fallow_output_variant_schema(kind: &str, definitions: &[&str], descriptio
 }
 
 /// The required detail field distinguishes a full report from its summary.
-/// A combined report with no sections also satisfies the full schema.
+/// Combined and audit reports with no sections also satisfy the full schema.
 pub const SUMMARY_VARIANTS: &[(&str, &str)] = &[
     ("CombinedOutput", ""),
     ("CheckOutput", "findings"),
@@ -293,7 +293,7 @@ pub const SUMMARY_VARIANTS: &[(&str, &str)] = &[
     ("DuplicationOutput", "findings"),
     ("HealthOutput", "findings"),
     ("FeatureFlagsOutput", "feature_flags"),
-    ("AuditOutput", "attribution"),
+    ("AuditOutput", ""),
     ("ReviewBriefWireOutput", "triage"),
 ];
 

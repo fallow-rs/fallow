@@ -699,12 +699,11 @@ fn project_info_args_minimal() {
 
 #[test]
 fn project_info_args_with_all_options() {
+    use ProjectSection::{EntryPoints, Files, Plugins};
     let params = ProjectInfoParams {
         root: Some("/workspace".to_string()),
         config: Some("fallow.toml".to_string()),
-        entry_points: Some(true),
-        sections: vec![ProjectSection::Files],
-        plugins: Some(true),
+        sections: vec![EntryPoints, Files, Plugins],
         no_cache: Some(true),
         threads: Some(2),
         ..Default::default()

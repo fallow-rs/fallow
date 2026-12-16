@@ -3020,6 +3020,83 @@ export type UntestedFileActionType = ("add-tests" | "suppress-file")
  */
 export type UntestedExportActionType = ("add-test-import" | "suppress-file")
 /**
+ * Counts without individual findings for `--summary`.
+ */
+export type AuditOutputSummary = (AuditOutputSummary1 & {
+schema_version: AuditSchemaVersion
+version: ToolVersion
+command: AuditCommand
+verdict: AuditVerdict
+/**
+ * Number of changed files in the audit scope. When it is 0, the audit
+ * runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
+ * `duplication` and `complexity`. An absent section with a count above 0
+ * means that the matching `summary.*_skipped` field is true.
+ */
+changed_files_count: number
+/**
+ * Git ref the change was diffed against.
+ */
+base_ref: string
+/**
+ * Commit SHA of the audited head tree, when resolvable.
+ */
+head_sha?: (string | null)
+elapsed_ms: ElapsedMs
+/**
+ * True when base-snapshot analysis was skipped, so new-vs-inherited
+ * attribution could not run.
+ */
+base_snapshot_skipped?: (boolean | null)
+summary: AuditSummary
+attribution: AuditAttribution
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the metric
+ * and rule definitions.
+ */
+_meta?: (Meta | null)
+dead_code?: DeadCodeCounts
+duplication?: CombinedDuplicationSectionSummary
+diff_risk?: DiffRiskCounts
+/**
+ * The run notices of the audit, such as a flag without effect or an
+ * environment variable whose value the run ignores. The sub-analysis
+ * sections carry the other workspace diagnostics. Absent when the run
+ * has no notice.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "audit"
+health?: HealthReportSectionSummary
+architecture?: {
+schema_version: 1
+total_findings: number
+summary: RuleSummary
+}
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+})
+export type AuditOutputSummary1 = {
+[k: string]: unknown
+}
+/**
  * `target` block of [`InspectOutput`], tagged by `type`.
  */
 export type InspectTargetDescriptor = ({
@@ -3372,6 +3449,12 @@ health?: HealthReportSectionSummary
  * `--only-analyses duplication`) still reports every diagnostic its analyses recorded.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Each analysis that the run skips, with the reason, in the order dead
+ * code, duplication, health. The typed programmatic API fills it. The
+ * CLI leaves it absent. Omitted when the run skips no analysis.
+ */
+skipped?: SkippedAnalysis[]
 /**
  * Output discriminator. The root envelope always has the value `combined`. An envelope nested in another envelope has no `kind`.
  */
@@ -15256,74 +15339,6 @@ col: number
 /**
  * Counts without individual findings for `--summary`.
  */
-export interface AuditOutputSummary {
-schema_version: AuditSchemaVersion
-version: ToolVersion
-command: AuditCommand
-verdict: AuditVerdict
-/**
- * Number of changed files in the audit scope. When it is 0, the audit
- * runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
- * `duplication` and `complexity`. An absent section with a count above 0
- * means that the matching `summary.*_skipped` field is true.
- */
-changed_files_count: number
-/**
- * Git ref the change was diffed against.
- */
-base_ref: string
-/**
- * Commit SHA of the audited head tree, when resolvable.
- */
-head_sha?: (string | null)
-elapsed_ms: ElapsedMs
-summary: AuditSummary
-/**
- * The verdict of every gate this run evaluated, keyed by name. The CLI
- * always emits it, with the command's default exit rule in it also when
- * no flag armed a gate, so a CI integration reads the verdict instead of
- * guessing from a process status it usually cannot see. A gate fails the
- * build when `status` is `fail` and `enforced` is true. The typed
- * programmatic API runs no CLI gate and leaves it absent. See
- * [`crate::GateOutcomes`].
- */
-gate_outcomes?: (GateOutcomes | null)
-/**
- * `_meta` block. A `--format json` run of the CLI always sets
- * `telemetry.analysis_run_id`. With `--explain`, it also holds the metric
- * and rule definitions.
- */
-_meta?: (Meta | null)
-dead_code?: DeadCodeCounts
-duplication?: CombinedDuplicationSectionSummary
-diff_risk?: DiffRiskCounts
-/**
- * The run notices of the audit, such as a flag without effect or an
- * environment variable whose value the run ignores. The sub-analysis
- * sections carry the other workspace diagnostics. Absent when the run
- * has no notice.
- */
-workspace_diagnostics?: WorkspaceDiagnostic[]
-/**
- * Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`.
- */
-kind?: "audit"
-health?: HealthReportSectionSummary
-architecture?: {
-schema_version: 1
-total_findings: number
-summary: RuleSummary
-}
-protocol_version: 1
-type_aware: {
-enabled: boolean
-version: (string | null)
-}
-exit_code: number
-}
-/**
- * Counts without individual findings for `--summary`.
- */
 export interface DeadCodeCounts {
 schema_version: CheckSchemaVersion
 version: ToolVersion
@@ -15332,7 +15347,36 @@ elapsed_ms: ElapsedMs
  * Total findings across all finding arrays; excludes `next_steps`.
  */
 total_findings: number
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
 summary: DeadCodeSectionSummary
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
 /**
  * The verdict of every gate this run evaluated, keyed by name. The CLI
  * always emits it, with the command's default exit rule in it also when
@@ -15434,10 +15478,7 @@ total_findings: number
 export interface HealthReportSectionSummary {
 schema_version: HealthSchemaVersion
 summary: HealthSummary
-/**
- * Project-wide vital signs (always computed from available data).
- */
-vital_signs?: (VitalSigns | null)
+vital_signs?: VitalSignCounts
 /**
  * Project-wide health score. A plain `fallow health` run prints it. A run
  * that selects sections prints it only with `--score`, `--min-score` or
@@ -15455,9 +15496,153 @@ coverage_gaps?: CoverageGapCounts
 hotspot_summary?: (HotspotSummary | null)
 runtime_coverage?: RuntimeCoverageCounts
 /**
+ * Number of large functions that `--top` cut from `large_functions`.
+ * Omitted when no row was cut. The full count is
+ * `large_functions.length + large_functions_omitted`.
+ */
+large_functions_omitted?: (number | null)
+/**
  * Health trend comparison against a previous snapshot (only set with `--trend`).
  */
 health_trend?: (HealthTrend | null)
+}
+/**
+ * Project-wide vital signs: a fixed set of metrics for trend tracking.
+ *
+ * Metrics are `Option` when the data source was not available in the current run
+ * (e.g., `duplication_pct` is `None` unless the duplication pipeline was run,
+ * `hotspot_count` is `None` without git history).
+ */
+export interface VitalSignCounts {
+/**
+ * Percentage of files not reachable from any entry point.
+ */
+dead_file_pct?: (number | null)
+/**
+ * Percentage of exports never imported by other modules.
+ */
+dead_export_pct?: (number | null)
+/**
+ * Average cyclomatic complexity across authored functions, module-scope
+ * units, and template units. See `cyclomatic_population` for the denominator.
+ */
+avg_cyclomatic: number
+/**
+ * Percentage of complexity units at or above the critical cyclomatic threshold.
+ * Used by the scale-invariant health score.
+ */
+critical_complexity_pct?: (number | null)
+/**
+ * 90th percentile cyclomatic complexity across the same unit population.
+ */
+p90_cyclomatic: number
+/**
+ * Population behind the cyclomatic mean, percentile, and critical share.
+ * Present on current analyses; absent on older saved snapshots.
+ */
+cyclomatic_population?: (CyclomaticPopulation | null)
+/**
+ * Code duplication percentage (None if duplication pipeline was not run).
+ */
+duplication_pct?: (number | null)
+/**
+ * Number of hotspot files (score >= 50). None if git history unavailable.
+ */
+hotspot_count?: (number | null)
+/**
+ * Number of files in the top 1% of the within-project hotspot ranking.
+ */
+hotspot_top_pct_count?: (number | null)
+/**
+ * Average maintainability index across all scored files (0-100).
+ */
+maintainability_avg?: (number | null)
+/**
+ * Percentage of scored files with maintainability index below 70. Null if
+ * file scores were not computed.
+ */
+maintainability_low_pct?: (number | null)
+/**
+ * Number of unused dependencies (dependencies + devDependencies + optional).
+ */
+unused_dep_count?: (number | null)
+/**
+ * Unused dependencies per 1,000 files. Null if dead code analysis did not
+ * run.
+ */
+unused_deps_per_k_files?: (number | null)
+/**
+ * Number of circular dependency chains.
+ */
+circular_dep_count?: (number | null)
+/**
+ * Circular dependency chains per 1,000 files. Null if dead code analysis
+ * did not run.
+ */
+circular_deps_per_k_files?: (number | null)
+/**
+ * Raw counts backing the percentages (for orientation header display).
+ */
+counts?: (VitalSignsCounts | null)
+/**
+ * Function size risk profile: percentage of functions in each size bin.
+ */
+unit_size_profile?: (RiskProfile | null)
+/**
+ * Functions above 60 LOC per 1,000 functions. Null if no functions
+ * analyzed.
+ */
+functions_over_60_loc_per_k?: (number | null)
+/**
+ * Parameter count risk profile: percentage of functions in each param bin.
+ */
+unit_interfacing_profile?: (RiskProfile | null)
+/**
+ * 95th percentile fan-in across all files. Null if file scores not
+ * computed.
+ */
+p95_fan_in?: (number | null)
+/**
+ * Percentage of files with fan-in above the project's p95 threshold.
+ */
+coupling_high_pct?: (number | null)
+/**
+ * Number of located prop-drilling chains (React/Preact props forwarded
+ * unchanged through 2 or more components). `None` unless the opt-in
+ * `prop-drilling` rule is enabled (it defaults to off), so the small capped
+ * penalty and the hotspot surface are dormant by default.
+ */
+prop_drilling_chain_count?: (number | null)
+/**
+ * The deepest located prop-drilling chain's depth (forwarding hops). `None`
+ * when no chains were found or the rule is off. Descriptive context only.
+ */
+prop_drilling_max_depth?: (number | null)
+/**
+ * 95th-percentile distinct-parent render fan-in across React/Preact
+ * components (the component-graph analogue of `p95_fan_in`, which percentiles
+ * per-FILE module fan-in). `None` on non-React runs. Descriptive
+ * blast-radius context, NOT a gate. Mirrors `compute_coupling_concentration`.
+ */
+p95_render_fan_in?: (number | null)
+/**
+ * Percentage of components whose render fan-in exceeds the project's
+ * `max(p95, 10)` threshold (reuses the coupling-concentration floor; NO new
+ * tunable constant). `None` on non-React runs. Mirrors `coupling_high_pct`.
+ */
+render_fan_in_high_pct?: (number | null)
+/**
+ * The single highest distinct-parent count across all components (the
+ * headline blast-radius number: the most distinct render locations any one
+ * component is rendered from, the honest edit-ripple count). `render_sites`
+ * (incl. repeats) is secondary per-component context, never the headline.
+ * `None` on non-React runs. Descriptive context, no threshold.
+ */
+max_render_fan_in?: (number | null)
+/**
+ * Total lines of code across all parsed modules.
+ */
+total_loc?: number
 }
 export interface CoverageGapCounts {
 summary: CoverageGapSummary
@@ -18346,10 +18531,7 @@ schema_version: HealthSchemaVersion
 version: ToolVersion
 elapsed_ms: ElapsedMs
 summary: HealthSummary
-/**
- * Project-wide vital signs (always computed from available data).
- */
-vital_signs?: (VitalSigns | null)
+vital_signs?: VitalSignCounts
 /**
  * Project-wide health score. A plain `fallow health` run prints it. A run
  * that selects sections prints it only with `--score`, `--min-score` or
@@ -18367,6 +18549,12 @@ coverage_gaps?: CoverageGapCounts
 hotspot_summary?: (HotspotSummary | null)
 runtime_coverage?: RuntimeCoverageCounts
 /**
+ * Number of large functions that `--top` cut from `large_functions`.
+ * Omitted when no row was cut. The full count is
+ * `large_functions.length + large_functions_omitted`.
+ */
+large_functions_omitted?: (number | null)
+/**
  * Health trend comparison against a previous snapshot (only set with `--trend`).
  */
 health_trend?: (HealthTrend | null)
@@ -18374,6 +18562,16 @@ health_trend?: (HealthTrend | null)
  * Grouping mode when `--group-by` was passed.
  */
 grouped_by?: (GroupByMode | null)
+/**
+ * Per-bucket recomputed metrics; present only in grouped output.
+ */
+groups?: (HealthGroupSummary[] | null)
+/**
+ * The `--group` selector patterns, as given, when the run kept only some
+ * groups. A group that is not in `groups` was filtered out by this
+ * selector. The project-level sections are not filtered.
+ */
+group_filter?: (string[] | null)
 /**
  * The verdict of every gate this run evaluated, keyed by name. The CLI
  * always emits it, with the command's default exit rule in it also when
@@ -18417,6 +18615,96 @@ enabled: boolean
 version: (string | null)
 }
 exit_code: number
+}
+/**
+ * Counts without individual findings for `--summary`.
+ */
+export interface HealthGroupSummary {
+/**
+ * Group identifier produced by the resolver. For 'package' grouping:
+ * workspace package name (e.g. '@scope/app-a') or '(root)' for files
+ * outside any workspace. For 'owner' grouping: the CODEOWNERS team. For
+ * 'directory' grouping: the top-level directory prefix. For 'section'
+ * grouping: the GitLab CODEOWNERS section name, or '(no section)' /
+ * '(unowned)' for unmatched files.
+ */
+key: string
+/**
+ * Section default owners (GitLab CODEOWNERS `[Section] @owner1 @owner2`).
+ * Present only when grouped_by is 'section'.
+ */
+owners?: (string[] | null)
+/**
+ * Files participating in this group after workspace and ignore filters.
+ */
+files_analyzed: number
+/**
+ * Number of findings in this group, mirroring the project-level
+ * `summary.functions_above_threshold` semantics post-baseline /
+ * post-`--top` truncation. When `--top` was supplied this reflects the
+ * rendered finding count of the group, not the un-truncated total.
+ */
+functions_above_threshold: number
+/**
+ * Number of critical-severity findings in this group, after the baseline
+ * filter and before `--top`. The project `summary.severity_critical_count`
+ * counts before the baseline filter, so with `--baseline` the group
+ * counts can add up to less.
+ */
+severity_critical_count: number
+/**
+ * Number of high-severity findings in this group, after the baseline
+ * filter and before `--top`. The project `summary.severity_high_count`
+ * counts before the baseline filter, so with `--baseline` the group
+ * counts can add up to less.
+ */
+severity_high_count: number
+/**
+ * Number of moderate-severity findings in this group, after the baseline
+ * filter and before `--top`. The project `summary.severity_moderate_count`
+ * counts before the baseline filter, so with `--baseline` the group
+ * counts can add up to less.
+ */
+severity_moderate_count: number
+/**
+ * Number of ranked hotspot entries in this group, before `--top`. This
+ * is the length of the group's ranked hotspot list. It is not
+ * `vital_signs.hotspot_count`, which counts only the files with a
+ * hotspot score of 50 or more and feeds the health score.
+ */
+hotspot_count: number
+/**
+ * Whether CRAP findings in this group share a single coverage-source kind
+ * (`uniform`) or combine Istanbul / estimated / inherited sources
+ * (`mixed`). Absent when no grouped finding carries CRAP source data.
+ */
+coverage_source_consistency?: (CoverageSourceConsistency | null)
+vital_signs?: VitalSignCounts
+/**
+ * Per-group health score recomputed from the per-group vital signs. Absent
+ * when --score was not requested. The duplication penalty counts each
+ * clone group with two or more instances in total and one or more in
+ * this group, and counts only the lines of the instances in this group.
+ * A clone that spans two groups thus lowers the score of each group.
+ * `duplication --group-by` assigns each clone group to one owner instead.
+ */
+health_score?: (HealthScore | null)
+/**
+ * Trend of this group against the same group in the baseline snapshot.
+ * Present only when `--trend` or `--trend-from` was requested and the
+ * baseline holds this group with the same `grouped_by` mode.
+ */
+trend?: (HealthTrend | null)
+/**
+ * Why `trend` is present or absent. Present only when a trend was
+ * requested and a baseline snapshot was loaded.
+ */
+trend_status?: (GroupTrendStatus | null)
+/**
+ * Number of group large functions that `--top` cut. Omitted when no row
+ * was cut.
+ */
+large_functions_omitted?: (number | null)
 }
 /**
  * Envelope emitted by `fallow duplication --format json`.
@@ -18721,6 +19009,10 @@ grouped_by?: (GroupByMode | null)
  */
 total_findings?: (number | null)
 /**
+ * Grouped findings; present only in grouped output.
+ */
+groups?: (DuplicationGroupSummary[] | null)
+/**
  * The duplication-findings gate counts clone groups at error severity.
  * The flags `--fail-on-findings` and `--ci` promote warnings to errors.
  * If the rule is off or excluded, the findings gate and any configured threshold gate are skipped.
@@ -18764,6 +19056,18 @@ enabled: boolean
 version: (string | null)
 }
 exit_code: number
+}
+/**
+ * Counts without individual findings for `--summary`.
+ */
+export interface DuplicationGroupSummary {
+/**
+ * Group label (owner / directory / package / section). `(unowned)` for
+ * files with no CODEOWNERS rule, `(no section)` for pre-section rules in
+ * section mode.
+ */
+key: string
+stats: DuplicationStats
 }
 /**
  * Envelope emitted by `fallow dead-code --group-by ... --format json`.
@@ -18920,6 +19224,21 @@ grouped_by: GroupByMode
  */
 total_findings: number
 /**
+ * One bucket per resolver key.
+ */
+groups: CheckGroupedEntrySummary[]
+/**
+ * Number of export, member and namespace-escape findings that the run
+ * hid because their file is an unused file. The count covers the whole
+ * run, so it is on the root and not in a group. Serialized only when not
+ * zero, like the flat `CheckOutput` field.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings hidden by `--only-rules unused-deps` across all groups before baselines.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
  * The verdict of every gate this run evaluated, keyed by name. The CLI
  * always emits it, with the command's default exit rule in it also when
  * no flag armed a gate, so a CI integration reads the verdict instead of
@@ -18961,6 +19280,40 @@ enabled: boolean
 version: (string | null)
 }
 exit_code: number
+}
+/**
+ * Counts without individual findings for `--summary`.
+ */
+export interface CheckGroupedEntrySummary {
+/**
+ * Resolver key: team name, directory prefix, package name, or section.
+ */
+key: string
+/**
+ * Owners of a GitLab CODEOWNERS section; present for section grouping.
+ */
+owners?: (string[] | null)
+/**
+ * Findings in this group.
+ */
+total_findings: number
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
 }
 /**
  * Envelope emitted by `fallow architecture --group-by ... --format json`.
@@ -19072,6 +19425,21 @@ grouped_by: GroupByMode
  * Total findings across all groups.
  */
 total_findings: number
+/**
+ * One bucket per resolver key.
+ */
+groups: CheckGroupedEntrySummary[]
+/**
+ * Number of export, member and namespace-escape findings that the run
+ * hid because their file is an unused file. The count covers the whole
+ * run, so it is on the root and not in a group. Serialized only when not
+ * zero, like the flat `CheckOutput` field.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings hidden by `--only-rules unused-deps` across all groups before baselines.
+ */
+misplaced_dependencies_hidden?: (number | null)
 /**
  * The verdict of every gate this run evaluated, keyed by name. The CLI
  * always emits it, with the command's default exit rule in it also when
@@ -21202,7 +21570,36 @@ elapsed_ms: ElapsedMs
  * Total findings across all finding arrays; excludes `next_steps`.
  */
 total_findings: number
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
 summary: CheckSummary
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
 /**
  * The verdict of every gate this run evaluated, keyed by name. The CLI
  * always emits it, with the command's default exit rule in it also when
@@ -21477,7 +21874,36 @@ elapsed_ms: ElapsedMs
  * Total findings across all finding arrays; excludes `next_steps`.
  */
 total_findings: number
+/**
+ * Entry-point totals per source, when the analysis recorded them.
+ */
+entry_points?: (EntryPoints | null)
 summary: CheckSummary
+/**
+ * Number of `unused_exports`, `unused_types`, `unused_class_members`,
+ * `unused_enum_members` and `namespace_escapes` findings that this run
+ * did not report because their file is an unused file. Deleting the file
+ * removes them, so they add no information. `--show-cascade` or the
+ * `showCascade` config key keeps them in the report, and then this count
+ * is zero. The count is taken after the scope and the rules and before a
+ * baseline. Serialized only when not zero, so a run without such findings
+ * keeps its JSON.
+ */
+cascade_hidden?: number
+/**
+ * Placement findings in scope before baselines and finding ID selection.
+ * Present when the run selects unused dependencies without misplaced dependencies.
+ * Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+ */
+misplaced_dependencies_hidden?: (number | null)
+/**
+ * Count deltas against the matched baseline, in baseline runs.
+ */
+baseline_deltas?: (BaselineDeltas | null)
+/**
+ * Regression verdict against the baseline, in `--fail-on-regression` runs.
+ */
+regression?: (RegressionResult | null)
 /**
  * The verdict of every gate this run evaluated, keyed by name. The CLI
  * always emits it, with the command's default exit rule in it also when
@@ -23879,7 +24305,12 @@ base_ref: string
  */
 head_sha?: (string | null)
 elapsed_ms: ElapsedMs
+/**
+ * Whether base-snapshot analysis was skipped for this run.
+ */
+base_snapshot_skipped?: (boolean | null)
 summary: AuditSummary
+attribution: AuditAttribution
 /**
  * Optional metric definitions and local telemetry correlation metadata.
  */

@@ -56,7 +56,20 @@ fn file_parameter_hints_follow_the_selected_operation() {
             "file",
             "files",
         ),
+        (
+            "project",
+            json!({"entry_points":true}),
+            "entry_points",
+            "sections",
+        ),
         ("project", json!({"files":true}), "files", "sections"),
+        ("project", json!({"plugins":true}), "plugins", "sections"),
+        (
+            "project",
+            json!({"boundaries":true}),
+            "boundaries",
+            "sections",
+        ),
         ("security", json!({"paths":["a.ts"]}), "paths", "files"),
         (
             "similar_code",

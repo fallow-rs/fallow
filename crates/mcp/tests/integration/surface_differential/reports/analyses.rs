@@ -34,9 +34,15 @@ fn file_filters() {
     }
     compare(
         &run,
-        &["project", "info", "--files"],
+        &["project", "info", "--files", "--entry-points", "--plugins"],
         "project",
-        json!({"view":"info","sections":["files"]}),
+        json!({"view":"info","sections":["files","entry_points","plugins"]}),
+    );
+    compare(
+        &run,
+        &["project", "boundaries"],
+        "project",
+        json!({"view":"info","sections":["boundaries"]}),
     );
 }
 
@@ -427,6 +433,15 @@ fn summary_preserves_counts_and_gate_outcomes() {
             "kind",
             "summary",
             "total_flags",
+            "attribution",
+            "base_snapshot_skipped",
+            "skipped",
+            "entry_points",
+            "cascade_hidden",
+            "misplaced_dependencies_hidden",
+            "baseline_deltas",
+            "regression",
+            "large_functions_omitted",
             "gate_outcomes",
             "exit_code",
         ] {
@@ -451,13 +466,11 @@ fn assert_summary_fields(report: &serde_json::Value, full: &serde_json::Value) {
     for detail in [
         "findings",
         "feature_flags",
-        "groups",
         "file_scores",
         "targets",
         "clone_families",
         "near_clone_groups",
         "triage",
-        "attribution",
         "next_steps",
     ] {
         assert!(report.get(detail).is_none(), "{detail}");
@@ -477,6 +490,36 @@ fn summary_preserves_group_totals_and_health_score() {
             json!({"kind":kind,"group_by":"directory","summary":true}),
         );
         assert_summary_fields(&counts, &full);
+        let groups = full["groups"].as_array().unwrap();
+        let summaries = counts["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), summaries.len(), "{kind}");
+        for (group, summary) in groups.iter().zip(summaries) {
+            for key in [
+                "key",
+                "owners",
+                "total_findings",
+                "stats",
+                "files_analyzed",
+                "functions_above_threshold",
+                "hotspot_count",
+                "health_score",
+                "severity_critical_count",
+                "severity_high_count",
+                "severity_moderate_count",
+            ] {
+                assert_eq!(summary[key], group[key], "{kind}: {key}");
+            }
+            for detail in [
+                "findings",
+                "file_scores",
+                "targets",
+                "hotspots",
+                "large_functions",
+                "clone_families",
+            ] {
+                assert!(summary.get(detail).is_none(), "{kind}: {detail}");
+            }
+        }
         for key in [
             "kind",
             "grouped_by",

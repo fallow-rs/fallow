@@ -1,4 +1,4 @@
-import type { CombinedOutput, CombinedOutputSummary, FallowOutput } from "./output-contract";
+import type { ArchitectureGroupedOutput, ArchitectureGroupedOutputSummary, CheckGroupedOutput, CheckGroupedOutputSummary, AuditOutput, AuditOutputSummary, CombinedOutput, CombinedOutputSummary, FallowOutput } from "./output-contract";
 export type { SimilarCodeAction, SimilarCodeDiagnostic, SimilarCodeGeneration, SimilarCodeSkip } from "./output-contract";
 
 export interface AnalysisOptions {
@@ -233,20 +233,24 @@ export type AnalyzeOptions =
   | (DuplicationOptions & { kind: "duplication" })
   | (ComplexityOptions & { kind: "health" })
   | (FeatureFlagsOptions & { kind: "flags" });
-type DetailFields = { findings: unknown } | { feature_flags: unknown } | { attribution: unknown } | { triage: unknown };
+type DetailFields = { findings: unknown } | { feature_flags: unknown } | { triage: unknown };
 type AnalysisReport<K extends FallowOutput["kind"], S extends boolean> =
   S extends true ? Exclude<Report<K>, DetailFields> : Extract<Report<K>, DetailFields>;
+type AuditReport<S extends boolean> =
+  (S extends true ? AuditOutputSummary : AuditOutput) & { kind: "audit" };
 type CombinedReport<S extends boolean> =
   (S extends true ? CombinedOutputSummary : CombinedOutput) & { kind: "combined" };
 export function analyze<S extends boolean = false>(options?: CombinedOptions & { kind?: "combined"; summary?: S }): Promise<CombinedReport<S>>;
+export function analyze<S extends boolean = false>(options: DeadCodeOptions & { kind: "dead-code"; groupBy: NonNullable<ReportOptions["groupBy"]>; summary?: S }): Promise<(S extends true ? CheckGroupedOutputSummary : CheckGroupedOutput) & { kind: "dead-code-grouped" }>;
+export function analyze<S extends boolean = false>(options: ArchitectureOptions & { kind: "architecture"; groupBy: NonNullable<ReportOptions["groupBy"]>; summary?: S }): Promise<(S extends true ? ArchitectureGroupedOutputSummary : ArchitectureGroupedOutput) & { kind: "architecture-grouped" }>;
 export function analyze<S extends boolean = false>(options: DeadCodeOptions & { kind: "dead-code"; summary?: S }): Promise<AnalysisReport<"dead-code", S>>;
 export function analyze<S extends boolean = false>(options: ArchitectureOptions & { kind: "architecture"; summary?: S }): Promise<AnalysisReport<"architecture", S>>;
 export function analyze<S extends boolean = false>(options: DuplicationOptions & { kind: "duplication"; summary?: S }): Promise<AnalysisReport<"duplication", S>>;
 export function analyze<S extends boolean = false>(options: ComplexityOptions & { kind: "health"; summary?: S }): Promise<AnalysisReport<"health", S>>;
 export function analyze<S extends boolean = false>(options: FeatureFlagsOptions & { kind: "flags"; summary?: S }): Promise<AnalysisReport<"feature-flags", S>>;
-export function analyze(options: AnalyzeOptions): Promise<Report<"combined"|"dead-code"|"architecture"|"duplication"|"health"|"feature-flags">>;
+export function analyze(options: AnalyzeOptions): Promise<Report<"combined"|"dead-code"|"dead-code-grouped"|"architecture"|"architecture-grouped"|"duplication"|"health"|"feature-flags">>;
 export function audit<S extends boolean = false>(options: AuditOptions & { view: "brief"; summary?: S }): Promise<AnalysisReport<"audit-brief", S>>;
-export function audit<S extends boolean = false>(options?: AuditOptions & { view?: "report"; summary?: S }): Promise<AnalysisReport<"audit", S>>;
+export function audit<S extends boolean = false>(options?: AuditOptions & { view?: "report"; summary?: S }): Promise<AuditReport<S>>;
 export function audit(options: AuditOptions): Promise<Report<"audit" | "audit-brief">>;
 
 export interface GuardOptions extends AnalysisOptions {

@@ -587,7 +587,10 @@ fn check_file_arguments(
             Some(("file", "files"))
         }
         ("security", "") | ("similar_code", "find") => Some(("paths", "files")),
-        ("project", "info") => Some(("files", "sections")),
+        ("project", "info") => ["entry_points", "files", "plugins", "boundaries"]
+            .into_iter()
+            .find(|key| args.contains_key(*key))
+            .map(|key| (key, "sections")),
         _ => None,
     };
     if let Some((old, new)) = renamed

@@ -76,7 +76,6 @@ pub fn build_project_info_args(params: &ProjectInfoParams) -> Vec<String> {
         (ProjectInfoFlags::ENTRY_POINTS, "--entry-points"),
         (ProjectInfoFlags::FILES, "--files"),
         (ProjectInfoFlags::PLUGINS, "--plugins"),
-        (ProjectInfoFlags::BOUNDARIES, "--boundaries"),
     ] {
         if flags.contains(flag) {
             args.push(arg.to_string());
@@ -88,12 +87,10 @@ pub fn build_project_info_args(params: &ProjectInfoParams) -> Vec<String> {
 fn section_flags(params: &ProjectInfoParams) -> ProjectInfoFlags {
     let sections = &params.sections;
     fallow_types::flag_set!(ProjectInfoFlags {
-        ENTRY_POINTS: params.entry_points == Some(true)
-            || sections.contains(&ProjectSection::EntryPoints),
+        ENTRY_POINTS: sections.contains(&ProjectSection::EntryPoints),
         FILES: sections.contains(&ProjectSection::Files),
-        PLUGINS: params.plugins == Some(true) || sections.contains(&ProjectSection::Plugins),
-        BOUNDARIES: params.boundaries == Some(true)
-            || sections.contains(&ProjectSection::Boundaries),
+        PLUGINS: sections.contains(&ProjectSection::Plugins),
+        BOUNDARIES: sections.contains(&ProjectSection::Boundaries),
     })
 }
 

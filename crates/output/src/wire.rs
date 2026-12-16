@@ -521,9 +521,31 @@ pub const SUMMARY_FIELDS: &[&str] = &[
     "command",
     "verdict",
     "changed_files_count",
+    "attribution",
+    "base_snapshot_skipped",
+    "skipped",
+    "entry_points",
+    "cascade_hidden",
+    "misplaced_dependencies_hidden",
+    "baseline_deltas",
+    "regression",
+    "large_functions_omitted",
     "base_ref",
     "head_sha",
     "grouped_by",
+    "group_filter",
+    "groups",
+    "key",
+    "owners",
+    "files_analyzed",
+    "functions_above_threshold",
+    "severity_critical_count",
+    "severity_high_count",
+    "severity_moderate_count",
+    "hotspot_count",
+    "coverage_source_consistency",
+    "trend",
+    "trend_status",
     "total_findings",
     "total_flags",
     "summary",
@@ -545,6 +567,37 @@ pub const SUMMARY_FIELDS: &[&str] = &[
     "clone_families_shown",
     "clone_families_omitted",
     "_meta",
+];
+
+/// Aggregate measurements available in a health summary.
+pub const SUMMARY_VITAL_SIGNS: &[&str] = &[
+    "dead_file_pct",
+    "dead_export_pct",
+    "avg_cyclomatic",
+    "critical_complexity_pct",
+    "p90_cyclomatic",
+    "cyclomatic_population",
+    "duplication_pct",
+    "hotspot_count",
+    "hotspot_top_pct_count",
+    "maintainability_avg",
+    "maintainability_low_pct",
+    "unused_dep_count",
+    "unused_deps_per_k_files",
+    "circular_dep_count",
+    "circular_deps_per_k_files",
+    "counts",
+    "unit_size_profile",
+    "functions_over_60_loc_per_k",
+    "unit_interfacing_profile",
+    "p95_fan_in",
+    "coupling_high_pct",
+    "prop_drilling_chain_count",
+    "prop_drilling_max_depth",
+    "p95_render_fan_in",
+    "render_fan_in_high_pct",
+    "max_render_fan_in",
+    "total_loc",
 ];
 
 /// Reduce a finished wire report after the gates and counts have been computed.
@@ -580,6 +633,13 @@ fn retain_counts(report: &mut Value) {
     for (name, section) in fields.iter_mut() {
         match name.as_str() {
             "dead_code" | "architecture" | "duplication" | "health" => retain_counts(section),
+            "groups" => {
+                if let Some(groups) = section.as_array_mut() {
+                    for group in groups {
+                        retain_counts(group);
+                    }
+                }
+            }
             "coverage_gaps" | "runtime_coverage" | "retirement" => {
                 if let Some(block) = section.as_object_mut() {
                     block.retain(|key, _| key == "summary");
@@ -587,14 +647,10 @@ fn retain_counts(report: &mut Value) {
             }
             "vital_signs" => {
                 if let Some(metrics) = section.as_object_mut() {
-                    metrics.remove("top_render_fan_in");
+                    metrics.retain(|key, _| SUMMARY_VITAL_SIGNS.contains(&key.as_str()));
                 }
             }
-            "diff_risk" => {
-                if let Some(rows) = section.get("findings").and_then(Value::as_array) {
-                    *section = json!({"total_findings": rows.len()});
-                }
-            }
+            "diff_risk" => retain_diff_risk_count(section),
             _ => {}
         }
     }
@@ -604,6 +660,16 @@ fn retain_counts(report: &mut Value) {
             fields.remove("_meta");
         }
     }
+}
+
+fn retain_diff_risk_count(section: &mut Value) {
+    let Some(risk) = section.as_object_mut() else {
+        return;
+    };
+    if let Some(rows) = risk.get("findings").and_then(Value::as_array) {
+        risk.insert("total_findings".into(), json!(rows.len()));
+    }
+    risk.retain(|key, _| key == "total_findings");
 }
 
 /// The last schema versions that used the render model directly.

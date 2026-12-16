@@ -472,7 +472,9 @@ JSON keeps the report kind, counts and gate outcomes. Summary reports
 omit the individual findings and detail tables. A missing list does not
 mean that the report is clean. Read `summary.total_findings`,
 `total_flags` for flags or `summary.security_findings` for security.
-The gates and exit code use the full report.
+The gates and exit code use the full report. Audit keeps the counts of
+introduced and inherited findings. For dead code, architecture, duplication
+and health, `--group-by` adds counts for each group.
 
 In MCP and Code Mode, set `summary: true` on any `analyze` kind, on
 `audit` with view `report` or `brief`, or on `security`. The Node
@@ -483,8 +485,12 @@ the list of functions. Omit the option to get the full report.
 To keep the 3.59 output, both modes of `fallow migrate v4` remove
 `--summary` from JSON and other machine output commands that ignored
 it. They also remove it from `flags` and `audit` for human output.
-They keep it for security in human and JSON output and for the other human analysis reports. Check the
-migration notes if a variable selects the format.
+They keep it for security in human and JSON output and for ungrouped
+human analysis reports that showed counts in 3.59. With `--group-by`
+and human output, the migration removes `--summary` for dead code,
+architecture and duplication. It keeps the flag for health. The combined
+run in 3.59 showed both findings and counts. Check the migration note
+for that case or when a variable selects the format.
 
 ### MCP file arguments
 
@@ -502,12 +508,16 @@ names and gives the replacement.
 | `project` with `view: "info"` | `files: true` | `sections: ["files"]` |
 
 For project information, `sections` can include `entry_points`, `files`,
-`plugins` and `boundaries`. You can still select entry points, plugins
-and boundaries with the corresponding switches. Omit all selectors to
-get the default report. Mutation plans accept files and directories in
-`paths`.
+`plugins` and `boundaries`. Replace the four boolean parameters with one
+list, for example `sections: ["entry_points", "plugins"]`. Omit `sections`
+to get the default report. Mutation plans accept files and directories
+in `paths`.
 
 ### MCP calls
+
+For health reports, MCP and Node now omit findings when you set
+`summary: true`. Remove this option to keep the full report when you
+move from `check_health` to `analyze` with `kind: "health"`.
 
 | V3 tool | V4 call |
 | --- | --- |

@@ -288,6 +288,7 @@ fn counts_schema(mut schema: Value) -> Result<Value, String> {
         .ok_or_else(|| "missing report properties".to_owned())?;
     properties.retain(|key, _| fallow_output::wire::SUMMARY_FIELDS.contains(&key.as_str()));
     for (key, name) in [
+        ("vital_signs", "VitalSignCounts"),
         ("health", "HealthReportSectionSummary"),
         ("duplication", "CombinedDuplicationSectionSummary"),
         ("dead_code", "DeadCodeCounts"),
@@ -299,6 +300,12 @@ fn counts_schema(mut schema: Value) -> Result<Value, String> {
         if let Some(block) = properties.get_mut(key) {
             *block = reference(name);
         }
+    }
+    if let Some(groups) = properties.get_mut("groups") {
+        let item = groups["items"]["$ref"]
+            .as_str()
+            .ok_or("missing group schema")?;
+        groups["items"] = json!({"$ref":format!("{item}Summary")});
     }
     if let Some(architecture) = properties.get_mut("architecture") {
         remove(architecture, "findings");
@@ -314,7 +321,16 @@ fn counts_schema(mut schema: Value) -> Result<Value, String> {
 }
 
 fn project_summaries(defs: &mut Definitions) -> Result<(), String> {
+    let mut vital_signs = defs["VitalSigns"].clone();
+    vital_signs["properties"]
+        .as_object_mut()
+        .ok_or("missing vital signs")?
+        .retain(|key, _| fallow_output::wire::SUMMARY_VITAL_SIGNS.contains(&key.as_str()));
+    defs.insert("VitalSignCounts".into(), vital_signs);
     for (name, source) in [
+        ("CheckGroupedEntrySummary", "CheckGroupedEntry"),
+        ("DuplicationGroupSummary", "DuplicationGroup"),
+        ("HealthGroupSummary", "HealthGroup"),
         ("HealthReportSectionSummary", "HealthReportSection"),
         (
             "CombinedDuplicationSectionSummary",
@@ -339,16 +355,30 @@ fn project_summaries(defs: &mut Definitions) -> Result<(), String> {
         );
     }
     defs.insert("DiffRiskCounts".into(), json!({
-        "type":"object", "properties":{"total_findings":{"type":"integer","minimum":0}}, "required":["total_findings"]
+        "type":"object", "properties":{"total_findings":{"type":"integer","minimum":0}}, "required":["total_findings"], "not":{"required":["findings"]}
     }));
     for &(name, detail) in super::root_variants::SUMMARY_VARIANTS {
         let mut summary = counts_schema(defs[name].clone())?;
-        if name == "CombinedOutput" {
+        if detail == "groups" {
+            // An empty group list matches the full schema. Only a group without
+            // findings distinguishes a summary from a full report.
+            summary["properties"]["groups"]["contains"] = json!({"not":{"required":["findings"]}});
+        } else if detail.is_empty() {
             // With no sections the full schema already matches. Keep oneOf disjoint.
-            summary["anyOf"] = json!([
-                {"required":["dead_code"]}, {"required":["architecture"]},
-                {"required":["health"]}, {"required":["duplication"]}
-            ]);
+            let sections = [
+                "dead_code",
+                "architecture",
+                "health",
+                "duplication",
+                "diff_risk",
+            ];
+            summary["anyOf"] = Value::Array(
+                sections
+                    .into_iter()
+                    .filter(|key| summary["properties"].get(key).is_some())
+                    .map(|key| json!({"required":[key]}))
+                    .collect(),
+            );
             summary["properties"]["architecture"]["not"] = json!({"required":["findings"]});
         } else {
             summary["not"] = json!({"required":[detail]});

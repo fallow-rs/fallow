@@ -445,6 +445,40 @@ pub(crate) fn write_duplication_json_file(report: &DuplicationReport, ctx: &mut 
     });
 }
 
+fn print_check_summary(results: &AnalysisResults, ctx: &ReportContext<'_>) {
+    human::check::print_check_summary(
+        results,
+        ctx.rules,
+        ctx.elapsed,
+        ctx.flags.contains(ReportContextFlags::QUIET),
+        human::check::SummaryStyle {
+            heading: ctx
+                .flags
+                .contains(ReportContextFlags::SUMMARY_HEADING)
+                .then_some(if ctx.architecture_layout == ArchitectureLayout::Only {
+                    "Architecture Summary"
+                } else {
+                    "Dead Code Summary"
+                }),
+            layout: ctx.architecture_layout,
+        },
+        human::check::RunStatus {
+            run_fails: run_fails(ctx),
+            failed_parse_files: ctx.failed_parse_files,
+        },
+    );
+    if let Some(resolver) = &ctx.group_by {
+        for group in grouping::group_analysis_results(results, ctx.root, resolver) {
+            let total = group.results.total_findings();
+            sink::outln!(
+                "  {}: {total} finding{}",
+                fallow_output::display_text(&group.key),
+                plural(total)
+            );
+        }
+    }
+}
+
 /// Print analysis results in the configured format.
 /// Returns exit code 2 if serialization fails, SUCCESS otherwise.
 ///
@@ -470,27 +504,7 @@ pub(crate) fn print_results(
     match output {
         OutputFormat::Human => {
             if ctx.flags.contains(ReportContextFlags::SUMMARY) {
-                human::check::print_check_summary(
-                    results,
-                    ctx.rules,
-                    ctx.elapsed,
-                    ctx.flags.contains(ReportContextFlags::QUIET),
-                    human::check::SummaryStyle {
-                        heading: ctx
-                            .flags
-                            .contains(ReportContextFlags::SUMMARY_HEADING)
-                            .then_some(if ctx.architecture_layout == ArchitectureLayout::Only {
-                                "Architecture Summary"
-                            } else {
-                                "Dead Code Summary"
-                            }),
-                        layout: ctx.architecture_layout,
-                    },
-                    human::check::RunStatus {
-                        run_fails: run_fails(ctx),
-                        failed_parse_files: ctx.failed_parse_files,
-                    },
-                );
+                print_check_summary(results, ctx);
             } else {
                 human::print_human(&human::PrintHumanInput {
                     results,
@@ -817,6 +831,21 @@ pub(crate) fn print_duplication_report(
                     ctx.flags.contains(ReportContextFlags::SUMMARY_HEADING),
                     duplication_run_fails(ctx),
                 );
+                if let Some(resolver) = &ctx.group_by {
+                    let grouping = duplication_grouping::build_duplication_grouping(
+                        report, ctx.root, resolver,
+                    );
+                    for group in grouping.groups {
+                        sink::outln!(
+                            "  {}: {} clone group{}, {} duplicated line{}",
+                            fallow_output::display_text(&group.key),
+                            group.stats.clone_groups,
+                            plural(group.stats.clone_groups),
+                            group.stats.duplicated_lines,
+                            plural(group.stats.duplicated_lines)
+                        );
+                    }
+                }
             } else {
                 human::print_duplication_human(
                     report,
@@ -1265,6 +1294,18 @@ fn print_health_human_report(
             ctx.flags.contains(ReportContextFlags::QUIET),
             ctx.flags.contains(ReportContextFlags::SUMMARY_HEADING),
         );
+        if let Some(grouping) = grouping {
+            for group in fallow_output::health_groups_in_display_order(&grouping.groups) {
+                sink::outln!(
+                    "  {}: {} file{}, {} function{} above threshold",
+                    fallow_output::display_text(&group.key),
+                    group.files_analyzed,
+                    plural(group.files_analyzed),
+                    group.functions_above_threshold,
+                    plural(group.functions_above_threshold)
+                );
+            }
+        }
         return;
     }
     human::print_health_human(&human::PrintHealthHumanInput {

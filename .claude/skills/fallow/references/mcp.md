@@ -151,9 +151,9 @@ The hosted data is context. It never proves that code is dead: the delete rule o
 
 Most tools accept `root`, `config`, `no_cache`, and `threads` params. The `code_execute` tool takes `code`, optional `root`, `timeout_ms`, and `max_output_bytes`.
 
-Set `summary: true` for counts without individual findings. Use it with any `analyze` kind, `audit` with view `report` or `brief`, or `security`. This matches CLI `--summary --format json`. Read `summary.total_findings`, `total_flags` for flags or `summary.security_findings` for security. A summary omits the finding lists. The exit code and gate outcomes stay the same.
+Set `summary: true` for counts without individual findings. Use it with any `analyze` kind, `audit` with view `report` or `brief`, or `security`. This matches CLI `--summary --format json`. For dead code, architecture, duplication and health, use `group_by` to get counts for each group. Read `summary.total_findings`, `total_flags` for flags or `summary.security_findings` for security. A summary omits the finding lists. The exit code and gate outcomes stay the same.
 
-Use `file` for one file and `files` for a list. Use `files` to limit dead-code and architecture reports, suppressions, security reports and similar-code searches. For project information, use `sections: ["files"]` to list files. Mutation plans accept files and directories in `paths`.
+Use `file` for one file and `files` for a list. Use `files` to limit dead-code and architecture reports, suppressions, security reports and similar-code searches. For project information, select `entry_points`, `files`, `plugins` or `boundaries` in one list, for example `sections: ["files", "plugins"]`. Mutation plans accept files and directories in `paths`.
 
 | Task | Arguments for `inspect` |
 | --- | --- |
