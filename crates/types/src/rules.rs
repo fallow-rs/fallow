@@ -407,6 +407,10 @@ macro_rules! rules {
         impl Rule {
             /// Rules in table order.
             pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
+            /// The public SARIF and CodeClimate identifier.
+            pub const fn report_id(self) -> &'static str {
+                match self { $(Self::$variant => concat!("fallow/", $code),)* }
+            }
             /// Number of rules in the registry.
             pub const COUNT: usize = Self::ALL.len();
 
@@ -943,6 +947,10 @@ rules! {
         selector: None, shared_mcp: false, lsp: false,
         suppress: None,
     }
+    InvalidSuppressionMarker = 314, "invalid-suppression-marker", "Invalid Suppression Marker", "duplication" {
+        selector: None, shared_mcp: false, lsp: false,
+        suppress: None,
+    }
     SharedState = 207, "shared-state", "Shared-state inventory", "architecture" {
         selector: Some(Selector::SharedState), shared_mcp: false, lsp: false,
         suppress: Line,
@@ -1254,6 +1262,8 @@ pub enum RuleSurface {
     DeadCode,
     /// Cycles, boundaries and policy rules.
     Architecture,
+    /// Clone and suppression findings.
+    Duplication,
     /// Health thresholds and coverage gaps.
     Health,
     /// Security candidates.
@@ -1344,7 +1354,12 @@ pub const RULE_GROUPS: &[(&str, RuleSet)] = &[
             .union(Selector::PackageCycles.rules()),
     ),
     ("boundaries", Selector::BoundaryViolations.rules()),
-    ("suppressions", Selector::StaleSuppressions.rules()),
+    (
+        "suppressions",
+        Selector::StaleSuppressions
+            .rules()
+            .with(Rule::InvalidSuppressionMarker),
+    ),
 ];
 
 /// Resolve a group token without treating it as an individual code.
@@ -1365,6 +1380,9 @@ const fn rule_surface(
         Some(selector) if selector.architecture_flag().is_some() => Some(RuleSurface::Architecture),
         Some(_) => Some(RuleSurface::DeadCode),
         None => match rule {
+            Rule::CodeDuplication | Rule::InvalidSuppressionMarker => {
+                Some(RuleSurface::Duplication)
+            }
             _ if matches!(category.as_bytes(), b"health") => Some(RuleSurface::Health),
             _ if matches!(category.as_bytes(), b"security") => Some(RuleSurface::Security),
             Rule::PropDrilling | Rule::ThinWrapper | Rule::DuplicatePropShape => {
@@ -1385,15 +1403,14 @@ impl RuleDescriptor {
 impl RuleSurface {
     /// Names and their exact membership, in stable suggestion order.
     pub fn names(self) -> impl Iterator<Item = (&'static str, RuleSet)> {
-        let groups = RULE_GROUPS.iter().copied().filter(move |(_, rules)| {
-            rules
-                .iter()
-                .next()
-                .is_some_and(|rule| rule.descriptor().surface() == Some(self))
+        let available = self.rules();
+        let groups = RULE_GROUPS.iter().filter_map(move |&(name, rules)| {
+            let members = rules.intersection(available);
+            (!members.is_empty()).then_some((name, members))
         });
         let codes = RULES
             .iter()
-            .filter(move |row| row.surface() == Some(self))
+            .filter(move |row| available.contains(row.rule))
             .map(|row| (row.code, RuleSet::empty().with(row.rule)));
         groups
             .map(|(name, set)| (name, set.as_group()))
@@ -1404,7 +1421,10 @@ impl RuleSurface {
     pub fn rules(self) -> RuleSet {
         RULES
             .iter()
-            .filter(|row| row.surface() == Some(self))
+            .filter(|row| {
+                row.surface() == Some(self)
+                    || (self == Self::Duplication && row.rule == Rule::StaleSuppression)
+            })
             .fold(RuleSet::empty(), |set, row| set.with(row.rule))
     }
 }
@@ -1442,6 +1462,7 @@ pub fn resolve_rule_names<'a>(
             (RuleSurface::DeadCode, "dead-code"),
             (RuleSurface::Architecture, "architecture"),
             (RuleSurface::Health, "health"),
+            (RuleSurface::Duplication, "duplication"),
             (RuleSurface::Security, "security"),
         ]
         .into_iter()
@@ -1483,8 +1504,9 @@ impl RuleSet {
         RULE_GROUPS
             .iter()
             .copied()
-            .find(|(_, set)| {
-                set.contains(rule) && set.difference(self).is_empty() && !self.names_code(rule)
+            .find_map(|(name, set)| {
+                let members = set.intersection(self);
+                (members.contains(rule) && !self.names_code(rule)).then_some((name, members))
             })
             .unwrap_or_else(|| (row.code, Self::empty().with(rule)))
     }

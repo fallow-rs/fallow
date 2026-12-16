@@ -1390,6 +1390,14 @@ pub fn build_duplication_compact_lines(
             ));
         }
     }
+    for marker in &report.range_marker_problems {
+        lines.push(format!(
+            "invalid-suppression-marker:{}:{}:{}",
+            compact_path(&marker.path, root),
+            marker.problem.line,
+            marker.problem.kind.description()
+        ));
+    }
     lines.extend(
         report
             .stale_suppressions

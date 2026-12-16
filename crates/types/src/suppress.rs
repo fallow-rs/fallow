@@ -158,6 +158,7 @@ pub const NON_CORE_KINDS: &[Rule] = &[
     Rule::UntestedExport,
     Rule::FeatureFlag,
     Rule::CodeDuplication,
+    Rule::InvalidSuppressionMarker,
     Rule::CssTokenDrift,
     Rule::CssDuplicateBlock,
     Rule::CssSelectorComplexity,
@@ -640,6 +641,18 @@ pub struct RangeMarkerProblem {
     /// `unsupported_kind`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+}
+
+impl RangeMarkerProblem {
+    /// Name the unsupported token when one marker has more than one problem.
+    #[must_use]
+    pub fn description(&self) -> String {
+        let message = self.kind.description();
+        match &self.token {
+            Some(token) => format!("{message} (`{token}`)"),
+            None => message.to_owned(),
+        }
+    }
 }
 
 /// A suppression token that did not parse to any known `Rule`.

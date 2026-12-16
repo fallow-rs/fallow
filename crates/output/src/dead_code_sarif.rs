@@ -1198,8 +1198,17 @@ fn build_sarif_rules(
 ) -> Vec<serde_json::Value> {
     let mut sarif_rules = Vec::new();
     for contract in finding_output_contracts() {
-        for rule_id in contract.sarif_rule_ids {
-            let severity = sarif_rule_severity(rules, contract.code, &rule_id);
+        // The two suppression rules share one result array.
+        let missing_reason = (contract.code == "stale-suppression").then(|| {
+            fallow_types::rules::Rule::MissingSuppressionReason
+                .report_id()
+                .to_owned()
+        });
+        for rule_id in contract.sarif_rule_ids.into_iter().chain(missing_reason) {
+            let severity = dead_code_rule_severity(rules, rule_id.trim_start_matches("fallow/"))
+                .unwrap_or_else(|| {
+                    panic!("dead-code SARIF rule {rule_id} has no severity mapping")
+                });
             let description = finding_sarif_rule_description(&rule_id).unwrap_or_else(|| {
                 panic!("dead-code SARIF rule {rule_id} is missing finding metadata")
             });
@@ -1213,20 +1222,8 @@ fn build_sarif_rules(
     sarif_rules
 }
 
-fn sarif_rule_severity(rules: &RulesConfig, finding_code: &str, rule_id: &str) -> Severity {
-    if rule_id == "fallow/missing-suppression-reason" {
-        return rules.require_suppression_reason;
-    }
-    dead_code_rule_severity(rules, finding_code)
-        .unwrap_or_else(|| panic!("dead-code SARIF rule {rule_id} has no severity mapping"))
-}
-
-/// Builds the complete SARIF `run` value for a dead-code analysis.
-///
-/// Emits one SARIF result per finding across every dead-code finding kind,
-/// mapping each configured rule severity to a SARIF level. `rule_builder`
-/// constructs the tool-driver rule object for a `(rule id, name, help URI)`
-/// triple so the caller controls rule metadata.
+/// Build one SARIF result per dead-code finding. The caller supplies
+/// the rule metadata and the configuration sets the default levels.
 #[must_use]
 pub fn build_dead_code_sarif(
     results: &AnalysisResults,

@@ -524,6 +524,16 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "invalid-suppression-marker",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("invalid-suppression-marker", "files", "package.json", true),
+            file!("invalid-suppression-marker", "files", "src/index.ts", false),
+        ],
+    },
+    RuleExample {
         rule: "jquery-html",
         args: &[],
         anchor: ExampleAnchor::Line,

@@ -479,6 +479,7 @@ fn build_security_output(input: SecurityOutputInput<'_, '_>) -> SecurityOutput {
             input.config,
             &input.configured_severities,
             &input.effective_severities,
+            &input.findings,
         ),
         meta: input
             .opts
@@ -607,8 +608,26 @@ fn security_output_config(
     config: &fallow_config::ResolvedConfig,
     configured: &fallow_config::SecurityLevels,
     effective: &fallow_config::SecurityLevels,
+    findings: &[SecurityFinding],
 ) -> SecurityOutputConfig {
+    let mut severity_overrides = std::collections::BTreeMap::new();
+    if !config.overrides.is_empty() {
+        for finding in findings {
+            let Some(rule) = finding
+                .category
+                .as_deref()
+                .and_then(fallow_types::rules::Rule::from_code)
+            else {
+                continue;
+            };
+            let severity = resolve_security_finding_severity(config, finding);
+            if effective.get(rule) != Some(severity) {
+                severity_overrides.insert(finding.finding_id.clone(), severity);
+            }
+        }
+    }
     SecurityOutputConfig {
+        severity_overrides,
         rules: fallow_types::rules::RuleSurface::Security
             .rules()
             .iter()

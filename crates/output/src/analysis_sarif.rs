@@ -56,7 +56,10 @@ pub fn extend_sarif_runs_with_duplication(
     input: DuplicationSarifInput<'_>,
     category: &str,
 ) {
-    if input.report.clone_groups.is_empty() && input.report.stale_suppressions.is_empty() {
+    if input.report.clone_groups.is_empty()
+        && input.report.stale_suppressions.is_empty()
+        && input.report.range_marker_problems.is_empty()
+    {
         return;
     }
     // A grade list of another length does not belong to this report, so no
@@ -144,6 +147,30 @@ fn build_duplication_sarif_with_group(
         "Duplicated code block",
         "warning",
     )];
+    if !report.range_marker_problems.is_empty() {
+        let id = fallow_types::rules::Rule::InvalidSuppressionMarker.report_id();
+        let mut highest = "warning";
+        for marker in &report.range_marker_problems {
+            let line = marker.problem.line;
+            let level = if marker.effective_severity
+                == Some(fallow_types::output_dead_code::EffectiveSeverity::Error)
+            {
+                highest = "error";
+                "error"
+            } else {
+                "warning"
+            };
+            sarif_results.push(sarif_result_with_snippet(
+                id,
+                level,
+                &marker.problem.description(),
+                &relative_uri(&marker.path, root),
+                Some((line, 1)),
+                snippets.line(&marker.path, line).as_deref(),
+            ));
+        }
+        rules.push(rule_builder(id, "Invalid suppression marker", highest));
+    }
     let stale_level = push_stale_marker_results(report, root, &mut sarif_results, &mut snippets);
     if let Some(level) = stale_level {
         rules.push(rule_builder(

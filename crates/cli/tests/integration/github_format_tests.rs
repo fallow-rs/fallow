@@ -290,7 +290,7 @@ fn consumer_contract_audit_annotations_include_styling_once() {
     let health = json!({ "styling_findings": [
         { "path": "z/button.tsx", "line": 7, "code": "css-token-drift", "value": "w-[13px]", "introduced": true, "effective_severity": "error" },
         { "path": "a/old.css", "line": 2, "code": "css-token-drift", "value": "old", "introduced": false, "effective_severity": "warn" }
-    ], "findings": [{ "path": "src/complex.ts", "line": 4, "name": "complex", "severity": "high", "effective_severity": "error" }] });
+    ], "findings": [{ "path": "src/complex.ts", "line": 4, "name": "complex", "severity": "high", "exceeded": "cognitive", "effective_severity": "error" }] });
     let env =
         json!({ "kind": "audit", "attribution": { "gate": "new-only" }, "complexity": health });
     let annotations = render_annotations(EnvelopeKind::Audit, &env, &plain_options());
@@ -496,7 +496,7 @@ fn audit_envelope() -> Value {
         },
         "complexity": {
             "findings": [
-                { "path": "src/gnarly.ts", "line": 88, "name": "bigSwitch", "severity": "high", "cyclomatic": 24, "cognitive": 18, "crap": 42.5, "coverage_tier": "partial", "introduced": true }
+                { "path": "src/gnarly.ts", "line": 88, "name": "bigSwitch", "severity": "high", "exceeded": "cognitive", "cyclomatic": 24, "cognitive": 18, "crap": 42.5, "coverage_tier": "partial", "introduced": true }
             ],
             "summary": { "coverage_model": "istanbul", "istanbul_matched": 12, "istanbul_total": 40, "istanbul_files_matched": 5, "istanbul_files_total": 5 }
         },
@@ -521,7 +521,7 @@ fn security_envelope() -> Value {
         "summary": { "security_findings": 2 },
         "security_findings": [
             {
-                "kind": "tainted-sink", "severity": "high",
+                "kind": "tainted-sink", "category": "command-injection", "severity": "high",
                 "path": "src/routes/exec.ts", "line": 17, "col": 8,
                 "evidence": "Non-literal command passed to child_process.exec().",
                 "candidate": { "sink": { "callee": "child_process.exec" } }

@@ -84,7 +84,8 @@ The `generated:rules` table below is regenerated from `fallow schema` by scripts
 | `css-broken-reference` | `--only-rules css-broken-reference` | - | `// fallow-ignore-next-line css-broken-reference` | CSS or CSS-in-JS reference resolves to no stylesheet definition |
 | `untested-file` | `--only-rules untested-file` | - | `// fallow-ignore-file untested-file` | Runtime-reachable file has no test dependency path |
 | `untested-export` | `--only-rules untested-export` | - | `// fallow-ignore-file untested-export` | Runtime-reachable export has no test dependency path |
-| `code-duplication` | - | - | `// fallow-ignore-next-line code-duplication` | Duplicated code block; Reported by fallow duplication (and bare fallow / fallow audit) |
+| `code-duplication` | `--only-rules code-duplication` | - | `// fallow-ignore-next-line code-duplication` | Duplicated code block; Reported by fallow duplication (and bare fallow / fallow audit) |
+| `invalid-suppression-marker` | `--only-rules invalid-suppression-marker` | - | - | Invalid range marker for code duplication |
 | `feature-flag` | - | - | `// fallow-ignore-next-line feature-flag` | Feature flag detected by `fallow flags` |
 | `flag-retirement-candidate` | - | - | - | Feature flag is a retirement candidate |
 | `server-only-import` | `--only-rules server-only-import` | - | `// fallow-ignore-file server-only-import` | Client code imports a server-only module |

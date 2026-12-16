@@ -20,12 +20,11 @@ use fallow_cli::report::{
     },
 };
 use fallow_config::RulesConfig;
-use fallow_output::codeclimate_findings_to_value;
-use fallow_output::duplication_output::build_duplication_codeclimate;
 use fallow_output::*;
 use fallow_output::{
     build_dead_code_codeclimate as build_codeclimate, build_dead_code_sarif as build_api_sarif,
     build_health_codeclimate, build_health_sarif as build_api_health_sarif,
+    duplication_output::build_duplication_codeclimate,
 };
 use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationReport, DuplicationStats};
 use fallow_types::extract::MemberKind;
@@ -668,6 +667,7 @@ fn mixed_severity_rules() -> RulesConfig {
         untested_export: fallow_config::Severity::Warn,
         feature_flags: fallow_config::Severity::Off,
         stale_suppressions: fallow_config::Severity::Warn,
+        invalid_suppression_marker: fallow_config::Severity::Warn,
         require_suppression_reason: fallow_config::Severity::Warn,
         unused_catalog_entries: fallow_config::Severity::Warn,
         empty_catalog_groups: fallow_config::Severity::Warn,

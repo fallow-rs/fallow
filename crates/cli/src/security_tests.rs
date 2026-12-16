@@ -105,6 +105,7 @@ fn sample_unresolved_callee_diagnostics(root: &Path) -> SecurityUnresolvedCallee
 
 fn test_output_config() -> SecurityOutputConfig {
     SecurityOutputConfig {
+        severity_overrides: std::collections::BTreeMap::new(),
         rules: [(
             "client-server-leak".to_owned(),
             engine::SecurityRuleSeverityConfig {

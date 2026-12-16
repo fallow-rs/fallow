@@ -23,7 +23,7 @@ struct HealthCodeClimateContext<'a> {
 impl HealthCodeClimateContext<'_> {
     fn complexity_finding(&self, finding: &ComplexityViolation) -> CodeClimateFinding {
         let path = codeclimate_path(&finding.path, self.root);
-        let check_name = complexity_check_name(finding);
+        let check_name = complexity_check_name(finding.exceeded);
         let line_str = finding.line.to_string();
         let fp = codeclimate_fingerprint_hash(&[check_name, &path, &line_str, &finding.name]);
         build_codeclimate_finding(CodeClimateFindingInput {
@@ -325,7 +325,9 @@ fn codeclimate_path(path: &Path, root: &Path) -> String {
     )
 }
 
-const fn coverage_intelligence_check_name(
+/// CI identity for a coverage recommendation.
+#[must_use]
+pub const fn coverage_intelligence_check_name(
     recommendation: CoverageIntelligenceRecommendation,
 ) -> &'static str {
     match recommendation {
@@ -344,8 +346,10 @@ const fn coverage_intelligence_check_name(
     }
 }
 
-const fn complexity_check_name(finding: &ComplexityViolation) -> &'static str {
-    match finding.exceeded {
+/// CI identity for a threshold, including combined thresholds from saved reports.
+#[must_use]
+pub const fn complexity_check_name(exceeded: ExceededThreshold) -> &'static str {
+    match exceeded {
         ExceededThreshold::Both | ExceededThreshold::Cyclomatic => {
             "fallow/high-cyclomatic-complexity"
         }
@@ -387,7 +391,9 @@ const fn styling_finding_severity(severity: StylingFindingSeverity) -> CodeClima
     }
 }
 
-const fn runtime_coverage_check_name(verdict: RuntimeCoverageVerdict) -> &'static str {
+/// CI identity for a runtime coverage verdict.
+#[must_use]
+pub const fn runtime_coverage_check_name(verdict: RuntimeCoverageVerdict) -> &'static str {
     match verdict {
         RuntimeCoverageVerdict::SafeToDelete => "fallow/runtime-safe-to-delete",
         RuntimeCoverageVerdict::ReviewRequired => "fallow/runtime-review-required",

@@ -651,9 +651,27 @@ pub struct RangeMarkerFinding {
     /// The line and the problem of the marker.
     #[serde(flatten)]
     pub problem: crate::suppress::RangeMarkerProblem,
+    /// Severity after file overrides and gate promotion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_severity: Option<crate::output_dead_code::EffectiveSeverity>,
 }
 
 impl DuplicationReport {
+    /// Count suppression findings that fail the error severity gate.
+    #[must_use]
+    pub fn marker_errors(&self) -> usize {
+        self.stale_suppressions
+            .iter()
+            .map(|m| m.effective_severity)
+            .chain(
+                self.range_marker_problems
+                    .iter()
+                    .map(|m| m.effective_severity),
+            )
+            .filter(|level| *level == Some(crate::output_dead_code::EffectiveSeverity::Error))
+            .count()
+    }
+
     /// Apply a report scope to both counted and advisory groups.
     pub fn retain_groups(&mut self, keep: impl Fn(&CloneGroup) -> bool) {
         self.clone_groups.retain(&keep);

@@ -110,14 +110,21 @@ enum TokenizeOutcome {
     Tokenized(Box<TokenizedFile>),
     /// A file too small to hold a clone, with its `code-duplication`
     /// markers. Each of those markers is stale.
-    TooSmall(PathBuf, Vec<Suppression>),
+    TooSmall(SmallFileMarkers),
+}
+
+#[derive(Clone)]
+struct SmallFileMarkers {
+    path: PathBuf,
+    suppressions: Vec<Suppression>,
+    range_problems: Vec<fallow_types::suppress::RangeMarkerProblem>,
 }
 
 /// The tokenized corpus of one run.
 #[derive(Clone)]
 struct TokenizedCorpus {
     files: Vec<TokenizedFile>,
-    small_files: Vec<(PathBuf, Vec<Suppression>)>,
+    small_files: Vec<SmallFileMarkers>,
     totals: crate::duplication::CorpusTotals,
 }
 
@@ -402,13 +409,6 @@ fn detect_and_postprocess_prepared(
         .collect();
     let ranges_by_file = range_mask::ranges_by_file(&file_data);
     range_mask::mask_range_tokens(&mut file_data);
-    let mut range_report = DuplicationReport::default();
-    range_mask::collect_problems(&mut range_report, &file_data);
-    if let Some(focus_files) = focus_files {
-        range_report
-            .range_marker_problems
-            .retain(|finding| focus_files.contains(&finding.path));
-    }
     let near_result = detect_near_matches(&mut file_data, config, normalization, focus_files);
 
     if file_data.len() >= config.min_corpus_size_for_shingle_filter {
@@ -480,7 +480,6 @@ fn detect_and_postprocess_prepared(
         filter(&mut advisory);
         report.near_clone_groups = advisory.clone_groups;
     }
-    report.range_marker_problems = range_report.range_marker_problems;
     let ignored = filter(&mut report);
     report.clone_families = families::group_into_families(&report.clone_groups, root);
     report.mirrored_directories =
@@ -619,7 +618,8 @@ pub fn detect_duplication_sharing_parse_with_delta(
         retain_full_corpus: delta_slot.is_some(),
         symlinks: &symlinks,
     });
-    let (report, ignored_clone_groups) = if let Some(slot) = delta_slot {
+    let problems = range_mask::collect_problems(&corpus, focus_files);
+    let (mut report, ignored_clone_groups) = if let Some(slot) = delta_slot {
         let captured = delta::capture_corpus_for_delta(corpus, slot, focus_files, config);
         let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
             config.mode,
@@ -639,6 +639,7 @@ pub fn detect_duplication_sharing_parse_with_delta(
     } else {
         detect_and_postprocess(root, config, corpus, focus_files, &symlinks)
     };
+    report.range_marker_problems = problems;
 
     let default_ignore_skips =
         build_default_ignore_skips(extra_ignores.as_ref(), &default_skip_counts);

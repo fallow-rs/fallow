@@ -102,7 +102,7 @@
       "section": "commands",
       "row": "duplication",
       "column": "Key Flags",
-      "seed": "`--mode`, `--near`, `--min-tokens`, `--min-lines`, `--min-occurrences`, `--skip-local`, `--cross-language`, `--ignore-imports`"
+      "seed": "`--only-rules`, `--skip-rules`, `--mode`, `--near`, `--min-tokens`, `--min-lines`, `--min-occurrences`, `--skip-local`"
     },
     {
       "section": "commands",
@@ -1111,6 +1111,12 @@
       "row": "invalid-client-export",
       "column": "Description",
       "seed": "\"use client\" file exports a server-only / route-config name; Requires the project to declare next"
+    },
+    {
+      "section": "rules",
+      "row": "invalid-suppression-marker",
+      "column": "Description",
+      "seed": "Invalid range marker for code duplication"
     },
     {
       "section": "rules",

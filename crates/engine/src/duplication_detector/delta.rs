@@ -18,7 +18,6 @@ use super::{
     without_byte_order_mark,
 };
 use crate::results::DuplicationAnalysis;
-use crate::suppress::{self, Rule};
 
 /// Slot capturing HEAD's pre-detection tokenized corpus for an in-memory base
 /// duplication delta pass.
@@ -152,7 +151,7 @@ impl AuditDupeDeltaState {
             .retain(|file| !base_sources.contains_key(&file.path));
         self.corpus
             .small_files
-            .retain(|(path, _)| !base_sources.contains_key(path));
+            .retain(|file| !base_sources.contains_key(&file.path));
 
         for file in files {
             let Some(raw) = base_sources.get(&file.path) else {
@@ -162,8 +161,8 @@ impl AuditDupeDeltaState {
                 Some(TokenizeOutcome::Tokenized(tokenized)) => {
                     self.corpus.files.push(*tokenized);
                 }
-                Some(TokenizeOutcome::TooSmall(path, markers)) => {
-                    self.corpus.small_files.push((path, markers));
+                Some(TokenizeOutcome::TooSmall(markers)) => {
+                    self.corpus.small_files.push(markers);
                 }
                 None => {}
             }
@@ -174,9 +173,9 @@ impl AuditDupeDeltaState {
                 .copied()
                 .unwrap_or(usize::MAX)
         });
-        self.corpus.small_files.sort_by_key(|(path, _)| {
+        self.corpus.small_files.sort_by_key(|file| {
             file_order
-                .get(path.as_path())
+                .get(file.path.as_path())
                 .copied()
                 .unwrap_or(usize::MAX)
         });
@@ -193,8 +192,10 @@ impl AuditDupeDeltaState {
             tokens: detected().map(|file| file.hashed_tokens.len()).sum(),
         };
 
-        let (report, ignored_clone_groups) =
+        let problems = super::range_mask::collect_problems(&self.corpus, focus_files);
+        let (mut report, ignored_clone_groups) =
             detect_and_postprocess(root, config, self.corpus, focus_files, &symlinks);
+        report.range_marker_problems = problems;
         let default_ignore_skips =
             build_default_ignore_skips(extra_ignores.as_ref(), &default_skip_counts);
         DuplicationAnalysis {
@@ -215,26 +216,14 @@ fn tokenize_in_memory_file(
     }
     let source = without_byte_order_mark(raw);
     let file_tokens = tokenize_duplication_source(file, ctx, source);
-    let mut entry = token_cache_entry(source, file_tokens, ctx.normalization);
-    let suppressions = entry.suppressions.clone();
-    let range_problems = std::mem::take(&mut entry.range_problems);
-    if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < ctx.config.min_tokens {
-        let markers = stale_markers::stale_check_markers(&suppressions);
-        return (!markers.is_empty())
-            .then(|| TokenizeOutcome::TooSmall(file.path.clone(), markers));
-    }
-    let file_suppressed = suppress::is_file_suppressed(&suppressions, Rule::CodeDuplication);
-    Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
-        path: file.path.clone(),
-        hashed_tokens: std::mem::take(&mut entry.hashed_tokens),
-        file_tokens: entry.file_tokens,
-        metadata: None,
-        cache_hit: false,
-        suppressions,
-        range_problems,
-        file_suppressed,
-        detail: super::TokenDetail::Full,
-    })))
+    let entry = token_cache_entry(source, file_tokens, ctx.normalization);
+    super::shared_parse::tokenized_file_from_entry(
+        &file.path,
+        entry,
+        None,
+        false,
+        ctx.config.min_tokens,
+    )
 }
 
 #[cfg(test)]

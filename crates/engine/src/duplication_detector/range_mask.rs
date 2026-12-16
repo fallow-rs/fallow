@@ -14,6 +14,7 @@ use rustc_hash::FxHashMap;
 use super::TokenizedFile;
 use super::tokenize::{FileTokens, TokenKindRef};
 use super::types::DuplicationReport;
+
 use crate::suppress::Suppression;
 
 /// Drop the markers whose text is inside a string or template literal
@@ -143,20 +144,32 @@ pub(super) fn drop_instances_in_ranges(
     });
 }
 
-/// Move the range marker problems of each file into the report.
-pub(super) fn collect_problems(report: &mut DuplicationReport, files: &[TokenizedFile]) {
-    report.range_marker_problems = files
+/// Collect marker findings before clone size and file suppression filters run.
+pub(super) fn collect_problems(
+    corpus: &super::TokenizedCorpus,
+    focus: Option<&rustc_hash::FxHashSet<PathBuf>>,
+) -> Vec<RangeMarkerFinding> {
+    let files = corpus
+        .files
         .iter()
-        .flat_map(|file| {
-            file.range_problems
-                .iter()
-                .map(|problem| RangeMarkerFinding {
-                    path: file.path.clone(),
-                    problem: problem.clone(),
-                })
+        .map(|file| (&file.path, &file.range_problems));
+    let small = corpus
+        .small_files
+        .iter()
+        .map(|file| (&file.path, &file.range_problems));
+    let mut findings: Vec<_> = files
+        .chain(small)
+        .filter(|(path, problems)| {
+            !problems.is_empty() && focus.is_none_or(|paths| paths.contains(*path))
+        })
+        .flat_map(|(path, problems)| {
+            problems.iter().map(|problem| RangeMarkerFinding {
+                path: path.clone(),
+                problem: problem.clone(),
+                effective_severity: None,
+            })
         })
         .collect();
-    report
-        .range_marker_problems
-        .sort_by(|a, b| (&a.path, a.problem.line).cmp(&(&b.path, b.problem.line)));
+    findings.sort_by(|a, b| (&a.path, a.problem.line).cmp(&(&b.path, b.problem.line)));
+    findings
 }

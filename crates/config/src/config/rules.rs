@@ -509,6 +509,9 @@ pub struct RulesConfig {
     /// any finding. Defaults to `warn`.
     #[serde(default = "Severity::default_warn", rename = "stale-suppression")]
     pub stale_suppressions: Severity,
+    /// Invalid range markers for code duplication.
+    #[serde(default = "Severity::default_warn")]
+    pub invalid_suppression_marker: Severity,
     /// Require every `fallow-ignore-*` comment and `@expected-unused` tag to
     /// include a `-- <reason>` explanation. Opt-in; defaults to `off`.
     #[serde(
@@ -768,6 +771,7 @@ impl Default for RulesConfig {
             untested_export: Severity::Off,
             feature_flags: Severity::Off,
             stale_suppressions: Severity::Warn,
+            invalid_suppression_marker: Severity::Warn,
             require_suppression_reason: Severity::Off,
             unused_catalog_entries: Severity::Warn,
             empty_catalog_groups: Severity::Warn,
@@ -868,6 +872,7 @@ rule_severities! {
     Rule::LongFile => complexity_file_lines,
     Rule::FeatureFlag => feature_flags,
     Rule::StaleSuppression => stale_suppressions,
+    Rule::InvalidSuppressionMarker => invalid_suppression_marker,
     Rule::UnusedCatalogEntry => unused_catalog_entries,
     Rule::EmptyCatalogGroup => empty_catalog_groups,
     Rule::UnresolvedCatalogReference => unresolved_catalog_references,
@@ -1043,6 +1048,7 @@ impl RulesConfig {
                 untested_export,
                 feature_flags,
                 stale_suppressions,
+                invalid_suppression_marker,
                 require_suppression_reason,
                 unused_catalog_entries,
                 empty_catalog_groups,
@@ -1564,6 +1570,9 @@ pub struct PartialRulesConfig {
         rename = "stale-suppression"
     )]
     pub stale_suppressions: Option<Severity>,
+    /// Override the severity of invalid range markers in matching files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invalid_suppression_marker: Option<Severity>,
     /// Override severity for `missing-suppression-reason` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
@@ -1700,6 +1709,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "insecure-temp-file",
     "introduced-clone-group",
     "invalid-client-export",
+    "invalid-suppression-marker",
     "jquery-html",
     "jwt-alg-none",
     "jwt-verify-missing-algorithms",

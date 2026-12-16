@@ -66,6 +66,25 @@ pub(crate) fn refresh_scoped_report(report: &mut DuplicationReport, root: &Path)
     report.sort();
 }
 
+/// Keep only findings selected for the duplication command.
+pub fn filter_rules(
+    report: &mut DuplicationReport,
+    selected: fallow_types::rules::RuleSet,
+    root: &Path,
+) {
+    use fallow_types::rules::Rule;
+    if !selected.contains(Rule::CodeDuplication) {
+        report.retain_groups(|_| false);
+        refresh_scoped_report(report, root);
+    }
+    if !selected.contains(Rule::StaleSuppression) {
+        report.stale_suppressions.clear();
+    }
+    if !selected.contains(Rule::InvalidSuppressionMarker) {
+        report.range_marker_problems.clear();
+    }
+}
+
 /// Statistics of `groups`, with every instance of each group, against
 /// `totals`.
 #[must_use]
@@ -227,7 +246,7 @@ pub(crate) fn source_token_kinds_equivalent(
         })
 }
 
-pub use crate::effective_severity::apply_duplication_stale_severities;
+pub use crate::effective_severity::apply_duplication_marker_severities;
 
 /// `config` with the stale-marker check of clone detection turned off when
 /// the `stale-suppression` rule of `project` is `off` for every file.

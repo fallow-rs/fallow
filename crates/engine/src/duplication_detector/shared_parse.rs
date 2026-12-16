@@ -251,8 +251,13 @@ pub(super) fn tokenized_file_from_entry(
     let range_problems = std::mem::take(&mut entry.range_problems);
     if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < min_tokens {
         let markers = stale_markers::stale_check_markers(&suppressions);
-        return (!markers.is_empty())
-            .then(|| TokenizeOutcome::TooSmall(path.to_path_buf(), markers));
+        return (!markers.is_empty() || !range_problems.is_empty()).then(|| {
+            TokenizeOutcome::TooSmall(super::SmallFileMarkers {
+                path: path.to_path_buf(),
+                suppressions: markers,
+                range_problems,
+            })
+        });
     }
     let file_suppressed = suppress::is_file_suppressed(&suppressions, Rule::CodeDuplication);
     Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {

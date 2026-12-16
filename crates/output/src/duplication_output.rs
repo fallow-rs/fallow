@@ -871,6 +871,33 @@ pub fn build_duplication_codeclimate<M: CloneMetadata>(
         }
     }
     push_stale_marker_findings(&mut findings, report, root);
+    for marker in &report.range_marker_problems {
+        let path = codeclimate_path(&marker.path, root);
+        let line = marker.problem.line;
+        let check_name = fallow_types::rules::Rule::InvalidSuppressionMarker.report_id();
+        let severity = if marker.effective_severity
+            == Some(fallow_types::output_dead_code::EffectiveSeverity::Error)
+        {
+            CodeClimateSeverity::Major
+        } else {
+            CodeClimateSeverity::Minor
+        };
+        findings.push(crate::build_codeclimate_finding(CodeClimateFindingInput {
+            check_name,
+            description: &marker.problem.description(),
+            severity,
+            category: "Bug Risk",
+            path: &path,
+            begin_line: Some(line),
+            fingerprint: &codeclimate_fingerprint_hash(&[
+                check_name,
+                &path,
+                &line.to_string(),
+                &marker.problem.kind.to_code().to_string(),
+                marker.problem.token.as_deref().unwrap_or_default(),
+            ]),
+        }));
+    }
 
     findings
 }

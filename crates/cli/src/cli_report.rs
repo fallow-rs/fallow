@@ -361,12 +361,6 @@ fn validate_report_target(target: ReportTarget, kind: EnvelopeKind) -> Result<()
     {
         return Err(crate::report::saved_markdown_unsupported(kind));
     }
-    if matches!(target, ReportTarget::CodeClimate) && kind == EnvelopeKind::Security {
-        return Err(
-            "fallow security supports --format human, json, sarif, github-annotations, or github-summary only."
-                .to_owned(),
-        );
-    }
     if matches!(target, ReportTarget::PrComment(_) | ReportTarget::Review(_))
         && matches!(kind, EnvelopeKind::Security | EnvelopeKind::Fix)
     {
@@ -383,6 +377,7 @@ fn validate_saved_report_envelope(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
 ) -> Result<(), String> {
+    github_annotations::validate_saved_rules(kind, envelope)?;
     match kind {
         EnvelopeKind::Security => fallow_output::validate_saved_security_envelope(envelope),
         EnvelopeKind::Fix if envelope["fixes"].is_array() && envelope["total_fixed"].is_u64() => {

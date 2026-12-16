@@ -604,6 +604,8 @@ fn mcp_tools_and_resources_are_in_the_reference() {
     );
 }
 
+const RULES_HEADING: &str = "Rules";
+
 #[test]
 fn duplication_options_carry_their_help_heading() {
     let doc = reference();
@@ -611,9 +613,10 @@ fn duplication_options_carry_their_help_heading() {
     let duplication = &commands["duplication"];
     for option in duplication["options"].as_array().unwrap() {
         assert!(
-            option["help_heading"]
-                .as_str()
-                .is_some_and(|heading| ["Detection", "Output", "Gates"].contains(&heading)),
+            matches!(
+                option["help_heading"].as_str(),
+                Some("Detection" | "Output" | "Gates" | RULES_HEADING)
+            ),
             "{} has no duplication help heading",
             option["long"]
         );
@@ -631,7 +634,7 @@ const HELP_HEADINGS: &[&str] = &[
     "Project",
     "Scope",
     "Detection",
-    "Rules",
+    RULES_HEADING,
     "Sections",
     "Tracing",
     "Coverage",

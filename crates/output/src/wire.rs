@@ -152,6 +152,21 @@ fn finding(kind: &str, rule: &str, row: Value) -> Value {
             .into_iter()
             .find_map(|key| details.get(key)?.as_str())
             .unwrap_or_default();
+            let marker;
+            let name = if rule == "invalid-suppression-marker" {
+                let problem = details
+                    .get("problem")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let token = details
+                    .get("token")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                marker = format!("{problem}:{token}");
+                &marker
+            } else {
+                name
+            };
             let hash = fnv1a64_parts(&[
                 rule,
                 &location.path,
@@ -172,25 +187,29 @@ fn finding(kind: &str, rule: &str, row: Value) -> Value {
     })
 }
 
+/// Resolve a security candidate to a registered category.
+#[must_use]
+pub fn security_rule(row: &Value) -> Option<Rule> {
+    if row["category"].is_null() && row["kind"] == "client-server-leak" {
+        return Some(Rule::ClientServerLeak);
+    }
+    Rule::from_code(row["category"].as_str()?).filter(|rule| {
+        rule.descriptor().surface() == Some(fallow_types::rules::RuleSurface::Security)
+    })
+}
+
 /// The discriminator of a typed finding in the render model.
 fn report_code<'a>(key: &str, code: &'a str, row: &'a Value) -> Option<&'a str> {
     match key {
-        "security_findings" if row["category"].is_null() && row["kind"] == "client-server-leak" => {
-            Some("client-server-leak")
-        }
-        "security_findings" => row["category"].as_str().filter(|id| {
-            Rule::from_code(id).is_some_and(|rule| {
-                rule.descriptor().surface() == Some(fallow_types::rules::RuleSurface::Security)
-            })
-        }),
+        "security_findings" => security_rule(row).map(|rule| rule.descriptor().code),
         "styling_findings" => row["code"]
             .as_str()
             .filter(|id| id.starts_with("css-") && Rule::from_code(id).is_some()),
         "stale_suppressions" if row["missing_reason"] == true => Some("missing-suppression-reason"),
         "findings" => match row["exceeded"].as_str()? {
-            "cyclomatic" => Some("high-cyclomatic-complexity"),
+            "cyclomatic" | "both" => Some("high-cyclomatic-complexity"),
             "cognitive" => Some("high-cognitive-complexity"),
-            "crap" => Some("high-crap-score"),
+            "crap" | "cyclomatic_crap" | "cognitive_crap" | "all" => Some("high-crap-score"),
             "file_lines" => Some("long-file"),
             _ => None,
         },
@@ -207,6 +226,7 @@ const HEALTH: &[(&str, &str)] = &[
 ];
 const DUPLICATION: &[(&str, &str)] = &[
     ("clone_groups", "code-duplication"),
+    ("range_marker_problems", "invalid-suppression-marker"),
     ("stale_suppressions", "stale-suppression"),
 ];
 const SECURITY: &[(&str, &str)] = &[("security_findings", "security")];
@@ -554,8 +574,19 @@ fn restore_rows(body: &mut Object, kind: &str) -> Result<Counts, String> {
         let Some((key, _)) =
             families(kind).find(|(key, code)| report_code(key, code, &row) == Some(rule.as_str()))
         else {
+            let field = match kind {
+                "security" => "category",
+                "health" if row.get("code").is_some() => "code",
+                "health" => "exceeded",
+                _ => "rule",
+            };
+            let value = if field == "rule" {
+                json!(rule)
+            } else {
+                row[field].clone()
+            };
             return Err(format!(
-                "unsupported {kind} rule {rule}. Use the Fallow version that wrote the report."
+                "unsupported {kind} rule {rule} with `{field}` value {value}. Use the Fallow version that wrote the report."
             ));
         };
         let Value::Object(fields) = row else {

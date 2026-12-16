@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn all_warning_rules() -> RulesConfig {
+pub(super) fn all_warning_rules() -> RulesConfig {
     RulesConfig {
         unused_files: Severity::Warn,
         unused_exports: Severity::Warn,
@@ -67,6 +67,7 @@ fn all_warning_rules() -> RulesConfig {
         untested_export: Severity::Warn,
         feature_flags: Severity::Warn,
         stale_suppressions: Severity::Warn,
+        invalid_suppression_marker: Severity::Warn,
         require_suppression_reason: Severity::Warn,
         unused_catalog_entries: Severity::Warn,
         empty_catalog_groups: Severity::Warn,
@@ -181,6 +182,7 @@ fn promote_warns_to_errors_preserves_off() {
         untested_export: Severity::Off,
         feature_flags: Severity::Off,
         stale_suppressions: Severity::Off,
+        invalid_suppression_marker: Severity::Off,
         require_suppression_reason: Severity::Off,
         unused_catalog_entries: Severity::Off,
         empty_catalog_groups: Severity::Off,

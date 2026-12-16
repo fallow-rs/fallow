@@ -695,6 +695,7 @@ fn dispatch_duplication_command(
     dispatch: &DispatchContext<'_>,
 ) -> ExitCode {
     let crate::cli_args::DuplicationArgs {
+        rules,
         mode,
         near,
         min_tokens,
@@ -723,6 +724,7 @@ fn dispatch_duplication_command(
         dispatch,
         &DuplicationDispatchArgs {
             overrides: DuplicationOverrides {
+                rules: rules.0,
                 mode,
                 near,
                 threshold,

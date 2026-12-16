@@ -7,11 +7,7 @@ use super::{
 /// SARIF rule ids used by CI formatters for a canonical rule.
 #[must_use]
 pub fn finding_sarif_rule_ids(code: &str) -> Vec<String> {
-    let mut ids = vec![format!("fallow/{code}")];
-    if code == "stale-suppression" {
-        ids.push("fallow/missing-suppression-reason".to_string());
-    }
-    ids
+    vec![format!("fallow/{code}")]
 }
 
 /// CodeClimate check names used by CI formatters for a canonical issue code.

@@ -449,6 +449,7 @@ fn build_audit_duplication_options<'a>(
             INCLUDE_FRAGMENTS: true,
         }),
         overrides: DuplicationOverrides {
+            rules: fallow_types::finding_filter_set::Selection::default(),
             mode: Some(DuplicationMode::from(duplication_cfg.mode)),
             near: duplication_cfg.near,
             min_tokens: Some(duplication_cfg.min_tokens),
