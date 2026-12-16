@@ -1218,6 +1218,62 @@
       }
     },
     {
+      "name": "--no-findings-gate",
+      "type": "bool",
+      "required": false,
+      "description": "Report default findings verdicts without enforcing them. Explicit gates stay active. Do not combine with --fail-on-findings, --ci or --min-severity",
+      "possible_values": [
+        "true",
+        "false"
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "Use `--no-findings-gate` with dead-code, architecture, duplication, health, security, audit or bare fallow."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
+    },
+    {
       "name": "--report-only",
       "type": "bool",
       "required": false,
@@ -10093,6 +10149,8 @@
           "only_analyses",
           "skip_analyses",
           "changed_since",
+          "findings_gate",
+          "fail_on_findings",
           "report_only"
         ],
         "license": "free",
@@ -10116,6 +10174,8 @@
           "base",
           "only_analyses",
           "skip_analyses",
+          "findings_gate",
+          "fail_on_findings",
           "report_only"
         ],
         "license": "free",
@@ -10239,6 +10299,8 @@
         "cli_commands": {},
         "key_params": [
           "candidates",
+          "findings_gate",
+          "fail_on_findings",
           "report_only"
         ],
         "license": "free",

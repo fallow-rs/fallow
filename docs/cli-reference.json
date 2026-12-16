@@ -2023,6 +2023,77 @@
       }
     },
     {
+      "id": "no_findings_gate",
+      "long": "--no-findings-gate",
+      "short": null,
+      "aliases": [],
+      "value_name": null,
+      "value_names": [],
+      "value_optional": false,
+      "action": "set-true",
+      "takes_value": false,
+      "multiple": false,
+      "possible_values": [],
+      "default": null,
+      "env": null,
+      "help": "Report default findings verdicts without enforcing them. Explicit gates stay active. Do not combine with --fail-on-findings, --ci or --min-severity",
+      "long_help": null,
+      "hidden": false,
+      "hidden_in_short_help": false,
+      "global": true,
+      "help_heading": "Gates",
+      "required": false,
+      "conflicts_with": [],
+      "negates": null,
+      "negated_by": null,
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "Use `--no-findings-gate` with dead-code, architecture, duplication, health, security, audit or bare fallow."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
+    },
+    {
       "id": "report_only",
       "long": "--report-only",
       "short": null,
@@ -5879,7 +5950,7 @@
       "aliases": [],
       "help_group": "Analyze",
       "about": "Find local security candidates for verification (opt-in)",
-      "long_about": "Find local security candidates for verification (opt-in).\n\nBy default, report `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, `client-server-leak`, and sinks whose arguments trace to an untrusted source. List codes or groups in `security.candidates` to report matches without source evidence. Enable `hardcoded-secret` and `secret-to-network` individually with `warn` or `error` in rules. An explicit `off` disables the rule.\n\nAll findings are candidates to verify, not confirmed vulnerabilities. Security findings appear only under `fallow security`, never under bare `fallow` or `fallow audit`. Build-config and test files are excluded, and public prefixes such as `NEXT_PUBLIC_` and `VITE_` are ignored. Supports `--root`, `--format` (`human`, `json`, `sarif`), `--changed-since`, `--file`, `--gate`, `--diff-file`, `--diff-stdin`, `--workspace`, `--changed-workspaces`, `--ci`, `--fail-on-findings`, `--sarif-file`, `--summary`, `--explain`, and `--surface`.",
+      "long_about": "Find local security candidates for verification (opt-in).\n\nBy default, report `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, `client-server-leak`, and sinks whose arguments trace to an untrusted source. List codes or groups in `security.candidates` to report matches without source evidence. Enable `hardcoded-secret` and `secret-to-network` individually with `warn` or `error` in rules. An explicit `off` disables the rule.\n\nAll findings are candidates to verify, not confirmed vulnerabilities. Security findings appear only under `fallow security`, never under bare `fallow` or `fallow audit`. Build-config and test files are excluded, and public prefixes such as `NEXT_PUBLIC_` and `VITE_` are ignored. Supports `--root`, `--format` (`human`, `json`, `sarif`), `--changed-since`, `--file`, `--gate`, `--diff-file`, `--diff-stdin`, `--workspace`, `--changed-workspaces`, `--ci`, `--fail-on-findings`, `--no-findings-gate`, `--sarif-file`, `--summary`, `--explain`, and `--surface`.",
       "hidden": false,
       "usage": "fallow security [OPTIONS] [PATH] [COMMAND]",
       "always_json": false,
@@ -27215,6 +27286,8 @@
         "only_analyses",
         "skip_analyses",
         "changed_since",
+        "findings_gate",
+        "fail_on_findings",
         "report_only"
       ],
       "license": "free",
@@ -27238,6 +27311,8 @@
         "base",
         "only_analyses",
         "skip_analyses",
+        "findings_gate",
+        "fail_on_findings",
         "report_only"
       ],
       "license": "free",
@@ -27361,6 +27436,8 @@
       "cli_commands": {},
       "key_params": [
         "candidates",
+        "findings_gate",
+        "fail_on_findings",
         "report_only"
       ],
       "license": "free",
