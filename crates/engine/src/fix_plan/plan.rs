@@ -255,15 +255,23 @@ impl<'r> FixPlan<'r> {
     }
 
     pub(super) fn finish(mut self) -> EditPlan {
-        for file in std::mem::take(&mut self.sources).into_files() {
-            debug_assert!(
-                self.staged_content(&file.path).is_none(),
-                "Both staged and queued edits target {}",
-                file.path.display()
-            );
-            self.files.push(file);
-        }
+        self.files.extend(self.sources.into_files());
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
+        // A whole-file rewrite and queued spans both replace the original
+        // bytes. Neither can safely use the other as its input.
+        if self
+            .files
+            .windows(2)
+            .any(|pair| pair[0].path == pair[1].path)
+        {
+            return EditPlan {
+                had_error: true,
+                previews: vec![
+                    "Cannot combine whole-file and source edits for the same file.".into(),
+                ],
+                ..EditPlan::default()
+            };
+        }
         EditPlan {
             files: self.files,
             creations: self.creations,

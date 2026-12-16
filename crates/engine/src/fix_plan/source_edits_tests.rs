@@ -194,6 +194,47 @@ fn queue_refuses_an_overlap_with_a_queued_edit() {
 }
 
 #[test]
+fn overlapping_whole_file_and_source_edits_fail_the_plan() {
+    let path = Path::new("module.ts");
+    let content = "export const a = 1;\n";
+    let mut plan = FixPlan::new(
+        &|_: &Path| unreachable!(),
+        ConfigHost {
+            seed: |_| unreachable!(),
+            diff: |_, _, _| unreachable!(),
+        },
+    );
+    *plan.sources_mut() = snapshots_with(path, content);
+    assert_eq!(
+        plan.sources_mut().queue(path, vec![deletion(0, 7)]),
+        QueueOutcome::Queued
+    );
+    plan.stage_existing(
+        path.to_owned(),
+        content.as_bytes(),
+        b"export const b = 2;\n".to_vec(),
+    );
+    let output = plan.finish();
+    assert!(output.had_error);
+    assert!(output.files.is_empty());
+    assert!(!output.previews.is_empty());
+}
+
+#[test]
+fn overlap_hidden_by_a_shared_line_ending_rejects_the_entire_group() {
+    let path = Path::new("module.ts");
+    let content = "const a = 1;\n\nconst b = 2;\n";
+    let mut snapshots = snapshots_with(path, content);
+    let group = vec![
+        deletion(0, content.len()),
+        line_edit(content, "\n", 1, 1, None),
+        line_edit(content, "\n", 2, 2, Some(&["const b = 3;".to_owned()])),
+    ];
+    assert_eq!(snapshots.queue(path, group), QueueOutcome::Conflict);
+    assert!(snapshots.into_rewrites().is_empty());
+}
+
+#[test]
 fn queue_refuses_an_overlap_inside_one_group() {
     let path = Path::new("/project/a.ts");
     let content = "export { a, b };\n";

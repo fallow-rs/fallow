@@ -99,6 +99,70 @@ pub(super) fn fix_single(
 }
 
 #[test]
+fn conflicting_import_removal_reports_the_export_as_kept() {
+    let root = Path::new("project");
+    let source = root.join("source.ts");
+    let importer = root.join("index.ts");
+    let read = |path: &Path| {
+        Ok(if path == importer {
+            b"import { spare } from './source';\n".to_vec()
+        } else {
+            b"export const spare = 1;\n".to_vec()
+        })
+    };
+    let mut plan = FixPlan::new(
+        &read,
+        crate::fix_plan::ConfigHost {
+            seed: |_| unreachable!(),
+            diff: |_, _, _| unreachable!(),
+        },
+    );
+    let hashes = CapturedHashes::default();
+    read_source_snapshot(root, &importer, &hashes, &mut plan).unwrap();
+    let alias = SourceEdit {
+        start: 9,
+        end: 14,
+        replacement: "spare as local".to_owned(),
+    };
+    assert_eq!(
+        plan.sources_mut().queue(&importer, vec![alias]),
+        QueueOutcome::Queued
+    );
+
+    let export = make_export(&source, "spare", 1);
+    let mut fixes = Vec::new();
+    super::apply_export_fixes(&mut ExportFixInput {
+        root,
+        exports_by_file: &std::iter::once((source.clone(), vec![&export])).collect(),
+        hashes: &hashes,
+        unresolved_import_files: &FxHashSet::default(),
+        caveats_by_file: &FxHashMap::default(),
+        re_exports: &[],
+        imports: &[NamedImport {
+            path: importer.clone(),
+            source_path: source,
+            imported_name: "spare".to_owned(),
+            local_name: "spare".to_owned(),
+        }],
+        plan: &mut plan,
+        output: OutputFormat::Json,
+        dry_run: true,
+        fixes: &mut fixes,
+    });
+    assert_eq!(fixes.len(), 1);
+    assert_eq!(fixes[0]["name"], "spare");
+    assert_eq!(fixes[0]["skipped"], true);
+    assert_eq!(fixes[0]["skip_reason"], "kept_import");
+    let files = plan.finish().files;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, importer);
+    assert_eq!(
+        files[0].after,
+        b"import { spare as local } from './source';\n"
+    );
+}
+
+#[test]
 fn export_fixes_follow_path_order() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
