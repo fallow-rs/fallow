@@ -1258,7 +1258,7 @@ pub fn print_brief_result(
 }
 
 /// Render the SEPARABLE decision-surface envelope (the `decision_surface` MCP
-/// tool's output + `fallow decision-surface`). Emits ONLY the ranked, capped
+/// tool's output + `fallow audit --decisions`). Emits ONLY the ranked, capped
 /// decisions with structured `actions[]`, never the full brief. Always exit 0.
 ///
 /// JSON renders the typed decision-surface envelope (`kind:

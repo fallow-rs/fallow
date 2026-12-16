@@ -60,7 +60,7 @@ is_exact_version() {
 resolved_type_aware_enabled() {
   local root="$1" explicit="$2" resolved=""
   command -v fallow > /dev/null 2>&1 || return 2
-  local args=(config --root "$root" --quiet)
+  local args=(config show --root "$root" --quiet)
   [ -n "$explicit" ] && args+=(--config "$explicit")
   resolved="$(fallow "${args[@]}" 2> /dev/null)" || return 2
   printf '%s' "$resolved" | node -e '
@@ -85,7 +85,7 @@ auto_type_aware_enabled() {
   case "$status" in
     0) return 0 ;;
     1) return 1 ;;
-    *) echo "::error::fallow config could not resolve the project config."; exit 2 ;;
+    *) echo "::error::fallow config show could not resolve the project config."; exit 2 ;;
   esac
 }
 

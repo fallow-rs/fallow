@@ -295,7 +295,8 @@ fn audit_judges_its_dead_code_baseline_against_the_base() {
 fn a_command_without_a_baseline_rejects_the_flag() {
     let dir = committed_baseline_on_main();
     let output = run_fallow_raw(&[
-        "list",
+        "project",
+        "info",
         "--root",
         root_arg(&dir),
         "--quiet",

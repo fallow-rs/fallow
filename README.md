@@ -74,7 +74,7 @@ fallow runs in four places with the same config and the same findings:
 | [Your terminal](#in-your-terminal) | `npx fallow` |
 | [Pull requests](#in-pull-requests) | `uses: fallow-rs/fallow@v3` |
 | [Your editor](#editors-and-integrations) | The VS Code extension or `fallow-lsp` |
-| [Coding agents](#with-coding-agents) | `npx fallow agent install` |
+| [Coding agents](#with-coding-agents) | `npx fallow setup agent install` |
 
 ## What you get
 
@@ -89,7 +89,7 @@ fallow runs in four places with the same config and the same findings:
 | Find changes your tests miss | `fallow mutation` | Mutates source code and runs your test suite to expose untested behavior (opt-in) |
 | Audit risk, flags, and structure | `fallow security`, `fallow flags`, `fallow viz` | Ranks reachable security candidates (opt-in), lists feature flags, and opens an interactive HTML project map |
 
-Add `--type-aware` when you need exact TypeScript symbol identity across aliases, re-exports, and packages ([how type-aware analysis works](docs/type-aware-analysis.md)). A Homebrew, `cargo install`, or release-archive binary installs the type-aware companion with `fallow type-aware setup`. You can also merge production [runtime coverage](https://fallow.tools/docs/analysis/runtime-coverage/) into health and audit reports.
+Add `--type-aware` when you need exact TypeScript symbol identity across aliases, re-exports, and packages ([how type-aware analysis works](docs/type-aware-analysis.md)). A Homebrew, `cargo install`, or release-archive binary installs the type-aware companion with `fallow setup type-aware setup`. You can also merge production [runtime coverage](https://fallow.tools/docs/analysis/runtime-coverage/) into health and audit reports.
 
 Run `fallow schema` for the machine-readable list of commands, flags, output formats, and exit codes, or browse the [CLI reference](https://fallow.tools/docs/cli/global-flags/).
 
@@ -98,7 +98,7 @@ Run `fallow schema` for the machine-readable list of commands, flags, output for
 - **Finishes in seconds on large monorepos.** Scans the 20,558-file Next.js monorepo in 2.95s. Measured on fallow 2.100.0; see [BENCHMARKS.md](BENCHMARKS.md) and [CodSpeed](https://app.codspeed.io/fallow-rs/fallow). Needs no `tsc` pass and no Node.js runtime for static checks.
 - **Zero config for real stacks.** Over 150 built-in [framework plugins](https://fallow.tools/docs/frameworks/built-in/) understand Next.js, Vite, Nuxt, Astro, SvelteKit, Angular, Vitest, and workspaces in npm, yarn, and pnpm out of the box (`--workspace <name>` scopes one package).
 - **Safe to add to legacy codebases on day one.** `fallow audit` fails only on problems introduced by the current branch. Full runs accept baseline files so older debt does not block merges.
-- **Made for both humans and coding agents.** Deterministic findings, stable fingerprints, typed JSON (`--format json`), documented exit codes, a published [output schema](docs/output-schema.json), and one-command setup (`fallow agent install`) for Claude Code, Codex, and Cursor.
+- **Made for both humans and coding agents.** Deterministic findings, stable fingerprints, typed JSON (`--format json`), documented exit codes, a published [output schema](docs/output-schema.json), and one-command setup (`fallow setup agent install`) for Claude Code, Codex, and Cursor.
 - **Runs locally.** Nothing leaves your machine or CI runner. Static checks use no AI (only the opt-in `similar-code` command downloads a pinned local model). Telemetry is opt-in ([what fallow collects](docs/telemetry.md)).
 
 ## In your terminal
@@ -122,14 +122,14 @@ The npm package includes the `fallow`, `fallow-lsp`, and `fallow-mcp` launchers.
 To check each commit before it leaves your machine, install the managed pre-commit hook:
 
 ```bash
-npx fallow hooks install --target git
+npx fallow setup hooks install --target git
 ```
 
 ## Adopt fallow on an existing codebase
 
 You do not have to fix every finding before you add fallow to CI.
 
-1. Run `npx fallow recommend`. It detects the stack and proposes a config. It changes no files.
+1. Run `npx fallow setup recommend`. It detects the stack and proposes a config. It changes no files.
 2. Use `fallow audit` in pull requests. It compares each pull request with its base branch and blocks only the findings that the pull request adds. It needs no baseline file.
 3. For full runs of `fallow`, `dead-code`, `duplication`, or `health`, save a baseline once with `npx fallow --save-baseline fallow-baseline.json`. Pass `--baseline fallow-baseline.json` on each later run, so that only new findings fail.
 4. Reduce the backlog when your team has time. `fallow fix --dry-run` shows the fixes and changes no files. `fallow fix` applies them.
@@ -151,7 +151,7 @@ To keep an intentional export, add a suppression comment:
 export const keepThis = 1;
 ```
 
-`// fallow-ignore-file <rule>` suppresses a whole file. JSDoc tags (`@public`, `@internal`) keep intentional library API quiet; `keepExportTags` selects which tags do. `npx fallow suppressions` lists every suppression in the project.
+`// fallow-ignore-file <rule>` suppresses a whole file. JSDoc tags (`@public`, `@internal`) keep intentional library API quiet; `keepExportTags` selects which tags do. `npx fallow project suppressions` lists every suppression in the project.
 
 The [adoption guide](https://fallow.tools/docs/adoption/) shows the staged path. [Configuration](https://fallow.tools/docs/configuration/overview/) has the full reference.
 
@@ -222,11 +222,11 @@ With `--format json`, an error arrives on stdout as `{"error": true, "message": 
 ## With coding agents
 
 ```bash
-npx fallow agent install --dry-run   # show the plan
-npx fallow agent install             # apply it
+npx fallow setup agent install --dry-run   # show the plan
+npx fallow setup agent install             # apply it
 ```
 
-`fallow agent install` sets up the agents that it detects (Claude Code, Codex, and Cursor) in one pass. It writes an `AGENTS.md` guide, installs the `fallow` and `fallow-setup` skills, registers the MCP server, and adds a gate on `git commit` and `git push`. Run `npx fallow agent status` to see these changes. Run `npx fallow agent uninstall` to remove them.
+`fallow setup agent install` sets up the agents that it detects (Claude Code, Codex, and Cursor) in one pass. It writes an `AGENTS.md` guide, installs the `fallow` and `fallow-setup` skills, registers the MCP server, and adds a gate on `git commit` and `git push`. Run `npx fallow setup agent status` to see these changes. Run `npx fallow setup agent uninstall` to remove them.
 
 To register only the [MCP server](https://fallow.tools/docs/integrations/mcp/):
 

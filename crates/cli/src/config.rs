@@ -1,4 +1,4 @@
-//! `fallow config` subcommand: show the resolved config and which file was loaded.
+//! `fallow config show` subcommand: show the resolved config and which file was loaded.
 //!
 //! Mirrors `eslint --print-config`, `dprint output-resolved-config`, and similar
 //! ecosystem patterns. Closes the "is my config even loaded?" silent-failure gap.
@@ -11,7 +11,7 @@ use fallow_config::{FallowConfig, OutputFormat};
 use crate::error::emit_input_error;
 use crate::exit_codes::RESOURCE_UNAVAILABLE_EXIT_CODE as EXIT_NO_CONFIG;
 
-/// Run the `fallow config` subcommand.
+/// Run the `fallow config show` subcommand.
 ///
 /// - `path_only = false` (default): print the JSON-serialized config (with
 ///   `extends` resolved) to stdout, and the `loaded config: <path>` provenance
@@ -87,7 +87,7 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
                 println!("{}", path.display());
             } else {
                 // The resolved config JSON is the machine payload on stdout; the
-                // provenance line is chrome and goes to stderr so `fallow config
+                // provenance line is chrome and goes to stderr so `fallow config show
                 // | jq` (any format) gets clean, parseable JSON.
                 if !input.quiet {
                     eprintln!("loaded config: {}", path.display());
@@ -110,10 +110,10 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
                 // the not-found exit code for scripts that probe for a config.
                 return ExitCode::from(EXIT_NO_CONFIG);
             }
-            // `fallow config` answers "what am I running with?" On a zero-config
+            // `fallow config show` answers "what am I running with?" On a zero-config
             // project (fully supported) that is the resolved default config, and
             // the command succeeds: exit 0 with the defaults on stdout so
-            // `fallow config | jq` works and an agent does not read a non-zero
+            // `fallow config show | jq` works and an agent does not read a non-zero
             // code as an error. The provenance line stays stderr chrome.
             if !input.quiet {
                 eprintln!("no config file found, using defaults");
@@ -130,7 +130,7 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
     }
 }
 
-/// Run `fallow config`: the view of the run with `--resolved`, else the
+/// Run `fallow config show`: the view of the run with `--resolved`, else the
 /// loaded config file.
 pub fn run_config_command(
     dispatch: &crate::DispatchContext<'_>,
@@ -150,7 +150,7 @@ pub fn run_config_command(
     })
 }
 
-/// Run `fallow config --resolved`: resolve the run of the command that
+/// Run `fallow config show --resolved`: resolve the run of the command that
 /// `--for` names, without its side effects, and print the view of the run as
 /// JSON on stdout for each output format. A path under the root prints
 /// relative to the root. The run notices print as notes on stderr when the
@@ -260,7 +260,7 @@ mod tests {
 
     #[test]
     fn run_config_no_file_prints_defaults_and_succeeds() {
-        // A zero-config project is fully supported: `fallow config` answers
+        // A zero-config project is fully supported: `fallow config show` answers
         // "what am I running with?" with the resolved defaults and exits 0, so an
         // agent does not misread a non-zero code as an error.
         let dir = tempfile::tempdir().unwrap();

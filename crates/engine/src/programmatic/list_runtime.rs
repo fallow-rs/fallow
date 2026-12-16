@@ -43,7 +43,7 @@ pub struct ProjectInfoOptions {
     pub flags: ProjectInfoFlags,
 }
 
-/// Options for `fallow list --boundaries` through the programmatic API.
+/// Options for `fallow project boundaries` through the programmatic API.
 #[derive(Debug, Clone, Default)]
 pub struct ListBoundariesOptions {
     /// Shared analysis options: root, config path, and cache behavior.
@@ -99,7 +99,7 @@ pub fn serialize_project_info_programmatic_json(
     .map(fallow_output::wire::into_report)
 }
 
-/// Typed output for `fallow list --boundaries` before JSON serialization.
+/// Typed output for `fallow project boundaries` before JSON serialization.
 #[derive(Debug, Clone)]
 pub struct ListBoundariesProgrammaticOutput {
     /// Typed boundaries listing produced by the run.
@@ -681,7 +681,7 @@ mod tests {
 
     use super::*;
 
-    /// The `fallow workspaces` / `fallow list --workspaces` envelope and the
+    /// The `fallow project workspaces` / `fallow project workspaces` envelope and the
     /// MCP `project_info` tool have no post-serialization `strip_root_prefix`
     /// pass, so `collect_workspace_output` is what makes their diagnostic
     /// paths project-relative like every other envelope's.
@@ -908,7 +908,7 @@ mod tests {
     }
 
     /// Issue #2366: the MCP `project_info` tool reads the same workspace value
-    /// the `fallow workspaces` envelope does, so a glob declared in both
+    /// the `fallow project workspaces` envelope does, so a glob declared in both
     /// `package.json` and `pnpm-workspace.yaml` must reach an agent as one
     /// entry per directory, project-relative, exactly as the CLI reports it.
     #[test]

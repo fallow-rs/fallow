@@ -9,7 +9,7 @@ pub struct BaselinesConfig {
     /// Path to the dead-code baseline file created by
     /// `fallow dead-code --save-baseline <path>`, resolved relative to the
     /// project root. Used by `fallow dead-code`, `fallow architecture`, bare
-    /// `fallow`, `fallow audit`, and `fallow baselines prune` if no baseline
+    /// `fallow`, `fallow audit`, and `fallow config baselines prune` if no baseline
     /// flag is passed.
     ///
     /// Pass `--baseline` (or `--dead-code-baseline` on `fallow audit`) to
@@ -22,7 +22,7 @@ pub struct BaselinesConfig {
     /// Path to the health baseline file created by
     /// `fallow health --save-baseline <path>`, resolved relative to the
     /// project root. Used by `fallow health`, bare `fallow`, `fallow audit`,
-    /// and `fallow baselines prune` if no baseline flag is passed.
+    /// and `fallow config baselines prune` if no baseline flag is passed.
     ///
     /// Pass `--baseline` on `fallow health` (or `--health-baseline` on bare
     /// `fallow` and `fallow audit`) to override it, or `--no-baseline` to
@@ -35,7 +35,7 @@ pub struct BaselinesConfig {
     /// Path to the duplication baseline file created by
     /// `fallow duplication --save-baseline <path>`, resolved relative to the project
     /// root. Used by `fallow duplication`, bare `fallow`, `fallow audit`, and
-    /// `fallow baselines prune` if no baseline flag is passed.
+    /// `fallow config baselines prune` if no baseline flag is passed.
     ///
     /// Pass `--baseline` on `fallow duplication` (or `--duplication-baseline` on bare
     /// `fallow` and `fallow audit`) to override it, or `--no-baseline` to

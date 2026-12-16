@@ -491,7 +491,7 @@ fn a_second_setup_waits_for_the_lock_of_a_running_one() {
     let held = lock_store(store.path()).expect("the first setup takes the lock");
     let error = lock_store(store.path()).expect_err("a second setup must not run at once");
     assert!(
-        error.contains("another `fallow type-aware setup` runs"),
+        error.contains("another `fallow setup type-aware setup` runs"),
         "{error}"
     );
     drop(held);

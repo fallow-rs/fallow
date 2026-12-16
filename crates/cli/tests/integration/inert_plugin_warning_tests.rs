@@ -17,7 +17,7 @@ use crate::common::{CommandOutput, fallow_bin, parse_analysis, scrub_analysis_en
 use tempfile::TempDir;
 
 const WARNING: &str = "plugin 'tools': no detection or enablers declared, so the plugin can \
-                       never activate. Add one of them, then run `fallow plugin-check`.";
+                       never activate. Add one of them, then run `fallow config plugins`.";
 const REASON: &str = "no detection or enablers declared, so the plugin can never activate";
 
 const NO_PLUGIN: &str =
@@ -180,7 +180,11 @@ fn warning_changes_no_finding_and_no_exit_code() {
 
 #[test]
 fn plugin_check_reports_the_same_reason() {
-    let output = run(&project(INERT), &["plugin-check", "--format", "json"], &[]);
+    let output = run(
+        &project(INERT),
+        &["config", "plugins", "--format", "json"],
+        &[],
+    );
     let json = parse_analysis(&output);
     let plugin = &json["plugins"][0];
     assert_eq!(plugin["active"], false);

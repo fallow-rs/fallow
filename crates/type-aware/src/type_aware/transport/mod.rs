@@ -458,7 +458,8 @@ mod tests {
 
         response.protocol_version += 1;
         assert!(
-            status_mismatch_remediation(&response, backend).contains("fallow type-aware setup"),
+            status_mismatch_remediation(&response, backend)
+                .contains("fallow setup type-aware setup"),
             "a protocol mismatch names the companion install"
         );
     }
@@ -477,7 +478,7 @@ mod tests {
         assert!(!status_response_is_usable(&response, backend));
         let remediation = status_mismatch_remediation(&response, backend);
         assert!(
-            remediation.contains("fallow type-aware setup"),
+            remediation.contains("fallow setup type-aware setup"),
             "{remediation}"
         );
     }
@@ -665,7 +666,7 @@ mod tests {
 
         assert!(error.contains("is not the npm install"), "{error}");
         assert_eq!(
-            error.contains("`fallow type-aware setup`"),
+            error.contains("`fallow setup type-aware setup`"),
             !cfg!(windows),
             "{error}"
         );
@@ -677,7 +678,8 @@ mod tests {
     fn the_windows_search_text_names_no_setup_directory() {
         assert!(!discovery::searched_locations(true).contains("type-aware setup"));
         assert!(
-            discovery::searched_locations(false).contains("`fallow type-aware setup` directory")
+            discovery::searched_locations(false)
+                .contains("`fallow setup type-aware setup` directory")
         );
     }
 
@@ -685,7 +687,7 @@ mod tests {
     fn the_unix_standalone_hint_names_the_setup_command() {
         let hint = discovery::standalone_install_hint(false);
         for text in [
-            "Run `fallow type-aware setup`",
+            "Run `fallow setup type-aware setup`",
             "Node.js 20 or later on PATH",
             "FALLOW_TYPE_AWARE_BIN",
         ] {
@@ -952,7 +954,7 @@ mod tests {
         .expect_err("an older companion refuses the request");
 
         assert!(error.contains("unsupported protocol_version"), "{error}");
-        assert!(error.contains("`fallow type-aware setup`"), "{error}");
+        assert!(error.contains("`fallow setup type-aware setup`"), "{error}");
         assert!(
             error.contains(&format!("fallow-type-aware@{}", env!("CARGO_PKG_VERSION"))),
             "{error}"

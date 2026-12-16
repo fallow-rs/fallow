@@ -94,7 +94,7 @@ const readFixCommands = (): Array<{ command: string; args: string[] }> =>
  * itself.
  */
 const NON_ANALYSIS_COMMANDS = new Set([
-  "workspaces",
+  "project",
   "health",
   "audit",
   "security",
@@ -312,7 +312,7 @@ describe("Fallow VS Code extension", () => {
 
     // The sidebar's dead-code + duplication analysis must be ONE combined call,
     // never split into per-rule calls. Calls that are not the sidebar
-    // analysis are excluded: `fallow workspaces` (monorepo discovery for the
+    // analysis are excluded: `fallow project workspaces` (monorepo discovery for the
     // workspace picker, #906) and the lazily-spawned health / audit / security /
     // coverage surfaces are orthogonal commands, not the dead-code analysis.
     const sidebarAnalysisCalls = readCliLog().filter(

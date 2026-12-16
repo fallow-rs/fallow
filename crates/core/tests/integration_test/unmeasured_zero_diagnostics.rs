@@ -5,7 +5,7 @@
 //! boundary and policy detectors reported zero violations when they had never
 //! run at all. The distinction that matters is CONFIGURED versus not: a
 //! project that sets `boundary-violation: off` chose that silence and can see
-//! the choice in `fallow config`, so that case is deliberately not reported.
+//! the choice in `fallow config show`, so that case is deliberately not reported.
 
 use std::path::Path;
 

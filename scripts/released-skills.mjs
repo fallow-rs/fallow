@@ -1,7 +1,7 @@
 /**
  * The released Fallow skills: every directory under `npm/fallow/skills/` that
  * has a `SKILL.md`. The npm package ships each of them, `fallow-output` embeds
- * them (`crates/output/build/embed_skills.rs`) for `fallow agent install` and the
+ * them (`crates/output/build/embed_skills.rs`) for `fallow setup agent install` and the
  * MCP server, the maintainer tree mirrors them, and the companion
  * `fallow-skills` repository vendors them.
  */

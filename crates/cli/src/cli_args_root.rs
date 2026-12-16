@@ -164,9 +164,9 @@ pub struct GlobalArgs {
     /// unused.
     ///
     /// Replaces any per-package refs configured under `workspaces.changedSince`
-    /// for this run. On `fallow list --entry-weight`, compares the eager
+    /// for this run. On `fallow project info --entry-weight`, compares the eager
     /// closure of each runtime entry with this ref instead. On
-    /// `fallow list --affected-tests`, selects the tests for the files changed
+    /// `fallow project info --affected-tests`, selects the tests for the files changed
     /// since this ref. An unresolved comparison exits with code 2.
     #[arg(long, visible_alias = "base", global = true, help_heading = "Scope")]
     pub changed_since: Option<String>,

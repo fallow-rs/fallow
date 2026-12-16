@@ -63,7 +63,7 @@ impl GateRunCounts {
     }
 }
 
-/// A commit-gate containment event recorded by `fallow impact`.
+/// A commit-gate containment event recorded by `fallow project impact`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ContainmentEvent {
@@ -143,7 +143,10 @@ crate::wire::report_version!(ImpactReportSchemaVersion);
 /// The rendered impact report, derived purely from the store.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(title = "fallow impact --format json"))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(title = "fallow project impact --format json")
+)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "The JSON format defines separate fields for these values"
@@ -271,17 +274,17 @@ pub struct CrossRepoProjectEntry {
     /// whole-project), for the LAST RUN column and the default `recent` sort.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_recorded: Option<String>,
-    /// The full per-project report (identical shape to `fallow impact --format
+    /// The full per-project report (identical shape to `fallow project impact --format
     /// json`), reused verbatim so the per-project wire contract is the sub-shape.
     pub report: ImpactReport,
 }
 
-/// The cross-repo aggregate report, `fallow impact --all --format json`.
+/// The cross-repo aggregate report, `fallow project impact --all --format json`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
     feature = "schema",
-    schemars(title = "fallow impact --all --format json")
+    schemars(title = "fallow project impact --all --format json")
 )]
 pub struct CrossRepoImpactReport {
     /// Cross-repo output schema version; currently serialized as the string `"2"`.
@@ -300,7 +303,7 @@ pub struct CrossRepoImpactReport {
     pub projects: Vec<CrossRepoProjectEntry>,
 }
 
-/// Serialize the `fallow impact --format json` envelope.
+/// Serialize the `fallow project impact --format json` envelope.
 ///
 /// # Errors
 ///
@@ -314,7 +317,7 @@ pub fn serialize_impact_json_output(
     Ok(value)
 }
 
-/// Serialize the `fallow impact --all --format json` envelope.
+/// Serialize the `fallow project impact --all --format json` envelope.
 ///
 /// # Errors
 ///

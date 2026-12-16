@@ -195,7 +195,7 @@ fn prop_drilling_baseline_roundtrip_and_prune_preserve_occurrences() {
     );
     assert_eq!(stale.code, 1);
     let pruned = run_fallow_in_root(
-        "baselines",
+        "config baselines",
         project.path(),
         &[
             "prune",

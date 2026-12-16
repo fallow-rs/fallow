@@ -17,7 +17,8 @@
     "cli": {
       "argv": [
         "fallow",
-        "list"
+        "project",
+        "info"
       ]
     },
     "api": {

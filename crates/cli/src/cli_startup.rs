@@ -187,7 +187,7 @@ fn validate_input_flags(
     ) && cli.root.is_none()
     {
         return Err(validation_failure(
-            "`fallow cache clear` requires an explicit `--root <path>`.",
+            "`fallow config cache clear` requires an explicit `--root <path>`.",
         ));
     }
 
@@ -492,7 +492,7 @@ fn migration_error(error: clap::Error) -> clap::Error {
         "--include-dupes" | "--production-dupes" => {
             format!("Use `{}`.", flag.replace("dupes", "duplication"))
         }
-        "--dupes-baseline" | "--duplication-baseline" => "Use `fallow duplication --baseline`, `fallow audit --duplication-baseline`, `fallow baselines prune --duplication-baseline` or `baselines.duplication`.".to_owned(),
+        "--dupes-baseline" | "--duplication-baseline" => "Use `fallow duplication --baseline`, `fallow audit --duplication-baseline`, `fallow config baselines prune --duplication-baseline` or `baselines.duplication`.".to_owned(),
         "--score" | "--trend" | "--trend-from" | "--coverage" | "--coverage-root"
         | "--save-snapshot" | "--churn-file"
             if error.kind() == ErrorKind::UnknownArgument =>
@@ -898,19 +898,17 @@ pub fn run_pre_dispatch_checks(
         .map_err(|code| fail(code, telemetry::FailureReason::Validation))
 }
 
-/// `fallow list` reads `--tolerance` only for the `--entry-weight` gate, so
+/// `fallow project info` reads `--tolerance` only for the `--entry-weight` gate, so
 /// the list dispatcher parses the value there. A plain listing never fails on
 /// a value that it does not use.
 fn defers_tolerance_parse(command: Option<&Command>) -> bool {
     matches!(
         command,
-        Some(
-            Command::Project(crate::cli_args::ProjectCli::Info(_))
-                | Command::Project(
-                    crate::cli_args::ProjectCli::Workspaces { .. }
-                        | crate::cli_args::ProjectCli::Boundaries { .. }
-                )
-        )
+        Some(Command::Project(
+            crate::cli_args::ProjectCli::Info(_)
+                | crate::cli_args::ProjectCli::Workspaces { .. }
+                | crate::cli_args::ProjectCli::Boundaries { .. }
+        ))
     )
 }
 
@@ -1046,7 +1044,7 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
         )
     {
         eprint!("{err}");
-        return ExitCode::from(2);
+        return crate::exit_codes::exit_invalid_input();
     }
 
     if matches!(
@@ -1239,7 +1237,7 @@ fn global_filter_error(cli: &Cli) -> Option<&'static str> {
             && cli.skip.is_empty()
         {
             return Some(
-                "Pass --only-analyses after `baselines prune`, as in `fallow baselines prune --only-analyses dead-code`",
+                "Pass --only-analyses after `baselines prune`, as in `fallow config baselines prune --only-analyses dead-code`",
             );
         }
         return Some(
@@ -1472,7 +1470,7 @@ mod tests {
         use crate::migrate::v4::{invocations, paths};
         for row in paths::ROWS {
             let suffix = match row.old {
-                "hooks" | "agent" | "type-aware" | "cache" | "audit-cache" => " status",
+                "hooks" | "agent" | "type-aware" | "audit-cache" => " status",
                 "rule-pack" => " list",
                 "ci-template" => " gitlab",
                 "baselines" => " prune",
@@ -1481,7 +1479,11 @@ mod tests {
                 "decision-surface" => " --max-decisions 5",
                 _ => "",
             };
-            for prefix in ["fallow", "fallow --root list --format json"] {
+            for prefix in [
+                "fallow",
+                "fallow --root list --format json",
+                "fallow -qr list",
+            ] {
                 let old = format!("{prefix} {}{suffix}", row.old);
                 let new = format!("{prefix} {}{suffix}", row.new);
                 let args = |line: &str| line.split_whitespace().map(Into::into).collect();
@@ -1504,6 +1506,25 @@ mod tests {
                     "{new}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn audit_cache_children_match_migration_and_hints() {
+        use crate::migrate::v4::{invocations, paths};
+        let row = paths::lookup("audit-cache").unwrap();
+        for (old, new) in row.children {
+            let before = format!("fallow audit-cache {old} --root remove");
+            let after = format!("fallow config cache {new} --root remove");
+            let argv = before.split_whitespace().map(Into::into).collect();
+            let error = parse_host_args(argv, &[]).err().unwrap();
+            assert_eq!(error.exit_code(), 2);
+            assert!(error.to_string().contains(&format!("`{after}`")));
+            assert_eq!(
+                invocations::rewrite_command(&before).text.as_deref(),
+                Some(after.as_str())
+            );
+            parse_host_args(after.split_whitespace().map(Into::into).collect(), &[]).unwrap();
         }
     }
 

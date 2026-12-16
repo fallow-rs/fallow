@@ -117,7 +117,10 @@ fn commands_with_a_regression_baseline_still_save_it() {
         (&["dead-code"][..], "dead-code.json"),
         (&["architecture"][..], "architecture.json"),
         (&[][..], "bare.json"),
-        (&["list", "--entry-weight"][..], "entry-weight.json"),
+        (
+            &["project", "info", "--entry-weight"][..],
+            "entry-weight.json",
+        ),
     ] {
         let output = run(&root, command, &["--save-regression-baseline", file]);
         assert_ne!(
@@ -158,7 +161,7 @@ fn file_only_commands_recover_their_own_baseline() {
     };
     for (command, section) in [
         (&["flags", "--retirement"][..], "flags"),
-        (&["list", "--entry-weight"][..], "entry_weight"),
+        (&["project", "info", "--entry-weight"][..], "entry_weight"),
     ] {
         let save = format!(
             "fallow {} --save-regression-baseline {quoted}",
@@ -241,7 +244,8 @@ fn entry_weight_gate_without_a_baseline_path_recovers_the_selected_project_and_c
     let output = run_fallow_raw_in_dir(
         caller.path(),
         &[
-            "list",
+            "project",
+            "info",
             "--entry-weight",
             "--root",
             "project",
@@ -343,7 +347,7 @@ fn recovery_runs_from_the_original_directory_with_the_selected_project() {
     for command in [
         &["dead-code", "--no-type-aware"][..],
         &["flags", "--retirement"],
-        &["list", "--entry-weight"],
+        &["project", "info", "--entry-weight"],
     ] {
         let mut args = command.to_vec();
         args.extend([
@@ -586,7 +590,7 @@ fn legacy_regression_recovery_upgrades_the_saved_counts_at_their_original_path()
                 &["dead-code"][..],
                 &["architecture"][..],
                 &["flags", "--retirement"][..],
-                &["list", "--entry-weight"][..],
+                &["project", "info", "--entry-weight"][..],
             ] {
                 let output = run(
                     &root,

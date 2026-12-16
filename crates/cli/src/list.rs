@@ -51,7 +51,7 @@ pub struct ListOptions<'a> {
     pub scope: Option<std::path::PathBuf>,
 }
 
-/// The arguments of `fallow list --affected-tests`.
+/// The arguments of `fallow project info --affected-tests`.
 #[derive(Clone, Copy)]
 pub struct AffectedTestsArgs<'a> {
     /// The `--base` ref.
@@ -244,7 +244,7 @@ fn benchmark_list_data_json(opts: &ListOptions<'_>) -> Result<(ListData, usize),
 }
 
 /// Collect plugins, files, entry points, boundary, and workspace data for a
-/// `fallow list` run, honoring which listing modes are active.
+/// `fallow project info` run, honoring which listing modes are active.
 fn collect_list_data(
     opts: &ListOptions<'_>,
     config: &fallow_config::ResolvedConfig,
@@ -262,7 +262,7 @@ fn collect_list_data(
     // The workspace listing opens the session for its source walk too: the
     // walk records `skipped-source-dotdir` and the other walk diagnostics,
     // which degrade the analysis as much as an undeclared workspace does.
-    // Without them `fallow workspaces` showed a partial list (issue #5127).
+    // Without them `fallow project workspaces` showed a partial list (issue #5127).
     // A session error stops only a listing that needs the session. The
     // workspace listing then falls back to workspace discovery alone, as it
     // did before it read the walk diagnostics.
@@ -629,7 +629,7 @@ fn render_list_json(input: &ListJsonInput<'_>) -> Result<String, String> {
         .map_err(|err| err.to_string())
 }
 
-/// Assemble the typed JSON body for a `fallow list` run, one section per
+/// Assemble the typed JSON body for a `fallow project info` run, one section per
 /// active listing mode.
 fn build_list_json_output_input(
     input: &ListJsonInput<'_>,
@@ -950,7 +950,7 @@ fn print_entry_weight_regression_human(regression: &fallow_output::EntryWeightRe
 /// Human-mode render for the workspaces section.
 ///
 /// When the user opted into `--workspaces` explicitly (or via the
-/// `fallow workspaces` alias), the renderer always emits SOMETHING so the
+/// `fallow project workspaces` alias), the renderer always emits SOMETHING so the
 /// user is not staring at silence on a non-monorepo. When the section is
 /// rendered as part of the implicit show-all default, an empty result stays
 /// silent to avoid noise on single-package projects.

@@ -845,7 +845,7 @@ pub fn remap_cache_dir_for_base_worktree(
 /// or environment override is set.
 ///
 /// The base is the `git merge-base` (fork point) against the branch's upstream
-/// or the remote default, mirroring the `fallow hooks install --target git`
+/// or the remote default, mirroring the `fallow setup hooks install --target git`
 /// pre-commit hook (issue #242). Resolving to the merge-base SHA, rather than a
 /// bare branch name, fixes the long-standing bug where the default branch was
 /// discovered via `origin/HEAD` but returned as the bare name `main` (issue

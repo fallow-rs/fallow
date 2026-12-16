@@ -192,13 +192,11 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::Setup(crate::cli_args::SetupCli::Recommend) => {
             onboarding::run_recommend(root, output, dispatch.json_style)
         }
-        list @ (Command::Project(
+        list @ Command::Project(
             crate::cli_args::ProjectCli::Workspaces { .. }
-            | crate::cli_args::ProjectCli::Boundaries { .. },
-        )
-        | Command::Project(crate::cli_args::ProjectCli::Info(_))) => {
-            dispatch_list_command(&list, dispatch)
-        }
+            | crate::cli_args::ProjectCli::Boundaries { .. }
+            | crate::cli_args::ProjectCli::Info(_),
+        ) => dispatch_list_command(&list, dispatch),
         Command::Duplication(args) => dispatch_duplication_command(*args, dispatch),
         Command::Health(args) => dispatch_health_command(*args, dispatch),
         Command::Flags(args) => {
@@ -1447,7 +1445,7 @@ fn run_resolved_audit(
     )
 }
 
-/// Dispatch `fallow decision-surface`: the separable apex. Reuses the audit
+/// Dispatch `fallow audit --decisions`: the separable apex. Reuses the audit
 /// input resolution in brief mode (changed-code scope) with all gating /
 /// coverage / baseline knobs defaulted, then renders ONLY the decision surface.
 fn dispatch_decision_surface(dispatch: &DispatchContext<'_>, max_decisions: usize) -> ExitCode {

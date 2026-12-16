@@ -28,14 +28,14 @@ pub fn remove_dir_if_present(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Inputs of `fallow type-aware cleanup`.
+/// Inputs of `fallow setup type-aware cleanup`.
 pub struct CleanupInput {
     pub yes: bool,
     pub output: OutputFormat,
     pub json_style: JsonStyle,
 }
 
-/// Run `fallow type-aware cleanup`: remove every install in the setup
+/// Run `fallow setup type-aware cleanup`: remove every install in the setup
 /// directory except the one that discovery uses, and the temporary and
 /// previous directories of an interrupted setup. While a setup runs, its
 /// directories stay.
@@ -125,7 +125,7 @@ pub fn lock_store(store: &Path) -> Result<std::fs::File, String> {
     match try_lock_briefly(&file) {
         Ok(true) => Ok(file),
         Ok(false) => Err(format!(
-            "another `fallow type-aware setup` runs for {}; wait until it ends",
+            "another `fallow setup type-aware setup` runs for {}; wait until it ends",
             store.display()
         )),
         Err(error) => Err(format!("cannot lock {}: {error}", path.display())),

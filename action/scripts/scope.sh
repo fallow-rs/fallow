@@ -67,11 +67,11 @@ fallow_scope_validate_artifacts_dir() {
   fi
 }
 
-# The `baselines` section of the config, as `fallow config` prints it. The CLI
+# The `baselines` section of the config, as `fallow config show` prints it. The CLI
 # reads these paths without a flag, so a job whose config names a baseline
 # loads it although no baseline input is set. Read once per process.
 #
-# Returns 1 when `fallow config` fails, for example with an invalid config. CONFIG_BASELINES_ERROR then holds its message.
+# Returns 1 when `fallow config show` fails, for example with an invalid config. CONFIG_BASELINES_ERROR then holds its message.
 # The token is removed because the command needs no network.
 CONFIG_BASELINES_STATE=""
 CONFIG_BASELINES_JSON=""
@@ -81,7 +81,7 @@ load_config_baselines() {
     ok) return 0 ;;
     failed) return 1 ;;
   esac
-  local -a cmd=(fallow config --root "${INPUT_ROOT:-.}")
+  local -a cmd=(fallow config show --root "${INPUT_ROOT:-.}")
   [ -n "${INPUT_CONFIG:-}" ] && cmd+=(--config "$INPUT_CONFIG")
   local out status
   out=$(env -u GH_TOKEN -u GITHUB_TOKEN "${cmd[@]}" 2>/dev/null)
@@ -93,7 +93,7 @@ load_config_baselines() {
   fi
   # The message reaches a workflow command, so control characters go.
   CONFIG_BASELINES_ERROR=$(printf '%s' "$out" | jq -r 'select(type == "object") | .message // empty | strings' 2>/dev/null | head -1 | tr -d '\000-\037\177')
-  [ -n "$CONFIG_BASELINES_ERROR" ] || CONFIG_BASELINES_ERROR="fallow config exited ${status}"
+  [ -n "$CONFIG_BASELINES_ERROR" ] || CONFIG_BASELINES_ERROR="fallow config show exited ${status}"
   CONFIG_BASELINES_STATE=failed
   return 1
 }
@@ -537,7 +537,7 @@ fallow_scope_main() {
     fi
   fi
 
-  # The config change is checked first, so `fallow config` runs only when a
+  # The config change is checked first, so `fallow config show` runs only when a
   # config file changed.
   CONFIG_SCOPE_TRIGGER=""
   if printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then

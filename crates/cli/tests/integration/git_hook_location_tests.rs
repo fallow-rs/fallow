@@ -4,7 +4,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-//! `fallow hooks install --target git` writes the hook where Git runs it:
+//! `fallow setup hooks install --target git` writes the hook where Git runs it:
 //! `core.hooksPath` when set, and the common hooks folder of a linked
 //! worktree.
 
@@ -25,7 +25,7 @@ fn repo() -> tempfile::TempDir {
 }
 
 fn hooks(root: &Path, args: &[&str]) -> crate::common::CommandOutput {
-    let mut full = vec!["--root", root.to_str().unwrap(), "hooks"];
+    let mut full = vec!["--root", root.to_str().unwrap(), "setup", "hooks"];
     full.extend_from_slice(args);
     run_fallow_raw_with_clean_git(&full)
 }

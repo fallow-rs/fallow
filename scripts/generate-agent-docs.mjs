@@ -177,7 +177,7 @@ const CLI_REFERENCE_FLAG_SECTIONS = {
     ],
   },
   "flags:fix": { command: "fix", globalRefs: ["--format", "--quiet"] },
-  "flags:list": { command: "list", globalRefs: ["--format", "--quiet"] },
+  "flags:list": { command: "project info", globalRefs: ["--format", "--quiet"] },
   "flags:init": { command: "init", globalRefs: ["--root", "--config"] },
   "flags:migrate": { command: "migrate", globalRefs: ["--root", "--config"] },
   "flags:health": {
@@ -215,7 +215,8 @@ const CLI_REFERENCE_FLAG_SECTIONS = {
     globalRefs: ["--format", "--quiet", "--root", "--config"],
   },
   "flags:decision-surface": {
-    command: "decision-surface",
+    command: "audit",
+    includedFlags: ["--decisions", "--max-decisions"],
     globalRefs: ["--changed-since", "--format", "--quiet", "--workspace", "--root", "--config"],
   },
   "flags:flags": {
@@ -234,7 +235,10 @@ const CLI_REFERENCE_FLAG_SECTIONS = {
       "--changed-workspaces",
     ],
   },
-  "flags:config": { command: "config", globalRefs: ["--format", "--quiet", "--config", "--root"] },
+  "flags:config": {
+    command: "config show",
+    globalRefs: ["--format", "--quiet", "--config", "--root"],
+  },
 };
 
 /** Collapse whitespace and escape unescaped pipes so a cell cannot break the table. */
@@ -501,9 +505,15 @@ const flagRows = (flags) =>
   ]);
 
 const commandByName = (schema, name) => {
-  const command = schema.commands.find((candidate) => candidate.name === name);
+  const [parent, child] = name.split(" ");
+  const command = schema.commands.find((candidate) => candidate.name === parent);
   if (!command) {
     throw new Error(`schema is missing command '${name}'`);
+  }
+  if (child) {
+    const flags = command.subcommand_flags?.[child];
+    if (!flags) throw new Error(`schema is missing command '${name}'`);
+    return { name, flags };
   }
   return command;
 };
@@ -556,7 +566,9 @@ const renderCommandFlags = (schema, existing, sectionId) => {
   const command = commandByName(schema, config.command);
   const excludedFlags = new Set(config.excludedFlags ?? []);
   const flags = currentFlags(nonArgumentFlags(command.flags ?? [])).filter(
-    (flag) => !excludedFlags.has(flag.name),
+    (flag) =>
+      !excludedFlags.has(flag.name) &&
+      (!config.includedFlags || config.includedFlags.includes(flag.name)),
   );
   const table = renderTable(["Flag", "Type", "Default", "Description"], flagRows(flags));
   return `${table}${globalFlagNote(schema, config.globalRefs)}`;

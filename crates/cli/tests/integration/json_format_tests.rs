@@ -299,8 +299,8 @@ fn output_file_preserves_the_selected_json_style_and_one_line_feed() {
 fn config_json_uses_the_selected_presentation_style() {
     let root = fixture_path("basic-project");
     let root = root.to_str().expect("fixture path should be UTF-8");
-    let compact = run_fallow_raw(&["config", "--root", root]);
-    let pretty = run_fallow_raw(&["config", "--root", root, "--pretty"]);
+    let compact = run_fallow_raw(&["config", "show", "--root", root]);
+    let pretty = run_fallow_raw(&["config", "show", "--root", root, "--pretty"]);
 
     assert_eq!(compact.code, 0, "config should render successfully");
     assert_eq!(pretty.code, 0, "config --pretty should render successfully");
@@ -320,6 +320,7 @@ fn config_path_rejects_pretty_because_it_is_not_json() {
     let root = fixture_path("basic-project");
     let output = run_fallow_raw(&[
         "config",
+        "show",
         "--path",
         "--root",
         root.to_str().expect("fixture path should be UTF-8"),
@@ -345,6 +346,7 @@ fn config_path_rejects_pretty_because_it_is_not_json() {
 
     let human = run_fallow_raw(&[
         "config",
+        "show",
         "--path",
         "--root",
         root.to_str().expect("fixture path should be UTF-8"),
@@ -376,8 +378,8 @@ fn schema_commands_use_the_selected_presentation_style() {
         ),
         (
             "rule-pack schema",
-            &["rule-pack", "schema"],
-            &["rule-pack", "schema", "--pretty"],
+            &["config", "rule-pack", "schema"],
+            &["config", "rule-pack", "schema", "--pretty"],
         ),
     ];
 
@@ -462,11 +464,19 @@ fn ci_json_accepts_and_honors_pretty_without_a_format_override() {
 
 #[test]
 fn human_only_commands_reject_pretty_even_with_json_format_selected() {
-    let template = run_fallow_raw(&["ci-template", "gitlab", "--format", "json", "--pretty"]);
+    let template = run_fallow_raw(&[
+        "setup",
+        "ci-template",
+        "gitlab",
+        "--format",
+        "json",
+        "--pretty",
+    ]);
     let root = fixture_path("basic-project");
     let missing = root.join("missing-root");
     let missing = missing.to_str().expect("missing path should be UTF-8");
     let hooks = run_fallow_raw(&[
+        "setup",
         "hooks",
         "install",
         "--target",
@@ -479,7 +489,7 @@ fn human_only_commands_reject_pretty_even_with_json_format_selected() {
         "--pretty",
     ]);
     let impact = run_fallow_raw(&[
-        "impact", "enable", "--root", missing, "--format", "json", "--pretty",
+        "project", "impact", "enable", "--root", missing, "--format", "json", "--pretty",
     ]);
     let coverage = run_fallow_raw(&[
         "coverage",
@@ -512,6 +522,7 @@ fn config_errors_are_structured_json_without_a_format_override() {
     let missing = dir.path().join("missing.json");
     let output = run_fallow_raw(&[
         "config",
+        "show",
         "--config",
         missing.to_str().expect("config path should be UTF-8"),
         "--pretty",
@@ -604,6 +615,7 @@ fn pre_dispatch_json_errors_honor_pretty() {
     let root = fixture_path("basic-project");
     let output = run_fallow_raw(&[
         "config",
+        "show",
         "--root",
         root.to_str().expect("fixture path should be UTF-8"),
         "--format",

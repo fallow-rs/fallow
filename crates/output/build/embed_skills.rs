@@ -1,5 +1,5 @@
 //! Embeds the released fallow skills (`npm/fallow/skills/<name>/`) into
-//! `fallow-output`. `fallow agent install` writes a version-matched copy from
+//! `fallow-output`. `fallow setup agent install` writes a version-matched copy from
 //! this table when the project has no `node_modules/fallow`, and the MCP
 //! server serves the same bytes through the skills extension.
 //!

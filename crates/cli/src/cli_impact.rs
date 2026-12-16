@@ -13,7 +13,7 @@ pub enum ImpactCli {
     Disable,
     /// Set the user-wide default for new projects (`on` or `off`). Per-project `enable` or `disable` overrides this default.
     Default {
-        /// Use `on` to record in every project by default, or `off` to require `fallow impact enable` per project.
+        /// Use `on` to record in every project by default, or `off` to require `fallow project impact enable` per project.
         #[arg(value_enum)]
         state: ToggleState,
     },
@@ -35,7 +35,7 @@ pub enum ToggleState {
     Off,
 }
 
-/// Row ordering for `fallow impact --all`.
+/// Row ordering for `fallow project impact --all`.
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum ImpactSortCli {
     /// Most recently recorded project first (default).
@@ -59,7 +59,7 @@ impl ImpactSortCli {
     }
 }
 
-/// The `fallow impact --all` cross-repo view options, bundled so
+/// The `fallow project impact --all` cross-repo view options, bundled so
 /// `dispatch_impact` takes one parameter instead of three.
 #[derive(Clone, Copy)]
 pub struct ImpactCrossRepoOpts {
@@ -80,7 +80,7 @@ pub fn dispatch_impact(
     if all {
         if subcommand.is_some() {
             return crate::emit_known_failure(
-                "`fallow impact --all` is a read-only cross-repo view and cannot be combined \
+                "`fallow project impact --all` is a read-only cross-repo view and cannot be combined \
                  with a subcommand",
                 INVALID_INPUT,
                 output,
@@ -190,10 +190,10 @@ fn impact_set_default(
     if !quiet {
         let verb = if on { "on" } else { "off" };
         let body = if on {
-            "New projects now record Impact by default. A per-project `fallow impact \
+            "New projects now record Impact by default. A per-project `fallow project impact \
              disable` still opts that repo out."
         } else {
-            "New projects no longer record by default; run `fallow impact enable` per \
+            "New projects no longer record by default; run `fallow project impact enable` per \
              project to opt in."
         };
         if changed {
@@ -246,8 +246,8 @@ fn impact_reset(
     ExitCode::SUCCESS
 }
 
-/// Print the short human view of `fallow impact status`: the tracking state,
-/// the record count, the store file and the store key. Bare `fallow impact`
+/// Print the short human view of `fallow project impact status`: the tracking state,
+/// the record count, the store file and the store key. Bare `fallow project impact`
 /// prints the full report.
 fn render_impact_status_human(root: &Path, quiet: bool) -> ExitCode {
     let report = impact::build_report(&impact::load(root));
@@ -280,9 +280,9 @@ fn status_human(
     );
     if !quiet {
         out.push_str(if report.enabled {
-            "\nRun `fallow impact` for the full report."
+            "\nRun `fallow project impact` for the full report."
         } else {
-            "\nRun `fallow impact enable` to turn tracking on."
+            "\nRun `fallow project impact enable` to turn tracking on."
         });
     }
     out.trim_end().to_owned()
@@ -330,7 +330,7 @@ fn render_impact_status(
     ExitCode::SUCCESS
 }
 
-/// Render the cross-repo `fallow impact --all` roll-up. Reads the user config
+/// Render the cross-repo `fallow project impact --all` roll-up. Reads the user config
 /// dir; never reads `--root`. Human output adds one store-dir discoverability
 /// line gated on `is_human && !quiet`; JSON/markdown stay path-free.
 fn render_impact_all(

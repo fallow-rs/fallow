@@ -331,7 +331,7 @@ fn analysis_commands_without_a_regression_baseline_reject_the_regression_options
         "{message}"
     );
     assert_eq!(
-        rejection(&["list", "--entry-weight", "--fail-on-regression"]),
+        rejection(&["project", "info", "--entry-weight", "--fail-on-regression"]),
         None
     );
     assert_eq!(rejection(&["security", "--tolerance", "2"]), None);
@@ -344,7 +344,7 @@ fn analysis_commands_without_a_regression_baseline_reject_the_regression_options
 /// caller can pass it to each command
 /// (`rule_pack_schema_matches_legacy_top_level_command`).
 const INTENTIONALLY_IGNORED: &[(&str, &str)] = &[
-    ("--config", "cache"),
+    ("--config", "config cache"),
     ("--root", "schema"),
     ("--root", "telemetry"),
     ("--root", "feedback"),
@@ -417,9 +417,21 @@ fn lean_applies_to_the_commands_with_a_lean_envelope() {
     ] {
         assert_eq!(rejection(accepted), None, "{accepted:?}");
     }
-    for command in ["duplication", "audit", "architecture", "list", "doctor"] {
+    for command in [
+        "duplication",
+        "audit",
+        "architecture",
+        "project info",
+        "doctor",
+    ] {
         assert_eq!(
-            rejection(&[command, "--lean"]).as_deref(),
+            rejection(
+                &command
+                    .split_whitespace()
+                    .chain(["--lean"])
+                    .collect::<Vec<_>>()
+            )
+            .as_deref(),
             Some(
                 "--lean applies to `fallow dead-code`, `fallow health` and bare `fallow`. Remove --lean."
             ),
@@ -433,16 +445,20 @@ fn the_impact_statusline_rejects_the_output_and_gate_options() {
     let gate = "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
     for option in ["--ci", "--fail-on-findings"] {
         assert_eq!(
-            rejection(&["impact", "statusline", option]).as_deref(),
+            rejection(&["project", "impact", "statusline", option]).as_deref(),
             Some(gate),
             "{option}"
         );
-        assert_eq!(rejection(&["impact", "status", option]), None, "{option}");
+        assert_eq!(
+            rejection(&["project", "impact", "status", option]),
+            None,
+            "{option}"
+        );
     }
     assert_eq!(
-        rejection(&["impact", "statusline", "--output-file", "s.out"]).as_deref(),
+        rejection(&["project", "impact", "statusline", "--output-file", "s.out"]).as_deref(),
         Some(
-            "`fallow impact` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead."
+            "`fallow project impact` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead."
         )
     );
 }
@@ -450,17 +466,20 @@ fn the_impact_statusline_rejects_the_output_and_gate_options() {
 #[test]
 fn commands_that_print_to_stdout_reject_output_file() {
     for args in [
-        &["recommend"][..],
-        &["workspaces"],
-        &["suppressions"],
-        &["rule-pack", "schema"],
-        &["impact", "status"],
+        &["setup", "recommend"][..],
+        &["project", "workspaces"],
+        &["project", "suppressions"],
+        &["config", "rule-pack", "schema"],
+        &["project", "impact", "status"],
     ] {
         let mut argv = args.to_vec();
         argv.extend(["--output-file", "o.out"]);
         let message = rejection(&argv).unwrap_or_else(|| panic!("{argv:?} is rejected"));
         assert!(
-            message.contains(&format!("`fallow {}` prints its output to stdout", args[0])),
+            message.contains(&format!(
+                "`fallow {}` prints its output to stdout",
+                args[..2].join(" ")
+            )),
             "{message}"
         );
     }
@@ -469,7 +488,7 @@ fn commands_that_print_to_stdout_reject_output_file() {
         None
     );
     assert_eq!(
-        rejection(&["type-aware", "status", "--output-file", "o.out"]),
+        rejection(&["setup", "type-aware", "status", "--output-file", "o.out"]),
         None
     );
 }
@@ -545,9 +564,9 @@ fn the_regression_options_keep_their_error_order() {
 #[test]
 fn output_file_works_with_the_formats_that_write_the_file() {
     for (args, format) in [
-        (&["agent", "status"][..], "json"),
-        (&["agent", "install"], "json"),
-        (&["rule-pack", "list"], "json"),
+        (&["setup", "agent", "status"][..], "json"),
+        (&["setup", "agent", "install"], "json"),
+        (&["config", "rule-pack", "list"], "json"),
         (&["fix", "--dry-run"], "github-summary"),
     ] {
         let mut argv = args.to_vec();
@@ -561,17 +580,19 @@ fn output_file_works_with_the_formats_that_write_the_file() {
             message,
             format!(
                 "`fallow {}` writes the file of `--output-file` only with `--format {format}`. With another format it prints its output to stdout, so `--output-file` has no effect.",
-                if args[0] == "rule-pack" {
-                    "rule-pack list"
+                if args[0] == "config" {
+                    "config rule-pack list"
+                } else if args[0] == "setup" {
+                    "setup agent"
                 } else {
                     args[0]
                 }
             )
         );
     }
-    assert!(rejection(&["agent", "status", "--output-file", "o.out"]).is_some());
+    assert!(rejection(&["setup", "agent", "status", "--output-file", "o.out"]).is_some());
     assert_eq!(
-        rejection(&["agent", "status", "--format", "markdown"]),
+        rejection(&["setup", "agent", "status", "--format", "markdown"]),
         None
     );
 
@@ -629,10 +650,13 @@ fn a_command_that_does_not_read_a_file_option_rejects_it() {
         rejection(&["schema", "--config", "f.json"]),
         Some(not_read("schema", "--config"))
     );
-    assert_eq!(rejection(&["cache", "prune", "--config", "f.json"]), None);
     assert_eq!(
-        rejection(&["impact", "statusline", "--diff-file", "d.patch"]),
-        Some(not_read("impact statusline", "--diff-file"))
+        rejection(&["config", "cache", "prune", "--config", "f.json"]),
+        None
+    );
+    assert_eq!(
+        rejection(&["project", "impact", "statusline", "--diff-file", "d.patch"]),
+        Some(not_read("project impact statusline", "--diff-file"))
     );
     assert_eq!(
         rejection(&["duplication", "--type-aware-project", "tsconfig.json"]),

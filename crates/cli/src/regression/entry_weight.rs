@@ -1,4 +1,4 @@
-//! Regression baseline for `fallow list --entry-weight`.
+//! Regression baseline for `fallow project info --entry-weight`.
 //!
 //! The baseline stores `eager_bytes`, `eager_modules` and the eager package
 //! names of each runtime entry. A comparison is report-only by default;

@@ -69,7 +69,7 @@ fn gdp_rule_pack_test_reports_independent_rules_and_unreachable_producers() {
     let dir = tempfile::tempdir().expect("create fixture");
     write_gdp_project(dir.path());
     let output = run_fallow_in_root(
-        "rule-pack",
+        "config rule-pack",
         dir.path(),
         &["test", "--format", "json", "--quiet", "--no-cache"],
     );
@@ -120,7 +120,7 @@ fn gdp_list_and_guard_expose_allowed_producers_and_proof_kind_filters() {
     let dir = tempfile::tempdir().expect("create fixture");
     write_gdp_project(dir.path());
     let listed = run_fallow_in_root(
-        "rule-pack",
+        "config rule-pack",
         dir.path(),
         &["list", "--format", "json", "--quiet"],
     );
@@ -146,7 +146,7 @@ fn gdp_list_and_guard_expose_allowed_producers_and_proof_kind_filters() {
     assert_eq!(owner["suppress_token"], "policy-violation:gdp/delete-owner");
     assert_eq!(owner["severity"], "error");
     for (command, args) in [
-        ("rule-pack", vec!["list", "--quiet"]),
+        ("config rule-pack", vec!["list", "--quiet"]),
         ("guard", vec!["src/index.ts", "--quiet"]),
     ] {
         let output = run_fallow_in_root(command, dir.path(), &args);

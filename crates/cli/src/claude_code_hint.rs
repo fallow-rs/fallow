@@ -156,7 +156,7 @@ fn project_claude_dirs(root: &Path) -> Vec<PathBuf> {
 /// Signals, cheapest first:
 /// - `skills/fallow/SKILL.md` in a project `.claude` directory (the root or
 ///   an ancestor up to the repository root) or in the
-///   user Claude Code directory (`fallow agent install`, with or without
+///   user Claude Code directory (`fallow setup agent install`, with or without
 ///   `--user`).
 /// - An `enabledPlugins` key for the `fallow` plugin in the project
 ///   `settings.json` or `settings.local.json`, or in the user `settings.json`.

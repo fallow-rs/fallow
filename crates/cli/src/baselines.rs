@@ -1,4 +1,4 @@
-//! `fallow baselines prune`: remove the entries of the configured baselines
+//! `fallow config baselines prune`: remove the entries of the configured baselines
 //! that match no current finding.
 //!
 //! One whole-project run feeds all three formats. The prune rules live in
@@ -716,7 +716,7 @@ fn prune_in_saved_mode(
     type_aware: Option<bool>,
 ) -> String {
     let mut command = format!(
-        "fallow baselines prune{}{} --only-analyses {}",
+        "fallow config baselines prune{}{} --only-analyses {}",
         saved.flags(),
         outcome.type_aware.flags(type_aware),
         outcome.kind.as_str()
@@ -736,7 +736,7 @@ fn rerun_prune_command(opts: &BaselinesPruneOptions<'_>) -> String {
     use std::fmt::Write as _;
 
     let replay = &opts.replay;
-    let mut command = "fallow baselines prune".to_owned();
+    let mut command = "fallow config baselines prune".to_owned();
     if let Some(root) = replay.root {
         append_path(&mut command, "--root", root);
     }

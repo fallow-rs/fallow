@@ -144,7 +144,7 @@ impl SuppressionTarget {
 /// Covers kinds checked outside dead-code detection (`fallow duplication`,
 /// `fallow health`, `fallow flags`, `fallow audit`) and manifest-level rules
 /// with no file-scoped core detector. Both core stale-suppression filtering
-/// and `fallow suppressions` inventory reporting read this list so they stay
+/// and `fallow project suppressions` inventory reporting read this list so they stay
 /// in sync.
 pub const NON_CORE_KINDS: &[Rule] = &[
     Rule::MissingSuppressionReason,

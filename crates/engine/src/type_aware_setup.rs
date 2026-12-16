@@ -1,4 +1,4 @@
-//! The user directory that `fallow type-aware setup` installs into.
+//! The user directory that `fallow setup type-aware setup` installs into.
 //!
 //! Each install lives in `<store>/<fallow version>/`. The directory holds the
 //! unpacked, signature-checked bundle and its `bundle.json` manifest. Discovery
@@ -101,7 +101,7 @@ pub fn bundle_platform(platform: &str, arch: &str) -> Result<BundlePlatform, Str
                 .join(", ");
             if platform == "win32" {
                 return format!(
-                    "Node reports {platform}-{arch}. `fallow type-aware setup` has no bundle for Windows. Install Fallow and the companion from npm: `npm install --global fallow@{version} {SIDECAR_PACKAGE}@{version}`.",
+                    "Node reports {platform}-{arch}. `fallow setup type-aware setup` has no bundle for Windows. Install Fallow and the companion from npm: `npm install --global fallow@{version} {SIDECAR_PACKAGE}@{version}`.",
                     version = env!("CARGO_PKG_VERSION")
                 );
             }
@@ -290,7 +290,7 @@ fn compare_prerelease(left: &str, right: &str) -> std::cmp::Ordering {
     }
 }
 
-/// What `fallow type-aware cleanup` keeps and removes.
+/// What `fallow setup type-aware cleanup` keeps and removes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleanupPlan {
     /// The install that discovery uses, which cleanup keeps.

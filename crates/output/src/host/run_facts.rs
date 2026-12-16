@@ -175,7 +175,7 @@ pub enum AuditMode {
     Walkthrough,
     /// `--walkthrough-file`, the check of a judgment file.
     WalkthroughValidate,
-    /// `fallow decision-surface`.
+    /// `fallow audit --decisions`.
     DecisionSurface,
 }
 

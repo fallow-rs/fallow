@@ -54,10 +54,10 @@ and `type-aware status` name the install command.
 
 A `fallow` binary from Homebrew, `cargo install`, or a release archive has no
 npm launcher, so it does not find a global companion. On macOS and Linux, run
-`fallow type-aware setup` once:
+`fallow setup type-aware setup` once:
 
 ```bash
-fallow type-aware setup
+fallow setup type-aware setup
 ```
 
 The command does these steps:
@@ -105,7 +105,7 @@ that Node.js 20 or later must be on `PATH`. At each start, the launcher also
 compares `process.platform` and `process.arch` of that `node` with
 `bundle.json`. A different Node (for example an x64 Node after setup with an
 arm64 Node) stops with a message that names the node on `PATH` and
-`fallow type-aware setup`. A missing or damaged `bundle.json` stops with a
+`fallow setup type-aware setup`. A missing or damaged `bundle.json` stops with a
 message too.
 
 After a Fallow upgrade, the installed companion stays in use while it speaks
@@ -114,10 +114,10 @@ the same wire protocol (`wire_protocol_version` in
 running Fallow version. Otherwise it takes the newest install with the same
 protocol, by semantic version precedence (a release before its prereleases),
 so the order of the directories does not change the choice. When the
-protocol changes, `type-aware status` names `fallow type-aware setup` again.
+protocol changes, `type-aware status` names `fallow setup type-aware setup` again.
 A companion of an older protocol refuses the request with
 `unsupported protocol_version` before it answers, and Fallow then adds the
-same hint: run `fallow type-aware setup`, or install the companion of this
+same hint: run `fallow setup type-aware setup`, or install the companion of this
 version from npm. Wire protocol 17 adds the `edit_blockers` field on
 `symbol-use` data so leading comments withhold auto-fixes without downgrading
 semantic completeness. Wire protocol 18 adds the `scope_files` request field so
@@ -125,7 +125,7 @@ production runs scope scan-time uncertainty recorders to reachable production
 files and demote out-of-scope hits to `edit_blockers`. Wire protocol 19 adds
 `projects` on every `symbol-use` query result and drops raw decision counters
 from wire `projects[]` entries so Fallow computes all global and per-project
-counts from final reconciled decisions. `fallow type-aware cleanup` removes every install except
+counts from final reconciled decisions. `fallow setup type-aware cleanup` removes every install except
 the one that Fallow uses now, and the `.partial-` and `.previous-`
 directories that an interrupted setup leaves. It keeps those directories
 while a setup holds the lock. It also asks for approval, or needs `--yes`.
@@ -216,7 +216,7 @@ the tested version where the companion can resolve it:
 
 ```bash
 npm install --save-dev tsrs@7.1.0-rc.1
-FALLOW_TYPE_AWARE_BACKEND=tsrs npx fallow type-aware status
+FALLOW_TYPE_AWARE_BACKEND=tsrs npx fallow setup type-aware status
 ```
 
 tsrs follows TypeScript 7.1, and the 7.1 API differs from 7.0. The sidecar
@@ -787,7 +787,7 @@ fallow dead-code --root packages/app --only-rules unused-class-member --type-awa
 Fallow never searches project `node_modules/.bin` or `PATH` for this executable.
 It checks three locations in this order: an explicit `FALLOW_TYPE_AWARE_BIN`
 path, a regular non-symlinked sidecar next to the active Fallow executable, and
-the `fallow type-aware setup` directory. The `fallow` npm launcher, the
+the `fallow setup type-aware setup` directory. The `fallow` npm launcher, the
 Node-API loader, and the VS Code extension resolve a version-matched
 `fallow-type-aware` npm package themselves and wire it through
 `FALLOW_TYPE_AWARE_BIN`, marked as wrapper-provided. `type-aware status`
@@ -795,7 +795,7 @@ reports the resolution path as
 `discovery_source`: `environment-override` (user-set `FALLOW_TYPE_AWARE_BIN`),
 `npm-wrapper` (companion resolved from `node_modules` by a fallow launcher),
 `installed-sibling` (found next to the active executable), or
-`setup-directory` (installed by `fallow type-aware setup`). Requests, responses, warnings,
+`setup-directory` (installed by `fallow setup type-aware setup`). Requests, responses, warnings,
 candidate counts, project counts, and execution time are bounded. The child
 process receives a minimal environment. Relative, missing, and project-local
 search-path entries are removed before its Node interpreter is resolved. An
@@ -903,7 +903,7 @@ A code change can make the semantic result `partial` or `unavailable`, so the
 dead-code baseline (`--baseline`) ignores completeness when it matches
 findings: the run reports each new finding. When the run is less complete than
 the saved run, the run can miss findings that the file holds. Then
-`--fail-on-stale-baseline` does not run, and `fallow baselines prune` refuses
+`--fail-on-stale-baseline` does not run, and `fallow config baselines prune` refuses
 the file. Regression baselines, health trend snapshots, impact history and the
 audit base still require the same completeness, because they compare whole
 results. Use `--type-aware-require complete` to fail a run whose result is

@@ -27,7 +27,7 @@ pub(super) struct NodeInfo {
 
 pub(super) fn missing_node_message() -> String {
     format!(
-        "Node.js {MINIMUM_NODE_MAJOR} or later must be on PATH. The type-aware companion runs on Node. Install Node, then run `fallow type-aware setup` again."
+        "Node.js {MINIMUM_NODE_MAJOR} or later must be on PATH. The type-aware companion runs on Node. Install Node, then run `fallow setup type-aware setup` again."
     )
 }
 

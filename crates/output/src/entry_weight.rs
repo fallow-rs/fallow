@@ -1,4 +1,4 @@
-//! Startup import weight carried by `fallow list --entry-weight`.
+//! Startup import weight carried by `fallow project info --entry-weight`.
 //!
 //! The unit is source bytes on disk. The value includes types and comments and
 //! ignores tree shaking and bundler chunks, so it is not a bundle size. It is a
@@ -19,7 +19,7 @@ pub enum EntryWeightUnit {
     SourceBytes,
 }
 
-/// `entry_weight` block of `fallow list --entry-weight --format json`.
+/// `entry_weight` block of `fallow project info --entry-weight --format json`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EntryWeightListing {
@@ -40,7 +40,7 @@ pub struct EntryWeightListing {
     pub base_comparison: Option<EntryWeightBaseComparison>,
 }
 
-/// `entry_weight.base_comparison` of `fallow list --entry-weight --base <REF>`.
+/// `entry_weight.base_comparison` of `fallow project info --entry-weight --base <REF>`.
 ///
 /// Each row compares the eager closure of one runtime entry on the base
 /// revision with the eager closure on the working tree, by root-relative

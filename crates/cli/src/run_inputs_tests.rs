@@ -176,7 +176,7 @@ fn the_config_and_setting_flags_reach_the_run_inputs() {
 
 #[test]
 fn workspaces_resolves_the_run_of_list() {
-    let workspaces = inputs(&["fallow", "workspaces", "--no-production"]);
+    let workspaces = inputs(&["fallow", "project", "workspaces", "--no-production"]);
     assert_eq!(workspaces.command, fallow_config::CommandKind::List);
     assert_eq!(workspaces.production, Some(flag(false, "--no-production")));
 }

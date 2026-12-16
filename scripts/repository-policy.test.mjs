@@ -1118,8 +1118,8 @@ test("fallow-setup skill keeps its trigger and the responsibility split", () => 
   assert.ok(description.length <= 1536, `description has ${description.length} characters`);
   assert.ok(skill.split("\n").length < 500, "SKILL.md must stay short; detail goes to references");
   for (const required of [
-    "fallow recommend --format json --quiet",
-    "fallow agent install --dry-run",
+    "fallow setup recommend --format json --quiet",
+    "fallow setup agent install --dry-run",
     "Oxfmt",
     "Oxlint",
     "tsc --noEmit",

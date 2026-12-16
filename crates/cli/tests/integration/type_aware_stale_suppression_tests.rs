@@ -66,11 +66,12 @@ fn write_repro_project(root: &Path) {
 
 fn run_repro_json(root: &Path, subcommand: &str, extra: &[&str]) -> serde_json::Value {
     let root_arg = root.to_string_lossy();
-    let mut args = vec![subcommand, "--root", &root_arg];
+    let mut args: Vec<_> = subcommand.split_ascii_whitespace().collect();
+    args.extend(["--root", &root_arg]);
     args.extend_from_slice(extra);
     args.extend_from_slice(&["--format", "json", "--quiet", "--no-cache"]);
     let out = run_fallow_raw_with_type_aware_sidecar(&args);
-    if subcommand == "suppressions" {
+    if subcommand == "project suppressions" {
         assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     }
     parse_analysis(&out)
@@ -169,20 +170,20 @@ fn suppressions_command_honors_type_aware_config_and_flags() {
     let root = dir.path();
     write_repro_project(root);
 
-    let inv_json = run_repro_json(root, "suppressions", &[]);
+    let inv_json = run_repro_json(root, "project suppressions", &[]);
     assert_eq!(
         inv_json["summary"]["stale"], 1,
-        "fallow suppressions must honor typeAware.enabled: {inv_json}"
+        "fallow project suppressions must honor typeAware.enabled: {inv_json}"
     );
     assert!(
         inv_json["summary"].get("stale_unchecked_kinds").is_none(),
         "healthy type-aware run must omit empty stale_unchecked_kinds: {inv_json}"
     );
 
-    let inv_no_ta_json = run_repro_json(root, "suppressions", &["--no-type-aware"]);
+    let inv_no_ta_json = run_repro_json(root, "project suppressions", &["--no-type-aware"]);
     assert_eq!(
         inv_no_ta_json["summary"]["stale"], 0,
-        "fallow suppressions --no-type-aware must keep syntactic result: {inv_no_ta_json}"
+        "fallow project suppressions --no-type-aware must keep syntactic result: {inv_no_ta_json}"
     );
 }
 
@@ -235,6 +236,7 @@ fn suppressions_reports_stale_unchecked_kinds_when_type_aware_degrades() {
 
     let output = run_fallow_raw_with_env(
         &[
+            "project",
             "suppressions",
             "--root",
             &root_arg,
@@ -296,6 +298,7 @@ fn run_suppressions_require(
 ) -> crate::common::CommandOutput {
     let root_arg = root.to_string_lossy();
     run_fallow_raw_with_type_aware_sidecar(&[
+        "project",
         "suppressions",
         "--root",
         &root_arg,

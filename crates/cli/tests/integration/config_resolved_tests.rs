@@ -1,5 +1,5 @@
-//! `fallow config --resolved` prints each decision of a run with its cause.
-//! `fallow config` without the flag keeps its loader path and exit codes.
+//! `fallow config show --resolved` prints each decision of a run with its cause.
+//! `fallow config show` without the flag keeps its loader path and exit codes.
 
 #![allow(
     clippy::unwrap_used,
@@ -48,7 +48,7 @@ fn project(files: &[(&str, &str)]) -> TempDir {
 
 fn config(tmp: &TempDir, args: &[&str], env: &[(&str, &str)]) -> CommandOutput {
     let root = tmp.path().to_str().unwrap().to_owned();
-    let mut all = vec!["config", "--root", root.as_str()];
+    let mut all = vec!["config", "show", "--root", root.as_str()];
     all.extend_from_slice(args);
     run_fallow_raw_with_env(&all, env)
 }

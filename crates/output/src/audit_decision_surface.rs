@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-/// Wire version for the `fallow decision-surface --format json` envelope.
+/// Wire version for the `fallow audit --decisions --format json` envelope.
 pub const DECISION_SURFACE_SCHEMA_VERSION: u32 = 1;
 
 /// The exactly-three shippable decision categories (the SOLID-3). No cut category
@@ -195,7 +195,7 @@ pub struct DecisionWithActions {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
     feature = "schema",
-    schemars(title = "fallow decision-surface --format json")
+    schemars(title = "fallow audit --decisions --format json")
 )]
 pub struct DecisionSurfaceOutput {
     /// Independently-versioned schema version.

@@ -71,7 +71,7 @@ impl BaselineCommand<'_> {
                 (command, args)
             }
             Self::Flags(args) => (flags_command(args.retirement), args),
-            Self::EntryWeight(args) => ("fallow list --entry-weight".to_owned(), args),
+            Self::EntryWeight(args) => ("fallow project info --entry-weight".to_owned(), args),
         };
         if let Some(path) = file {
             append_path(&mut command, "--save-regression-baseline", path);

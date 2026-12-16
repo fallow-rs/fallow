@@ -60,7 +60,7 @@ fn security_workspace_selects_a_workspace_declared_by_config_patterns() {
 
 #[test]
 fn suppressions_workspace_selects_a_workspace_declared_by_config_patterns() {
-    let json = scoped_json("suppressions");
+    let json = scoped_json("project suppressions");
     assert_eq!(paths(&json["files"]), vec![SELECTED_FILE]);
 }
 

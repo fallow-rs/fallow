@@ -56,6 +56,24 @@ pub fn run_schema(args: SchemaArgs, json_style: crate::json_style::JsonStyle) ->
     }
 }
 
+fn subcommand_flags(sub: &clap::Command) -> serde_json::Value {
+    let flags: serde_json::Map<_, _> = sub
+        .get_subcommands()
+        .map(|child| {
+            let options: Vec<_> = child
+                .get_arguments()
+                .filter(|arg| !arg.is_global_set() && arg.get_id() != "help")
+                .map(build_arg_schema)
+                .collect();
+            (
+                child.get_name().to_owned(),
+                serde_json::Value::Array(options),
+            )
+        })
+        .collect();
+    flags.into()
+}
+
 pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
     let mut global_flags = Vec::new();
     for arg in cmd.get_arguments() {
@@ -96,6 +114,9 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
         let targets: Vec<_> = sub.get_subcommands().map(clap::Command::get_name).collect();
         if !targets.is_empty() {
             command["subcommands"] = serde_json::json!(targets);
+        }
+        if matches!(sub.get_name(), "project" | "config" | "setup") {
+            command["subcommand_flags"] = subcommand_flags(sub);
         }
         if let Some(deprecated) = deprecations::deprecation_json(sub.get_name(), None) {
             command["deprecated"] = deprecated;
@@ -139,7 +160,7 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
             "rule_pack_schema_note": "JSON Schema for a declarative rule pack referenced from rulePacks.",
             "plugin_schema_command": "fallow schema plugin",
             "plugin_schema_note": "JSON Schema for a user-authored external plugin (fallow-plugin-*.jsonc). Teach fallow about an unsupported framework declaratively: detection, entryPoints, alwaysUsed, usedExports, usedClassMembers, and manifestEntries (derive entry points from per-package manifest files, including typed [*] traversal and exists predicates).",
-            "plugin_check_command": "fallow plugin-check",
+            "plugin_check_command": "fallow config plugins",
             "plugin_check_note": "Read-only dry-run of your external plugins: reports which activated, which manifests each manifestEntries rule matched, what it seeded (with path-exists), and typed warnings (manifests-matched-none, when-excluded-all, field-path-unresolved, entries-empty, manifest-parse-failed, field-values-limit-exceeded, entry-expansion-limit-exceeded, entry-outside-root, seeded-paths-missing). Run it after authoring a fallow-plugin-*.jsonc to verify it before a full analysis.",
             "config_files": [".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml"]
         },
@@ -617,7 +638,7 @@ fn plugins_schema() -> serde_json::Value {
     let names = fallow_engine::plugins::registry::builtin_plugin_names();
     serde_json::json!({
         "count": names.len(),
-        "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow list --plugins for the set active in a specific project",
+        "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow project info --plugins for the set active in a specific project",
         "names": names,
     })
 }
@@ -697,7 +718,7 @@ mod tests {
         let schema = schema();
         let related = &schema["related_schemas"];
         assert_eq!(related["plugin_schema_command"], "fallow schema plugin");
-        assert_eq!(related["plugin_check_command"], "fallow plugin-check");
+        assert_eq!(related["plugin_check_command"], "fallow config plugins");
         assert!(
             related["plugin_schema_note"].is_string() && related["plugin_check_note"].is_string(),
             "plugin schema/check pointers must carry an agent-facing note"

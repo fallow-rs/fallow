@@ -262,7 +262,7 @@ pub type CombinedResults =
     fallow_engine::programmatic::CombinedResults<CheckResult, DuplicationResult, HealthResult>;
 
 /// Run the selected analyses as `run_combined` does, but print nothing and
-/// return the results. `fallow baselines prune` reads them.
+/// return the results. `fallow config baselines prune` reads them.
 /// `dead_code_filters` are the rule filters of the dead-code analysis.
 pub fn collect_combined_results(
     opts: &CombinedOptions<'_>,

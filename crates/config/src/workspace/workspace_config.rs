@@ -14,7 +14,7 @@ pub struct WorkspaceConfig {
     pub patterns: Vec<String>,
     /// Map of workspace roots to Git refs for per-workspace changed-file
     /// scoping. Keys are workspace paths relative to the project root, as
-    /// printed by `fallow list --workspaces`.
+    /// printed by `fallow project workspaces`.
     ///
     /// Applies to `dead-code`, `duplication`, and editor diagnostics;
     /// `health`, `security`, and `audit` ignore it. A global `--changed-since`
@@ -30,7 +30,7 @@ pub struct WorkspaceConfig {
     )]
     pub changed_since: BTreeMap<String, String>,
     /// Per-workspace overrides keyed by workspace root (as printed by
-    /// `fallow list --workspaces`) or a path glob such as `packages/*`. A
+    /// `fallow project workspaces`) or a path glob such as `packages/*`. A
     /// single `*` matches within one path segment.
     ///
     /// Each entry can set `ignoreDependencies`, `includeEntryExports` and

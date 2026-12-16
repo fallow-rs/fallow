@@ -22,7 +22,7 @@ pub(super) fn dispatch_baselines_command(
     if let Some(flag) = baselines::narrowing_flag(cli) {
         return emit_input_error(
             &format!(
-                "`fallow baselines prune` runs one analysis over the whole project, in production mode with --production or config, so it does not accept `{flag}`. A narrowed run would remove valid entries."
+                "`fallow config baselines prune` runs one analysis over the whole project, in production mode with --production or config, so it does not accept `{flag}`. A narrowed run would remove valid entries."
             ),
             output,
         );

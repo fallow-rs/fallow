@@ -1494,7 +1494,7 @@ jobs:
             npm-payload/fallow-similar-code${{ matrix.ext }}.mldsa65.sig
 
   # One type-aware bundle per Node platform: the companion, the pinned
-  # `typescript` package and its platform package. `fallow type-aware setup`
+  # `typescript` package and its platform package. `fallow setup type-aware setup`
   # downloads it for a binary that did not come from npm. This job holds no
   # credentials. The script downloads the npm tarballs that
   # tools/type-aware-sidecar/package-lock.json pins, checks their integrity,

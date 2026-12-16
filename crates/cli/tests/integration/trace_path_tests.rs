@@ -353,7 +353,7 @@ fn an_unknown_endpoint_carries_a_remedy() {
     assert!(
         value["help"]
             .as_str()
-            .is_some_and(|help| help.contains("fallow list --files")),
+            .is_some_and(|help| help.contains("fallow project info --files")),
         "the JSON error must carry the remedy: {}",
         json.stdout
     );

@@ -1,10 +1,10 @@
-//! Arguments of the `fallow config` subcommand.
+//! Arguments of the `fallow config show` subcommand.
 
 use clap::{Args, ValueEnum};
 
 use crate::AnalysisKind;
 
-/// The flags of `fallow config`.
+/// The flags of `fallow config show`.
 #[derive(Args)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -79,7 +79,7 @@ pub struct ConfigArgs {
     pub production_duplication: bool,
 }
 
-/// The command whose rules `fallow config --resolved` applies.
+/// The command whose rules `fallow config show --resolved` applies.
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ForCommand {
     /// The bare `fallow` run.

@@ -64,7 +64,7 @@ pub enum CommandKind {
     Duplication,
     /// `fallow health` and the health routes.
     Health,
-    /// `fallow list`.
+    /// `fallow project info`.
     List,
     /// `fallow fix`.
     Fix,
@@ -74,7 +74,7 @@ pub enum CommandKind {
     Viz,
     /// `fallow flags`.
     Flags,
-    /// `fallow suppressions`.
+    /// `fallow project suppressions`.
     Suppressions,
     /// `fallow trace` for a dependency.
     TraceDependency,
@@ -94,15 +94,15 @@ pub enum CommandKind {
     CoverageUpload,
     /// `fallow guard`.
     Guard,
-    /// `fallow rule-pack`.
+    /// `fallow config rule-pack`.
     RulePack,
-    /// `fallow baselines prune`.
+    /// `fallow config baselines prune`.
     BaselinesPrune,
     /// `fallow mutation`.
     Mutation,
     /// `fallow similar-code`.
     SimilarCode,
-    /// `fallow plugin-check`.
+    /// `fallow config plugins`.
     PluginCheck,
     /// The MCP decision surface.
     DecisionSurface,

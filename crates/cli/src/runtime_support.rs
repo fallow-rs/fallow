@@ -277,17 +277,17 @@ pub fn loaded_config(
 /// diagnostics.
 ///
 /// Built by name so the wording is unit testable rather than only observable
-/// through a subprocess. The notice names the dedicated `fallow workspaces`
-/// command rather than the equivalent `fallow list --workspaces`: both print
+/// through a subprocess. The notice names the dedicated `fallow project workspaces`
+/// command rather than the equivalent `fallow project workspaces`: both print
 /// the same per-entry block, and the dedicated command is the shorter, more
 /// direct spelling: at the four-digit count this treats as the realistic
 /// ceiling it leaves ten columns of the eighty-column terminal budget, against
-/// three for `fallow list --workspaces`. The pinning test measures the chosen
+/// three for `fallow project workspaces`. The pinning test measures the chosen
 /// spelling; the alternative's figure is stated here because nothing measures
 /// it.
 fn workspace_diagnostics_notice(count: usize) -> String {
     format!(
-        "fallow: {count} workspace discovery diagnostic{}. Run `fallow workspaces`.",
+        "fallow: {count} workspace discovery diagnostic{}. Run `fallow project workspaces`.",
         crate::report::plural(count)
     )
 }
@@ -354,7 +354,7 @@ mod tests {
     }
 
     /// The notice promises a route, so pin the exact sentence in both
-    /// spellings: `fallow workspaces` prints the per-entry block this line
+    /// spellings: `fallow project workspaces` prints the per-entry block this line
     /// summarises, and a rename of that command must fail here rather than
     /// leave the warning pointing at nothing.
     ///
@@ -368,11 +368,11 @@ mod tests {
     fn workspace_diagnostics_notice_pins_wording_and_route() {
         assert_eq!(
             workspace_diagnostics_notice(1),
-            "fallow: 1 workspace discovery diagnostic. Run `fallow workspaces`."
+            "fallow: 1 workspace discovery diagnostic. Run `fallow project workspaces`."
         );
         assert_eq!(
             workspace_diagnostics_notice(1234),
-            "fallow: 1234 workspace discovery diagnostics. Run `fallow workspaces`."
+            "fallow: 1234 workspace discovery diagnostics. Run `fallow project workspaces`."
         );
     }
 

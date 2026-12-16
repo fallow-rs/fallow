@@ -537,7 +537,7 @@ fn malformed_root_package_json_exits_2_across_commands() {
     std::fs::write(root.join("src").join("index.ts"), "export const a = 1;\n")
         .expect("write source");
 
-    for command in ["dead-code", "duplication", "list"] {
+    for command in ["dead-code", "duplication", "project info"] {
         let human = run_fallow_in_root(command, root, &["--quiet"]);
         assert_eq!(
             human.code, 2,
@@ -942,6 +942,7 @@ fn fallow_config_subcommand_json_format_emits_structured_error_envelope() {
         "--format",
         "json",
         "config",
+        "show",
     ]);
     assert_eq!(output.code, 2, "should exit 2, stderr: {}", output.stderr);
     let parsed: serde_json::Value = serde_json::from_str(&output.stdout).unwrap_or_else(|e| {
@@ -980,8 +981,8 @@ fn fallow_list_boundaries_json_format_emits_structured_error_envelope() {
         root.to_str().expect("utf-8 root"),
         "--format",
         "json",
-        "list",
-        "--boundaries",
+        "project",
+        "boundaries",
     ]);
     assert_eq!(output.code, 2, "should exit 2, stderr: {}", output.stderr);
     let parsed: serde_json::Value = serde_json::from_str(&output.stdout).unwrap_or_else(|e| {
@@ -1069,19 +1070,19 @@ fn subcommands_without_a_baseline_reject_global_baseline_flags() {
     let target = root.join("out.json");
     let target_arg = target.to_str().unwrap();
     let commands: &[&[&str]] = &[
-        &["list"],
-        &["workspaces"],
+        &["project", "info"],
+        &["project", "workspaces"],
         &["flags"],
-        &["suppressions"],
+        &["project", "suppressions"],
         &["fix", "--dry-run"],
         &["inspect", "--file", "src/index.ts"],
         &["guard", "src/index.ts"],
         &["explain", "unused-export"],
-        &["config"],
+        &["config", "show"],
         &["schema", "config"],
         &["schema"],
         &["report", "--from", "saved.json"],
-        &["decision-surface"],
+        &["audit", "--decisions"],
         &["telemetry", "status"],
     ];
     for command in commands {
@@ -1097,7 +1098,18 @@ fn subcommands_without_a_baseline_reject_global_baseline_flags() {
             let doc = parse_json(&output);
             let message = doc["message"].as_str().unwrap_or_default();
             assert!(
-                message.contains(&format!("`fallow {}`", command[0])) && message.contains(flag),
+                if command[0] == "audit" {
+                    message.contains("audit uses per-analysis baselines")
+                } else {
+                    message.contains(&format!(
+                        "`fallow {}`",
+                        if matches!(command[0], "project" | "config") {
+                            command.join(" ")
+                        } else {
+                            command[0].to_owned()
+                        }
+                    )) && message.contains(flag)
+                },
                 "{command:?} {flag}: {message}"
             );
             assert!(!target.exists(), "{command:?} {flag}");
@@ -2107,7 +2119,7 @@ fn optional_commands_explain_how_to_rebuild_before_any_io() {
         #[cfg(not(feature = "connect"))]
         ("connect", &["feedback", "report"]),
         #[cfg(not(feature = "connect"))]
-        ("connect", &["type-aware", "setup", "--yes"]),
+        ("connect", &["setup", "type-aware", "setup", "--yes"]),
         #[cfg(not(feature = "connect"))]
         ("connect", &["dead-code", "--allow-remote-extends"]),
         #[cfg(not(feature = "connect"))]

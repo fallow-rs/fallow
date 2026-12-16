@@ -59,7 +59,7 @@ fn older_binary_leaves_a_newer_schema_store_unchanged() {
 
     let enable = run_isolated(
         home.path(),
-        &["impact", "enable", "--root", root, "--quiet"],
+        &["project", "impact", "enable", "--root", root, "--quiet"],
     );
     assert_eq!(enable.code, 0, "seed enable failed: {}", enable.stderr);
     let store = find_store(home.path());
@@ -71,10 +71,10 @@ fn older_binary_leaves_a_newer_schema_store_unchanged() {
 
     for args in [
         [
-            "impact", "disable", "--root", root, "--format", "json", "--quiet",
+            "project", "impact", "disable", "--root", root, "--format", "json", "--quiet",
         ],
         [
-            "impact", "enable", "--root", root, "--format", "json", "--quiet",
+            "project", "impact", "enable", "--root", root, "--format", "json", "--quiet",
         ],
     ] {
         let output = run_isolated(home.path(), &args);
@@ -104,13 +104,15 @@ fn older_binary_leaves_a_newer_schema_store_unchanged() {
 
     let status = run_isolated(
         home.path(),
-        &["impact", "--root", root, "--format", "json", "--quiet"],
+        &[
+            "project", "impact", "--root", root, "--format", "json", "--quiet",
+        ],
     );
     assert_eq!(status.code, 0, "reads stay available: {}", status.stderr);
     assert_eq!(read(&store), future);
 }
 
-/// After `npx fallow impact enable`, the tip names `npx fallow init --hooks`,
+/// After `npx fallow project impact enable`, the tip names `npx fallow init --hooks`,
 /// because a bare `fallow` is usually not on `PATH`.
 #[test]
 fn impact_enable_tip_uses_npx_under_npm_exec() {
@@ -121,7 +123,7 @@ fn impact_enable_tip_uses_npx_under_npm_exec() {
     env.push(("npm_command", "exec".to_owned()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
 
-    let output = run_fallow_raw_with_env(&["impact", "enable", "--root", root], &env);
+    let output = run_fallow_raw_with_env(&["project", "impact", "enable", "--root", root], &env);
 
     assert_eq!(output.code, 0, "enable failed: {}", output.stderr);
     assert!(
@@ -185,7 +187,10 @@ fn record_counts_after_runs_with_args(
     super::common::commit_all(root, "init");
     let root = root.to_str().expect("utf8 root");
 
-    let enable = run_isolated(home, &["impact", "enable", "--root", root, "--quiet"]);
+    let enable = run_isolated(
+        home,
+        &["project", "impact", "enable", "--root", root, "--quiet"],
+    );
     assert_eq!(enable.code, 0, "enable failed: {}", enable.stderr);
 
     let mut audit = vec![
@@ -477,7 +482,7 @@ fn clone_project(dir: &Path, config: Option<&str>) -> tempfile::TempDir {
     let root = dir.to_str().expect("utf8 root");
     let enable = run_isolated(
         home.path(),
-        &["impact", "enable", "--root", root, "--quiet"],
+        &["project", "impact", "enable", "--root", root, "--quiet"],
     );
     assert_eq!(enable.code, 0, "enable failed: {}", enable.stderr);
     home
@@ -679,9 +684,9 @@ fn clone_removal_with_duplication_off_is_credited_when_duplication_is_on_again()
     assert_eq!(clone_groups(&store), 0, "{store:#}");
 }
 
-/// `fallow impact status` prints a short human view: the tracking state, the
+/// `fallow project impact status` prints a short human view: the tracking state, the
 /// record count, the store file and the store key. The full report stays on bare
-/// `fallow impact`.
+/// `fallow project impact`.
 #[test]
 fn impact_status_human_output_is_a_short_view() {
     let home = tempfile::tempdir().expect("home tempdir");
@@ -690,14 +695,20 @@ fn impact_status_human_output_is_a_short_view() {
         .expect("write package.json");
     let root = project.path().to_str().expect("utf8 root");
 
-    let off = run_isolated(home.path(), &["impact", "status", "--root", root]);
+    let off = run_isolated(
+        home.path(),
+        &["project", "impact", "status", "--root", root],
+    );
     assert_eq!(off.code, 0, "status failed: {}", off.stderr);
     let enable = run_isolated(
         home.path(),
-        &["impact", "enable", "--root", root, "--quiet"],
+        &["project", "impact", "enable", "--root", root, "--quiet"],
     );
     assert_eq!(enable.code, 0, "enable failed: {}", enable.stderr);
-    let on = run_isolated(home.path(), &["impact", "status", "--root", root]);
+    let on = run_isolated(
+        home.path(),
+        &["project", "impact", "status", "--root", root],
+    );
     assert_eq!(on.code, 0, "status failed: {}", on.stderr);
 
     let store_line = |stdout: &str| {
@@ -743,11 +754,11 @@ fn impact_changes_exit_2_when_the_store_folder_is_a_file() {
         std::fs::write(base.join("fallow").join("impact"), b"").expect("blocker file");
     }
     for args in [
-        ["impact", "disable", "--root", root],
-        ["impact", "enable", "--root", root],
-        ["init", "--decline", "--root", root],
+        ["project", "impact", "disable", "--root", root].as_slice(),
+        ["project", "impact", "enable", "--root", root].as_slice(),
+        ["init", "--decline", "--root", root].as_slice(),
     ] {
-        let output = run_isolated(home.path(), &args);
+        let output = run_isolated(home.path(), args);
         assert_eq!(
             output.code, 2,
             "{args:?} must fail when the store cannot be saved: {} {}",
@@ -770,7 +781,7 @@ fn impact_default_exits_2_when_the_config_folder_is_a_file() {
         std::fs::create_dir_all(&base).expect("config base");
         std::fs::write(base.join("fallow"), b"").expect("blocker file");
     }
-    let output = run_isolated(home.path(), &["impact", "default", "on"]);
+    let output = run_isolated(home.path(), &["project", "impact", "default", "on"]);
     assert_eq!(
         output.code, 2,
         "impact default must fail when the setting cannot be saved: {} {}",
@@ -795,7 +806,9 @@ fn reset_history_is_not_imported_again() {
     let record_count = || {
         let output = run_isolated(
             home.path(),
-            &["impact", "--root", root, "--format", "json", "--quiet"],
+            &[
+                "project", "impact", "--root", root, "--format", "json", "--quiet",
+            ],
         );
         assert_eq!(output.code, 0, "impact report failed: {}", output.stderr);
         let value: serde_json::Value = serde_json::from_str(&output.stdout).expect("json");
@@ -808,7 +821,10 @@ fn reset_history_is_not_imported_again() {
         &["init", "--decline", "--root", root, "--quiet"],
     );
     assert_eq!(decline.code, 0, "init --decline failed: {}", decline.stderr);
-    let reset = run_isolated(home.path(), &["impact", "reset", "--root", root, "--quiet"]);
+    let reset = run_isolated(
+        home.path(),
+        &["project", "impact", "reset", "--root", root, "--quiet"],
+    );
     assert_eq!(reset.code, 0, "impact reset failed: {}", reset.stderr);
     assert_eq!(record_count(), 0, "a reset stays reset");
     assert_eq!(read(&legacy_path), legacy, "the legacy file is unchanged");
@@ -823,7 +839,7 @@ fn impact_disable_exits_2_when_the_store_folder_is_read_only() {
     let root = project.path().to_str().expect("utf8 root");
     let enable = run_isolated(
         home.path(),
-        &["impact", "enable", "--root", root, "--quiet"],
+        &["project", "impact", "enable", "--root", root, "--quiet"],
     );
     assert_eq!(enable.code, 0, "seed enable failed: {}", enable.stderr);
     let store = find_store(home.path());
@@ -838,7 +854,10 @@ fn impact_disable_exits_2_when_the_store_folder_is_read_only() {
         return;
     }
     let before = read(&store);
-    let output = run_isolated(home.path(), &["impact", "disable", "--root", root]);
+    let output = run_isolated(
+        home.path(),
+        &["project", "impact", "disable", "--root", root],
+    );
     std::fs::set_permissions(&dir, mode(0o755)).expect("restore folder");
     assert_eq!(
         output.code, 2,

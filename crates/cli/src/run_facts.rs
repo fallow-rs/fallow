@@ -388,12 +388,12 @@ pub fn telemetry_workflow_for_command(
             Command::Inspect(_)
             | Command::Guard { .. }
             | Command::Trace(_)
-            | Command::Project(crate::cli_args::ProjectCli::Info(_))
             | Command::Project(
-                crate::cli_args::ProjectCli::Workspaces { .. }
-                | crate::cli_args::ProjectCli::Boundaries { .. },
+                crate::cli_args::ProjectCli::Info(_)
+                | crate::cli_args::ProjectCli::Workspaces { .. }
+                | crate::cli_args::ProjectCli::Boundaries { .. }
+                | crate::cli_args::ProjectCli::Suppressions { .. },
             )
-            | Command::Project(crate::cli_args::ProjectCli::Suppressions { .. })
             | Command::Schema(crate::schema::SchemaArgs { target: None, .. })
             | Command::Viz(_),
         ) => telemetry::Workflow::ProjectInventory,

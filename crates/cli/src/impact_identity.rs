@@ -112,7 +112,7 @@ pub(super) fn validate_store_identity(
         return Ok(());
     }
     Err(format!(
-        "impact history has an incompatible analysis identity ({}); run `fallow impact reset` before switching semantic analysis modes or capability sets.{}",
+        "impact history has an incompatible analysis identity ({}); run `fallow project impact reset` before switching semantic analysis modes or capability sets.{}",
         incompatible.join(", "),
         fallow_types::semantic::incompatible_identity_advice(&incompatible),
     ))

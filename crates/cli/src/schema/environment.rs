@@ -414,7 +414,7 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_MCP_SKILLS",
         MCP,
         Some("on"),
-        "MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow agent install sets this to off when it installs the skills on disk.",
+        "MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow setup agent install sets this to off when it installs the skills on disk.",
     ),
     var(
         "FALLOW_INTEGRATION_SURFACE",
@@ -444,31 +444,31 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_GATE_REPORT",
         COMMIT_GATE,
         Some(".fallow/gate-report.json"),
-        "Commit gate (installed by fallow agent install): path where the commit gate writes the full JSON report when it blocks a commit or push (default .fallow/gate-report.json). Not read by the fallow binary.",
+        "Commit gate (installed by fallow setup agent install): path where the commit gate writes the full JSON report when it blocks a commit or push (default .fallow/gate-report.json). Not read by the fallow binary.",
     ),
     var(
         "FALLOW_GATE_OUTPUT",
         COMMIT_GATE,
         None,
-        "Commit gate (installed by fallow agent install): set to json to print the full JSON report to stderr instead of the compact block message. Not read by the fallow binary.",
+        "Commit gate (installed by fallow setup agent install): set to json to print the full JSON report to stderr instead of the compact block message. Not read by the fallow binary.",
     ),
     var(
         "FALLOW_GATE_MIN_VERSION",
         COMMIT_GATE,
         Some("2.85.0"),
-        "Commit gate (installed by fallow agent install): minimum fallow version required by the commit gate. Set to an empty string to disable the version check. Not read by the fallow binary.",
+        "Commit gate (installed by fallow setup agent install): minimum fallow version required by the commit gate. Set to an empty string to disable the version check. Not read by the fallow binary.",
     ),
     var(
         "FALLOW_GATE_DEBUG",
         COMMIT_GATE,
         None,
-        "Commit gate (installed by fallow agent install): set to any non-empty value to log commands skipped by the commit gate because they are not git commit or push. Not read by the fallow binary.",
+        "Commit gate (installed by fallow setup agent install): set to any non-empty value to log commands skipped by the commit gate because they are not git commit or push. Not read by the fallow binary.",
     ),
     var(
         "FALLOW_GATE_STRICT",
         COMMIT_GATE,
         None,
-        "Commit gate (installed by fallow agent install): set to 1 to block git commit or push if the commit gate cannot run the audit (for example, if fallow is missing). Values 0, false, no, or off keep the fail-open default. Any non-empty value overrides the strict setting written by fallow agent install --strict. Not read by the fallow binary.",
+        "Commit gate (installed by fallow setup agent install): set to 1 to block git commit or push if the commit gate cannot run the audit (for example, if fallow is missing). Values 0, false, no, or off keep the fail-open default. Any non-empty value overrides the strict setting written by fallow setup agent install --strict. Not read by the fallow binary.",
     ),
 ];
 

@@ -1,4 +1,4 @@
-//! Dispatch of `fallow rule-pack`: maps the subcommand flags to the rule-pack
+//! Dispatch of `fallow config rule-pack`: maps the subcommand flags to the rule-pack
 //! runner.
 
 use super::*;

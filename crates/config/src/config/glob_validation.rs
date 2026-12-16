@@ -181,7 +181,7 @@ impl fmt::Display for GlobValidationError {
             Self::InexactWorkspaceRoot { field, pattern } => write!(
                 f,
                 "{field}: '{pattern}' is not an exact workspace root; write it relative to the \
-                 project root with '/' separators, as `fallow list --workspaces` prints it \
+                 project root with '/' separators, as `fallow project workspaces` prints it \
                  (e.g. 'packages/web')"
             ),
             Self::UnmatchablePrefix { field, pattern } => match pattern.strip_prefix("./") {

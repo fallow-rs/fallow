@@ -61,7 +61,7 @@ pub(super) fn check_managed_commands(root: &Path, checks: &mut Vec<DoctorCheck>)
         };
         let repair = if setup_hooks::is_generated_gate_script(&text) {
             "fallow setup hooks install --target agent"
-        } else if text.contains(init::GIT_HOOK_MARKER) || text.contains(init::V3_GIT_HOOK_MARKER) {
+        } else if init::is_managed_git_hook(&text) {
             if text.contains("baselines prune") {
                 "fallow setup hooks install --target git --prune-baselines --force"
             } else {

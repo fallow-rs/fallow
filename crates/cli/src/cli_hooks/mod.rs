@@ -16,7 +16,7 @@ pub enum HooksTargetArg {
     Agent,
 }
 
-#[derive(clap::Subcommand)]
+#[derive(clap::Subcommand, Clone, Copy)]
 pub enum GateCli {
     /// Internal JSON bridge used by generated commit gates.
     #[command(hide = true)]
@@ -70,7 +70,7 @@ pub enum HooksCli {
         #[arg(long, help_heading = "Gates")]
         no_strict: bool,
 
-        /// With `--target git`, run `fallow baselines prune` before the audit and stage any updated baseline files. A failed prune never blocks the commit, though pruning runs a full-project analysis on each commit.
+        /// With `--target git`, run `fallow config baselines prune` before the audit and stage any updated baseline files. A failed prune never blocks the commit, though pruning runs a full-project analysis on each commit.
         ///
         /// Skipped if the working tree has unstaged or untracked changes, or for partial commits with explicit paths.
         #[arg(long, help_heading = "Scope")]
@@ -114,7 +114,7 @@ pub fn run_hooks_command(
     }
 }
 
-/// Handle `fallow hooks install` for both the git and agent targets.
+/// Handle `fallow setup hooks install` for both the git and agent targets.
 fn run_hooks_install(
     root: &Path,
     install: &HooksCli,
@@ -139,7 +139,7 @@ fn run_hooks_install(
         HooksTargetArg::Git => {
             if agent.is_some() || user || gitignore_claude || strict || no_strict {
                 return emit_input_error(
-                    "--agent, --user, --gitignore-claude, --strict, and --no-strict are only valid with `fallow hooks install --target agent`",
+                    "--agent, --user, --gitignore-claude, --strict, and --no-strict are only valid with `fallow setup hooks install --target agent`",
                     output,
                 );
             }
@@ -153,7 +153,7 @@ fn run_hooks_install(
         HooksTargetArg::Agent => {
             if prune_baselines {
                 return emit_input_error(
-                    "--prune-baselines is only valid with `fallow hooks install --target git`",
+                    "--prune-baselines is only valid with `fallow setup hooks install --target git`",
                     output,
                 );
             }
@@ -170,13 +170,13 @@ fn run_hooks_install(
                     home: None,
                     strict: setup_hooks::strict_choice(strict, no_strict),
                 },
-                "fallow hooks install --target agent",
+                "fallow setup hooks install --target agent",
             )
         }
     }
 }
 
-/// Handle `fallow hooks uninstall` for both the git and agent targets.
+/// Handle `fallow setup hooks uninstall` for both the git and agent targets.
 fn run_hooks_uninstall(
     root: &Path,
     uninstall: &HooksCli,
@@ -197,7 +197,7 @@ fn run_hooks_uninstall(
         HooksTargetArg::Git => {
             if agent.is_some() || user {
                 return emit_input_error(
-                    "--agent and --user are only valid with `fallow hooks uninstall --target agent`",
+                    "--agent and --user are only valid with `fallow setup hooks uninstall --target agent`",
                     output,
                 );
             }
@@ -220,7 +220,7 @@ fn run_hooks_uninstall(
                 home: None,
                 strict: None,
             },
-            "fallow hooks uninstall --target agent",
+            "fallow setup hooks uninstall --target agent",
         ),
     }
 }

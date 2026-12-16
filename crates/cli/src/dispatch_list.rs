@@ -1,4 +1,4 @@
-//! Dispatch of `fallow list` and `fallow workspaces`: maps the listing flags
+//! Dispatch of `fallow project info` and `fallow project workspaces`: maps the listing flags
 //! and the regression flags to the list runner.
 
 use super::*;
@@ -112,14 +112,14 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
         && !args.flags.contains(ListDispatchArgsFlags::WORKSPACES)
     {
         eprintln!(
-            "Warning: `fallow list` uses --base only with --entry-weight or --affected-tests; the listing ignores it"
+            "Warning: `fallow project info` uses --base only with --entry-weight or --affected-tests; the listing ignores it"
         );
     }
     let pending = match dispatch.begin_run() {
         Ok(pending) => pending,
         Err(code) => return code,
     };
-    // `fallow list` prints no `loaded config` line and no workspace notice.
+    // `fallow project info` prints no `loaded config` line and no workspace notice.
     let quiet = DispatchContext {
         quiet: true,
         ..*dispatch

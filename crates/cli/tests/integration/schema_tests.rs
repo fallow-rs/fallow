@@ -48,18 +48,33 @@ fn unknown_extension_suggests_the_closest_command() {
 #[test]
 fn removed_cli_spellings_report_the_replacement() {
     for (args, hint) in [
-        (&["check"][..], "fallow dead-code"),
-        (&["review"], "fallow audit --brief"),
-        (&["setup-hooks"], "fallow hooks install"),
-        (&["config-schema"], "fallow schema config"),
-        (&["plugin-schema"], "fallow schema plugin"),
-        (&["rule-pack-schema"], "fallow schema rule-pack"),
-        (&["trace-error"], "fallow trace error"),
-        (&["audit-cache", "remove"], "fallow cache clear"),
+        (&["check"][..], "fallow --format json --quiet dead-code"),
+        (&["review"], "fallow --format json --quiet audit --brief"),
+        (
+            &["setup-hooks"],
+            "fallow --format json --quiet setup hooks install",
+        ),
+        (
+            &["config-schema"],
+            "fallow --format json --quiet schema config",
+        ),
+        (
+            &["plugin-schema"],
+            "fallow --format json --quiet schema plugin",
+        ),
+        (
+            &["rule-pack-schema"],
+            "fallow --format json --quiet schema rule-pack",
+        ),
+        (&["trace-error"], "fallow --format json --quiet trace error"),
+        (
+            &["audit-cache", "remove"],
+            "fallow --format json --quiet config cache clear",
+        ),
         (&["init", "--branch", "main"], "Remove `--branch`"),
         (&["--only-analyses", "check"], "--only-analyses dead-code"),
         (&["--skip-analyses=check"], "--skip-analyses dead-code"),
-        (&["dupes"], "fallow duplication"),
+        (&["dupes"], "fallow --format json --quiet duplication"),
         (&["explain", "dupes"], "fallow explain duplication"),
         (&["dead-code", "--include-dupes"], "--include-duplication"),
         (&["--only-analyses", "dupes"], "--only-analyses duplication"),
@@ -70,11 +85,11 @@ fn removed_cli_spellings_report_the_replacement() {
             "--only-analyses duplication",
         ),
         (
-            &["config", "--resolved", "--skip-analyses=dupes"],
+            &["config", "show", "--resolved", "--skip-analyses=dupes"],
             "--skip-analyses duplication",
         ),
         (
-            &["baselines", "prune", "--only-analyses", "dupes"],
+            &["config", "baselines", "prune", "--only-analyses", "dupes"],
             "--only-analyses duplication",
         ),
         (

@@ -175,7 +175,7 @@ fn a_pattern_that_holds_the_new_prefix_loads_and_matches_nothing() {
 fn shipped_template_reports_new_function_under_the_call_rule_only() {
     let dir = project("export const a = new Function(\"return 1\");\n", CLOCK_RULE);
     let init = run_fallow_in_root(
-        "rule-pack",
+        "config rule-pack",
         dir.path(),
         &[
             "init",
@@ -499,7 +499,7 @@ fn forbidden_call_finding_id_does_not_move_when_new_appears_above() {
 fn rule_pack_test_previews_the_new_finding() {
     let dir = project(NEW_ABOVE_CALL, CLOCK_RULE);
     let output = run_fallow_in_root(
-        "rule-pack",
+        "config rule-pack",
         dir.path(),
         &["test", "pack.json", "--format", "json"],
     );

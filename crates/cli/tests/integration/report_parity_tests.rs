@@ -288,7 +288,7 @@ fn run_with_type_aware_sidecar(root: &Path, args: &[String]) -> Output {
 fn analysis_args(command: Option<&str>, root: &Path, format: &str, extra: &[&str]) -> Vec<String> {
     let mut args = Vec::new();
     if let Some(command) = command {
-        args.push(command.to_string());
+        args.extend(command.split_ascii_whitespace().map(str::to_string));
     }
     args.extend([
         "--root".to_string(),
@@ -1422,7 +1422,7 @@ fn decision_surface_rerun_is_byte_identical() {
     let project = changed_project("decision-surface");
     let root = project.path();
     let args = analysis_args(
-        Some("decision-surface"),
+        Some("audit --decisions"),
         root,
         "json",
         &["--base", "HEAD~1"],
@@ -1482,6 +1482,7 @@ fn impact_rerun_is_byte_identical() {
     let enable = run_with_env(
         root,
         &[
+            "project".to_string(),
             "impact".to_string(),
             "enable".to_string(),
             "--root".to_string(),
@@ -1501,7 +1502,7 @@ fn impact_rerun_is_byte_identical() {
     );
     assert!(matches!(recorded.status.code(), Some(0 | 1)));
 
-    let args = analysis_args(Some("impact"), root, "json", &[]);
+    let args = analysis_args(Some("project impact"), root, "json", &[]);
     assert_rerun_is_byte_identical(root, &args, env, "impact");
 }
 

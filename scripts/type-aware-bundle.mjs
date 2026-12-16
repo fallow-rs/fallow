@@ -1,6 +1,6 @@
 // Build the signed-release bundles of the type-aware companion.
 //
-// `fallow type-aware setup` downloads one bundle per Node platform from the
+// `fallow setup type-aware setup` downloads one bundle per Node platform from the
 // GitHub release. A bundle holds the companion, the pinned `typescript`
 // package and the TypeScript platform package of that Node platform. The
 // release workflow signs each bundle in a separate job.
@@ -56,7 +56,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const stop = (message) => {
-  process.stderr.write(\`fallow-type-aware: \${message} Run \\\`fallow type-aware setup\\\` again.\\n\`);
+  process.stderr.write(\`fallow-type-aware: \${message} Run \\\`fallow setup type-aware setup\\\` again.\\n\`);
   process.exit(2);
 };
 

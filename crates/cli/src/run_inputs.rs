@@ -194,7 +194,7 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
     Some(route)
 }
 
-/// The route of `fallow config --resolved`: the route of the command that
+/// The route of `fallow config show --resolved`: the route of the command that
 /// `--for` names, with the selection and production flags of `config`.
 fn config_view_route(args: &crate::cli_args::ConfigArgs) -> CommandRoute {
     use crate::cli_args::ForCommand;
@@ -224,9 +224,9 @@ fn config_view_route(args: &crate::cli_args::ConfigArgs) -> CommandRoute {
 const fn dead_code_kind(command: &Command) -> Option<CommandKind> {
     let kind = match command {
         Command::Runtime(cmd) if cmd.inventory_upload() => CommandKind::CoverageUpload,
-        Command::Project(crate::cli_args::ProjectCli::Info(_))
-        | Command::Project(
-            crate::cli_args::ProjectCli::Workspaces { .. }
+        Command::Project(
+            crate::cli_args::ProjectCli::Info(_)
+            | crate::cli_args::ProjectCli::Workspaces { .. }
             | crate::cli_args::ProjectCli::Boundaries { .. },
         ) => CommandKind::List,
         Command::Fix(_) => CommandKind::Fix,

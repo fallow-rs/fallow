@@ -88,7 +88,7 @@ const PROJECT_DIR_PREFIXES: &[&str] = &[
     "${PWD}/",
 ];
 
-/// The agent gate that `fallow agent install` and `fallow hooks install --target agent` write,
+/// The agent gate that `fallow setup agent install` and `fallow setup hooks install --target agent` write,
 /// relative to the harness directory.
 const GENERATED_GATE: &str = "hooks/fallow-gate.sh";
 

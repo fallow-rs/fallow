@@ -4,8 +4,8 @@ Prints the loaded config file path and the resolved config (with `extends` merge
 
 ```bash
 fallow config            # path on first line, JSON below
-fallow config --path     # only the path (scriptable)
-fallow config --resolved --for audit   # each decision of an audit run and its cause
+fallow config show --path     # only the path (scriptable)
+fallow config show --resolved --for audit   # each decision of an audit run and its cause
 ```
 
 `--resolved` prints the decisions of a run as JSON: for each analysis whether it runs and its production mode, and the run settings, each with its source (a flag, an environment variable by name, a config key with its file, or a default). `--for` picks the command whose rules apply (`combined`, `audit`, `dead-code`, `duplication`, `health`); the default is the bare run. A config that does not resolve exits 2 with a structured error.

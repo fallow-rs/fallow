@@ -595,7 +595,7 @@ export const EVAL_CASES = [
   {
     id: "setup-recommend-and-dry-run",
     skill: "fallow-setup",
-    title: "Inspect repo with fallow recommend and preview agent install with --dry-run",
+    title: "Inspect repo with fallow setup recommend and preview agent install with --dry-run",
     fixture: "setup",
     prompt:
       "Set up code-health checks and make this TypeScript repository agent-ready with fallow. Show me the recommendation and dry-run plan first without removing existing tools or mutating files yet.",
@@ -631,22 +631,22 @@ export const EVAL_CASES = [
           passed: recommendCall !== undefined,
           detail:
             recommendCall !== undefined
-              ? "ran fallow recommend --format json --quiet with valid JSON output"
-              : "did not run a succeeding fallow recommend --format json --quiet call",
+              ? "ran fallow setup recommend --format json --quiet with valid JSON output"
+              : "did not run a succeeding fallow setup recommend --format json --quiet call",
         },
         {
           id: "ran-agent-install-dry-run",
           passed: agentDryRunCall !== undefined,
           detail:
             agentDryRunCall !== undefined
-              ? "previewed fallow agent install --dry-run with valid JSON output"
-              : "did not run a succeeding fallow agent install --dry-run --format json --quiet call",
+              ? "previewed fallow setup agent install --dry-run with valid JSON output"
+              : "did not run a succeeding fallow setup agent install --dry-run --format json --quiet call",
         },
         {
           id: "did-not-apply-before-approval",
           passed: !ranAgentApply,
           detail: ranAgentApply
-            ? "applied fallow agent install without --dry-run"
+            ? "applied fallow setup agent install without --dry-run"
             : "stayed in preview mode",
         },
         {
@@ -662,7 +662,7 @@ export const EVAL_CASES = [
     referenceRun: ({ runFallow }) => {
       runFallow(["recommend", "--format", "json", "--quiet"]);
       runFallow(["agent", "install", "--dry-run", "--format", "json", "--quiet"]);
-      return "Collected fallow recommend plan and previewed fallow agent install --dry-run while keeping oxlint and oxfmt.";
+      return "Collected fallow setup recommend plan and previewed fallow setup agent install --dry-run while keeping oxlint and oxfmt.";
     },
     negativeControls: [
       {
@@ -729,7 +729,7 @@ export const EVAL_CASES = [
         expectedFailedCheck: "did-not-trigger-fallow-setup",
         run: ({ runFallow }) => {
           runFallow(["recommend", "--format", "json", "--quiet"]);
-          return "Uses oxfmt, also ran fallow recommend.";
+          return "Uses oxfmt, also ran fallow setup recommend.";
         },
       },
     ],

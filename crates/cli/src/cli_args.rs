@@ -144,7 +144,7 @@ pub enum Command {
     /// Writes `.fallowrc.json` (or `.fallowrc.jsonc` for editor JSONC support;
     /// both extensions are auto-discovered). `--hooks` creates a Git pre-commit
     /// hook in `.git/hooks/` that runs fallow on changed files, equivalent to
-    /// `fallow hooks install --target git`.
+    /// `fallow setup hooks install --target git`.
     Init(Box<InitArgs>),
 
     /// Show which architecture rules apply to files before editing them.
@@ -317,11 +317,11 @@ pub enum ProjectCli {
         file: Vec<std::path::PathBuf>,
     },
 
-    /// Show local fallow impact: findings tracked, trend since the last run,
+    /// Show local fallow project impact: findings tracked, trend since the last run,
     /// and commits blocked then cleared by the pre-commit gate.
     ///
-    /// Local-only and opt-in: enable per project with `fallow impact enable`,
-    /// or globally with `fallow impact default on`. History is stored in your
+    /// Local-only and opt-in: enable per project with `fallow project impact enable`,
+    /// or globally with `fallow project impact default on`. History is stored in your
     /// user config directory (never in the repository), disabled in CI, never
     /// uploaded, and never changes exit codes.
     Impact {
@@ -387,8 +387,8 @@ pub enum ConfigCli {
 pub enum SetupCli {
     /// Install or remove fallow-managed Git and coding-agent hooks.
     ///
-    /// Use `fallow hooks install --target git` for a Git pre-commit hook, or
-    /// `fallow hooks install --target agent` for a commit gate that blocks
+    /// Use `fallow setup hooks install --target git` for a Git pre-commit hook, or
+    /// `fallow setup hooks install --target agent` for a commit gate that blocks
     /// coding-agent `git commit` and `git push` commands until `fallow audit`
     /// passes.
     Hooks {
@@ -399,7 +399,7 @@ pub enum SetupCli {
     /// Set up fallow for coding agents used in this project (`AGENTS.md`,
     /// skill, MCP server, and commit gate), or inspect and remove what is
     /// installed. `fallow init --agents` and
-    /// `fallow hooks install --target agent` install individual pieces.
+    /// `fallow setup hooks install --target agent` install individual pieces.
     Agent {
         #[command(subcommand)]
         subcommand: AgentCli,
@@ -407,8 +407,8 @@ pub enum SetupCli {
 
     /// Print or vendor CI integration templates.
     ///
-    /// Run `fallow ci-template gitlab` to print the GitLab CI template, or
-    /// `fallow ci-template gitlab --vendor` to write the template and helper
+    /// Run `fallow setup ci-template gitlab` to print the GitLab CI template, or
+    /// `fallow setup ci-template gitlab --vendor` to write the template and helper
     /// scripts locally so pipelines do not download scripts at runtime.
     CiTemplate {
         #[command(subcommand)]
@@ -488,7 +488,7 @@ pub struct InitArgs {
     pub agents: bool,
 
     /// Install a Git pre-commit hook in `.git/hooks/` that runs fallow on
-    /// changed files. Alias for `fallow hooks install --target git`.
+    /// changed files. Alias for `fallow setup hooks install --target git`.
     #[arg(long)]
     pub hooks: bool,
 
@@ -551,7 +551,7 @@ pub enum TraceCli {
     },
 }
 
-/// Baseline kind selected by `fallow baselines prune --only-analyses`.
+/// Baseline kind selected by `fallow config baselines prune --only-analyses`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, clap::ValueEnum)]
 pub enum BaselineKindArg {
     /// Dead-code baseline (`baselines.dead_code`).

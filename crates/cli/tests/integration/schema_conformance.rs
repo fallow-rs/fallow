@@ -243,7 +243,12 @@ fn cli_json_documents_conform_to_output_schema() {
     run_and_validate(&schema, root, &["duplication"], "duplication");
     run_and_validate(&schema, root, &["security"], "security");
     run_and_validate(&schema, root, &[], "combined");
-    run_and_validate(&schema, root, &["suppressions"], "suppression-inventory");
+    run_and_validate(
+        &schema,
+        root,
+        &["project", "suppressions"],
+        "suppression-inventory",
+    );
     run_and_validate(&schema, root, &["flags"], "feature-flags");
     run_and_validate(&schema, root, &["doctor"], "doctor");
 
@@ -258,7 +263,7 @@ fn cli_json_documents_conform_to_output_schema() {
     run_and_validate(
         &schema,
         root,
-        &["decision-surface", "--base", "HEAD"],
+        &["audit", "--decisions", "--base", "HEAD"],
         "decision-surface",
     );
 
@@ -293,7 +298,7 @@ fn cli_json_documents_conform_to_output_schema() {
     run_and_validate(
         &schema,
         root,
-        &["type-aware", "status"],
+        &["setup", "type-aware", "status"],
         "type-aware-status",
     );
 
@@ -448,7 +453,7 @@ fn error_envelope_conforms_to_output_schema() {
     );
 }
 
-/// `fallow config --resolved` prints its own versioned envelope, outside the
+/// `fallow config show --resolved` prints its own versioned envelope, outside the
 /// `FallowOutput` union. Validate a real document against its definition, so
 /// the schema cannot omit the envelope or drift from it.
 #[test]
@@ -471,7 +476,14 @@ fn resolved_run_view_conforms_to_output_schema() {
 
     for for_command in ["combined", "audit", "duplication"] {
         let output = Command::new(fallow_bin())
-            .args(["config", "--resolved", "--for", for_command, "--root"])
+            .args([
+                "config",
+                "show",
+                "--resolved",
+                "--for",
+                for_command,
+                "--root",
+            ])
             .arg(fixture.path())
             .args(["--format", "json", "--quiet"])
             .env("RUST_LOG", "")

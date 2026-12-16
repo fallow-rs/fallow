@@ -561,7 +561,51 @@ fn takes_value(word: &str) -> bool {
             })
             .collect()
     });
-    options.iter().any(|known| known == word)
+    if word.starts_with("--") {
+        return options.iter().any(|known| known == word);
+    }
+    let mut shorts = word.chars().skip(1);
+    while let Some(short) = shorts.next() {
+        if options.iter().any(|option| {
+            option
+                .strip_prefix('-')
+                .is_some_and(|s| s.starts_with(short))
+        }) {
+            return shorts.next().is_none();
+        }
+    }
+    false
+}
+
+/// Keep the same path advice for invocations that contain shell variables.
+pub(super) fn path_hints(line: &str) -> Vec<String> {
+    let mut hints = Vec::new();
+    for tokens in commands(line) {
+        let Some(launcher) = tokens.iter().position(|token| is_fallow(token.text)) else {
+            continue;
+        };
+        let args = options_part(&tokens[launcher + 1..]);
+        let Some(index) = first_subcommand(args) else {
+            continue;
+        };
+        let Some(row) = paths::lookup(args[index].text) else {
+            continue;
+        };
+        let tail = &args[index + 1..];
+        let child = first_word(tail).map(|pos| tail[pos].text);
+        if paths::preserved(row, child) {
+            continue;
+        }
+        let words: Vec<_> = tail.iter().map(|arg| arg.text).collect();
+        for view in paths::views(row, &words) {
+            let suffix = child
+                .and_then(|name| view.child(name))
+                .map(|name| format!(" {name}"))
+                .unwrap_or_default();
+            hints.push(view.advice(&format!("`fallow {}{suffix}`", view.new)));
+        }
+    }
+    hints
 }
 
 /// The rule and analysis selection changes of one invocation.

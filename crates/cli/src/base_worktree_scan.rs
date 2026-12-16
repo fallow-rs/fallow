@@ -18,7 +18,7 @@ use super::{
 /// On a long-lived host the entries of deleted repos stay until they age out,
 /// and tens of thousands of them make each audit pay seconds of IO. The
 /// requested root's own entry is swept on every audit; the scans run at most
-/// once per interval. `fallow cache prune` always scans.
+/// once per interval. `fallow config cache prune` always scans.
 const FULL_SWEEP_INTERVAL: Duration = Duration::from_hours(1);
 
 /// Which candidates a cache sweep visits.

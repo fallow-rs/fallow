@@ -225,7 +225,7 @@ fn target_hint_line(
 }
 
 /// Warning that the combined report prints when no entry point was found.
-const NO_ENTRY_POINTS_WARNING: &str = "  \u{26a0} No entry points detected. Exports may appear unused. Run: fallow list --entry-points";
+const NO_ENTRY_POINTS_WARNING: &str = "  \u{26a0} No entry points detected. Exports may appear unused. Run: fallow project info --entry-points";
 
 /// Directory names of sample, benchmark and snapshot code. These paths are
 /// not tests, but they are also no good start for a refactor.

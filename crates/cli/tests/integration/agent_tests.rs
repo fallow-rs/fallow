@@ -49,7 +49,7 @@ fn agent_temp_dir(suffix: &str) -> PathBuf {
 
 fn run_agent(root: &Path, home: &Path, args: &[&str]) -> crate::common::CommandOutput {
     let root_str = root.to_str().unwrap();
-    let mut full: Vec<&str> = vec!["agent"];
+    let mut full: Vec<&str> = vec!["setup", "agent"];
     full.extend_from_slice(args);
     full.extend_from_slice(&["--root", root_str, "--format", "json"]);
     run_fallow_raw_with_env(
@@ -63,7 +63,7 @@ fn run_agent(root: &Path, home: &Path, args: &[&str]) -> crate::common::CommandO
     )
 }
 
-/// The hooks that `fallow agent install` writes run the local `fallow`
+/// The hooks that `fallow setup agent install` writes run the local `fallow`
 /// package. Without a fallow config, those hooks are the only use of the
 /// `fallow` devDependency, so dead-code must not report it as unused.
 #[test]
@@ -195,7 +195,7 @@ fn install_dry_run_names_the_apply_command() {
     assert_eq!(first["mutating"], true);
     let command = first["command"].as_str().unwrap();
     assert!(
-        command.starts_with("fallow agent install --harness codex --without mcp --root "),
+        command.starts_with("fallow setup agent install --harness codex --without mcp --root "),
         "the command must repeat the plan flags and drop --dry-run: {command}"
     );
     assert!(!command.contains("--dry-run"), "{command}");
@@ -241,7 +241,7 @@ fn install_strict_writes_strict_mode_into_the_gate() {
     let json = crate::common::parse_json(&dry);
     let command = json["next_actions"][0]["command"].as_str().unwrap();
     assert!(
-        command.starts_with("fallow agent install --harness codex --without mcp --strict "),
+        command.starts_with("fallow setup agent install --harness codex --without mcp --strict "),
         "{command}"
     );
 
@@ -271,6 +271,7 @@ fn install_dry_run_apply_command_repeats_a_detected_harness() {
     let root_str = dir.to_str().unwrap();
     let output = run_fallow_raw_with_env(
         &[
+            "setup",
             "agent",
             "install",
             "--dry-run",
@@ -293,7 +294,7 @@ fn install_dry_run_apply_command_repeats_a_detected_harness() {
     assert_eq!(first["id"], "agent-install-apply", "json: {json}");
     let command = first["command"].as_str().unwrap();
     assert!(
-        command.starts_with("fallow agent install --harness claude --root "),
+        command.starts_with("fallow setup agent install --harness claude --root "),
         "a detected harness must be explicit in the apply command: {command}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -322,6 +323,7 @@ fn codex_mcp_add_uses_the_user_level_launcher() {
     .unwrap();
     let output = run_fallow_raw_with_env(
         &[
+            "setup",
             "agent",
             "install",
             "--harness",
@@ -355,6 +357,7 @@ fn codex_mcp_add_uses_the_user_level_launcher() {
 fn status_json(dir: &Path, home: &Path) -> serde_json::Value {
     let output = run_fallow_raw_with_env(
         &[
+            "setup",
             "agent",
             "status",
             "--root",
@@ -590,6 +593,7 @@ fn plain_cli_binary_is_not_an_mcp_launcher() {
 
     let output = run_fallow_raw_with_env(
         &[
+            "setup",
             "agent",
             "install",
             "--dry-run",
@@ -709,6 +713,7 @@ fn status_reports_path_drift_only_when_the_gate_runs_the_path_fallow() {
     let status = || {
         let output = run_fallow_raw_with_env(
             &[
+                "setup",
                 "agent",
                 "status",
                 "--root",
@@ -789,12 +794,14 @@ fn install_approve_command_keeps_the_root_and_the_excluded_steps() {
     let root = shell_quoted(&dir);
     assert_eq!(
         next_action_command(&json, "claude-approve-mcp"),
-        format!("fallow agent install --harness claude --without hooks --approve --root {root}"),
+        format!(
+            "fallow setup agent install --harness claude --without hooks --approve --root {root}"
+        ),
         "the approve command must not repeat --force"
     );
     assert_eq!(
         next_action_command(&json, "recommend-config"),
-        format!("fallow recommend --format json --root {root}")
+        format!("fallow setup recommend --format json --root {root}")
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -824,11 +831,11 @@ fn status_suggests_user_install_for_stale_and_foreign_home_skills() {
         let root = shell_quoted(&dir);
         assert_eq!(
             next_action_command(&json, "agent-install-user"),
-            format!("fallow agent install --user --dry-run --root {root}")
+            format!("fallow setup agent install --user --dry-run --root {root}")
         );
         assert_eq!(
             next_action_command(&json, "agent-install-user-force"),
-            format!("fallow agent install --user --force --root {root}")
+            format!("fallow setup agent install --user --force --root {root}")
         );
 
         let apply = run_agent(&dir, &home, &["install", "--user", "--force"]);
@@ -939,6 +946,7 @@ fn install_and_status_warn_for_a_codex_gate_in_a_nested_repository() {
     assert!(install.stderr.contains(WARNING), "{}", install.stderr);
     let status = run_fallow_raw_with_env(
         &[
+            "setup",
             "agent",
             "status",
             "--root",

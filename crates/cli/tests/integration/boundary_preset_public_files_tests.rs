@@ -193,7 +193,7 @@ fn deep_modules_without_a_module_folder_exits_2() {
 #[test]
 fn deep_modules_lists_the_public_files() {
     let dir = deep_modules_project("modules");
-    let output = run_fallow_in_root("list", dir.path(), &["--boundaries"]);
+    let output = run_fallow_in_root("project boundaries", dir.path(), &[]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let text = format!("{}{}", output.stdout, output.stderr);
     assert!(

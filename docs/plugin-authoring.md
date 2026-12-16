@@ -42,7 +42,7 @@ fallow schema plugin
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `name` | string | Unique plugin name (shown in `fallow list --plugins`) |
+| `name` | string | Unique plugin name (shown in `fallow project info --plugins`) |
 
 ### Optional
 
@@ -500,8 +500,8 @@ AST-based config parsing requires a built-in Rust plugin. This includes extracti
 Run the read-only authoring check first:
 
 ```bash
-fallow plugin-check --format json --quiet
-fallow list --plugins
+fallow config plugins --format json --quiet
+fallow project info --plugins
 ```
 
 `plugin-check` reports whether each external plugin activated and shows

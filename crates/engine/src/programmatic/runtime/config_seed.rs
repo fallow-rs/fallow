@@ -242,7 +242,7 @@ fn read_pnpm_workspace_patterns(root: &Path) -> Vec<String> {
 )]
 pub fn build_json_config(info: &ProjectInfo) -> String {
     // The detection-derived base ($schema, entry, workspaces.patterns,
-    // ignorePatterns) comes from the shared `fallow recommend` core so init and
+    // ignorePatterns) comes from the shared `fallow setup recommend` core so init and
     // recommend can never drift on it. init layers its human-oriented scaffold
     // (the rules heuristic + the commented duplication template) on top.
     let mut config = proposed_config_value(info);

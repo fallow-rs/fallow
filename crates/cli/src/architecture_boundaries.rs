@@ -1564,7 +1564,7 @@ fn api_and_cli_workspace_scope_resolution_routes_through_engine() {
 /// the merge) or be wiped by the first one, because the write REPLACES the
 /// stage's set so a fixed config drops out. The stage predicate in `fallow-types`
 /// forces a new KIND to be classified; nothing there notices a new writer, so pin
-/// the writer set here. `fallow list` runs plugins on its own path and
+/// the writer set here. `fallow project info` runs plugins on its own path and
 /// deliberately records nothing, which is the gap this guard also documents.
 #[test]
 fn plugin_stage_diagnostics_have_one_writer_at_the_end_of_the_plugin_run() {

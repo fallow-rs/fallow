@@ -70,12 +70,12 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "list-boundaries",
         &["ListBoundariesOutput"],
-        "`fallow list --boundaries --format json`. Required `boundaries`\nsub-object.",
+        "`fallow project boundaries --format json`. Required `boundaries`\nsub-object.",
     ),
     (
         "list-workspaces",
         &["WorkspacesOutput"],
-        "`fallow workspaces --format json`. Required `workspace_count`,\n`workspaces`, and `workspace_diagnostics`.",
+        "`fallow project workspaces --format json`. Required `workspace_count`,\n`workspaces`, and `workspace_diagnostics`.",
     ),
     (
         "health",
@@ -105,7 +105,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "impact-cross-repo",
         &["CrossRepoImpactReport"],
-        "`fallow impact --all --format json`. Required `project_count`,\n`tracked_count`, `unreadable_count`, `totals`, `projects`; each `projects[]`\nentry embeds a per-project `report`. Independently versioned via\n`CrossRepoImpactSchemaVersion`.",
+        "`fallow project impact --all --format json`. Required `project_count`,\n`tracked_count`, `unreadable_count`, `totals`, `projects`; each `projects[]`\nentry embeds a per-project `report`. Independently versioned via\n`CrossRepoImpactSchemaVersion`.",
     ),
     (
         "security",
@@ -150,7 +150,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "decision-surface",
         &["DecisionSurfaceOutput"],
-        "`fallow decision-surface --format json`. Required `schema_version`\nand `decisions`, derived from deterministic review signals.",
+        "`fallow audit --decisions --format json`. Required `schema_version`\nand `decisions`, derived from deterministic review signals.",
     ),
     (
         "review-walkthrough-guide",
@@ -165,7 +165,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "suppression-inventory",
         &["SuppressionInventoryOutput"],
-        "`fallow suppressions --format json`. Required `schema_version: 1`\nsingleton plus `summary` and per-file `files` listings. Read-only\nsuppression inventory; always emitted with exit 0.",
+        "`fallow project suppressions --format json`. Required `schema_version: 1`\nsingleton plus `summary` and per-file `files` listings. Read-only\nsuppression inventory; always emitted with exit 0.",
     ),
     (
         "doctor",
@@ -175,7 +175,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "type-aware-status",
         &["TypeAwareStatusOutput"],
-        "`fallow type-aware status --format json`. Companion discovery and\nprotocol compatibility without exposing an absolute host path.",
+        "`fallow setup type-aware status --format json`. Companion discovery and\nprotocol compatibility without exposing an absolute host path.",
     ),
     (
         "similar-code",

@@ -266,6 +266,7 @@ fn audit_cache_prune_dry_run_reports_without_filesystem_mutation() {
 
     let output = run_prune_with_scan_root(
         &[
+            "config",
             "cache",
             "prune",
             "--dry-run",
@@ -343,6 +344,7 @@ fn audit_cache_prune_applies_policy_and_closes_counts() {
 
     let output = run_prune_with_scan_root(
         &[
+            "config",
             "cache",
             "prune",
             "--root",
@@ -437,6 +439,7 @@ fn audit_cache_prune_human_output_lists_rows_and_hints() {
 
     let output = run_prune_with_scan_root(
         &[
+            "config",
             "cache",
             "prune",
             "--dry-run",
@@ -479,7 +482,7 @@ fn audit_cache_prune_human_output_lists_rows_and_hints() {
     );
     assert!(
         stdout.contains(
-            "kept 1 entry owned by other live projects; run `fallow cache clear --root <path> --yes` in a project to clear its own cache"
+            "kept 1 entry owned by other live projects; run `fallow config cache clear --root <path> --yes` in a project to clear its own cache"
         ),
         "live-owner rows should come with a next-step hint: {stdout}"
     );
@@ -508,6 +511,7 @@ fn audit_cache_prune_zero_max_age_reclaims_orphans_only() {
 
     let output = run_prune_with_scan_root(
         &[
+            "config",
             "cache",
             "prune",
             "--max-age-days",
@@ -582,6 +586,7 @@ fn audit_cache_prune_excludes_deregistered_current_path_from_reclaimed_bytes() {
 
     let output = run_prune_with_scan_root(
         &[
+            "config",
             "cache",
             "prune",
             "--root",
@@ -672,6 +677,7 @@ fn audit_cache_prune_reports_lock_contention_with_exit_zero() {
 
     let output = run_prune_with_scan_root(
         &[
+            "config",
             "cache",
             "prune",
             "--max-age-days",
@@ -719,7 +725,15 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
         .env("TMPDIR", scan.path())
         .env("TMP", scan.path())
         .env("TEMP", scan.path())
-        .args(["cache", "prune", "--dry-run", "--format", "json", "--quiet"])
+        .args([
+            "config",
+            "cache",
+            "prune",
+            "--dry-run",
+            "--format",
+            "json",
+            "--quiet",
+        ])
         .output()
         .expect("fallow should run");
     assert_eq!(
@@ -737,6 +751,7 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
     // default.
     let flag_wins = run_fallow_raw_with_env(
         &[
+            "config",
             "cache",
             "prune",
             "--dry-run",
@@ -765,6 +780,7 @@ fn audit_cache_prune_defaults_root_to_cwd_and_honors_threshold_precedence() {
     assert_eq!(flag_json["max_size_source"], serde_json::json!("flag"));
     let env_wins = run_fallow_raw_with_env(
         &[
+            "config",
             "cache",
             "prune",
             "--dry-run",
@@ -868,7 +884,7 @@ fn cache_sidecar(path: &Path, suffix: &str) -> std::path::PathBuf {
 
 fn assert_cache_status(path: &str) {
     let status = run_fallow_raw(&[
-        "cache", "status", "--root", path, "--format", "json", "--quiet",
+        "config", "cache", "status", "--root", path, "--format", "json", "--quiet",
     ]);
     assert_eq!(status.code, 0, "{}", status.stderr);
     assert_eq!(parse_json(&status)["found"], 2);
@@ -897,7 +913,7 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
         .current_dir(root)
         .env("RUST_LOG", "")
         .env("NO_COLOR", "1")
-        .args(["cache", "clear", "--quiet"])
+        .args(["config", "cache", "clear", "--quiet"])
         .output()
         .expect("fallow should run");
     assert_eq!(missing_root.status.code(), Some(2));
@@ -916,6 +932,7 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
     );
 
     let preview = run_fallow_raw(&[
+        "config",
         "cache",
         "clear",
         "--root",
@@ -941,6 +958,7 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
     );
 
     let unconfirmed = run_fallow_raw(&[
+        "config",
         "cache",
         "clear",
         "--root",
@@ -957,6 +975,7 @@ fn audit_cache_remove_requires_explicit_root_and_removes_sidecars() {
     );
 
     let output = run_fallow_raw(&[
+        "config",
         "cache",
         "clear",
         "--root",
@@ -1000,6 +1019,7 @@ fn audit_cache_remove_reports_lock_contention_as_incomplete() {
     held_lock.try_lock().expect("cache lock should be held");
 
     let output = run_fallow_raw(&[
+        "config",
         "cache",
         "clear",
         "--root",
@@ -3027,7 +3047,8 @@ fn decision_surface_says_the_stale_baseline_gate_stood_down() {
     .unwrap();
 
     let output = run_fallow_raw(&[
-        "decision-surface",
+        "audit",
+        "--decisions",
         "--root",
         dir.to_str().unwrap(),
         "--base",
@@ -6848,7 +6869,7 @@ fn audit_cache_prune_reports_and_removes_aged_snapshot_files() {
     backdate_days(&aged, 40);
     let root_arg = root.to_str().expect("root should be utf-8");
     let args = [
-        "cache", "prune", "--root", root_arg, "--format", "json", "--quiet",
+        "config", "cache", "prune", "--root", root_arg, "--format", "json", "--quiet",
     ];
 
     let mut dry_run_args = args.to_vec();

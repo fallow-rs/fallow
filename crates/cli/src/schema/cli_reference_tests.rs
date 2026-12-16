@@ -27,7 +27,7 @@ fn commands_by_path(doc: &Value) -> FxHashMap<String, Value> {
 fn clap_commands() -> Vec<(String, Vec<String>)> {
     fn walk(cmd: &clap::Command, path: &str, out: &mut Vec<(String, Vec<String>)>) {
         for sub in cmd.get_subcommands() {
-            if sub.get_name() == "help" {
+            if sub.get_name() == "help" || sub.get_name() == "hooks" && path.is_empty() {
                 continue;
             }
             let sub_path = if path.is_empty() {
@@ -119,12 +119,12 @@ fn commands_follow_the_order_and_groups_of_the_root_help() {
     let doc = reference();
     let commands = doc["commands"].as_array().unwrap();
     assert_eq!(commands[0]["name"], "dead-code");
-    assert_eq!(commands[0]["help_group"], "Analysis");
+    assert_eq!(commands[0]["help_group"], "Analyze");
     let schema = commands
         .iter()
         .find(|command| command["name"] == "schema")
         .unwrap();
-    assert_eq!(schema["help_group"], "Reference");
+    assert_eq!(schema["help_group"], "Output");
     for command in commands.iter().filter(|command| command["hidden"] == false) {
         assert!(
             command["help_group"].is_string(),
@@ -254,7 +254,7 @@ fn option<'a>(command: &'a Value, long: &str) -> &'a Value {
 fn a_command_flag_does_not_negate_a_global_option_with_a_value() {
     let doc = reference();
     let commands = commands_by_path(&doc);
-    let no_config = option(&commands["rule-pack init"], "--no-config");
+    let no_config = option(&commands["config rule-pack init"], "--no-config");
     assert!(no_config["negates"].is_null(), "{no_config}");
     let no_ignore_imports = option(&commands["duplication"], "--no-ignore-imports");
     assert_eq!(no_ignore_imports["negates"], "--ignore-imports");
@@ -268,19 +268,11 @@ fn a_command_flag_does_not_negate_a_global_option_with_a_value() {
 }
 
 #[test]
-fn hidden_commands_stay_in_the_reference() {
-    let mut root = crate::ext_dispatch::reference_command();
-    root.build();
-    let hidden: Vec<&str> = root
-        .get_subcommands()
-        .filter(|sub| sub.is_hide_set())
-        .map(clap::Command::get_name)
-        .collect();
+fn gate_protocol_is_absent_from_the_public_reference() {
     let doc = reference();
     let commands = commands_by_path(&doc);
-    for name in hidden {
-        assert_eq!(commands[name]["hidden"], true, "{name}");
-    }
+    assert!(!commands.contains_key("hooks"));
+    assert!(!commands.contains_key("setup hooks gate-runtime"));
 }
 
 #[test]
@@ -447,7 +439,9 @@ fn clap_hidden_flags() -> Vec<(String, String, bool)> {
                 out.push((path.to_string(), format!("--{long}"), arg.is_hide_set()));
             }
         }
-        for sub in cmd.get_subcommands().filter(|sub| sub.get_name() != "help") {
+        for sub in cmd.get_subcommands().filter(|sub| {
+            sub.get_name() != "help" && !(path.is_empty() && sub.get_name() == "hooks")
+        }) {
             let sub_path = if path.is_empty() {
                 sub.get_name().to_string()
             } else {

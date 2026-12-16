@@ -1,4 +1,4 @@
-//! The standalone `fallow decision-surface` command.
+//! The standalone `fallow audit --decisions` command.
 
 use crate::audit::AuditFlags;
 use std::process::ExitCode;
@@ -7,7 +7,7 @@ use fallow_engine::resolved_run::ResolvedRun;
 
 use super::{AuditOptions, AuditTypeAwareOptions, execute_audit_for_host, type_aware_require_exit};
 
-/// Run the standalone `fallow decision-surface` command: the separable, cheap
+/// Run the standalone `fallow audit --decisions` command: the separable, cheap
 /// apex. Executes the SAME changed-code analysis the review brief runs (it is
 /// the brief path, NOT the full project pipeline), then emits ONLY the decision
 /// surface envelope. The surface is advisory, so the command exits 0. The one

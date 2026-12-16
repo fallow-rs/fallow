@@ -1,5 +1,5 @@
 //! The released fallow skills (`npm/fallow/skills/<name>/`), embedded at
-//! build time. `fallow agent install` writes them to disk, and the MCP server
+//! build time. `fallow setup agent install` writes them to disk, and the MCP server
 //! serves them through the skills extension.
 
 use std::io::{self, Read as _};

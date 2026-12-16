@@ -231,21 +231,7 @@ fn line_of(source: &str, offset: usize) -> usize {
 /// Supply the replacement even when a variable, an anchor or an indirect
 /// shell invocation prevents an automatic edit.
 fn manual_replacements(line: &str) -> String {
-    let mut hints = Vec::new();
-    for tail in line.split("fallow ").skip(1) {
-        let mut words = tail.split_whitespace();
-        if let Some(name) = words.next()
-            && let Some(row) = super::paths::lookup(name)
-            && !super::paths::preserved(row, words.clone().next())
-        {
-            for view in super::paths::views(row, &words.collect::<Vec<_>>()) {
-                hints.push(format!(
-                    "Use `fallow {}` for `fallow {}`.",
-                    view.new, view.old
-                ));
-            }
-        }
-    }
+    let mut hints = super::invocations::path_hints(line);
     for word in line.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
         let replacement = match word {
             "--only" => "--only-analyses".to_owned(),
@@ -999,7 +985,7 @@ fn old_selection_lines(source: &str) -> Vec<(usize, String)> {
                         .then(|| manual_note(&rewrite.skipped.join(". "), line))
                 })
                 .or_else(|| {
-                    if line.contains("fallow list ") || !line.contains("--") {
+                    if !line.contains("--") {
                         return None;
                     }
                     let hints = manual_replacements(line);

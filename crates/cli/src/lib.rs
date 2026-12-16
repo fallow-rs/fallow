@@ -499,10 +499,9 @@ fn run_command() -> ExitCode {
     // again at once, so these commands never write the hint.
     let hint_root = (!matches!(
         cli.command,
-        Some(
-            Command::Setup(crate::cli_args::SetupCli::Agent { .. })
-                | Command::Setup(crate::cli_args::SetupCli::Hooks { .. })
-        )
+        Some(Command::Setup(
+            crate::cli_args::SetupCli::Agent { .. } | crate::cli_args::SetupCli::Hooks { .. }
+        ))
     ))
     .then_some(root.as_path());
     let command = cli.command.take();
@@ -1140,7 +1139,8 @@ mod tests {
     fn impact_statusline_subcommand_parses() {
         use clap::Parser;
 
-        let cli = Cli::try_parse_from(["fallow", "impact", "statusline"]).expect("argv parses");
+        let cli = Cli::try_parse_from(["fallow", "project", "impact", "statusline"])
+            .expect("argv parses");
         assert!(matches!(
             cli.command,
             Some(Command::Project(crate::cli_args::ProjectCli::Impact {
@@ -1154,15 +1154,17 @@ mod tests {
     fn impact_statusline_bypasses_command_epilogue() {
         use clap::Parser;
 
-        let statusline =
-            Cli::try_parse_from(["fallow", "impact", "statusline"]).expect("argv parses");
+        let statusline = Cli::try_parse_from(["fallow", "project", "impact", "statusline"])
+            .expect("argv parses");
         assert!(is_impact_statusline(&statusline));
 
-        let status = Cli::try_parse_from(["fallow", "impact", "status"]).expect("argv parses");
+        let status =
+            Cli::try_parse_from(["fallow", "project", "impact", "status"]).expect("argv parses");
         assert!(!is_impact_statusline(&status));
 
         let all_statusline =
-            Cli::try_parse_from(["fallow", "impact", "--all", "statusline"]).expect("argv parses");
+            Cli::try_parse_from(["fallow", "project", "impact", "--all", "statusline"])
+                .expect("argv parses");
         assert!(!is_impact_statusline(&all_statusline));
     }
 
@@ -1260,7 +1262,10 @@ mod tests {
         use fallow_config::OutputFormat;
 
         let distinct = [
-            (vec!["fallow", "impact"], telemetry::Workflow::Impact),
+            (
+                vec!["fallow", "project", "impact"],
+                telemetry::Workflow::Impact,
+            ),
             (vec!["fallow", "security"], telemetry::Workflow::Security),
             (vec!["fallow", "fix"], telemetry::Workflow::Fix),
             (
@@ -1272,11 +1277,11 @@ mod tests {
                 telemetry::Workflow::CodeQualityReview,
             ),
             (
-                vec!["fallow", "list"],
+                vec!["fallow", "project", "info"],
                 telemetry::Workflow::ProjectInventory,
             ),
             (
-                vec!["fallow", "workspaces"],
+                vec!["fallow", "project", "workspaces"],
                 telemetry::Workflow::ProjectInventory,
             ),
             (
@@ -1285,7 +1290,7 @@ mod tests {
             ),
             (vec!["fallow", "init"], telemetry::Workflow::Setup),
             (
-                vec!["fallow", "hooks", "install", "--target", "git"],
+                vec!["fallow", "setup", "hooks", "install", "--target", "git"],
                 telemetry::Workflow::Setup,
             ),
             (
@@ -1300,9 +1305,9 @@ mod tests {
                 vec!["fallow", "schema", "rule-pack"],
                 telemetry::Workflow::Setup,
             ),
-            (vec!["fallow", "config"], telemetry::Workflow::Setup),
+            (vec!["fallow", "config", "show"], telemetry::Workflow::Setup),
             (
-                vec!["fallow", "ci-template", "gitlab"],
+                vec!["fallow", "setup", "ci-template", "gitlab"],
                 telemetry::Workflow::Setup,
             ),
             (vec!["fallow", "migrate"], telemetry::Workflow::Setup),
@@ -1311,7 +1316,7 @@ mod tests {
                 telemetry::Workflow::Setup,
             ),
             (
-                vec!["fallow", "cache", "clear", "--root", "."],
+                vec!["fallow", "config", "cache", "clear", "--root", "."],
                 telemetry::Workflow::Setup,
             ),
             (

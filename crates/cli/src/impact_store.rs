@@ -44,7 +44,7 @@ impl NewerStoreSchema {
                 format!(" (newest record by fallow {version})")
             });
         format!(
-            "fallow impact: the store at {} has schema_version {}{writer}, but this build supports up to schema_version {}. The store is unchanged. Upgrade fallow, or use the newer fallow binary, to change or record Impact data for this project.",
+            "fallow project impact: the store at {} has schema_version {}{writer}, but this build supports up to schema_version {}. The store is unchanged. Upgrade fallow, or use the newer fallow binary, to change or record Impact data for this project.",
             self.path.display(),
             self.schema_version,
             STORE_SCHEMA_VERSION,
@@ -218,11 +218,11 @@ impl StoreReadError {
         match self {
             Self::Newer { schema, .. } => schema.message(),
             Self::Unreadable { path, source } => format!(
-                "fallow impact: could not read the store at {} ({source}). The store is unchanged. Correct the access to the file and its folder, or run `fallow impact reset` to remove the store.",
+                "fallow project impact: could not read the store at {} ({source}). The store is unchanged. Correct the access to the file and its folder, or run `fallow project impact reset` to remove the store.",
                 path.display()
             ),
             Self::Invalid { path, reason } => format!(
-                "fallow impact: the store at {} does not parse ({reason}). The store is unchanged. Run `fallow impact enable` to replace it, or `fallow impact reset` to remove it.",
+                "fallow project impact: the store at {} does not parse ({reason}). The store is unchanged. Run `fallow project impact enable` to replace it, or `fallow project impact reset` to remove it.",
                 path.display()
             ),
         }
@@ -482,10 +482,10 @@ impl StoreWriteError {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::NoConfigDir => "fallow impact: no user config folder resolves (HOME, XDG_CONFIG_HOME or APPDATA is not set). The change was not saved. Set HOME, then run the command again.".to_owned(),
+            Self::NoConfigDir => "fallow project impact: no user config folder resolves (HOME, XDG_CONFIG_HOME or APPDATA is not set). The change was not saved. Set HOME, then run the command again.".to_owned(),
             Self::Read(err) => err.message(),
             Self::Io { path, source } => format!(
-                "fallow impact: could not write {}: {source}. The change was not saved. Check that the folder exists and that you can write to it, then run the command again.",
+                "fallow project impact: could not write {}: {source}. The change was not saved. Check that the folder exists and that you can write to it, then run the command again.",
                 path.display()
             ),
         }
@@ -505,7 +505,7 @@ pub(super) enum Change<T> {
 pub(super) enum OnInvalid {
     /// Stop with [`StoreWriteError::Read`]. Each routine write uses this.
     Stop,
-    /// Start from an empty store. Only `fallow impact enable` uses this.
+    /// Start from an empty store. Only `fallow project impact enable` uses this.
     Replace,
 }
 

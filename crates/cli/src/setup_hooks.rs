@@ -268,10 +268,7 @@ fn git_hook_status(root: &Path) -> HookSurfaceStatus {
     let husky = root.join(".husky").join("pre-commit");
     let path = if husky.exists() { husky } else { git_hook };
     let raw = read_in_root(root, &path).ok().flatten();
-    let managed = raw.as_deref().is_some_and(|text| {
-        text.contains(crate::init::GIT_HOOK_MARKER)
-            || text.contains(crate::init::V3_GIT_HOOK_MARKER)
-    });
+    let managed = raw.as_deref().is_some_and(crate::init::is_managed_git_hook);
     HookSurfaceStatus {
         installed: managed,
         managed_block_present: managed,

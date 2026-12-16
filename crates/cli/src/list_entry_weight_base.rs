@@ -1,4 +1,4 @@
-//! The base comparison of `fallow list --entry-weight --base <REF>`.
+//! The base comparison of `fallow project info --entry-weight --base <REF>`.
 //!
 //! The command builds the module graph of the base revision in a temporary
 //! worktree. It then compares the eager closure of each runtime entry on the

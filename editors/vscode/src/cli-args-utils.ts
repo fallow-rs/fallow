@@ -67,12 +67,12 @@ export const appendAllowRemoteExtends = (
   return null;
 };
 
-/** Build the argument vector of the `fallow workspaces` run of the workspace picker. */
+/** Build the argument vector of the `fallow project workspaces` run of the workspace picker. */
 export const buildWorkspacesArgs = (
   allowRemoteExtends: boolean,
   cliVersion: string | null,
 ): BuiltCliArgs => {
-  const args = ["workspaces", "--format", "json", "--quiet"];
+  const args = ["project", "workspaces", "--format", "json", "--quiet"];
   const skipped = appendAllowRemoteExtends(args, allowRemoteExtends, cliVersion);
   return { args, skipped: skipped ? [skipped] : [] };
 };

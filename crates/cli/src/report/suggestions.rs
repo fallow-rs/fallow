@@ -60,7 +60,7 @@ pub fn setup_pointer_applicable(root: &Path) -> bool {
 /// One-line human setup hint for bare `fallow` output: the prose counterpart of
 /// the `setup` next-step (agents get the JSON form, humans get this line).
 /// Worded as an offer, not a deficiency: zero-config is a supported happy path.
-/// It names `fallow agent install`, the one-pass agent setup, so that the
+/// It names `fallow setup agent install`, the one-pass agent setup, so that the
 /// skills and the MCP server are part of the offer, not only the guide and
 /// the gate. The commands use [`fallow_command`].
 #[must_use]
@@ -71,7 +71,7 @@ pub fn setup_hint() -> String {
 fn setup_hint_for(npm_command: Option<&str>) -> String {
     let fallow = fallow_command_for(npm_command);
     format!(
-        "Setup: `{fallow} init` writes a config; `{fallow} agent install --dry-run` previews the agent guide, skills, MCP server, and commit gate (hide this hint: `{fallow} init --decline`)."
+        "Setup: `{fallow} init` writes a config; `{fallow} setup agent install --dry-run` previews the agent guide, skills, MCP server, and commit gate (hide this hint: `{fallow} init --decline`)."
     )
 }
 
@@ -111,7 +111,7 @@ fn digest_summary(digest: crate::impact::ImpactDigest) -> String {
 #[must_use]
 pub fn impact_digest_line(digest: crate::impact::ImpactDigest) -> String {
     format!(
-        "Impact: {} (details: `fallow impact`).",
+        "Impact: {} (details: `fallow project impact`).",
         digest_summary(digest)
     )
 }
@@ -222,7 +222,7 @@ fn recheck_input_unless_diff_survives(
 
 /// Whether the project declares any auto-discovered external plugin
 /// (`fallow-plugin-*` files or `.fallow/plugins/`). A cheap readdir probe used
-/// to route the agent to `fallow plugin-check` when files are also unused.
+/// to route the agent to `fallow config plugins` when files are also unused.
 fn has_external_plugins(root: &Path) -> bool {
     crate::combined::report_probes::has_external_plugins(root)
 }
@@ -384,7 +384,7 @@ mod tests {
         let hint = setup_hint_for(Some("exec"));
         assert!(hint.contains("`npx fallow init`"), "{hint}");
         assert!(
-            hint.contains("`npx fallow agent install --dry-run`"),
+            hint.contains("`npx fallow setup agent install --dry-run`"),
             "{hint}"
         );
         assert!(hint.contains("`npx fallow init --decline`"), "{hint}");
@@ -753,7 +753,7 @@ mod tests {
         let line = impact_digest_line(digest(2, 1));
         assert_eq!(
             line,
-            "Impact: 2 commits contained at the gate, 1 finding resolved (details: `fallow impact`)."
+            "Impact: 2 commits contained at the gate, 1 finding resolved (details: `fallow project impact`)."
         );
     }
 

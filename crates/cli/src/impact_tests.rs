@@ -2260,7 +2260,7 @@ fn record_combined_run_rejects_incompatible_analysis_history() {
     .expect_err("mixed semantic history must be rejected");
 
     assert!(error.contains("mode"), "{error}");
-    assert!(error.contains("fallow impact reset"), "{error}");
+    assert!(error.contains("fallow project impact reset"), "{error}");
 }
 
 #[test]
@@ -2542,7 +2542,7 @@ fn render_markdown_disabled_shows_enable_hint() {
         md.contains("Impact tracking is off"),
         "disabled markdown must show enable hint: {md}"
     );
-    assert!(md.contains("fallow impact enable"));
+    assert!(md.contains("fallow project impact enable"));
 }
 
 #[test]
@@ -3256,7 +3256,7 @@ fn unparsable_store_stops_disable_decline_and_digest() {
         err,
         StoreWriteError::Read(StoreReadError::Invalid { .. })
     ));
-    assert!(err.message().contains("fallow impact reset"));
+    assert!(err.message().contains("fallow project impact reset"));
 }
 
 #[test]

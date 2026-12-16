@@ -6,7 +6,7 @@
 //! withholds removals. An undeclared workspace folder degrades the analysis
 //! too, but it does not withhold a fix. The root declares `packages/*`, so
 //! fallow looks for undeclared workspaces at all. The fix output must name the first
-//! diagnostic and not the second, and `fallow workspaces` must show both.
+//! diagnostic and not the second, and `fallow project workspaces` must show both.
 
 #![allow(
     clippy::unwrap_used,
@@ -157,7 +157,7 @@ fn workspaces_reports_the_source_walk_diagnostics() {
     let root = dir.path();
     write_project(root);
 
-    let output = run_fallow_in_root("workspaces", root, &["--format", "json", "--quiet"]);
+    let output = run_fallow_in_root("project workspaces", root, &["--format", "json", "--quiet"]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let json = parse_json(&output);
     let kinds: Vec<(&str, &str)> = json["workspace_diagnostics"]
@@ -173,11 +173,11 @@ fn workspaces_reports_the_source_walk_diagnostics() {
         .collect();
     assert!(
         kinds.contains(&("skipped-source-dotdir", DOTDIR)),
-        "`fallow workspaces` shows the skipped hidden folder: {kinds:?}"
+        "`fallow project workspaces` shows the skipped hidden folder: {kinds:?}"
     );
     assert!(
         kinds.contains(&("undeclared-workspace", "scripts/gate")),
-        "`fallow workspaces` still shows the undeclared workspace: {kinds:?}"
+        "`fallow project workspaces` still shows the undeclared workspace: {kinds:?}"
     );
 }
 
@@ -187,7 +187,7 @@ fn undeclared_workspace_hint_names_the_fallow_config_option() {
     let root = dir.path();
     write_project(root);
 
-    let output = run_fallow_in_root("workspaces", root, &["--format", "json", "--quiet"]);
+    let output = run_fallow_in_root("project workspaces", root, &["--format", "json", "--quiet"]);
     let json = parse_json(&output);
     let message = json["workspace_diagnostics"]
         .as_array()
@@ -208,7 +208,7 @@ fn undeclared_workspace_hint_names_the_fallow_config_option() {
         r#"{"workspaces":{"patterns":["scripts/gate"]}}"#,
     )
     .unwrap();
-    let output = run_fallow_in_root("workspaces", root, &["--format", "json", "--quiet"]);
+    let output = run_fallow_in_root("project workspaces", root, &["--format", "json", "--quiet"]);
     let json = parse_json(&output);
     assert!(
         !json["workspace_diagnostics"]

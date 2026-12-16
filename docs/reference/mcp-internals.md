@@ -127,7 +127,7 @@ the skills extension (`io.modelcontextprotocol/skills`, SEP-2640). A client
 gets the skill of the same version as the tools, with no separate install.
 
 - `crates/output/build/embed_skills.rs` embeds the skill files at build time.
-  `fallow agent install` writes the same table to disk.
+  `fallow setup agent install` writes the same table to disk.
 - `crates/mcp/src/skills.rs` answers `skills/list` and `skills/get`, and
   serves each file through `resources/read` at `skill://<name>/<path>`. Each
   manifest entry carries the SHA-256 digest and the byte size of the served
@@ -135,7 +135,7 @@ gets the skill of the same version as the tools, with no separate install.
 - The server declares the extension only when the build embeds at least one
   skill and `FALLOW_MCP_SKILLS` does not turn it off. A crates.io source build
   has no skill trees, so it declares none.
-- `fallow agent install` also writes the skills to disk. It then sets
+- `fallow setup agent install` also writes the skills to disk. It then sets
   `FALLOW_MCP_SKILLS=off` in the MCP entry, so a client does not show each
   skill twice. An entry whose only extra key is that `env` stays
   fallow-managed. `MCP_SKILLS_ENV` in `crates/types/src/mcp_manifest.rs`

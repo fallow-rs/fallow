@@ -170,11 +170,11 @@ fn removed_options_preserve_the_selection_dimension() {
         (&["architecture", "--deselect", "cycles"], "--skip-rules"),
         (&["audit", "--skip=dead-code"], "--skip-analyses"),
         (
-            &["config", "--resolved", "--skip", "architecture"],
+            &["config", "show", "--resolved", "--skip", "architecture"],
             "--skip-analyses",
         ),
         (
-            &["baselines", "prune", "--only", "health"],
+            &["config", "baselines", "prune", "--only", "health"],
             "--only-analyses",
         ),
         (

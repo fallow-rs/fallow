@@ -226,9 +226,9 @@ fn bare_combined_path_scope_narrows_report() {
 #[test]
 fn scoped_file_list_keeps_project_boundary_counts() {
     let output = crate::common::run_fallow(
-        "list",
+        "project boundaries",
         "boundary-violations",
-        &["src/ui", "--boundaries", "--files", "--format", "json"],
+        &["src/ui", "--format", "json"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     let list = parse_json(&output);
@@ -239,13 +239,19 @@ fn scoped_file_list_keeps_project_boundary_counts() {
         .find(|zone| zone["name"] == "db")
         .unwrap();
     assert_eq!(db["file_count"], 1);
+    let output = crate::common::run_fallow(
+        "project info",
+        "boundary-violations",
+        &["src/ui", "--files", "--format", "json"],
+    );
+    let list = parse_json(&output);
     assert_eq!(list["files"].as_array().unwrap().len(), 1);
 }
 
 #[test]
 fn list_files_scope_narrows_inventory() {
     let tmp = create_scope_fixture();
-    let output = run_fallow_in_root("list", tmp.path(), &["--files", "src"]);
+    let output = run_fallow_in_root("project info", tmp.path(), &["--files", "src"]);
     assert_eq!(
         output.code, 0,
         "list should succeed. stderr: {}",

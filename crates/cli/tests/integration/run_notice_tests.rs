@@ -180,7 +180,7 @@ fn list_does_not_count_a_run_notice_as_a_workspace_diagnostic() {
     fs::create_dir_all(tmp.path().join("node_modules")).unwrap();
     let root = root_arg(&tmp);
     let output = run_fallow_raw_with_env(
-        &["list", "--root", &root],
+        &["project", "info", "--root", &root],
         &[("FALLOW_PRODUCTION", "maybe")],
     );
 

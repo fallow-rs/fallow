@@ -30,7 +30,7 @@ pub(super) fn emit_config_quality_signal(results: &AnalysisResults, root: &Path)
                 matches!(dominant_dir.as_str(), "packages" | "src" | "lib" | "apps");
             let summary = format!("Note: {pct:.0}% of unused files are under {dominant_dir}/.");
             let advice: &[&str] = if is_source_dir {
-                &["Run `fallow list --entry-points` to verify entry-point detection."]
+                &["Run `fallow project info --entry-points` to verify entry-point detection."]
             } else {
                 &[
                     "Add it to ignorePatterns, or use --production to analyze only",

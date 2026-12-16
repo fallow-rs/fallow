@@ -116,7 +116,7 @@ fn list_boundaries_typed_route_reads_fallow_production() {
     write_zone_project(root);
     let env = [("FALLOW_PRODUCTION", "1")];
 
-    let cli = cli_json(root, &env, &["list", "--boundaries"]);
+    let cli = cli_json(root, &env, &["project", "boundaries"]);
     let typed = typed_json(
         &env,
         "project",
@@ -127,7 +127,7 @@ fn list_boundaries_typed_route_reads_fallow_production() {
     assert_eq!(zone_file_count(&typed), zone_file_count(&cli));
 }
 
-/// `fallow list` reads the variables before the config, so a variable that is
+/// `fallow project info` reads the variables before the config, so a variable that is
 /// off turns off the `production` config field.
 #[test]
 fn list_boundaries_typed_route_lets_an_off_fallow_production_beat_the_config() {
@@ -141,7 +141,7 @@ fn list_boundaries_typed_route_lets_an_off_fallow_production_beat_the_config() {
     );
     let env = [("FALLOW_PRODUCTION", "0")];
 
-    let cli = cli_json(root, &env, &["list", "--boundaries"]);
+    let cli = cli_json(root, &env, &["project", "boundaries"]);
     let typed = typed_json(
         &env,
         "project",
@@ -623,7 +623,7 @@ fn check_changed_typed_route_reads_fallow_production() {
     );
 }
 
-/// The CLI route of `project info` runs `fallow list`, which reads
+/// The CLI route of `project info` runs `fallow project info`, which reads
 /// `FALLOW_PRODUCTION`.
 #[test]
 fn project_info_typed_route_reads_fallow_production() {
@@ -632,7 +632,7 @@ fn project_info_typed_route_reads_fallow_production() {
     write_zone_project(root);
     let env = [("FALLOW_PRODUCTION", "1")];
 
-    let cli = cli_json(root, &env, &["list", "--files"]);
+    let cli = cli_json(root, &env, &["project", "info", "--files"]);
     let typed = typed_json(
         &env,
         "project",
@@ -661,7 +661,7 @@ fn dependency_question(surface: &serde_json::Value) -> String {
 
 /// The typed `audit decision-surface` tool reads no `FALLOW_PRODUCTION*` variable:
 /// the test file stays a user of the new dependency. The tool has no CLI
-/// route. `fallow decision-surface` reads the variables.
+/// route. `fallow audit --decisions` reads the variables.
 #[test]
 fn decision_surface_typed_route_ignores_fallow_production() {
     let project = tempfile::tempdir().expect("project dir");

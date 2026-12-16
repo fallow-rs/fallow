@@ -37,7 +37,7 @@ use std::fmt;
 #[cfg(all(test, feature = "analysis"))]
 use std::path::Path;
 
-/// Advisory test selection for a diff (`fallow list --affected-tests`).
+/// Advisory test selection for a diff (`fallow project info --affected-tests`).
 #[cfg(feature = "analysis")]
 pub mod affected_tests;
 #[cfg(feature = "analysis")]
