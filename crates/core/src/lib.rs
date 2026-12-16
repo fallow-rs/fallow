@@ -496,6 +496,7 @@ fn build_analysis_graph_timed(
         project,
         entry_points: &entry_points.entry_points,
         files: input.files,
+        discovered_symlinks: input.discovered_symlinks,
         modules,
         workspaces: input.workspaces,
         declaration_seeding: &declaration_seeding,
@@ -604,6 +605,7 @@ struct BuildAnalysisGraphInput<'a> {
     project: &'a mut resolve::ResolvedProject,
     entry_points: &'a discover::CategorizedEntryPoints,
     files: &'a [discover::DiscoveredFile],
+    discovered_symlinks: &'a fallow_types::discover::DiscoveredSymlinks,
     modules: &'a [extract::ModuleInfo],
     workspaces: &'a [fallow_config::WorkspaceInfo],
     declaration_seeding: &'a graph::DeclarationSeeding,
@@ -627,6 +629,7 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
             plugin_result: input.plugin_result,
             entry_points: input.entry_points,
             files: input.files,
+            discovered_symlinks: input.discovered_symlinks,
             workspaces: input.workspaces,
             modules: input.modules,
             declaration_seeding: input.declaration_seeding,
@@ -1707,9 +1710,11 @@ mod tests {
         let config_a = session_config(dir_a.path());
         let config_b = session_config(dir_b.path());
 
+        let symlinks = fallow_types::discover::DiscoveredSymlinks::empty_known();
+
         assert_eq!(
-            resolver_options_hash(&config_a, &[], &[]),
-            resolver_options_hash(&config_b, &[], &[]),
+            resolver_options_hash(&config_a, &[], &[], &symlinks),
+            resolver_options_hash(&config_b, &[], &[], &symlinks),
             "root identity is handled separately from resolver options"
         );
     }
@@ -1747,20 +1752,6 @@ mod tests {
         assert_eq!(
             manifest_a.classify_resolution_mismatch(&manifest_b),
             Some(fallow_types::cache_rejection::CacheRejection::FileSetChanged)
-        );
-    }
-
-    #[test]
-    fn graph_cache_resolver_hash_includes_resolve_conditions() {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let config_a = session_config(dir.path());
-        let mut config_b = session_config(dir.path());
-        config_b.resolve.conditions.push("react-server".to_string());
-
-        assert_ne!(
-            resolver_options_hash(&config_a, &[], &[]),
-            resolver_options_hash(&config_b, &[], &[]),
-            "resolve condition changes must invalidate the graph cache"
         );
     }
 

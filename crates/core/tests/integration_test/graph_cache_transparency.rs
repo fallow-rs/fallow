@@ -467,3 +467,155 @@ fn a_graph_cache_from_another_root_never_reuses_original_checkout_paths() {
             .all(|finding| finding.export.path.starts_with(&relocated))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn warm_graph_cache_invalidates_when_symlink_retargets() {
+    let temp = tempfile::tempdir().expect("temp root");
+    let root = temp.path().join("project");
+    let cache = temp.path().join("cache");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"symlink-retarget","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { value } from './link'; console.log(value);\n",
+    )
+    .unwrap();
+    // Keep target-a and target-b byte-identical so invalidation cannot rely
+    // on a content-hash change of `src/link.ts`.
+    std::fs::write(root.join("src/target-a.ts"), "export const value = 1;\n").unwrap();
+    std::fs::write(root.join("src/target-b.ts"), "export const value = 1;\n").unwrap();
+    std::os::unix::fs::symlink(root.join("src/target-a.ts"), root.join("src/link.ts")).unwrap();
+
+    let mut config = create_config_with_cache(root.clone(), cache);
+    let initial = crate::run(&config).expect("cold initial analysis");
+    let initial_unused: Vec<String> = initial
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(initial_unused, vec!["link.ts", "target-b.ts"]);
+
+    // Retarget the symlink from target-a.ts to target-b.ts.
+    std::fs::remove_file(root.join("src/link.ts")).unwrap();
+    std::os::unix::fs::symlink(root.join("src/target-b.ts"), root.join("src/link.ts")).unwrap();
+
+    let warm = crate::run(&config).expect("warm analysis after symlink retarget");
+    config.no_cache = true;
+    let cold = crate::run(&config).expect("cold analysis after symlink retarget");
+
+    assert_eq!(
+        serde_json::to_value(&warm).expect("serialize warm"),
+        serde_json::to_value(&cold).expect("serialize cold"),
+        "warm run after symlink retarget must match cold run"
+    );
+    let after_unused: Vec<String> = warm
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(after_unused, vec!["link.ts", "target-a.ts"]);
+}
+
+#[test]
+fn warm_graph_cache_invalidates_when_sibling_workspace_exports_change() {
+    let temp = tempfile::tempdir().expect("temp root");
+    let root = temp.path().join("monorepo");
+    let cache = temp.path().join("cache");
+    std::fs::create_dir_all(root.join("packages/app/src")).unwrap();
+    std::fs::create_dir_all(root.join("packages/lib/src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"monorepo","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/app/package.json"),
+        r#"{"name":"@ws/app","main":"src/index.ts","dependencies":{"@ws/lib":"*"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/app/src/index.ts"),
+        "import { value } from '@ws/lib'; console.log(value);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/lib/package.json"),
+        r#"{"name":"@ws/lib","exports":{".":"./src/a.ts"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/lib/src/a.ts"),
+        "export const value = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/lib/src/b.ts"),
+        "export const value = 2;\n",
+    )
+    .unwrap();
+
+    let mut config = create_config_with_cache(root.clone(), cache);
+    let initial = crate::run(&config).expect("cold monorepo analysis");
+    let initial_unused: Vec<String> = initial
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(initial_unused, vec!["b.ts"]);
+
+    // Point sibling package exports from ./src/a.ts to ./src/b.ts (same byte length).
+    std::fs::write(
+        root.join("packages/lib/package.json"),
+        r#"{"name":"@ws/lib","exports":{".":"./src/b.ts"}}"#,
+    )
+    .unwrap();
+
+    let warm = crate::run(&config).expect("warm analysis after sibling exports change");
+    config.no_cache = true;
+    let cold = crate::run(&config).expect("cold analysis after sibling exports change");
+
+    assert_eq!(
+        serde_json::to_value(&warm).expect("serialize warm"),
+        serde_json::to_value(&cold).expect("serialize cold"),
+        "warm run after sibling package.json exports edit must match cold run"
+    );
+    let after_unused: Vec<String> = warm
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(after_unused, vec!["a.ts"]);
+}
