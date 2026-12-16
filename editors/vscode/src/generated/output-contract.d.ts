@@ -2971,6 +2971,10 @@ export type AuditFindingAttribution = ("introduced" | "worsened" | "inherited")
  */
 export type WorsenedMetricKind = ("cyclomatic" | "cognitive" | "crap" | "line_count")
 /**
+ * Source of the values used to check growth.
+ */
+export type AuditAnchorSource = ("baseline" | "base")
+/**
  * Audit-mode reason why a complexity finding does not gate the verdict.
  */
 export type AuditGateExemption = "test-file"
@@ -4127,6 +4131,10 @@ complexity_inherited: number
  * also counted in `complexity_inherited`.
  */
 complexity_worsened?: number
+/**
+ * How to enable the saved budget when error mode used the change base.
+ */
+worsened_diagnostic?: (string | null)
 /**
  * Clone regions that fail the new-only gate: a member clone group has a
  * copy that the base snapshot does not have. Overlapping clone groups
@@ -14656,12 +14664,13 @@ introduced?: (boolean | null)
  */
 attribution?: (AuditFindingAttribution | null)
 /**
- * Audit-mode list of the measured metrics that are higher than in the
- * matched base finding, with the base value and the head value. Present
- * on a worsened finding, and on an introduced finding that matches a base
- * finding. Absent when no metric grew.
+ * Metrics over budget on a worsened finding, or grown metrics on an
+ * introduced finding. Each row keeps the actual base and head values.
  */
 worsened_metrics?: WorsenedMetric[]
+anchor?: AuditAnchor
+tolerance?: WorsenedTolerance
+anchor_source?: AuditAnchorSource
 /**
  * Audit-mode reason why the finding does not gate the verdict. With
  * `test-file`, the finding is in a test file and `effective_severity` is
@@ -14874,19 +14883,64 @@ nesting: number
 literal_membership?: boolean
 }
 /**
- * One measured metric that is higher at head than in the matched base
- * finding.
+ * One metric that exceeds the audit budget or grew on an introduced finding.
  */
 export interface WorsenedMetric {
 metric: WorsenedMetricKind
+/**
+ * Source for this metric if it differs from the function budget.
+ */
+anchor_source?: (AuditAnchorSource | null)
 /**
  * Value in the matched base finding.
  */
 base: number
 /**
- * Value in the head finding. Always higher than `base`.
+ * Value at the head. A saved anchor can be lower than `base`.
  */
 head: number
+}
+/**
+ * Metrics for one health baseline identity.
+ */
+export interface AuditAnchor {
+/**
+ * Cyclomatic complexity.
+ */
+cyclomatic: number
+/**
+ * Cognitive complexity.
+ */
+cognitive: number
+/**
+ * Physical lines in the function.
+ */
+lines: number
+/**
+ * CRAP score from measured coverage.
+ */
+crap?: (number | null)
+/**
+ * Measured coverage floor, as a percentage.
+ */
+coverage?: (number | null)
+}
+/**
+ * Growth allowed above a saved health anchor under the new-only gate.
+ */
+export interface WorsenedTolerance {
+/**
+ * Additional cyclomatic points. The default is 2.
+ */
+cyclomatic?: number
+/**
+ * Additional cognitive points. The default is 3.
+ */
+cognitive?: number
+/**
+ * Additional lines, including comments and blank lines. The default is 5.
+ */
+lines?: number
 }
 /**
  * One `fallow-override-threshold-next-line` comment with a problem. The
@@ -27740,12 +27794,13 @@ introduced?: (boolean | null)
  */
 attribution?: (AuditFindingAttribution | null)
 /**
- * Audit-mode list of the measured metrics that are higher than in the
- * matched base finding, with the base value and the head value. Present
- * on a worsened finding, and on an introduced finding that matches a base
- * finding. Absent when no metric grew.
+ * Metrics over budget on a worsened finding, or grown metrics on an
+ * introduced finding. Each row keeps the actual base and head values.
  */
 worsened_metrics?: WorsenedMetric[]
+anchor?: AuditAnchor
+tolerance?: WorsenedTolerance
+anchor_source?: AuditAnchorSource
 /**
  * Audit-mode reason why the finding does not gate the verdict. With
  * `test-file`, the finding is in a test file and `effective_severity` is

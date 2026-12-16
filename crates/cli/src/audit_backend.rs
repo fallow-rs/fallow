@@ -43,7 +43,8 @@ impl AuditArtifacts<'_> {
             changed_files,
             include_base_sha: true,
             retain_modules: self.opts.flags.contains(AuditFlags::BRIEF),
-            compare_line_counts: self.opts.flags.contains(AuditFlags::FILE_LINES_CHECK),
+            compare_line_counts: self.opts.flags.contains(AuditFlags::FILE_LINES_CHECK)
+                || self.opts.health_baseline.is_some(),
         }
     }
 }

@@ -116,7 +116,8 @@ where
     let scope = prepare_health_scope(opts, &config, &files, scope_inputs);
 
     let HealthPreparedCore {
-        findings_data,
+        measured,
+        mut findings_data,
         analysis_data,
         derived_sections,
         vital_data,
@@ -141,6 +142,7 @@ where
         fallow_output::BaselineMode::default,
         crate::baseline::HealthBaselineData::saved_mode,
     );
+    let baseline = findings_data.loaded_baseline.take();
     let HealthOutputContext { build, sections } =
         prepare_health_output_context(HealthOutputContextInput {
             config: &config,
@@ -158,7 +160,9 @@ where
             start: &start,
         });
 
-    let output = build_health_output_parts(opts, &build, sections)?;
+    let mut output = build_health_output_parts(opts, &build, sections)?;
+    let rows = &mut output.report.findings;
+    measured.annotate(rows, baseline.as_ref(), &config, opts.flags);
 
     let analysis = finalize_health_result(HealthFinalizeInput {
         opts,

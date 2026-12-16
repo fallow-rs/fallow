@@ -1770,47 +1770,6 @@ fn audit_dead_code_rows(dead_code: &Value) -> Vec<AuditRow> {
     rows
 }
 
-fn audit_complexity_section(env: &Value) -> String {
-    let complexity = env.get("complexity").cloned().unwrap_or(Value::Null);
-    let findings = sorted_audit_findings(env, &complexity, "findings");
-    if findings.is_empty() {
-        return String::new();
-    }
-    let rows = findings
-        .iter()
-        .take(15)
-        .map(|it| {
-            format!(
-                "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
-                path_line_cell(it),
-                code_cell(it, "name"),
-                complexity_status_label(it),
-                audit_rule_severity(it),
-                markdown_table_text(str_or(it, "severity", "moderate")),
-                num(it, "cyclomatic"),
-                num(it, "cognitive"),
-                markdown_table_text(str_or(it, "coverage_tier", "-")),
-                it.get("crap")
-                    .filter(|crap| !crap.is_null())
-                    .map_or_else(|| "-".to_owned(), fmt_num),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let tail = if findings.len() > 15 {
-        format!(
-            "\n\n> {} more complexity findings in the full audit report",
-            findings.len() - 15,
-        )
-    } else {
-        String::new()
-    };
-    format!(
-        "### Complexity\n\n| File | Function | Status | Rule severity | Complexity band | Cyclomatic | Cognitive | Coverage | CRAP |\n|:-----|:---------|:-------|:--------------|:----------------|:-----------|:----------|:---------|:-----|\n{rows}{tail}{}\n\n",
-        audit_coverage_model_note(&complexity),
-    )
-}
-
 /// Point at the coverage root only when the coverage file failed to join.
 ///
 /// A low function match rate is ordinary: a coverage file covers the files its
@@ -2049,8 +2008,16 @@ fn audit_worsened_note(env: &Value, attribution: &Value) -> String {
     } else {
         "they make the verdict at least warn and do not fail it"
     };
+    let reason = if env["complexity"]["findings"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|row| row["anchor_source"] == "baseline"))
+    {
+        "exceeded the audit budget"
+    } else {
+        "got worse than the base"
+    };
     format!(
-        "> {} got worse than the base (status `worsened`): {effect}.\n\n",
+        "> {} {reason} (status `worsened`): {effect}.\n\n",
         plural_n(
             usize::try_from(count).unwrap_or(usize::MAX),
             "inherited complexity finding"
@@ -2739,7 +2706,9 @@ fn render_combined_summary(env: &Value, links: &LinkContext) -> String {
 
 #[path = "github_summary_audit_rows.rs"]
 mod github_summary_audit_rows;
-use github_summary_audit_rows::{audit_rows_frameworks, audit_rows_graph, clone_row_anchor};
+use github_summary_audit_rows::{
+    audit_complexity_section, audit_rows_frameworks, audit_rows_graph, clone_row_anchor,
+};
 
 #[cfg(test)]
 #[path = "github_summary_tests.rs"]

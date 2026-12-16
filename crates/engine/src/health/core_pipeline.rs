@@ -32,6 +32,69 @@ pub(super) struct HealthCoreSectionsInput<'a, R> {
     pub(super) source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }
 
+type FileScores = rustc_hash::FxHashMap<(u32, u32), (f64, f64)>;
+
+/// Measured scores for functions with findings, including scores below the CRAP limit.
+#[derive(Default)]
+pub(super) struct MeasuredScores(rustc_hash::FxHashMap<std::path::PathBuf, FileScores>);
+
+impl MeasuredScores {
+    fn collect(data: &HealthAnalysisData, findings: &[fallow_output::ComplexityViolation]) -> Self {
+        let mut scores = Self::default();
+        if let Some(output) = &data.score_output {
+            for finding in findings {
+                if let Some(functions) = output.per_function_crap.get(&finding.path)
+                    && !scores.0.contains_key(&finding.path)
+                {
+                    let measured = functions
+                        .iter()
+                        .filter_map(|row| {
+                            Some(((row.line, row.col), (row.crap, row.coverage_pct?)))
+                        })
+                        .collect();
+                    scores.0.insert(finding.path.clone(), measured);
+                }
+            }
+        }
+        scores
+    }
+
+    // A measured score below the threshold belongs in the baseline
+    // without adding a CRAP rule to the report.
+    fn for_save(
+        &self,
+        findings: &[fallow_output::ComplexityViolation],
+    ) -> Vec<fallow_output::ComplexityViolation> {
+        findings
+            .iter()
+            .map(|finding| finding.with_measured_crap(self.get(finding)))
+            .collect()
+    }
+
+    pub(super) fn annotate(
+        &self,
+        findings: &mut [fallow_output::HealthFinding],
+        baseline: Option<&crate::baseline::HealthBaselineData>,
+        config: &ResolvedConfig,
+        flags: super::HealthExecutionFlags,
+    ) {
+        if !self.0.is_empty() {
+            for row in &mut *findings {
+                row.audit_measured_crap = self.get(row);
+            }
+        }
+        if flags.contains(super::HealthExecutionFlags::AUDIT_NEW_ONLY)
+            && let Some(baseline) = baseline
+        {
+            baseline.attach_anchors(findings, config);
+        }
+    }
+
+    fn get(&self, row: &fallow_output::ComplexityViolation) -> Option<(f64, f64)> {
+        self.0.get(&row.path)?.get(&(row.line, row.col)).copied()
+    }
+}
+
 struct HealthAnalysisPreludeInput<'a, R> {
     opts: &'a HealthOptions<'a>,
     config: &'a ResolvedConfig,
@@ -80,6 +143,7 @@ fallow_types::flag_set! {
 }
 
 pub(super) struct HealthPreparedCore {
+    pub(super) measured: MeasuredScores,
     pub(super) findings_data: HealthFindingsData,
     pub(super) analysis_data: HealthAnalysisData,
     pub(super) derived_sections: HealthDerivedSections,
@@ -152,6 +216,13 @@ pub(super) fn prepare_health_core_sections<R>(
         source_overrides,
     })?;
 
+    let measured = if has_istanbul_coverage {
+        MeasuredScores::collect(&analysis_data, &findings_data.findings)
+    } else {
+        MeasuredScores::default()
+    };
+    let saved = (opts.save_baseline.is_some() && has_istanbul_coverage)
+        .then(|| measured.for_save(&findings_data.findings));
     let HealthRuntimeSections {
         analysis_data,
         derived_sections,
@@ -168,7 +239,7 @@ pub(super) fn prepare_health_core_sections<R>(
             ws_roots: scope.ws_roots.as_ref(),
             diff_index: scope.diff_index,
             loaded_baseline: findings_data.loaded_baseline.as_ref(),
-            findings: &findings_data.findings,
+            findings: saved.as_deref().unwrap_or(&findings_data.findings),
             analysis_data,
             pre_computed_duplication,
             needs_file_scores,
@@ -178,6 +249,7 @@ pub(super) fn prepare_health_core_sections<R>(
     )?;
 
     Ok(HealthPreparedCore {
+        measured,
         findings_data,
         analysis_data,
         derived_sections,

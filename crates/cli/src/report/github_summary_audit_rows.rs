@@ -1,6 +1,64 @@
-//! Graph rows of the audit section in the GitHub summary.
+//! Complexity and graph rows of the audit section in the GitHub summary.
 
 use super::*;
+
+pub(super) fn audit_complexity_section(env: &Value) -> String {
+    let complexity = env.get("complexity").cloned().unwrap_or(Value::Null);
+    let findings = sorted_audit_findings(env, &complexity, "findings");
+    if findings.is_empty() {
+        return String::new();
+    }
+    let budgets = findings
+        .iter()
+        .take(15)
+        .any(|it| it.get("anchor_source").is_some());
+    let rows = findings
+        .iter()
+        .take(15)
+        .map(|it| {
+            format!(
+                "| {} | {} | {} | {} | {} | {} | {} | {} | {}{} |",
+                path_line_cell(it),
+                code_cell(it, "name"),
+                complexity_status_label(it),
+                audit_rule_severity(it),
+                markdown_table_text(str_or(it, "severity", "moderate")),
+                num(it, "cyclomatic"),
+                num(it, "cognitive"),
+                markdown_table_text(str_or(it, "coverage_tier", "-")),
+                it.get("crap")
+                    .filter(|crap| !crap.is_null())
+                    .map_or_else(|| "-".to_owned(), fmt_num),
+                if budgets {
+                    format!(
+                        " | {}",
+                        crate::report::github::audit_growth(it).unwrap_or_default()
+                    )
+                } else {
+                    String::new()
+                },
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let tail = if findings.len() > 15 {
+        format!(
+            "\n\n> {} more complexity findings in the full audit report",
+            findings.len() - 15,
+        )
+    } else {
+        String::new()
+    };
+    let (heading, divider) = if budgets {
+        (" Growth |", ":-------|")
+    } else {
+        ("", "")
+    };
+    format!(
+        "### Complexity\n\n| File | Function | Status | Rule severity | Complexity band | Cyclomatic | Cognitive | Coverage | CRAP |{heading}\n|:-----|:---------|:-------|:--------------|:----------------|:-----------|:----------|:---------|:-----|{divider}\n{rows}{tail}{}\n\n",
+        audit_coverage_model_note(&complexity),
+    )
+}
 
 /// Unlisted dependencies, duplicate exports,
 /// circular dependencies, re-export cycles.

@@ -1121,6 +1121,29 @@ pub struct PerAnalysisProductionConfig {
     pub ignore: Vec<String>,
 }
 
+/// Growth allowed above a saved health anchor under the new-only gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct WorsenedTolerance {
+    /// Additional cyclomatic points. The default is 2.
+    pub cyclomatic: u16,
+    /// Additional cognitive points. The default is 3.
+    pub cognitive: u16,
+    /// Additional lines, including comments and blank lines. The default is 5.
+    pub lines: u32,
+}
+
+impl Default for WorsenedTolerance {
+    fn default() -> Self {
+        Self {
+            cyclomatic: 2,
+            cognitive: 3,
+            lines: 5,
+        }
+    }
+}
+
 /// In-repo defaults for `fallow audit`. The matching CLI flag overrides each field.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1134,11 +1157,15 @@ pub struct AuditConfig {
 
     /// Controls how a worsened complexity finding affects the `fallow audit` verdict under `gate: new-only` (default: `warn`; CLI override: `--worsened`).
     ///
-    /// A finding is worsened if it already existed in the base snapshot and a measured value increased: any increase in cyclomatic complexity, cognitive complexity, or CRAP counts, and line count (including comments and blank lines) must increase by at least 5 lines. If an exceeded metric increases, the finding stays worsened within the same severity tier (`moderate`, `high`, `critical`) and becomes introduced if it moves to a higher tier or exceeds a metric that the base finding did not exceed.
+    /// With a saved health anchor, growth must exceed the margin in `worsenedTolerance`. Without one, any increase in complexity or CRAP counts. Line count must increase by at least 5. A new threshold violation or a higher severity tier still counts as introduced when the metric grows.
     ///
     /// `warn` sets the verdict to at least `warn` without failing the run. `error` treats worsened findings like introduced findings. `off` ignores growth in metrics that do not exceed their threshold, while growth in an already exceeded metric still produces at least `warn`.
     #[serde(default, skip_serializing_if = "AuditWorsened::is_default")]
     pub worsened: AuditWorsened,
+
+    /// Growth allowed above the lower of each saved function metric and its value at the base of the change. Run `fallow health --save-baseline` to save anchors. CRAP must increase and either cyclomatic complexity must exceed its margin or measured coverage must drop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worsened_tolerance: Option<WorsenedTolerance>,
 
     /// Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-findings` and `--no-fail-on-findings`).
     ///
@@ -1215,6 +1242,7 @@ impl AuditConfig {
     pub fn is_empty(&self) -> bool {
         self.gate.is_default()
             && self.worsened.is_default()
+            && self.worsened_tolerance.is_none()
             && self.fail_on_findings.is_none()
             && self.fail_on_weakening.is_none()
             && self.gate_test_files.is_none()

@@ -46,6 +46,7 @@ struct WorsenedRow<'a> {
     name: &'a str,
     worsened: bool,
     metrics: &'a [fallow_output::WorsenedMetric],
+    budget: Option<fallow_output::AuditBudget>,
 }
 
 /// The rendered rows of [`print_audit_worsened_section`] in the output format
@@ -71,6 +72,7 @@ fn audit_worsened_lines(result: &AuditResult, health: &crate::health::HealthResu
                 worsened: finding.attribution
                     == Some(fallow_output::AuditFindingAttribution::Worsened),
                 metrics: &finding.worsened_metrics,
+                budget: finding.audit_budget,
             };
             render_worsened_row(&row, result.output, result.attribution.worsened)
         })
@@ -88,6 +90,9 @@ const fn worsened_metric_token(metric: fallow_output::WorsenedMetricKind) -> &'s
 }
 
 fn render_worsened_row(row: &WorsenedRow<'_>, output: OutputFormat, mode: AuditWorsened) -> String {
+    let detail = row
+        .budget
+        .map_or_else(String::new, |budget| format!(" ({})", budget.describe()));
     let attribution = if row.worsened {
         "worsened"
     } else {
@@ -100,21 +105,22 @@ fn render_worsened_row(row: &WorsenedRow<'_>, output: OutputFormat, mode: AuditW
                 .iter()
                 .map(|metric| {
                     format!(
-                        "{}={}->{}",
+                        "{}={}->{}{}",
                         worsened_metric_token(metric.metric),
                         fallow_output::format_metric_value(metric.base),
                         fallow_output::format_metric_value(metric.head),
+                        metric.source_note(),
                     )
                 })
                 .collect::<Vec<_>>()
                 .join(",");
             format!(
-                "worse-than-base:{}:{}:{}:attribution={attribution},{metrics}",
+                "worse-than-base:{}:{}:{}:attribution={attribution},{metrics}{detail}",
                 row.path, row.line, row.name
             )
         }
         OutputFormat::Markdown => format!(
-            "| {} | {} | {attribution} | {} |",
+            "| {} | {} | {attribution} | {}{detail} |",
             fallow_output::markdown_table_code_span(&format!("{}:{}", row.path, row.line)),
             fallow_output::markdown_table_code_span(row.name),
             fallow_output::markdown_table_text(&fallow_output::describe_worsened_metrics(
@@ -128,7 +134,7 @@ fn render_worsened_row(row: &WorsenedRow<'_>, output: OutputFormat, mode: AuditW
                 "introduced: a new limit or a higher tier"
             };
             format!(
-                "  {}:{} {}  {}  ({note})",
+                "  {}:{} {}  {}  ({note}){detail}",
                 row.path,
                 row.line,
                 row.name,

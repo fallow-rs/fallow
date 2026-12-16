@@ -3689,7 +3689,19 @@
           "items": {
             "$ref": "#/definitions/WorsenedMetric"
           },
-          "description": "Audit-mode list of the measured metrics that are higher than in the\nmatched base finding, with the base value and the head value. Present\non a worsened finding, and on an introduced finding that matches a base\nfinding. Absent when no metric grew."
+          "description": "Metrics over budget on a worsened finding, or grown metrics on an\nintroduced finding. Each row keeps the actual base and head values."
+        },
+        "anchor": {
+          "description": "Effective values before the margins.",
+          "$ref": "#/definitions/AuditAnchor"
+        },
+        "tolerance": {
+          "description": "Allowed increases. Zero for the base comparison, which keeps its five-line minimum.",
+          "$ref": "#/definitions/WorsenedTolerance"
+        },
+        "anchor_source": {
+          "description": "Whether a saved health anchor applied.",
+          "$ref": "#/definitions/AuditAnchorSource"
         },
         "gate_exemption": {
           "anyOf": [
@@ -8946,6 +8958,13 @@
         "complexity_worsened": {
           "type": "integer",
           "description": "Complexity findings whose `attribution` is `worsened`. These findings\nare in the base snapshot, and a measured value is higher now. They are\nalso counted in `complexity_inherited`."
+        },
+        "worsened_diagnostic": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "How to enable the saved budget when error mode used the change base."
         },
         "duplication_introduced": {
           "type": "integer",
@@ -37445,12 +37464,12 @@
         {
           "type": "string",
           "const": "worsened",
-          "description": "A base finding matches and a measured metric grew, but the finding is\nnot introduced. Growth of an exceeded metric in the same severity tier\nis worsened."
+          "description": "A matched finding exceeds its budget or grew without a saved anchor."
         },
         {
           "type": "string",
           "const": "inherited",
-          "description": "A base finding matches and no measured metric grew."
+          "description": "A matched finding stays within the applicable limits."
         }
       ],
       "description": "Audit-mode class of a complexity finding against the base snapshot."
@@ -37462,13 +37481,24 @@
           "description": "The metric.",
           "$ref": "#/definitions/WorsenedMetricKind"
         },
+        "anchor_source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditAnchorSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Source for this metric if it differs from the function budget."
+        },
         "base": {
           "type": "number",
           "description": "Value in the matched base finding."
         },
         "head": {
           "type": "number",
-          "description": "Value in the head finding. Always higher than `base`."
+          "description": "Value at the head. A saved anchor can be lower than `base`."
         }
       },
       "required": [
@@ -37476,7 +37506,7 @@
         "base",
         "head"
       ],
-      "description": "One measured metric that is higher at head than in the matched base\nfinding."
+      "description": "One metric that exceeds the audit budget or grew on an introduced finding."
     },
     "WorsenedMetricKind": {
       "oneOf": [
@@ -47910,6 +47940,78 @@
       ],
       "description": "One `fallow-override-threshold-next-line` comment with a problem. The\ncomment has no effect."
     },
+    "AuditAnchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cyclomatic": {
+          "type": "integer",
+          "description": "Cyclomatic complexity."
+        },
+        "cognitive": {
+          "type": "integer",
+          "description": "Cognitive complexity."
+        },
+        "lines": {
+          "type": "integer",
+          "description": "Physical lines in the function."
+        },
+        "crap": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "CRAP score from measured coverage."
+        },
+        "coverage": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Measured coverage floor, as a percentage."
+        }
+      },
+      "required": [
+        "cyclomatic",
+        "cognitive",
+        "lines"
+      ],
+      "description": "Metrics for one health baseline identity."
+    },
+    "WorsenedTolerance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cyclomatic": {
+          "type": "integer",
+          "description": "Additional cyclomatic points. The default is 2."
+        },
+        "cognitive": {
+          "type": "integer",
+          "description": "Additional cognitive points. The default is 3."
+        },
+        "lines": {
+          "type": "integer",
+          "description": "Additional lines, including comments and blank lines. The default is 5."
+        }
+      },
+      "description": "Growth allowed above a saved health anchor under the new-only gate."
+    },
+    "AuditAnchorSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "baseline",
+          "description": "A saved health anchor tightened by the base values."
+        },
+        {
+          "type": "string",
+          "const": "base",
+          "description": "The base of this change, without a saved anchor."
+        }
+      ],
+      "description": "Source of the values used to check growth."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -54161,7 +54263,19 @@
           "items": {
             "$ref": "#/definitions/WorsenedMetric"
           },
-          "description": "Audit-mode list of the measured metrics that are higher than in the\nmatched base finding, with the base value and the head value. Present\non a worsened finding, and on an introduced finding that matches a base\nfinding. Absent when no metric grew."
+          "description": "Metrics over budget on a worsened finding, or grown metrics on an\nintroduced finding. Each row keeps the actual base and head values."
+        },
+        "anchor": {
+          "description": "Effective values before the margins.",
+          "$ref": "#/definitions/AuditAnchor"
+        },
+        "tolerance": {
+          "description": "Allowed increases. Zero for the base comparison, which keeps its five-line minimum.",
+          "$ref": "#/definitions/WorsenedTolerance"
+        },
+        "anchor_source": {
+          "description": "Whether a saved health anchor applied.",
+          "$ref": "#/definitions/AuditAnchorSource"
         },
         "gate_exemption": {
           "anyOf": [

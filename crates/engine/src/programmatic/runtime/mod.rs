@@ -516,6 +516,7 @@ fn health_execution_options<'a>(
         config_path: resolved.config_path(),
         output: OutputFormat::Human,
         flags: fallow_types::flag_set!(HealthExecutionFlags {
+            AUDIT_NEW_ONLY: options.flags.contains(ComplexityFlags::AUDIT_NEW_ONLY),
             NO_CACHE: resolved.no_cache(),
             QUIET: true,
             SHALLOW_DIRECTORIES: run

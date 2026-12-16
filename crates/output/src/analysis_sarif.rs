@@ -552,6 +552,11 @@ fn set_audit_attribution_properties(
             serde_json::Value::String(exemption.token().to_string()),
         );
     }
+    if let Some(budget) = finding.audit_budget
+        && let Ok(serde_json::Value::Object(fields)) = serde_json::to_value(budget)
+    {
+        props.extend(fields);
+    }
     if !finding.worsened_metrics.is_empty() {
         props.insert(
             "worsened_metrics".to_string(),

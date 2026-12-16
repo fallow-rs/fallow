@@ -281,16 +281,33 @@ impl BaselineFile {
                 fallow_output::BaselineMode::from_saved_names(&data.scope_reasons),
             ))?;
         }
-        if let Some(data) = &file.health
-            && (data.settings.mode != "identity"
+        if let Some(data) = &file.health {
+            if data.settings.mode != "identity"
                 || data
                     .identity_finding_counts
                     .keys()
-                    .any(|key| !key.contains('\0')))
-        {
-            return Err(format!(
-                "health baseline requires function identities. {MIGRATE}"
-            ));
+                    .any(|key| !key.contains('\0'))
+            {
+                return Err(format!(
+                    "health baseline requires function identities. {MIGRATE}"
+                ));
+            }
+            for (key, anchor) in &data.anchors {
+                if !data.identity_finding_counts.contains_key(key) {
+                    return Err(format!(
+                        "health anchor {key:?} has no matching function identity"
+                    ));
+                }
+                if anchor.crap.is_some() != anchor.coverage.is_some()
+                    || anchor
+                        .coverage
+                        .is_some_and(|pct| !(0.0..=100.0).contains(&pct))
+                {
+                    return Err(format!(
+                        "health anchor {key:?} needs both a measured CRAP score and coverage from 0 to 100, or neither"
+                    ));
+                }
+            }
         }
         if let Some(data) = &file.duplication {
             if data.has_unparsed_collision_keys() {

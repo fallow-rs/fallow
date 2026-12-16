@@ -239,11 +239,17 @@ impl HealthBaselineData {
         mut findings: Vec<fallow_output::ComplexityViolation>,
         root: &Path,
         mode: HealthBaselineMode,
+        audit_new_only: bool,
     ) -> HealthBaselineComparison {
         let saved = &self.identity_finding_counts;
         let current = health_finding_counts(&findings, root, mode);
         let matched = match_health_baseline(saved, &current, mode, root);
         findings.retain(|finding| {
+            // The change base decides introduction and growth. A severity
+            // slot alone cannot tell whether a function exceeded its budget.
+            if audit_new_only && !finding.exceeded.is_file_lines() {
+                return true;
+            }
             let bucket = health_bucket_key(finding, root, mode);
             health_finding_categories(finding)
                 .into_iter()
@@ -265,7 +271,7 @@ pub fn filter_new_health_findings(
     root: &Path,
     mode: HealthBaselineMode,
 ) -> Vec<fallow_output::ComplexityViolation> {
-    baseline.compare(findings, root, mode).new_findings
+    baseline.compare(findings, root, mode, false).new_findings
 }
 
 #[cfg(test)]
@@ -277,7 +283,7 @@ impl HealthBaselineData {
         root: &Path,
         mode: HealthBaselineMode,
     ) -> HealthBaselineOverlap {
-        self.compare(findings.to_vec(), root, mode).overlap
+        self.compare(findings.to_vec(), root, mode, false).overlap
     }
 }
 

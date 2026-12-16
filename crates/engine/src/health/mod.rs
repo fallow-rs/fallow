@@ -543,6 +543,8 @@ pub struct HealthRunOptions<'a> {
 fallow_types::flag_set! {
     /// Flags for [`HealthExecutionOptions`].
     pub struct HealthExecutionFlags {
+        /// Keep function findings for the audit comparison with the change base.
+        AUDIT_NEW_ONLY,
         /// Bypass the parse cache for this run.
         NO_CACHE,
         /// Suppress progress notes on stderr.

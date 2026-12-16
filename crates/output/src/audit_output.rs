@@ -86,6 +86,9 @@ pub struct AuditAttribution {
     /// also counted in `complexity_inherited`.
     #[serde(default)]
     pub complexity_worsened: usize,
+    /// How to enable the saved budget when error mode used the change base.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worsened_diagnostic: Option<&'static str>,
     /// Clone regions that fail the new-only gate: a member clone group has a
     /// copy that the base snapshot does not have. Overlapping clone groups
     /// are one region.

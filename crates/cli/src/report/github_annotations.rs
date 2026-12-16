@@ -1582,7 +1582,7 @@ fn collect_health(env: &Value, out: &mut Vec<Annotation>) {
             complexity_level(finding, severity),
             (s(finding, "path"), Anchor::line_col(finding)),
             title,
-            message,
+            super::github::with_audit_growth(finding, message),
         );
     }
     for row in arr(env, "threshold_findings") {

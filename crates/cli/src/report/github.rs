@@ -15,6 +15,26 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+/// Use the same budget text in a live audit and a saved report.
+pub(crate) fn audit_growth(finding: &Value) -> Option<String> {
+    let metrics: Vec<fallow_output::WorsenedMetric> =
+        serde_json::from_value(finding.get("worsened_metrics")?.clone()).ok()?;
+    let budget: fallow_output::AuditBudget = serde_json::from_value(finding.clone()).ok()?;
+    Some(format!(
+        "{} ({})",
+        fallow_output::describe_worsened_metrics(&metrics),
+        budget.describe()
+    ))
+}
+
+pub(super) fn with_audit_growth(finding: &Value, mut message: String) -> String {
+    if let Some(detail) = audit_growth(finding) {
+        message.push_str("\nWorsened ");
+        message.push_str(&detail);
+    }
+    message
+}
+
 /// Escape a workflow-command message body: `%` to `%25`, CR to `%0D`, LF to
 /// `%0A`. The `%` escape runs first so already-escaped input escapes again
 /// (matching the jq `esc` helper's `gsub` order).

@@ -4103,7 +4103,7 @@
           "type": "string",
           "required": false,
           "description": "Compare health findings against a saved baseline (created by `fallow health --save-baseline`)",
-          "long_description": "Compare health findings against a saved baseline (created by `fallow health --save-baseline`).\n\nHealth findings in the baseline do not count toward the verdict."
+          "long_description": "Compare health findings against a saved baseline (created by `fallow health --save-baseline`).\n\nUnder `new-only`, use the saved function values and `audit.worsenedTolerance` to check growth. Under `all`, exclude findings that the baseline covers."
         },
         {
           "name": "--duplication-baseline",
@@ -4201,7 +4201,7 @@
           "type": "string",
           "required": false,
           "description": "How a worsened complexity finding affects the audit verdict (`warn`, `error`, or `off`). Overrides `audit.worsened` in the config file and has no effect with `--gate all`",
-          "long_description": "How a worsened complexity finding affects the audit verdict (`warn`, `error`, or `off`). Overrides `audit.worsened` in the config file and has no effect with `--gate all`.\n\nA finding is worsened if it existed in the base snapshot and its cyclomatic, cognitive, or CRAP score increased, or its line count (including comments and blank lines) grew by at least 5 lines. `warn` (default) raises the verdict to at least `warn` without failing; `error` treats it like an introduced finding; `off` warns only when an already-exceeded metric grows.",
+          "long_description": "How a worsened complexity finding affects the audit verdict (`warn`, `error`, or `off`). Overrides `audit.worsened` in the config file and has no effect with `--gate all`.\n\nWith a saved health anchor, growth must exceed the margin in `audit.worsenedTolerance`. Without one, any increase in complexity or CRAP counts. Line count must increase by at least 5. `warn` (default) raises the verdict to at least `warn` without failure. `error` counts the finding like an introduction. `off` warns only for growth of an exceeded metric.",
           "possible_values": [
             "warn",
             "error",

@@ -454,6 +454,8 @@ pub enum TargetEffort {
 fallow_types::flag_set! {
     /// Flags for [`ComplexityOptions`].
     pub struct ComplexityFlags {
+        /// Keep function findings for the audit comparison with the change base.
+        AUDIT_NEW_ONLY,
         /// Include the per-metric complexity breakdown with each finding.
         COMPLEXITY_BREAKDOWN,
         /// Request the complexity findings section.

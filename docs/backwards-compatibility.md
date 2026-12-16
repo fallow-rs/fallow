@@ -2,6 +2,40 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Audit complexity budgets in v4 (2026-12-16)
+
+`fallow health --save-baseline health.json` saves `health.anchors` by path and
+function name. Anchors follow the same unambiguous file moves as
+`identity_finding_counts`. Set `baselines.health` to `health.json` or pass
+`--health-baseline health.json` to audit. Under `--gate new-only`, audit
+compares function findings even when the baseline covers their severity.
+A new threshold violation or a higher severity tier still takes precedence.
+`--gate all` retains the baseline filter.
+
+For complexity, line count and CRAP, use the lower saved or base value.
+The default `audit.worsenedTolerance` is
+`{"cyclomatic":2,"cognitive":3,"lines":5}`. A value must exceed the anchor
+plus its margin. For example, a cognitive score of 71 allows 74. The fourth
+one-point increase reaches 75 and exceeds the budget. A measured CRAP score
+must rise above its anchor and either cyclomatic complexity must exceed its
+margin or measured coverage must drop below the higher saved or base
+percentage. `fallow config baselines prune` lowers ceilings and raises the
+coverage floor. Only a new save can loosen these limits or add a measurement.
+
+If the saved function lacks measurements, use the measured base score and
+coverage. If both runs use estimates, compare the two estimates only when
+cyclomatic complexity exceeds its margin. Never compare a measured score
+with an estimate. A CRAP metric that uses the base instead of the function
+anchor has its own `anchor_source` of `base` in `worsened_metrics`.
+
+Without an anchor, including after a v3 upgrade, audit compares with the
+change base. Any increase in complexity or CRAP counts. Line count must
+grow by at least five. In error mode, `attribution.worsened_diagnostic`
+explains how to save anchors. Each worsened finding includes `details.anchor`,
+`details.tolerance` and `details.anchor_source` (`baseline` or `base`).
+`worsened_metrics` keeps the actual base and head values. Cache version 39
+includes measured coverage. See [#6657](https://github.com/fallow-rs/fallow/issues/6657).
+
 ## Health exit gates in v4 (2026-12-16)
 
 Section flags (`--score`, `--trend`, `--file-scores`, `--hotspots`,

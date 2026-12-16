@@ -471,7 +471,7 @@ pub fn outcome(
         AuditVerdict::Pass
     };
     ComparisonOutcome {
-        attribution: attribution(policy.gate, policy.worsened, comparison, has_base),
+        attribution: attribution(policy.gate, policy.worsened, view, comparison, has_base),
         verdict,
         failed_on_warnings,
         summary,
@@ -644,6 +644,7 @@ fn dead_code_has_errors(view: &AuditAnalysesView<'_>) -> bool {
 fn attribution(
     gate: AuditGate,
     worsened: AuditWorsened,
+    view: &AuditAnalysesView<'_>,
     comparison: &AuditComparison,
     has_base: bool,
 ) -> AuditAttribution {
@@ -654,10 +655,27 @@ fn attribution(
             ..AuditAttribution::default()
         };
     }
+    let uses_base = worsened == AuditWorsened::Error
+        && view.health.as_ref().is_some_and(|health| {
+            health
+                .report
+                .findings
+                .iter()
+                .zip(&comparison.health_classes)
+                .any(|(row, class)| {
+                    !row.exceeded.is_file_lines()
+                        && class.budget.is_some_and(|budget| {
+                            budget.anchor_source == fallow_output::AuditAnchorSource::Base
+                        })
+                })
+        });
     AuditAttribution {
         gate,
         worsened,
         complexity_worsened: comparison.complexity_worsened_count(),
+        worsened_diagnostic: uses_base.then_some(
+            "Some functions have no saved anchor. Audit compares them with the change base. Run `fallow health --save-baseline <file>` to save anchors.",
+        ),
         dead_code_introduced: comparison.dead_code.introduced_count(),
         dead_code_inherited: comparison.dead_code.inherited_count(),
         complexity_introduced: comparison.health.introduced_count(),

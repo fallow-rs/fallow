@@ -1,10 +1,9 @@
 //! `audit --gate new-only` classes of complexity findings: introduced,
 //! worsened and inherited.
 //!
-//! A worsened finding matches its base finding, is not introduced, and has a
-//! strictly higher measured value (cyclomatic, cognitive, CRAP or line count).
-//! Growth of a metric that the base finding already exceeds is worsened, unless
-//! it moves the finding to a higher severity tier.
+//! A matched finding can exceed its saved budget. Without an anchor,
+//! growth is measured from the change base. A new threshold violation
+//! or a higher severity tier takes precedence over the budget.
 //! `--worsened warn` (the default) gives a `warn` verdict for it. `--worsened
 //! error` and `audit.worsened: "error"` count it like an introduced finding.
 
@@ -333,6 +332,9 @@ fn report_from_a_saved_run_keeps_the_worsened_values() {
         result["properties"]["worsened_metrics"][0]["metric"],
         "line_count"
     );
+    for field in ["anchor", "tolerance", "anchor_source"] {
+        assert_eq!(result["properties"][field], run.finding("work")[field]);
+    }
     let codeclimate = report("codeclimate");
     assert!(
         codeclimate
@@ -357,6 +359,7 @@ fn report_from_a_saved_run_keeps_the_worsened_values() {
     ])
     .stdout;
     assert!(summary.contains("| `work` | worsened |"), "{summary}");
+    assert!(summary.contains("anchor_source=base,"), "{summary}");
     assert!(
         summary.contains("2 inherited complexity findings got worse than the base"),
         "{summary}"
@@ -578,4 +581,92 @@ fn fail_on_findings_fails_a_counted_worsened_warn_finding() {
     let run = audit(tmp.path(), &["--worsened", "error", "--fail-on-findings"]);
     assert_eq!(run.verdict(), "fail", "{:#}", run.json);
     assert_eq!(run.code, 1);
+}
+
+#[test]
+fn prune_lowers_saved_values_without_raising_others_or_adding_anchors() {
+    let tmp = fixture(&hotspot("work", 22, 2), &hotspot("work", 22, 3), CONFIG);
+    let root = tmp.path();
+    let path = root.join("health.json");
+    let run = |args: &[&str]| {
+        let output = run_fallow_raw(
+            &[
+                args,
+                &[
+                    "--root",
+                    root.to_str().unwrap(),
+                    "--format",
+                    "json",
+                    "--quiet",
+                ],
+            ]
+            .concat(),
+        );
+        assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    };
+    run(&[
+        "health",
+        "--report-only",
+        "--save-baseline",
+        path.to_str().unwrap(),
+    ]);
+    let read = || {
+        serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap()["health"]["anchors"].clone()
+    };
+    let key = "src/index.js\0work";
+    let saved = read();
+    assert_eq!(saved[key]["cognitive"], 22);
+    let prune = || {
+        run(&[
+            "config",
+            "baselines",
+            "prune",
+            "--only-analyses",
+            "health",
+            "--health-baseline",
+            path.to_str().unwrap(),
+        ]);
+    };
+    fs::write(
+        root.join("src/index.js"),
+        format!("{}{}", hotspot("work", 20, 10), hotspot("other", 22, 0)),
+    )
+    .unwrap();
+    prune();
+    let lower = read();
+    assert_eq!(lower.as_object().unwrap().len(), 1);
+    assert_eq!(lower[key]["cognitive"], 20);
+    assert_eq!(lower[key]["cyclomatic"], 21);
+    assert_eq!(lower[key]["lines"], saved[key]["lines"]);
+    fs::write(root.join("src/index.js"), hotspot("work", 22, 10)).unwrap();
+    prune();
+    assert_eq!(read(), lower);
+}
+
+#[test]
+fn upgraded_v3_health_baseline_keeps_the_base_comparison() {
+    let config = CONFIG.replacen('{', r#"{"audit":{"healthBaseline":"health.json"},"#, 1);
+    let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 21, 2), &config);
+    let root = tmp.path();
+    let path = root.join("health.json");
+    fs::write(&path, r#"{"file_lines_categories":true,"identity_finding_counts":{"src/index.js\u0000work":{"complexity_high":{"count":1}}}}"#).unwrap();
+    let migrated = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(migrated.code, 0, "{} {}", migrated.stdout, migrated.stderr);
+    assert!(!fs::read_to_string(path).unwrap().contains("\"anchors\""));
+    let run = audit(root, &["--worsened", "error"]);
+    assert_eq!(run.verdict(), "fail");
+    assert_eq!(run.finding("work")["anchor_source"], "base");
+    assert_eq!(
+        run.finding("work")["worsened_metrics"],
+        audit(root, &["--no-baseline", "--worsened", "error"]).finding("work")["worsened_metrics"]
+    );
 }

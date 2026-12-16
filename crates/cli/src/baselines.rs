@@ -466,7 +466,7 @@ fn prune_one(
                 .report
                 .findings
                 .iter()
-                .map(|finding| finding.violation.clone())
+                .map(|finding| finding.with_measured_crap(finding.audit_measured_crap))
                 .collect();
             fallow_engine::baseline::prune_health_baseline(
                 content,
@@ -525,7 +525,7 @@ fn outcome_for(
 ) -> FileOutcome {
     match pruned {
         Ok(pruned) => {
-            let status = if pruned.removed.is_empty() && pruned.tightened.is_empty() {
+            let status = if pruned.content.is_none() {
                 Status::Unchanged
             } else if check {
                 Status::WouldPrune
@@ -884,11 +884,9 @@ fn prune_actions(
     outcomes: &[FileOutcome],
     opts: &BaselinesPruneOptions<'_>,
 ) -> Vec<serde_json::Value> {
-    let (check, root, mode_flags) = (
-        opts.flags.contains(BaselinesPruneFlags::CHECK),
-        opts.root,
-        opts.mode_flags,
-    );
+    let check = opts.flags.contains(BaselinesPruneFlags::CHECK);
+    let root = opts.root;
+    let mode_flags = opts.mode_flags;
     let mut actions = Vec::new();
     let written: Vec<String> = outcomes
         .iter()
@@ -927,6 +925,7 @@ fn prune_actions(
                 "Remove stale entries and tighten downgraded severity buckets in the baseline files"
             }
             (false, true) => "Tighten downgraded severity buckets in the baseline files",
+            (false, false) => "Lower saved complexity anchors to the current values",
             _ => "Remove the baseline entries that match no current finding",
         };
         actions.push(serde_json::json!({
@@ -1052,7 +1051,7 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
             .iter()
             .any(|outcome| outcome.status == Status::WouldPrune && !outcome.tightened.is_empty());
         let action = match (has_removed, has_tightened) {
-            (true, true) => "update",
+            (true, true) | (false, false) => "update",
             (false, true) => "tighten",
             _ => "remove",
         };
@@ -1068,6 +1067,10 @@ fn print_pruned_outcome(outcome: &FileOutcome, kind: &str, path: &str) {
     let tightened: usize = outcome.tightened.iter().map(|entry| entry.count).sum();
     let applied = outcome.status == Status::Pruned;
     match (removed > 0, tightened > 0) {
+        (false, false) => {
+            let verb = if applied { "Lowered" } else { "Would lower" };
+            eprintln!("{verb} complexity anchors in the {kind} baseline {path}");
+        }
         (true, false) => {
             let verb = if applied { "Pruned" } else { "Would prune" };
             eprintln!(

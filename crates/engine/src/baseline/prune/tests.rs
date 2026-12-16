@@ -418,6 +418,29 @@ fn health_content(baseline: &HealthBaselineData) -> String {
 }
 
 #[test]
+fn health_prune_tightens_only_saved_measurements_and_preserves_fractional_coverage() {
+    let root = Path::new(ROOT);
+    let row = finding("work", FindingSeverity::High);
+    let saved = |row| health_content(&HealthBaselineData::from_findings(&[row], &[], &[], root));
+    let prune = |file: &str, score, coverage| {
+        let current = row.with_measured_crap(Some((score, coverage)));
+        prune_health_baseline(file, &[current], root, &health_settings())
+            .unwrap()
+            .content
+    };
+    let unmeasured = saved(row.clone());
+    assert!(prune(&unmeasured, 30.0, 70.0).is_none());
+    let measured = saved(row.with_measured_crap(Some((40.0, 50.0))));
+    let floor = 200.0 / 3.0;
+    let tighter = prune(&measured, 30.0, floor).unwrap();
+    let data = BaselineFile::parse(&tighter).unwrap().health.unwrap();
+    let anchor = data.anchors.values().next().unwrap();
+    assert_eq!((anchor.crap, anchor.coverage), (Some(30.0), Some(floor)));
+    assert!(prune(&tighter, 30.0, floor).is_none());
+    assert!(prune(&tighter, 40.0, 50.0).is_none());
+}
+
+#[test]
 fn health_prune_keeps_the_slots_that_cover_current_findings() {
     let root = Path::new(ROOT);
     let saved = [
