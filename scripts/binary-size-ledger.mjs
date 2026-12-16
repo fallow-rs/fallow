@@ -483,7 +483,7 @@ function main(args) {
     if (process.env.GITHUB_STEP_SUMMARY)
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + "\n");
     if (failures.length) {
-      console.error("Over budget:\n" + failures.join("\n"));
+      console.error("CLI size above budget:\n" + failures.join("\n"));
     }
     process.exitCode = exitCode;
   } else {
@@ -498,4 +498,11 @@ function main(args) {
   }
 }
 
-if (import.meta.main) main(process.argv.slice(2));
+if (import.meta.main) {
+  try {
+    main(process.argv.slice(2));
+  } catch (error) {
+    console.error("CLI size measurement did not complete.", error);
+    process.exitCode = 2;
+  }
+}
