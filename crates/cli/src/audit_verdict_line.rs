@@ -4,9 +4,9 @@ use crate::report::colorize::Colorize;
 
 use super::{AuditResult, AuditVerdict, build_status_parts, pass_finding_noun};
 
-/// The note that `--fail-on-warnings` failed the verdict on `warn` findings,
+/// The note that `--fail-on-findings` failed the verdict on `warn` findings,
 /// or an empty string.
-pub(super) fn fail_on_warnings_reason(result: &AuditResult) -> String {
+pub(super) fn fail_on_findings_reason(result: &AuditResult) -> String {
     result
         .failed_on_warnings
         .map(|switch| format!(" (warn, fails under {switch})"))
@@ -38,7 +38,7 @@ pub(super) fn print_audit_verdict_line(result: &AuditResult, files_str: &str, el
         }
         AuditVerdict::Fail => {
             let summary = build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} ");
-            let reason = fail_on_warnings_reason(result);
+            let reason = fail_on_findings_reason(result);
             eprintln!(
                 "{}",
                 format!("\u{2717} {summary}{reason} \u{00b7} {files_str} ({elapsed_str})")

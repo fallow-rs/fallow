@@ -9,7 +9,7 @@
 //!   not arm relaxes the gate, also when the head arms another kind.
 //! - `audit.gate`. A move from `all` to `new-only` relaxes the gate, because
 //!   `new-only` checks fewer findings.
-//! - `audit.failOnWarnings`. A move from `true` to `false` relaxes the gate.
+//! - `audit.failOnFindings`. A move from `true` to `false` relaxes the gate.
 //! - `sealed`, per source file. The loader reads `sealed` from each source
 //!   and does not merge it, so a child with `sealed: false` does not unseal
 //!   its parent. A source that drops its seal, or leaves the chain with its
@@ -98,8 +98,8 @@ const POLICY_KEYS: &[PolicyKey] = &[
         compare: compare_gate,
     },
     PolicyKey {
-        name: "audit.failOnWarnings",
-        path: &["audit", "failOnWarnings"],
+        name: "audit.failOnFindings",
+        path: &["audit", "failOnFindings"],
         normalize: flag,
         compare: compare_flag,
     },
@@ -180,7 +180,7 @@ fn compare_flag(base: &Normalized, head: &Normalized) -> (String, bool) {
         return (String::new(), false);
     };
     (
-        format!("audit.failOnWarnings: {base} -> {head}"),
+        format!("audit.failOnFindings: {base} -> {head}"),
         *base && !*head,
     )
 }
@@ -202,7 +202,7 @@ impl<'a> Side<'a> {
     };
 
     fn of(chain: &'a ConfigChain, path: &[&str]) -> Self {
-        match chain.lookup(|map| nested(map, path)) {
+        match chain.lookup(|map| policy_value(map, path)) {
             Lookup::Unknown => Self {
                 known: false,
                 ..Self::UNSET
@@ -356,12 +356,22 @@ fn compare_key(
     }
 }
 
+/// A base revision can predate v4. A key rename alone keeps the same policy.
+fn policy_value<'a>(map: &'a Map<String, Value>, path: &[&str]) -> Option<&'a Value> {
+    match path {
+        ["audit", "failOnFindings"] => {
+            nested(map, path).or_else(|| nested(map, &["audit", "failOnWarnings"]))
+        }
+        _ => nested(map, path),
+    }
+}
+
 /// The value of a key from the readable sources only.
 fn local_value<'a>(chain: &'a ConfigChain, path: &[&str]) -> Option<&'a Value> {
     chain
         .local_sources()
         .rev()
-        .find_map(|(_, map)| nested(map, path))
+        .find_map(|(_, map)| policy_value(map, path))
 }
 
 fn is_sealed(map: &Map<String, Value>) -> bool {
@@ -574,7 +584,11 @@ mod tests {
             (r#"{"audit": {"failOnWeakening": true}}"#, list.as_str()),
             (r#"{"audit": {"failOnWeakening": false}}"#, "{}"),
             (r#"{"audit": {"gate": "new-only"}}"#, "{}"),
-            (r#"{"audit": {"failOnWarnings": false}}"#, "{}"),
+            (r#"{"audit": {"failOnFindings": false}}"#, "{}"),
+            (
+                r#"{"audit": {"failOnWarnings": true}}"#,
+                r#"{"audit": {"failOnFindings": true}}"#,
+            ),
         ] {
             assert!(
                 changes(&root(base), &root(head)).is_empty(),
@@ -610,7 +624,7 @@ mod tests {
     fn the_gate_and_the_warning_flag_relax_toward_the_default() {
         assert_eq!(
             changes(
-                &root(r#"{"audit": {"gate": "all", "failOnWarnings": true}}"#),
+                &root(r#"{"audit": {"gate": "all", "failOnFindings": true}}"#),
                 &root("{}"),
             ),
             vec![
@@ -620,9 +634,9 @@ mod tests {
                     "audit.gate: all -> new-only".to_owned()
                 ),
                 (
-                    "audit.failOnWarnings".to_owned(),
+                    "audit.failOnFindings".to_owned(),
                     "relaxed".to_owned(),
-                    "audit.failOnWarnings: true -> false".to_owned()
+                    "audit.failOnFindings: true -> false".to_owned()
                 ),
             ]
         );
@@ -634,7 +648,7 @@ mod tests {
 
     #[test]
     fn an_inherited_value_compares_with_the_value_of_the_head() {
-        let shared = ("/r/shared.json", r#"{"audit": {"failOnWarnings": true}}"#);
+        let shared = ("/r/shared.json", r#"{"audit": {"failOnFindings": true}}"#);
         let base = [
             ("/r/.fallowrc.json", r#"{"extends": "./shared.json"}"#),
             shared,
@@ -643,7 +657,7 @@ mod tests {
         let head = [
             (
                 "/r/.fallowrc.json",
-                r#"{"extends": "./shared.json", "audit": {"failOnWarnings": false}}"#,
+                r#"{"extends": "./shared.json", "audit": {"failOnFindings": false}}"#,
             ),
             shared,
         ];
@@ -764,7 +778,7 @@ mod tests {
     #[test]
     fn a_removed_opaque_parent_can_take_its_seal_along() {
         let explicit =
-            r#""audit": {"gate": "all", "failOnWarnings": false, "failOnWeakening": false}"#;
+            r#""audit": {"gate": "all", "failOnFindings": false, "failOnWeakening": false}"#;
         let base = format!(r#"{{"extends": ["npm:@acme/sealed"], {explicit}}}"#);
         let head = format!("{{{explicit}}}");
         assert_eq!(
@@ -838,7 +852,7 @@ mod tests {
             [
                 "audit.failOnWeakening",
                 "audit.gate",
-                "audit.failOnWarnings",
+                "audit.failOnFindings",
                 "sealed"
             ]
         );

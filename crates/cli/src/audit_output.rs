@@ -43,7 +43,7 @@ mod complexity_notes;
 mod inherited_count;
 #[path = "audit_verdict_line.rs"]
 mod verdict_line;
-use verdict_line::{fail_on_warnings_reason, print_audit_verdict_line};
+use verdict_line::{fail_on_findings_reason, print_audit_verdict_line};
 #[path = "audit_quiet.rs"]
 mod quiet;
 #[cfg(test)]
@@ -1131,7 +1131,7 @@ fn print_audit_status_line(result: &AuditResult) {
             AuditVerdict::Warn | AuditVerdict::Fail => format!(
                 "{}{} \u{00b7} {files_str}",
                 build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} "),
-                fail_on_warnings_reason(result)
+                fail_on_findings_reason(result)
             ),
         };
         eprintln!(

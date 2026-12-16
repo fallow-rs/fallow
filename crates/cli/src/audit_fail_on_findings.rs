@@ -1,18 +1,18 @@
-//! The switch of `fallow audit --fail-on-warnings`.
+//! The switch of `fallow audit --fail-on-findings`.
 
-/// The switch that turned on `--fail-on-warnings`, so output can name it.
+/// The switch that turned on `--fail-on-findings`, so output can name it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum FailOnWarnings {
+pub enum FailOnFindings {
     /// `warn` findings do not fail the verdict.
     #[default]
     Off,
-    /// The `--fail-on-warnings` flag.
+    /// The `--fail-on-findings` flag.
     Flag,
-    /// The `audit.failOnWarnings` config key.
+    /// The `audit.failOnFindings` config key.
     Config,
 }
 
-impl FailOnWarnings {
+impl FailOnFindings {
     /// Whether a counted `warn` finding fails the verdict.
     #[must_use]
     pub const fn is_on(self) -> bool {
@@ -24,8 +24,8 @@ impl FailOnWarnings {
     pub const fn switch(self) -> Option<&'static str> {
         match self {
             Self::Off => None,
-            Self::Flag => Some("--fail-on-warnings"),
-            Self::Config => Some("audit.failOnWarnings"),
+            Self::Flag => Some("--fail-on-findings"),
+            Self::Config => Some("audit.failOnFindings"),
         }
     }
 }

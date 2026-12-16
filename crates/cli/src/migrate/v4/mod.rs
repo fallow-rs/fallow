@@ -46,7 +46,7 @@ pub enum Upgrade {
         #[arg(long)]
         dry_run: bool,
 
-        /// Keep v3 rule severities and security detection scope.
+        /// Keep v3 rule severities, security detection scope and audit warning behavior.
         #[arg(long)]
         preserve_v3_defaults: bool,
     },

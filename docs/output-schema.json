@@ -325,7 +325,7 @@
           "items": {
             "$ref": "#/definitions/PolicyChange"
           },
-          "description": "Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,\n`audit.failOnWarnings`) and of the `sealed` flag of each config source\nbetween the base and the head config chain. A `relaxed` record gives a\n`policy-relaxed` weakening signal. Absent when the change touches no\nconfig file, or changes none of these values."
+          "description": "Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,\n`audit.failOnFindings`) and of the `sealed` flag of each config source\nbetween the base and the head config chain. A `relaxed` record gives a\n`policy-relaxed` weakening signal. Absent when the change touches no\nconfig file, or changes none of these values."
         },
         "cleared_complexity": {
           "anyOf": [
@@ -21940,7 +21940,7 @@
         {
           "type": "string",
           "const": "policy-relaxed",
-          "description": "A change of the config relaxed a gate setting: it removed a kind from\n`audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,\nturned off `audit.failOnWarnings`, or removed the `sealed` flag of a\nconfig source."
+          "description": "A change of the config relaxed a gate setting: it removed a kind from\n`audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,\nturned off `audit.failOnFindings`, or removed the `sealed` flag of a\nconfig source."
         }
       ],
       "description": "The kind of guardrail that a change weakened."
@@ -45564,7 +45564,7 @@
       "properties": {
         "key": {
           "type": "string",
-          "description": "`audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,\n`sealed`, `boundaries`, `bannedDependencies`, `rulePacks`, `rules` or\n`overrides`."
+          "description": "`audit.failOnWeakening`, `audit.gate`, `audit.failOnFindings`,\n`sealed`, `boundaries`, `bannedDependencies`, `rulePacks`, `rules` or\n`overrides`."
         },
         "base_path": {
           "type": [

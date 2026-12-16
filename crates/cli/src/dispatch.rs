@@ -67,7 +67,7 @@ use baselines_dispatch::dispatch_baselines_command;
 #[path = "dispatch_audit_inputs.rs"]
 mod audit_inputs;
 use audit_inputs::{
-    ResolvedAuditInputs, audit_css_deep_enabled, audit_css_enabled, audit_fail_on_warnings,
+    ResolvedAuditInputs, audit_css_deep_enabled, audit_css_enabled, audit_fail_on_findings,
     audit_fail_on_weakening, audit_gate_test_files, audit_renders_brief, note_brief_flags,
     note_inert_health_flags, resolve_audit_inputs,
 };
@@ -1284,7 +1284,7 @@ struct AuditDispatchArgs {
     css_deep: FlagOverride,
     gate: Option<AuditGateArg>,
     worsened: Option<AuditWorsenedArg>,
-    fail_on_warnings: FlagOverride,
+    fail_on_findings: FlagOverride,
     /// `--fail-on-weakening`, with the listed kinds. A bare flag gives `all`.
     fail_on_weakening: Option<Vec<crate::cli_args::WeakeningKindArg>>,
     /// `--gate-test-files` (`Some(true)`) or `--no-gate-test-files`.
@@ -1428,7 +1428,7 @@ fn run_resolved_audit(
             coverage_root: inputs.coverage_root.as_deref(),
             gate: args.gate.map_or(inputs.audit_cfg.gate, Into::into),
             worsened: args.worsened.map_or(inputs.audit_cfg.worsened, Into::into),
-            fail_on_warnings: audit_fail_on_warnings(&inputs.audit_cfg, args),
+            fail_on_findings: audit_fail_on_findings(&inputs.audit_cfg, args),
             fail_on_weakening: audit_fail_on_weakening(&inputs.audit_cfg, args),
             analyses: inputs.analyses,
             runtime_coverage: args.runtime_coverage.as_deref(),

@@ -236,7 +236,7 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_risk: Option<crate::DiffRiskReport>,
     /// Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,
-    /// `audit.failOnWarnings`) and of the `sealed` flag of each config source
+    /// `audit.failOnFindings`) and of the `sealed` flag of each config source
     /// between the base and the head config chain. A `relaxed` record gives a
     /// `policy-relaxed` weakening signal. Absent when the change touches no
     /// config file, or changes none of these values.

@@ -35,7 +35,7 @@ pub(super) fn attribute_preloaded_run(
             root: opts.root,
             gate: opts.gate,
             worsened: opts.worsened,
-            fail_on_warnings: opts.fail_on_warnings.is_on(),
+            fail_on_findings: opts.fail_on_findings.is_on(),
             gate_test_files: opts
                 .flags
                 .contains(crate::audit::AuditFlags::GATE_TEST_FILES),

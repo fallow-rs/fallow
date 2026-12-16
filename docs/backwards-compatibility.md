@@ -184,9 +184,28 @@ baseline checks and `security --gate` stay active. Combining
 You can combine it with `--report-only` to disable all analysis gates.
 Replace the CLI flag `--fail-on-issues` with `--fail-on-findings`.
 
+For `audit`, replace `--fail-on-warnings` with `--fail-on-findings` and
+`audit.failOnWarnings` with `audit.failOnFindings`. The old names cause
+exit 2. Use `--no-fail-on-findings` in place of `--no-fail-on-warnings`
+to override the config for one run. Use `failOnFindings` in Node and
+`fail_on_findings` in MCP. An explicit `false` overrides the config.
+The audit verdict changes from `warn` to `fail` only for warnings that
+the active gate counts. Each finding keeps its severity. The JSON
+`policy_changes` records use the key `audit.failOnFindings`.
+With `--no-findings-gate`, a failed verdict has `enforced: false`.
+
+Run `fallow migrate v4` to update config files and scripts. In v3,
+`fallow audit` ignored the warning policy of `--fail-on-issues` and `--ci`.
+The migration warns that these commands can now fail on counted warnings.
+By default it adds `--fail-on-findings` to `audit --ci` so that 3.59 and v4
+use the same verdict. The `--ci` flag keeps its output defaults.
+With `--preserve-v3-defaults`, it removes `--fail-on-issues` from audit
+and replaces `--ci` with `--format sarif --quiet`.
+
 The Action uses `findings-gate` (default `true`) for default gates. Set
 `fail-on-findings: true` to pass `--fail-on-findings` and promote warnings.
-The default is `false`. Audit keeps its own `--fail-on-warnings` policy.
+The default is `false`. For `command: audit`, this input and the GitLab
+variable `FALLOW_FAIL_ON_FINDINGS: "true"` fail the verdict on counted warnings.
 Node accepts `findingsGate` and `failOnFindings` with the same defaults.
 The MCP tools `analyze`, `audit` and `security` accept `findings_gate` and
 `fail_on_findings`. Conflicting settings cause an input error.
@@ -1541,8 +1560,9 @@ These are documented for the rare CI script that depended on the old behavior. N
   output format when at least one clone group remains after the baseline and
   suppression filters. The `gate_outcomes` entry `duplication-findings`
   states the same verdict. Without the flags, `duplication` still has no default
-  exit rule. `fallow audit` ignores `--fail-on-findings`, and its own verdict
-  already counts clone groups, so audit does not change.
+  exit rule. At the time of this change, `fallow audit` ignored
+  `--fail-on-findings` and already counted clone groups. In v4, the flag
+  also fails the audit verdict on counted warnings.
 
   Migration: a CI job that runs `fallow duplication --ci` now fails when the
   project has clone groups. To keep a job that only reports, remove the flag,

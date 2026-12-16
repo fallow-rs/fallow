@@ -915,7 +915,6 @@ struct AuditInput {
     skip_analyses: Option<Vec<String>>,
     gate: Option<fallow_config::AuditGate>,
     worsened: Option<fallow_config::AuditWorsened>,
-    fail_on_warnings: Option<bool>,
     gate_test_files: Option<bool>,
     css: Option<bool>,
     css_deep: Option<bool>,
@@ -975,7 +974,7 @@ impl AuditInput {
             base: self.base,
             gate: self.gate,
             worsened: self.worsened,
-            fail_on_warnings: self.fail_on_warnings,
+            fail_on_findings: self.enforcement.fail_on_findings,
             gate_test_files: self.gate_test_files,
             css: self.css,
             css_deep: self.css_deep,
@@ -1355,6 +1354,11 @@ pub fn analyze(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTas
 #[napi(js_name = "audit")]
 pub fn audit(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
     let args = options.unwrap_or_else(|| serde_json::json!({}));
+    if args.get("failOnWarnings").is_some() {
+        return Err(selection_error(
+            "Unknown parameter 'failOnWarnings'. Use failOnFindings.",
+        ));
+    }
     validate_analysis_input(&Value::from("audit"), &args)?;
     let input = decode::<AuditInput>(args)?;
     let brief = matches!(input.view, Some(AuditView::Brief));

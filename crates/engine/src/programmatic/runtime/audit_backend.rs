@@ -184,7 +184,7 @@ impl<H: AuditHost> AuditRequest for PreparedAudit<'_, H> {
             cache_dir: Some(self.cache_dir),
             gate: self.options.gate.unwrap_or_default(),
             worsened: self.options.worsened.unwrap_or_default(),
-            fail_on_warnings: self.options.fail_on_warnings.unwrap_or(false),
+            fail_on_findings: self.options.fail_on_findings.unwrap_or(false),
             gate_test_files: self.options.gate_test_files.unwrap_or(false),
             changed_files: std::mem::take(&mut self.changed_files),
             inherited_base_refs: self.inherited_base_refs,

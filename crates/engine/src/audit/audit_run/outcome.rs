@@ -434,14 +434,14 @@ pub struct ComparisonOutcome {
     pub attribution: AuditAttribution,
     /// The verdict.
     pub verdict: AuditVerdict,
-    /// `true` when `fail_on_warnings` turned a `warn` verdict into `fail`.
+    /// `true` when `fail_on_findings` turned a `warn` verdict into `fail`.
     pub failed_on_warnings: bool,
     /// Per-domain counts.
     pub summary: AuditSummary,
 }
 
 /// The policy of one audit verdict: the gate, the worsened mode, and
-/// `--fail-on-warnings` (`audit.failOnWarnings`).
+/// `--fail-on-findings` (`audit.failOnFindings`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VerdictPolicy {
     /// Which findings count.
@@ -449,7 +449,7 @@ pub struct VerdictPolicy {
     /// How a worsened complexity finding affects the verdict.
     pub worsened: AuditWorsened,
     /// Fail the verdict on a counted `warn` finding.
-    pub fail_on_warnings: bool,
+    pub fail_on_findings: bool,
 }
 
 /// Attribution counts, verdict and summary of one comparison.
@@ -462,7 +462,7 @@ pub fn outcome(
 ) -> ComparisonOutcome {
     let summary = summary(view, comparison);
     let flags = verdict_flags(policy.gate, policy.worsened, view, comparison, &summary);
-    let failed_on_warnings = policy.fail_on_warnings && !flags.errors && flags.counted_warnings;
+    let failed_on_warnings = policy.fail_on_findings && !flags.errors && flags.counted_warnings;
     let verdict = if flags.errors || failed_on_warnings {
         AuditVerdict::Fail
     } else if flags.warnings {
@@ -483,7 +483,7 @@ pub fn outcome(
 struct VerdictFlags {
     /// A counted finding blocks: the verdict fails.
     errors: bool,
-    /// A counted finding is `warn`. `--fail-on-warnings` fails the verdict
+    /// A counted finding is `warn`. `--fail-on-findings` fails the verdict
     /// on it.
     counted_warnings: bool,
     /// A finding gives at least `warn`: a counted `warn` finding, a worsened

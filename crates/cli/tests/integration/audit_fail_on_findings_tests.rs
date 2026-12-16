@@ -1,5 +1,5 @@
-//! End-to-end tests of `fallow audit --fail-on-warnings` and the
-//! `audit.failOnWarnings` config key (issue #5763).
+//! End-to-end tests of `fallow audit --fail-on-findings` and the
+//! `audit.failOnFindings` config key (issue #6785).
 
 use std::fs;
 use std::path::Path;
@@ -17,7 +17,7 @@ fn fixture(config: &str) -> TempDir {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(
         dir.join("package.json"),
-        r#"{"name": "fail-on-warnings", "main": "src/index.ts"}"#,
+        r#"{"name": "fail-on-findings", "main": "src/index.ts"}"#,
     )
     .unwrap();
     fs::write(
@@ -57,6 +57,22 @@ fn audit_json(dir: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
 }
 
 #[test]
+fn retired_audit_switches_name_the_replacement() {
+    for (old, new) in [
+        ("--fail-on-warnings", "--fail-on-findings"),
+        ("--no-fail-on-warnings", "--no-fail-on-findings"),
+    ] {
+        let output = run_fallow_raw(&["audit", old, "--format", "json", "--quiet"]);
+        assert_eq!(output.code, 2);
+        let report: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+        assert!(
+            report["message"].as_str().unwrap().contains(new),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn introduced_warn_finding_passes_without_the_flag() {
     let tmp = fixture(WARN_RULES);
     introduce_unused_export(tmp.path());
@@ -73,7 +89,7 @@ fn flag_fails_an_introduced_warn_finding() {
     let tmp = fixture(WARN_RULES);
     introduce_unused_export(tmp.path());
 
-    let (code, json) = audit_json(tmp.path(), &["--fail-on-warnings"]);
+    let (code, json) = audit_json(tmp.path(), &["--fail-on-findings"]);
     assert_eq!(code, 1, "{json}");
     assert_eq!(json["verdict"], "fail");
     let gate = &json["gate_outcomes"]["audit-verdict"];
@@ -86,14 +102,14 @@ fn flag_fails_an_introduced_warn_finding() {
 
 #[test]
 fn config_key_fails_and_no_flag_overrides_it() {
-    let tmp = fixture(r#"{"rules": {"unused-export": "warn"}, "audit": {"failOnWarnings": true}}"#);
+    let tmp = fixture(r#"{"rules": {"unused-export": "warn"}, "audit": {"failOnFindings": true}}"#);
     introduce_unused_export(tmp.path());
 
     let (code, json) = audit_json(tmp.path(), &[]);
     assert_eq!(code, 1, "{json}");
     assert_eq!(json["verdict"], "fail");
 
-    let (code, json) = audit_json(tmp.path(), &["--no-fail-on-warnings"]);
+    let (code, json) = audit_json(tmp.path(), &["--no-fail-on-findings"]);
     assert_eq!(code, 0, "{json}");
     assert_eq!(json["verdict"], "warn");
 }
@@ -111,7 +127,7 @@ fn flag_keeps_inherited_warn_findings_advisory_under_new_only() {
     )
     .unwrap();
 
-    let (code, json) = audit_json(dir, &["--fail-on-warnings"]);
+    let (code, json) = audit_json(dir, &["--fail-on-findings"]);
     assert_eq!(code, 0, "{json}");
     assert_eq!(json["verdict"], "pass");
     assert_eq!(json["attribution"]["dead_code_inherited"], 1, "{json}");
@@ -130,7 +146,7 @@ fn flag_does_not_escalate_diff_risk_warnings() {
     )
     .unwrap();
 
-    let (code, json) = audit_json(dir, &["--fail-on-warnings"]);
+    let (code, json) = audit_json(dir, &["--fail-on-findings"]);
     assert_eq!(code, 0, "{json}");
     assert_eq!(json["verdict"], "warn");
     assert_eq!(json["attribution"]["diff_risk_introduced"], 1);
@@ -147,7 +163,7 @@ fn flag_fails_an_introduced_warn_clone_group() {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(
         dir.join("package.json"),
-        r#"{"name": "fail-on-warnings-clone", "type": "module", "main": "src/index.js"}"#,
+        r#"{"name": "fail-on-findings-clone", "type": "module", "main": "src/index.js"}"#,
     )
     .unwrap();
     fs::write(
@@ -168,7 +184,7 @@ fn flag_fails_an_introduced_warn_clone_group() {
 
     let (code, json) = audit_json(
         dir,
-        &["--only-analyses", "duplication", "--fail-on-warnings"],
+        &["--only-analyses", "duplication", "--fail-on-findings"],
     );
     assert_eq!(code, 1, "{json}");
     assert_eq!(json["verdict"], "fail");

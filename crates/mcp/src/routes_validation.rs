@@ -499,6 +499,12 @@ fn check_legacy_fields(
     schema: &Value,
     args: &Arguments,
 ) -> Result<(), ValidationError> {
+    if group.name == "audit" && args.contains_key("fail_on_warnings") {
+        return Err(ValidationError::new(
+            "Unknown parameter 'fail_on_warnings'. Use 'fail_on_findings'.",
+            "fail_on_warnings",
+        ));
+    }
     let has_rules = schema["properties"].get("only_rules").is_some();
     let has_analyses = schema["properties"].get("only_analyses").is_some();
 

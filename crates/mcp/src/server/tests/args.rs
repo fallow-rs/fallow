@@ -1824,35 +1824,22 @@ fn audit_args_with_all_options() {
         config: Some(".fallowrc.json".to_string()),
         base: Some("develop".to_string()),
         production: Some(true),
-        production_dead_code: None,
         production_health: Some(true),
-        production_duplication: None,
-        only_analyses: None,
-        skip_analyses: None,
-        css: None,
         css_deep: Some(true),
         workspace: Some("@app/core".to_string()),
         no_cache: Some(true),
         threads: Some(4),
-        type_aware: None,
-        type_aware_projects: None,
-        type_aware_require: None,
-        group_by: None,
         gate: Some("all".to_string()),
         worsened: Some("error".to_string()),
-        fail_on_warnings: Some(true),
+        findings: crate::params::FindingsParams {
+            fail_on_findings: Some(true),
+            ..Default::default()
+        },
         gate_test_files: Some(false),
-        dead_code_baseline: None,
-        health_baseline: None,
-        health_baseline_mode: None,
-        duplication_baseline: None,
-        no_baseline: None,
         explain_skipped: Some(true),
         max_crap: Some(30.0),
         coverage: Some("coverage/coverage-final.json".to_string()),
         coverage_root: Some("/ci/build".to_string()),
-        include_entry_exports: None,
-        show_cascade: None,
         runtime_coverage: Some(".fallow/runtime.json".to_string()),
         min_invocations_hot: Some(250),
         ..Default::default()
@@ -1867,7 +1854,7 @@ fn audit_args_with_all_options() {
     assert!(args.contains(&"--production".to_string()));
     assert!(args.contains(&"--production-health".to_string()));
     assert!(args.contains(&"--css-deep".to_string()));
-    assert!(args.contains(&"--fail-on-warnings".to_string()));
+    assert!(args.contains(&"--fail-on-findings".to_string()));
     assert!(args.contains(&"--no-gate-test-files".to_string()));
     assert!(args.contains(&"--workspace".to_string()));
     assert!(args.contains(&"@app/core".to_string()));

@@ -136,8 +136,8 @@ pub struct AuditOptions {
     /// to `audit.worsened` in config, which defaults to `warn`.
     pub worsened: Option<fallow_config::AuditWorsened>,
     /// Fail the verdict on a `warn` finding that the gate counts; `None`
-    /// defers to `audit.failOnWarnings` in config, which defaults to off.
-    pub fail_on_warnings: Option<bool>,
+    /// defers to `audit.failOnFindings` in config, which defaults to off.
+    pub fail_on_findings: Option<bool>,
     /// Gate complexity findings in test files like findings in other files;
     /// `None` defers to `audit.gateTestFiles` in config, which defaults to
     /// off.

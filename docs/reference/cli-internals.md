@@ -872,7 +872,7 @@ incomparable scopes. A valid empty diff passes.
   `threshold-lowered` signal. The same pass compares the gate settings and
   seals of the config chain (`crates/engine/src/diff_risk/policy_change.rs`):
   `audit.failOnWeakening` as a set of armed kinds, `audit.gate`,
-  `audit.failOnWarnings`, and the `sealed` flag of each source. The loader
+  `audit.failOnFindings`, and the `sealed` flag of each source. The loader
   reads `sealed` per source and does not merge it, so the detector pairs
   sources by path. The head root pairs with the base root only when the
   base root left the head chain. The records go to the top-level

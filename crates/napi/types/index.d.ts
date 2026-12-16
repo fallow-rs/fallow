@@ -186,7 +186,7 @@ export interface AuditOptions extends TypeAwareAnalysisOptions {
   healthBaseline?: string;
   /** Enforce default findings gates. Defaults to true. */
   findingsGate?: boolean;
-  /** Defaults to false. Audit uses failOnWarnings to set its verdict. */
+  /** Fail on counted warnings. Defaults to audit.failOnFindings from the config. */
   failOnFindings?: boolean;
   reportOnly?: boolean;
   runtimeCoverage?: string;
@@ -196,7 +196,6 @@ export interface AuditOptions extends TypeAwareAnalysisOptions {
   skipAnalyses?: AnalysisName[];
   gate?: "new-only" | "all";
   worsened?: "warn" | "error" | "off";
-  failOnWarnings?: boolean;
   gateTestFiles?: boolean;
   css?: boolean;
   cssDeep?: boolean;

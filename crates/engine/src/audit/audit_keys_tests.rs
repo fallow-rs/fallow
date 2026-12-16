@@ -2398,7 +2398,7 @@ use member_fixtures::{
     unused_protected_class_member_results,
 };
 
-/// `--fail-on-warnings` reads `has_counted_warnings`. An advisory
+/// `--fail-on-findings` reads `has_counted_warnings`. An advisory
 /// component-health warning gives a `warn` verdict, but it is not a counted
 /// finding, so it must not fail the audit.
 #[test]

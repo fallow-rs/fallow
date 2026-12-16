@@ -3,9 +3,9 @@
 use crate::programmatic::AuditOptions;
 
 /// Resolve the options against the `audit` config section with the
-/// precedence of `fallow audit`. `gate`, `fail_on_warnings` and `css_deep`
-/// win over the config, as `--gate`, `--fail-on-warnings` /
-/// `--no-fail-on-warnings` and `--css-deep` / `--no-css-deep` do. `css` can only turn
+/// precedence of `fallow audit`. `gate`, `fail_on_findings` and `css_deep`
+/// win over the config, as `--gate`, `--fail-on-findings` /
+/// `--no-fail-on-findings` and `--css-deep` / `--no-css-deep` do. `css` can only turn
 /// styling off, as `--no-css` does: the CLI has no flag that overrides
 /// `audit.css: false`. [`fallow_config::plan_run`] decides the three domains:
 /// the option wins, then the `audit` key, then `duplication.enabled`.
@@ -21,7 +21,7 @@ pub(super) fn options_with_audit_config(
     let fallow_config::AuditConfig {
         gate,
         worsened,
-        fail_on_warnings,
+        fail_on_findings,
         // The CLI applies the guardrail comparison to the retained brief.
         fail_on_weakening: _,
         gate_test_files,
@@ -66,10 +66,11 @@ pub(super) fn options_with_audit_config(
         analysis,
         gate: Some(options.gate.unwrap_or(*gate)),
         worsened: Some(options.worsened.unwrap_or(*worsened)),
-        fail_on_warnings: Some(
+        fail_on_findings: Some(
             options
-                .fail_on_warnings
-                .or(*fail_on_warnings)
+                .fail_on_findings
+                .or_else(|| options.analysis.gates.fail_on_findings.then_some(true))
+                .or(*fail_on_findings)
                 .unwrap_or(false),
         ),
         gate_test_files: Some(

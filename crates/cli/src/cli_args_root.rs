@@ -393,6 +393,7 @@ pub struct GlobalArgs {
 
     /// Promote warnings to errors and fail on any clone group or security candidate.
     /// Error findings and configured thresholds already fail in every format.
+    /// On audit, fail the verdict on counted warnings. Each finding keeps its severity.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_findings: bool,
 
