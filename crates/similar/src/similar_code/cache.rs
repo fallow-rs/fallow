@@ -274,37 +274,99 @@ impl VectorCache {
     }
 }
 
-/// Clear both majors' repository and checkout stores. Take all locks before
-/// the first removal so contention leaves every store intact.
+/// Keep the permanent lock files in place so concurrent writers always
+/// contend on the same inode, even after the vectors are gone.
 pub(super) fn clear(provider_cache_dir: &Path, project_root: &Path) -> Result<bool, String> {
-    let current = trusted_cache_location(provider_cache_dir, project_root)?;
-    let previous = trusted_location_for(provider_cache_dir, project_root, VectorLayout::V3)?;
-    let mut locked = Vec::new();
-    for location in [&current, &previous] {
-        for path in std::iter::once(&location.path).chain(&location.legacy_path) {
-            if !trusted_existing_parent(&location.root, path)? {
-                continue;
+    let scope = trusted_scope(provider_cache_dir, project_root)?;
+    let mut stores = Vec::new();
+    for layout in [VectorLayout::V3, VectorLayout::V4] {
+        let base = layout.base(&scope.root);
+        for wire in directories(&scope.root, &base, is_wire_version)? {
+            for namespace in std::iter::once(&scope.checkout).chain(&scope.repository) {
+                for revision in directories(&scope.root, &wire.join(namespace), |_| true)? {
+                    let path = revision.join("vectors.bin");
+                    if regular_cache_file(&path)?
+                        || regular_cache_file(&revision.join("vectors.lock"))?
+                    {
+                        stores.push(path);
+                    }
+                }
             }
-            let Some(lock) = try_cache_lock(&path.with_file_name("vectors.lock"))? else {
-                return Err(
-                    "similar-code vector cache lock is contended; retry cache clear".to_owned(),
-                );
-            };
-            locked.push((path, lock));
         }
+    }
+
+    stores.sort_unstable();
+    let mut locked = Vec::with_capacity(stores.len());
+    for path in &stores {
+        if !trusted_existing_parent(&scope.root, path)? {
+            return Err(format!(
+                "similar-code vector cache directory disappeared for {}",
+                path.display()
+            ));
+        }
+        let Some(lock) = try_cache_lock(&path.with_file_name("vectors.lock"))? else {
+            return Err(
+                "similar-code vector cache lock is contended; retry cache clear".to_owned(),
+            );
+        };
+        locked.push((path, lock));
     }
     let mut removed = false;
     for (path, _) in &locked {
-        removed |= remove_cache_file(path)?;
+        if trusted_existing_parent(&scope.root, path)? {
+            removed |= remove_cache_file(path)?;
+        }
     }
     Ok(removed)
+}
+
+fn is_wire_version(name: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes()
+        .strip_prefix(b"v")
+        .is_some_and(|digits| !digits.is_empty() && digits.iter().all(u8::is_ascii_digit))
+}
+
+/// Inspect only matching children. In particular, never enumerate sibling
+/// namespaces within a wire directory.
+fn directories(
+    root: &Path,
+    parent: &Path,
+    matches: impl Fn(&std::ffi::OsStr) -> bool,
+) -> Result<Vec<PathBuf>, String> {
+    if !trusted_directory(root, parent)? {
+        return Ok(Vec::new());
+    }
+    let failure = |error| {
+        format!(
+            "failed to list similar-code vector cache {}: {error}",
+            parent.display()
+        )
+    };
+    let mut result = Vec::new();
+    for entry in std::fs::read_dir(parent).map_err(failure)? {
+        let entry = entry.map_err(failure)?;
+        if !matches(&entry.file_name()) {
+            continue;
+        }
+        let kind = entry.file_type().map_err(failure)?;
+        if kind.is_symlink() {
+            return Err(format!(
+                "similar-code vector cache directory {} is not trusted",
+                entry.path().display()
+            ));
+        }
+        if kind.is_dir() {
+            result.push(entry.path());
+        }
+    }
+    Ok(result)
 }
 
 #[expect(
     clippy::filetype_is_file,
     reason = "cache mutation accepts only regular files and rejects symlinks and special files"
 )]
-fn remove_cache_file(path: &Path) -> Result<bool, String> {
+fn regular_cache_file(path: &Path) -> Result<bool, String> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -320,6 +382,13 @@ fn remove_cache_file(path: &Path) -> Result<bool, String> {
             "similar-code vector cache {} is not a regular file",
             path.display()
         ));
+    }
+    Ok(true)
+}
+
+fn remove_cache_file(path: &Path) -> Result<bool, String> {
+    if !regular_cache_file(path)? {
+        return Ok(false);
     }
     std::fs::remove_file(path).map_err(|error| {
         format!(
@@ -362,11 +431,23 @@ enum VectorLayout {
     V4,
 }
 
-fn trusted_location_for(
-    provider_cache_dir: &Path,
-    project_root: &Path,
-    layout: VectorLayout,
-) -> Result<CacheLocation, String> {
+impl VectorLayout {
+    fn base(self, root: &Path) -> PathBuf {
+        let vectors = root.join("vectors");
+        match self {
+            Self::V3 => vectors,
+            Self::V4 => vectors.join("fallow-4"),
+        }
+    }
+}
+
+struct CacheScope {
+    root: PathBuf,
+    checkout: String,
+    repository: Option<String>,
+}
+
+fn trusted_scope(provider_cache_dir: &Path, project_root: &Path) -> Result<CacheScope, String> {
     if !provider_cache_dir.is_absolute() {
         return Err("similar-code vector persistence requires an absolute user cache".to_owned());
     }
@@ -407,31 +488,38 @@ fn trusted_location_for(
         );
     }
 
-    let vectors = canonical_cache_root.join("vectors");
-    let base = match layout {
-        VectorLayout::V3 => vectors,
-        VectorLayout::V4 => vectors.join("fallow-4"),
-    };
-    let namespace_directory = |namespace: String| {
-        base.join(format!("v{WIRE_PROTOCOL_VERSION}"))
-            .join(namespace)
-            .join(MODEL_REVISION)
-    };
-    let checkout_directory = namespace_directory(project_namespace(&canonical_project));
-    // Entries are keyed by the digest of the function source, so the
-    // worktrees of one repository can share one store.
-    let (directory, legacy_path) =
-        match fallow_io::path_guard::repository_common_dir(&canonical_project) {
-            Some(common_dir) => (
-                namespace_directory(repository_namespace(&common_dir)),
-                Some(checkout_directory.join("vectors.bin")),
-            ),
-            None => (checkout_directory, None),
-        };
-    Ok(CacheLocation {
+    Ok(CacheScope {
         root: canonical_cache_root,
-        path: directory.join("vectors.bin"),
-        lock_path: directory.join("vectors.lock"),
+        checkout: project_namespace(&canonical_project),
+        repository: fallow_io::path_guard::repository_common_dir(&canonical_project)
+            .map(|dir| repository_namespace(&dir)),
+    })
+}
+
+fn trusted_location_for(
+    provider_cache_dir: &Path,
+    project_root: &Path,
+    layout: VectorLayout,
+) -> Result<CacheLocation, String> {
+    let scope = trusted_scope(provider_cache_dir, project_root)?;
+    let wire = layout
+        .base(&scope.root)
+        .join(format!("v{WIRE_PROTOCOL_VERSION}"));
+    let store = |namespace: &str| {
+        wire.join(namespace)
+            .join(MODEL_REVISION)
+            .join("vectors.bin")
+    };
+    let checkout = store(&scope.checkout);
+    // Source digests let worktrees of one repository share a store.
+    let (path, legacy_path) = match scope.repository {
+        Some(repository) => (store(&repository), Some(checkout)),
+        None => (checkout, None),
+    };
+    Ok(CacheLocation {
+        root: scope.root,
+        lock_path: path.with_file_name("vectors.lock"),
+        path,
         legacy_path,
     })
 }
@@ -505,6 +593,10 @@ fn trusted_existing_parent(root: &Path, path: &Path) -> Result<bool, String> {
     let parent = path
         .parent()
         .ok_or_else(|| "similar-code vector cache has no parent directory".to_owned())?;
+    trusted_directory(root, parent)
+}
+
+fn trusted_directory(root: &Path, parent: &Path) -> Result<bool, String> {
     let relative = parent
         .strip_prefix(root)
         .map_err(|_| "similar-code vector cache escaped the verified user cache root".to_owned())?;
@@ -1334,6 +1426,104 @@ mod tests {
         assert!(!clear(&fixture.provider_cache_dir, &main).unwrap());
     }
 
+    #[test]
+    fn clear_all_versions_locks_every_store_and_preserves_other_namespaces() {
+        let fixture = Fixture::new();
+        let (main, _) = linked_worktree_pair(fixture.temp.path());
+        let location = trusted_cache_location(&fixture.provider_cache_dir, &main).unwrap();
+        let vectors = location.root.join("vectors");
+        let bytes = encode_cache(&entries(&[(1, 0.5)]), &FxHashSet::default());
+        let sibling = repository_namespace(&fixture.project_root.join(".git"));
+        let mut targets = Vec::new();
+        let mut siblings = Vec::new();
+        for base in [vectors.join("fallow-4"), vectors] {
+            for wire in [
+                "v1".to_owned(),
+                "v99".to_owned(),
+                format!("v{WIRE_PROTOCOL_VERSION}"),
+            ] {
+                for revision in ["old", "new"] {
+                    let wire_dir = base.join(&wire);
+                    for path in [&location.path, location.legacy_path.as_ref().unwrap()] {
+                        let namespace = path.ancestors().nth(2).unwrap().file_name().unwrap();
+                        targets.push(wire_dir.join(namespace).join(revision));
+                    }
+                    siblings.push(wire_dir.join(&sibling).join(revision));
+                    siblings.push(
+                        wire_dir
+                            .join(project_namespace(&fixture.project_root))
+                            .join(revision),
+                    );
+                }
+            }
+        }
+        for dir in targets.iter().chain(&siblings) {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("vectors.bin"), &bytes).unwrap();
+            std::fs::write(dir.join("other"), b"keep").unwrap();
+        }
+        targets.sort_unstable();
+        targets.dedup();
+        let last = targets.last().unwrap().join("vectors.lock");
+        let held = try_cache_lock(&last).unwrap().unwrap();
+        assert!(
+            clear(&fixture.provider_cache_dir, &main)
+                .unwrap_err()
+                .contains("contended")
+        );
+        assert!(targets.iter().all(|dir| dir.join("vectors.bin").exists()));
+        assert!(targets.iter().all(|dir| dir.join("vectors.lock").exists()));
+        drop(held);
+        assert!(clear(&fixture.provider_cache_dir, &main).unwrap());
+        for dir in targets {
+            assert!(!dir.join("vectors.bin").exists());
+            assert!(dir.join("other").exists());
+        }
+        for dir in siblings {
+            assert_eq!(std::fs::read(dir.join("vectors.bin")).unwrap(), bytes);
+            assert!(!dir.join("vectors.lock").exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clear_rejects_links_at_each_level_before_removing_any_vectors() {
+        use std::os::unix::fs::symlink;
+        for major in ["", "fallow-4"] {
+            for level in 0..=4 {
+                for leaf in ["vectors.bin", "vectors.lock"] {
+                    let fixture = Fixture::new();
+                    let location = fixture.location();
+                    let base = location.root.join("vectors").join(major);
+                    let namespace =
+                        project_namespace(&dunce::canonicalize(&fixture.project_root).unwrap());
+                    let dir = base.join("v99").join(namespace).join("old");
+                    let path = dir.join(leaf);
+                    let link = path.ancestors().nth(level).unwrap();
+                    let outside = fixture.temp.path().join("outside");
+                    let target = if level == 0 {
+                        outside.clone()
+                    } else {
+                        outside.join(path.strip_prefix(link).unwrap())
+                    };
+                    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+                    let bytes = encode_cache(&entries(&[(1, 0.5)]), &FxHashSet::default());
+                    std::fs::write(&target, &bytes).unwrap();
+                    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+                    symlink(&outside, link).unwrap();
+                    if level < 4 {
+                        ensure_secure_parent(&location).unwrap();
+                        std::fs::write(&location.path, &bytes).unwrap();
+                    }
+                    assert!(clear(&fixture.provider_cache_dir, &fixture.project_root).is_err());
+                    assert_eq!(std::fs::read(target).unwrap(), bytes);
+                    if level < 4 {
+                        assert!(location.path.exists());
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn contended_clear_removes_nothing() {
         let fixture = Fixture::new();
