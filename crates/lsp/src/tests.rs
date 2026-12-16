@@ -2584,10 +2584,11 @@ fn issue_type_mapping_codes_are_singular() {
 }
 
 async fn install_document(backend: &FallowLspServer, uri: &Uri, version: i32, text: &str) {
-    backend.documents.write().await.insert(
-        uri.clone(),
-        DocumentState::new(uri.clone(), version, text.to_string()),
-    );
+    backend
+        .documents
+        .write()
+        .await
+        .insert(uri.clone(), DocumentState::new(version, text.to_string()));
 }
 
 /// The evidence of a run that read `text` for the document `uri`, which was
@@ -3234,7 +3235,7 @@ async fn text_document_diagnostic_returns_cached_diagnostics_after_open_refresh(
     );
     backend.documents.write().await.insert(
         uri.clone(),
-        DocumentState::new(uri.clone(), 1, "export const value = 1;".to_string()),
+        DocumentState::new(1, "export const value = 1;".to_string()),
     );
 
     let diagnostics = Request::build("textDocument/diagnostic")

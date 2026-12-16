@@ -91,6 +91,59 @@ impl FallowLspServer {
         }
     }
 
+    /// Send the diagnostics of the document `key` under the URI spelling of
+    /// the client.
+    ///
+    /// The spelling is read when the message goes out, and
+    /// [`Self::adopt_client_spelling`] waits for the send. So its clear of
+    /// the old spelling follows every message under that spelling.
+    pub(super) async fn publish_to_client(
+        &self,
+        key: &Uri,
+        diagnostics: Vec<Diagnostic>,
+        version: Option<i32>,
+    ) {
+        let spellings = self.client_spellings.read().await;
+        let uri = spellings.get(key).unwrap_or(key).clone();
+        self.client
+            .publish_diagnostics(uri, diagnostics, version)
+            .await;
+        drop(spellings);
+    }
+
+    /// Drop the spelling of a closed document without diagnostics: the
+    /// client holds nothing under it, so a later message can use the key.
+    pub(super) async fn forget_unused_spelling(&self, key: &Uri) {
+        if self.cached_diagnostics.read().await.contains(key)
+            || self.previous_diagnostic_uris.read().await.contains(key)
+        {
+            return;
+        }
+        self.client_spellings.write().await.remove(key);
+    }
+
+    /// Whether an open document has the content that the last run read and
+    /// lacks the results of that run. Its buffer had other content when the
+    /// run published, and the user restored it before the run stored its
+    /// evidence, so no `didChange` saw that evidence.
+    pub(super) async fn open_document_lacks_last_run(&self) -> bool {
+        let open: Vec<(Uri, u64)> = self
+            .documents
+            .read()
+            .await
+            .iter()
+            .map(|(key, document)| (key.clone(), document.content_hash))
+            .collect();
+        for (key, buffer) in open {
+            if self.last_run_read(&key, buffer).await
+                && self.diagnostics_are_for_other_content(&key, buffer).await
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Whether the buffer of the document `key` has the content that the
     /// run of `evidence` read. A document that is not open has no buffer
     /// that can differ from the file.

@@ -605,17 +605,9 @@ impl LanguageServer for FallowLspServer {
         // like Neovim that surface both. The client re-pulls each open buffer,
         // so the pull namespace stays authoritative.
         if !self.client_pulls.swap(true, Ordering::SeqCst) {
-            let open_uris: Vec<Uri> = self
-                .documents
-                .read()
-                .await
-                .values()
-                .map(|document| document.client_uri.clone())
-                .collect();
-            for open_uri in open_uris {
-                self.client
-                    .publish_diagnostics(open_uri, vec![], None)
-                    .await;
+            let open_keys: Vec<Uri> = self.documents.read().await.keys().cloned().collect();
+            for key in &open_keys {
+                self.publish_to_client(key, vec![], None).await;
             }
         }
 
@@ -713,7 +705,7 @@ impl LanguageServer for FallowLspServer {
             uri, version, text, ..
         } = params.text_document;
         let key = document_key(&uri);
-        let document = DocumentState::new(uri.clone(), version, text);
+        let document = DocumentState::new(version, text);
         let buffer = document.content_hash;
         self.documents.write().await.insert(key.clone(), document);
         self.adopt_client_spelling(&key, &uri, version, buffer)
@@ -738,9 +730,8 @@ impl LanguageServer for FallowLspServer {
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         if let Some(change) = params.content_changes.into_iter().last() {
-            let uri = params.text_document.uri;
-            let key = document_key(&uri);
-            let document = DocumentState::new(uri, params.text_document.version, change.text);
+            let key = document_key(&params.text_document.uri);
+            let document = DocumentState::new(params.text_document.version, change.text);
             let buffer = document.content_hash;
             self.documents.write().await.insert(key.clone(), document);
             if self.last_run_read(&key, buffer).await
@@ -759,6 +750,7 @@ impl LanguageServer for FallowLspServer {
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let key = document_key(&params.text_document.uri);
         self.documents.write().await.remove(&key);
+        self.forget_unused_spelling(&key).await;
         // For a pull client, `didOpen` and the first pull cleared the push
         // diagnostics of an open document, and a closed document gets only
         // pushes. The next run must push its diagnostics again.
@@ -1038,7 +1030,9 @@ impl FallowLspServer {
             .unwrap_or_else(|error| error.into_inner())
     }
 
-    /// A save, watched-file change or configuration change arrived. Bump the
+    /// A save, watched-file change or configuration change arrived, or a
+    /// document lacks the results of its content (see "Document staleness"
+    /// in `docs/reference/lsp-internals.md`). Bump the
     /// epoch, let the scheduler cancel a superseded run, and make sure a
     /// debounce task waits for the next run.
     fn note_workspace_event(&self) {
@@ -1652,6 +1646,9 @@ impl FallowLspServer {
             )
             .with_evidence(evidence),
         );
+        if self.open_document_lacks_last_run().await {
+            self.note_workspace_event();
+        }
 
         self.client
             .send_notification::<AnalysisComplete>(complete_params)
@@ -1692,12 +1689,10 @@ impl FallowLspServer {
         let disabled = self.disabled_diagnostic_codes.read().await.clone();
 
         let live_documents: Documents = self.documents.read().await.clone();
-        let spellings = self.client_spellings.read().await.clone();
         let context = PublishContext {
             disabled: &disabled,
             evidence,
             live_documents: &live_documents,
-            spellings: &spellings,
         };
 
         // One cache lock for the whole run. The plan owns the messages, so no
@@ -1709,17 +1704,17 @@ impl FallowLspServer {
         let mut new_uris = plan.new_uris;
         let changed_uris = plan.publishes.len();
 
-        // Live-document URIs pushed while the client had not pulled yet. The
+        // Live documents pushed while the client had not pulled yet. The
         // first-pull transition clears push diagnostics for open documents,
         // but a pull landing mid-loop cannot clear pushes emitted after its
-        // clear; those URIs are re-cleared below once the flip is observed.
-        let mut pushed_live_uris: Vec<Uri> = Vec::new();
+        // clear; those documents are re-cleared below once the flip is observed.
+        let mut pushed_live_keys: Vec<Uri> = Vec::new();
         for planned in plan.publishes {
             let has_findings = !planned.diagnostics.is_empty();
-            if let Some(uri) = self.push_planned(planned).await
+            if let Some(key) = self.push_planned(planned).await
                 && has_findings
             {
-                pushed_live_uris.push(uri);
+                pushed_live_keys.push(key);
             }
         }
 
@@ -1743,15 +1738,15 @@ impl FallowLspServer {
             // the pull namespace forever (subsequent runs skip live-document
             // pushes and clears). Re-clear only the push namespace; the pull
             // cache stays authoritative.
-            for uri in pushed_live_uris {
-                self.client.publish_diagnostics(uri, vec![], None).await;
+            for key in &pushed_live_keys {
+                self.publish_to_client(key, vec![], None).await;
             }
             self.spawn_diagnostic_refresh();
         }
     }
 
     /// Push one planned publish unless a pull client reads it from the cache.
-    /// Returns the URI when the push went to an open document.
+    /// Returns the document key when the push went to an open document.
     ///
     /// `client_pulls` is read again for each message: the first
     /// `textDocument/diagnostic` request can arrive while a run publishes,
@@ -1760,11 +1755,9 @@ impl FallowLspServer {
         if self.client_pulls.load(Ordering::SeqCst) && planned.is_live {
             return None;
         }
-        let live_uri = planned.is_live.then(|| planned.uri.clone());
-        self.client
-            .publish_diagnostics(planned.uri, planned.diagnostics, planned.version)
+        self.publish_to_client(&planned.key, planned.diagnostics, planned.version)
             .await;
-        live_uri
+        planned.is_live.then_some(planned.key)
     }
 
     /// Fire `workspace/diagnostic/refresh` without blocking on the client's

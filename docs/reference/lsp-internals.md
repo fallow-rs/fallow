@@ -294,7 +294,9 @@ A `textDocument/publishDiagnostics` carries the spelling of the last
 `didOpen` of the document, because a client may not recognise another
 spelling, and a client that keys diagnostics by the URI string shows two
 spellings of one file as two sets. The server keeps that spelling after the
-close (`ClientSpellings`). A file that the client never opened gets the key.
+close (`ClientSpellings`), until the closed file has no diagnostics left.
+`publish_to_client` reads the spelling when a message goes out. A file that
+the client never opened gets the key.
 When a `didOpen` brings a spelling that differs from the one the server used
 so far, `adopt_client_spelling` clears the diagnostics under the old
 spelling. A push client gets them again under the new spelling: at once when
@@ -370,6 +372,18 @@ the diagnostics that it lacks:
   again, and the document did not get the results of that run because its
   buffer differed when the run published.
 
+A run makes the `didChange` check itself for every open document after it
+stored its evidence (`open_document_lacks_last_run`), because a `didChange`
+that arrives while the run publishes compares with the evidence of the run
+before. The run that these checks start either gives the document its
+results or reads other content, so the checks start no second run for the
+same buffer.
+
+The `didOpen` check also starts a run for a buffer that differs from the
+file, for example a restored unsaved tab. That run changes nothing for the
+document. The server cannot tell the two cases apart without a disk read in
+the notification handler.
+
 What the evidence does not prove:
 
 - The duplication pass and the type-aware sidecar read a file at another
@@ -413,7 +427,7 @@ the revision `0`. `DiagnosticCache::pull` answers a request:
 |---|---|---|
 | has the content of the entry, or the document is not open | the `resultId` of the entry | `unchanged` |
 | has the content of the entry, or the document is not open | other or none | `full` with the diagnostics and the `resultId` |
-| has other content | the `resultId` of the entry | `unchanged` |
+| has other content | the revision of the entry, with any generation | `unchanged`, with the `resultId` that the client sent |
 | has other content | other or none | `full` with no diagnostics and no `resultId` |
 
 For a buffer with other content, the server has no range that is valid. A
@@ -431,7 +445,10 @@ request after it changed what it shows for the same server result: the VS
 Code extension filters muted diagnostic codes in its pull middleware, and
 the middleware can filter a `full` report only. With a new generation no
 `previousResultId` matches, so every pull after the request gets a `full`
-report.
+report. A buffer with other content is the exception: the server has no
+range for it, so the client keeps its result and its old `resultId`, and gets
+the `full` report with the first pull after the buffer has the content of the
+entry again.
 
 ## Editor parity boundary
 

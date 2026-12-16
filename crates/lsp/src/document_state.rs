@@ -54,10 +54,6 @@ pub fn disk_hash(path: &Path) -> Option<u64> {
 /// One open document: the last text that the client sent for it.
 #[derive(Debug, Clone)]
 pub struct DocumentState {
-    /// The URI as the client spelled it. Every message to the client about
-    /// this document uses this spelling, because a client may not recognise
-    /// another one.
-    pub client_uri: Uri,
     pub version: i32,
     pub text: String,
     /// [`buffer_hash`] of `text`.
@@ -72,9 +68,8 @@ pub struct DocumentState {
 
 impl DocumentState {
     /// A buffer that is not known to equal the file on disk.
-    pub fn new(client_uri: Uri, version: i32, text: String) -> Self {
+    pub fn new(version: i32, text: String) -> Self {
         Self {
-            client_uri,
             version,
             content_hash: buffer_hash(&text),
             text,
@@ -392,11 +387,7 @@ mod tests {
     }
 
     fn open(key: &Uri, text: &str) -> Documents {
-        std::iter::once((
-            key.clone(),
-            DocumentState::new(key.clone(), 1, text.to_string()),
-        ))
-        .collect()
+        std::iter::once((key.clone(), DocumentState::new(1, text.to_string()))).collect()
     }
 
     #[test]

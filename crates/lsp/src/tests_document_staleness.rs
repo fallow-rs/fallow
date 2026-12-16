@@ -647,6 +647,14 @@ async fn pull_after_a_refresh_request_gets_a_full_report() {
     );
 
     server.backend().refresh_diagnostics().await.unwrap();
+    server.change(&uri, 2, &format!("{PREFIX}{LIB_DISK}")).await;
+    assert_eq!(
+        pull(&server, &uri, Some("0-1")).await,
+        Pulled::Unchanged("0-1".to_string()),
+        "the server has no range for the edited buffer, so the client keeps its result"
+    );
+
+    server.change(&uri, 3, LIB_DISK).await;
     assert_eq!(
         pull(&server, &uri, Some("0-1")).await,
         Pulled::Full(Some("1-1".to_string()), vec![1])
@@ -674,6 +682,31 @@ async fn buffer_restored_after_the_publish_gets_the_finding_from_a_new_run() {
     server.change(&uri, 3, LIB_DISK).await;
     assert!(server.full_run().await);
     assert_eq!(server.lib_publishes(), vec![(Some(3), vec![FINDING_LINE])]);
+}
+
+/// The user restores the buffer after the run decided on its publishes and
+/// before the run stored its evidence, so `didChange` compares with the run
+/// before. The run itself then finds the document that lacks its results.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_finds_the_open_document_that_lacks_its_results() {
+    let mut server = GatedServer::new("src/lib.ts", "used", json!({})).await;
+    let uri = lib_uri(&server);
+    server.open(&uri, 1, LIB_DISK).await;
+    server.run_started().await;
+    server.change(&uri, 2, &format!("{PREFIX}{LIB_DISK}")).await;
+    assert!(server.analyze().await);
+    server.publish().await;
+    assert!(!server.backend().open_document_lacks_last_run().await);
+
+    // The state after a restore that no `didChange` handler compared with
+    // the evidence of this run.
+    server
+        .backend()
+        .documents
+        .write()
+        .await
+        .insert(uri.clone(), DocumentState::new(3, LIB_DISK.to_string()));
+    assert!(server.backend().open_document_lacks_last_run().await);
 }
 
 /// A client that keys diagnostics by the URI string holds the diagnostics
