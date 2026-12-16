@@ -88,6 +88,34 @@ exit 1
     (temp, root, script, bin)
 }
 
+/// Installed gates use the probe to select the JSON reader. A failed
+/// probe can let a commit through without a report.
+#[test]
+fn gate_runtime_keeps_the_installed_protocol_silent() {
+    for (operation, input, expected) in [
+        ("probe", "", "fallow-gate-json-v1\n"),
+        ("report", r#"{"verdict":"fail"}"#, "fail\0false\0\0"),
+    ] {
+        let mut child = Command::new(crate::common::fallow_bin())
+            .args(["hooks", "gate-runtime", operation])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{operation}");
+        assert_eq!(result.stdout, expected.as_bytes(), "{operation}");
+        assert!(result.stderr.is_empty(), "{operation}: {:?}", result.stderr);
+    }
+}
+
 #[test]
 fn native_json_gate_blocks_without_jq_and_names_the_finding() {
     let (temp, root, script, bin) = fixture();

@@ -415,23 +415,72 @@ fn option_spellings(arg: &clap::Arg) -> Vec<String> {
     longs.chain(shorts).collect()
 }
 
-/// The optional root path would otherwise accept a removed command as a file.
-fn removed_command(name: &str) -> Option<&'static str> {
+/// The optional root path would otherwise accept an old command as a file.
+fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Option<String> {
+    use crate::migrate::v4::paths::{self, Kind};
+    let name = argv.get(start)?.to_str()?;
+    let row = paths::lookup(name)?;
+    let args: Vec<_> = argv.iter().map(|arg| arg.to_string_lossy()).collect();
+    let tail = &args[start + 1..];
+    let child = first_subcommand_token(args[start..].iter().map(ToString::to_string));
+    if (name == "hooks" && child.as_deref() == Some("gate-runtime"))
+        || (name == "config"
+            && (help
+                || child.as_deref().is_some_and(|child| {
+                    matches!(
+                        child,
+                        "plugins" | "show" | "baselines" | "cache" | "rule-pack" | "help"
+                    )
+                })
+                || !tail
+                    .iter()
+                    .any(|arg| !matches!(arg.as_ref(), "--help" | "-h" | "--quiet" | "-q"))))
+    {
+        return None;
+    }
+    let options = tail
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .map(AsRef::as_ref)
+        .collect::<Vec<_>>();
+    let mut commands = Vec::new();
+    for view in paths::views(row, &options) {
+        let mut words = vec!["fallow"];
+        words.extend(args[1..start].iter().map(AsRef::as_ref));
+        words.extend(
+            view.new
+                .split_whitespace()
+                .take_while(|word| !help || !word.starts_with('-')),
+        );
+        for (index, arg) in tail.iter().enumerate() {
+            if index >= options.len() || paths::keep_argument(view, arg) {
+                words.push(if name == "audit-cache" && arg == "remove" {
+                    "clear"
+                } else {
+                    arg
+                });
+            }
+        }
+        let line = words
+            .into_iter()
+            .map(fallow_engine::shell_quote::shell_quote)
+            .collect::<Vec<_>>()
+            .join(" ");
+        commands.push(format!(
+            "`{}`",
+            fallow_types::display_text::display_text(&line)
+        ));
+    }
+    let target = commands.join(" and ");
     Some(match name {
-        "dupes" => "Use `fallow duplication`.",
-        "check" => "Use `fallow dead-code`.",
-        "review" => "Use `fallow audit --brief`.",
-        "setup-hooks" => {
-            "Use `fallow agent install` or `fallow hooks install --target agent`. To remove hooks, use `fallow hooks uninstall --target agent`."
-        }
-        "config-schema" => "Use `fallow schema config`.",
-        "plugin-schema" => "Use `fallow schema plugin`.",
-        "rule-pack-schema" => "Use `fallow schema rule-pack`.",
-        "trace-error" => "Use `fallow trace error`.",
-        "audit-cache" => {
-            "Use `fallow cache status` or `fallow cache prune`. Replace `audit-cache remove` with `fallow cache clear`."
-        }
-        _ => return None,
+        "setup-hooks" => format!(
+            "`fallow setup-hooks` was removed. Use {target} or `fallow setup agent install`. To remove hooks, use `fallow setup hooks uninstall --target agent`."
+        ),
+        "audit-cache" => format!(
+            "`fallow audit-cache` was removed. Use {target}. Use `fallow config cache status`, `fallow config cache prune` or `fallow config cache clear`."
+        ),
+        _ if row.kind == Kind::Removed => format!("`fallow {name}` was removed. Use {target}."),
+        _ => format!("`fallow {name}` moved to {target}."),
     })
 }
 
@@ -581,17 +630,13 @@ fn parse_host_args(
     let root = Cli::command();
     let mut tokens = argv.iter().map(|arg| arg.to_string_lossy().into_owned());
     let (first, help) = command_token(&mut tokens).unzip();
-    if let Some(name) = &first
-        && let Some(replacement) = removed_command(name)
-    {
+    let start = argv.len() - tokens.len() - usize::from(first.is_some());
+    if let Some(message) = removed_command(&argv, start, help == Some(true)) {
         return Err(clap::Error::raw(
             clap::error::ErrorKind::InvalidSubcommand,
-            format!("`fallow {name}` was removed. {replacement}"),
+            message,
         ));
     }
-    // The optional PATH positional takes priority over clap's external
-    // fallback. Split only at a registered command, before parsing its flags.
-    let start = argv.len() - tokens.len() - usize::from(first.is_some());
     let external = first.as_deref().is_some_and(|name| {
         (extensions.iter().any(|row| row.name == name) && root.find_subcommand(name).is_none())
             || (!crate::ext_dispatch::LINKED
@@ -1414,14 +1459,14 @@ mod tests {
                     assert!(
                         first_subcommand_token(argv(&[&flag, "check", "dead-code"]))
                             .as_deref()
-                            .and_then(removed_command)
+                            .and_then(crate::migrate::v4::paths::lookup)
                             .is_none(),
                         "{flag} takes a value, so `check` after it is that value"
                     );
                     assert!(
                         first_subcommand_token(argv(&[&flag, "value", "check"]))
                             .as_deref()
-                            .and_then(removed_command)
+                            .and_then(crate::migrate::v4::paths::lookup)
                             .is_some(),
                         "{flag} value check"
                     );
@@ -1429,7 +1474,7 @@ mod tests {
                     assert!(
                         first_subcommand_token(argv(&[&flag, "check"]))
                             .as_deref()
-                            .and_then(removed_command)
+                            .and_then(crate::migrate::v4::paths::lookup)
                             .is_some(),
                         "{flag} takes no value, so `check` after it is the subcommand"
                     );
