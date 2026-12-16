@@ -314,11 +314,16 @@ impl CommandMode {
         notes: &mut Vec<Note>,
     ) {
         const PREFIX: &str = "fallow audit --quiet --format json";
-        if !indices.iter().any(|&i| {
-            key_line(&lines[i]).is_some_and(|key| key.key == command && key.value == "audit")
-        }) {
-            return;
-        }
+        let local = indices.iter().find_map(|&i| {
+            let key = key_line(&lines[i])?;
+            (key.key == command).then_some(key.value == "audit")
+        });
+        // A GitLab job can inherit its command or its arguments from another mapping.
+        let shared = match local {
+            Some(true) => shared,
+            None if args == "FALLOW_ARGS" => true,
+            _ => return,
+        };
         for &index in indices {
             let line = &lines[index];
             let Some(key) = key_line(line).filter(|key| key.key == args) else {
@@ -336,7 +341,7 @@ impl CommandMode {
                 notes.push((
                     index + 1,
                     concat!(
-                        "This file reads `$FALLOW_ARGS`. Check each use by hand. ",
+                        "Check each use of `$FALLOW_ARGS` with `FALLOW_COMMAND: audit` by hand. ",
                         "Replace `--fail-on-warnings` with `--fail-on-findings` and ",
                         "`--no-fail-on-warnings` with `--no-fail-on-findings`. ",
                         "On audit, `--ci` now fails on counted warnings. To keep the v3 verdict, ",
@@ -1265,6 +1270,21 @@ mod tests {
                     .iter()
                     .all(|change| !change.diff.contains("-  FALLOW_ARGS:"))
             );
+        }
+    }
+
+    #[test]
+    fn gitlab_audit_args_in_another_mapping_need_a_manual_check() {
+        for source in [
+            "variables:\n  FALLOW_COMMAND: audit\nlint:\n  variables:\n    FALLOW_ARGS: --ci\n",
+            "variables:\n  FALLOW_ARGS: --fail-on-warnings\nlint:\n  variables:\n    FALLOW_COMMAND: audit\n",
+        ] {
+            let mut notes = Vec::new();
+            assert_eq!(
+                gitlab(source, &mut notes, &mut CommandMode::default()),
+                source
+            );
+            assert!(notes.iter().any(|(_, note)| note.contains("$FALLOW_ARGS")));
         }
     }
 
