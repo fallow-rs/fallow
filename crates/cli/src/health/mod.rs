@@ -727,6 +727,24 @@ impl std::ops::DerefMut for HealthResult {
 }
 
 impl HealthResult {
+    /// Count the blocking findings again from the listed findings.
+    ///
+    /// The audit lowers the gate severity of some findings after the analysis
+    /// (test files, estimated CRAP under `new-only`), and its runs list every
+    /// finding. Without the new count, the status line of its complexity
+    /// section shows a failure for findings that cannot fail the verdict.
+    #[must_use]
+    pub fn with_listed_findings_gate(mut self) -> Self {
+        self.analysis.findings_gate = fallow_engine::health::HealthFindingsGate::from_findings(
+            self.analysis
+                .report
+                .findings
+                .iter()
+                .map(|finding| &finding.violation),
+        );
+        self
+    }
+
     /// The view of this result that the audit attribution reads.
     pub fn audit_view(&self) -> fallow_api::audit_run::HealthView<'_> {
         fallow_api::audit_run::HealthView {

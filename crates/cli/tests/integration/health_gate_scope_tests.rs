@@ -176,6 +176,50 @@ fn top_limits_the_listed_findings_and_not_the_gate() {
     }
 }
 
+/// The count that the gates read comes after the baseline filter.
+#[test]
+fn a_baseline_that_accepts_every_finding_passes_a_run_that_lists_none() {
+    let dir = warn_first_project();
+    let baseline = dir.path().join("health-baseline.json");
+    let baseline = baseline.to_str().expect("temp path is UTF-8");
+    let saved = health(&dir, &["--format", "json", "--save-baseline", baseline]);
+    assert_eq!(
+        saved.code, 1,
+        "the saving run still fails: {}",
+        saved.stderr
+    );
+
+    for args in [
+        &["--score"][..],
+        &["--top", "0"],
+        &["--min-severity", "high"],
+    ] {
+        let mut with_baseline = vec!["--baseline", baseline];
+        with_baseline.extend_from_slice(args);
+        let (output, envelope) = health_json(&dir, &with_baseline);
+        assert_eq!(output.code, 0, "{args:?}: {}", envelope["gate_outcomes"]);
+    }
+}
+
+/// The job summary of a run that `--top 0` cut to an empty list gives the
+/// count. It does not call the project clean next to a failed gate.
+#[test]
+fn the_job_summary_of_a_list_cut_to_nothing_gives_the_count() {
+    let dir = warn_first_project();
+    let output = health(&dir, &["--format", "github-summary", "--top", "0"]);
+    assert_eq!(output.code, 1, "{}", output.stderr);
+    assert!(
+        !output.stdout.contains("No functions exceed"),
+        "{}",
+        output.stdout
+    );
+    assert!(
+        output.stdout.contains("2 functions exceed thresholds"),
+        "{}",
+        output.stdout
+    );
+}
+
 /// Outside a Git repository `--hotspots` has no row to print. The run still
 /// counts the function above the threshold and fails on it.
 #[test]
