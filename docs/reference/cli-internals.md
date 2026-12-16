@@ -757,11 +757,13 @@ line states exit code 0.
   name, such as `const Foo` and `type Foo`, do not merge, so the type keeps
   its `export`. The enum fixer removes a whole enum only
   when the enum itself is an unused export; another enum with all members
-  unused keeps an empty body. The language server quick fix and the CI suggestion blocks call
-  `fallow_engine::post_edit::check_edits`, which is the same rule for one
-  file. A guard before an edit (`KeptReExport`, `SharedDeclarationInUse`, the
-  enum value pins) stays: it gives a skip record or a safe edit, and the
-  post-edit check catches each shape that no guard knows.
+  unused keeps an empty body. The language server quick fix and CI review
+  suggestions use `SourceFacts::check_edits_keeping_module` for export removals.
+  When the edit needs a separate `export {};` to keep the file a module, the
+  quick fix appends it. GitHub and GitLab keep the review comment and omit
+  the one-line suggestion. Guards such as `KeptReExport`,
+  `SharedDeclarationInUse` and the enum value pins produce a skip record or
+  a safe edit. The post-edit check catches cases that the guards miss.
   `fix_output_keeps_program_meaning` runs `fix --yes` on each fixture with a
   planned source fix and checks the result.
 - `fallow impact statusline` stays path-free, read-only, plain text, and
