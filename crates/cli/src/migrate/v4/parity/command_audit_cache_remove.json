@@ -1,6 +1,6 @@
 {
   "files": {
-    "package.json": "{\n  \"scripts\": {\n    \"audit-cache remove\": \"fallow audit-cache remove --root remove\"\n  }\n}\n"
+    "package.json": "{\n  \"scripts\": {\n    \"audit-cache remove\": \"fallow audit-cache remove --root remove\",\n    \"audit-cache --root x remove\": \"fallow audit-cache --root x remove\"\n  }\n}\n"
   },
   "default": {
     "exit": 0,
@@ -12,7 +12,7 @@
       "changes": [
         {
           "path": "package.json",
-          "diff": "--- v3/package.json\n+++ v4/package.json\n@@ -1,5 +1,5 @@\n {\n   \"scripts\": {\n-    \"audit-cache remove\": \"fallow audit-cache remove --root remove\"\n+    \"audit-cache remove\": \"fallow config cache clear --root remove\"\n   }\n }\n"
+          "diff": "--- v3/package.json\n+++ v4/package.json\n@@ -1,6 +1,6 @@\n {\n   \"scripts\": {\n-    \"audit-cache remove\": \"fallow audit-cache remove --root remove\",\n-    \"audit-cache --root x remove\": \"fallow audit-cache --root x remove\"\n+    \"audit-cache remove\": \"fallow config cache clear --root remove\",\n+    \"audit-cache --root x remove\": \"fallow config cache --root x clear\"\n   }\n }\n"
         }
       ],
       "notes": [
@@ -41,7 +41,7 @@
         },
         {
           "path": "package.json",
-          "diff": "--- v3/package.json\n+++ v4/package.json\n@@ -1,5 +1,5 @@\n {\n   \"scripts\": {\n-    \"audit-cache remove\": \"fallow audit-cache remove --root remove\"\n+    \"audit-cache remove\": \"fallow config cache clear --root remove\"\n   }\n }\n"
+          "diff": "--- v3/package.json\n+++ v4/package.json\n@@ -1,6 +1,6 @@\n {\n   \"scripts\": {\n-    \"audit-cache remove\": \"fallow audit-cache remove --root remove\",\n-    \"audit-cache --root x remove\": \"fallow audit-cache --root x remove\"\n+    \"audit-cache remove\": \"fallow config cache clear --root remove\",\n+    \"audit-cache --root x remove\": \"fallow config cache --root x clear\"\n   }\n }\n"
         }
       ],
       "notes": [
