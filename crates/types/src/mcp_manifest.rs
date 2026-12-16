@@ -1420,8 +1420,11 @@ mod tests {
                 "analyze",
                 "audit",
                 "guard",
+                "impactClosure",
                 "inspect",
-                "similarCode"
+                "project",
+                "security",
+                "similarCode",
             ])
         );
     }
