@@ -1,8 +1,8 @@
 # Node bindings
 
 Install `@fallow-cli/fallow-node`. Import `analyze`, `audit`, `guard`,
-`inspect` and `similarCode` as named ES exports or use `require`. Each
-function returns a promise.
+`impactClosure`, `inspect`, `project`, `security` and `similarCode` as named
+ES exports or use `require`. Each function returns a promise.
 
 ```js
 import { analyze, audit, guard, inspect } from "@fallow-cli/fallow-node";
@@ -26,6 +26,13 @@ Use `audit({ view: "brief" })` for a review brief. Use `guard` before
 creating a file to check which boundaries and policy rules apply.
 To inspect an export, set `target` to
 `{ type: "symbol", file: "src/index.ts", exportName: "main" }`.
+
+Use `security({ files: ["src/index.ts"], summary: true })` to get counts
+and gate outcomes for one file. Omit `summary` to include the findings.
+Use `project({ sections: ["files", "entry_points"] })` to list files and
+entry points. You can also select `plugins` and `boundaries`.
+Use `impactClosure({ file: "src/index.ts" })` to list the files that
+depend on a file directly or through other files.
 
 Read `exit_code` and, for gated analyses, `gate_outcomes` from the report. An invalid request
 rejects the promise with a `FallowError`. Read `message`, `exitCode` and
