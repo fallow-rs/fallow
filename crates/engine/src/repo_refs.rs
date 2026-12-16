@@ -24,8 +24,6 @@ use crate::base_worktree_registration::{
     register_no_checkout_worktree, remove_registered_worktree,
 };
 
-const RAW_MATERIALIZATION_MARKER: &str = "fallow-raw-materialized-v1";
-
 const AUDIT_LOCKFILES: &[&str] = &[
     "package-lock.json",
     "npm-shrinkwrap.json",
@@ -509,7 +507,7 @@ pub fn detached_base_worktree_is_raw_materialized(worktree_root: &Path) -> bool 
 
 fn write_raw_materialization_marker(worktree_root: &Path) -> EngineResult<()> {
     let marker = raw_materialization_marker_path(worktree_root)?;
-    fs::write(&marker, b"raw-v1\n").map_err(|error| {
+    fs::write(&marker, format!("raw-v{}\n", scope::SCOPE_RULES_VERSION)).map_err(|error| {
         EngineError::new(format!(
             "could not record raw base-worktree materialization at `{}`: {error}",
             marker.display()
@@ -518,11 +516,10 @@ fn write_raw_materialization_marker(worktree_root: &Path) -> EngineResult<()> {
 }
 
 fn raw_materialization_marker_path(worktree_root: &Path) -> EngineResult<PathBuf> {
-    let marker = run_git(
-        worktree_root,
-        &["rev-parse", "--git-path", RAW_MATERIALIZATION_MARKER],
-    )
-    .ok_or_else(|| EngineError::new("could not resolve base-worktree materialization marker"))?;
+    let name = format!("fallow-raw-materialized-v{}", scope::SCOPE_RULES_VERSION);
+    let marker = run_git(worktree_root, &["rev-parse", "--git-path", &name]).ok_or_else(|| {
+        EngineError::new("could not resolve base-worktree materialization marker")
+    })?;
     let marker = PathBuf::from(marker);
     if marker.is_absolute() {
         Ok(marker)

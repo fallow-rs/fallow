@@ -15,7 +15,8 @@ use super::protocol::{
     MODEL_MAX_TOKENS, MODEL_NORMALIZATION, MODEL_REVISION, WIRE_PROTOCOL_VERSION,
 };
 
-const MAGIC: &[u8; 8] = b"FSCVEC03";
+const MAGIC: &[u8; 4] = b"FSCV";
+const VECTOR_CACHE_VERSION: u32 = 4000;
 const TOKEN_TRUNCATED_FLAG: u8 = 1;
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const HEADER_BYTES: usize = 8 + 4 + 4 + 4 + 4 + 32 + 4;
@@ -46,9 +47,8 @@ struct CacheLocation {
     root: PathBuf,
     path: PathBuf,
     lock_path: PathBuf,
-    /// The store of the per-checkout namespace that releases before the
-    /// repository namespace used. Its entries move to the repository store
-    /// at the next save, and the save then removes it.
+    /// A checkout can acquire a Git repository after its first run.
+    /// Its entries move to the repository store at the next save.
     legacy_path: Option<PathBuf>,
 }
 
@@ -274,37 +274,28 @@ impl VectorCache {
     }
 }
 
-/// Remove the repository store and the legacy store of this checkout.
-///
-/// The repository store is shared, so a clear in one worktree also clears
-/// the vectors of its sibling worktrees. A sibling that still has a legacy
-/// store moves those entries to the repository store at its next run.
+/// Clear both majors' repository and checkout stores. Take all locks before
+/// the first removal so contention leaves every store intact.
 pub(super) fn clear(provider_cache_dir: &Path, project_root: &Path) -> Result<bool, String> {
-    let location = trusted_cache_location(provider_cache_dir, project_root)?;
-    let Some(parent) = location.path.parent() else {
-        return Err("similar-code vector cache has no parent directory".to_owned());
-    };
-    // Take the lock before the first removal, so a contended clear removes
-    // nothing.
-    let lock = if parent.exists() {
-        ensure_secure_parent(&location)?;
-        let Some(lock) = try_cache_lock(&location.lock_path)? else {
-            return Err(
-                "similar-code vector cache lock is contended; retry cache clear".to_owned(),
-            );
-        };
-        Some(lock)
-    } else {
-        None
-    };
-    let mut removed = false;
-    if let Some(legacy) = &location.legacy_path
-        && trusted_existing_parent(&location.root, legacy)?
-    {
-        removed |= remove_cache_file(legacy)?;
+    let current = trusted_cache_location(provider_cache_dir, project_root)?;
+    let previous = trusted_location_for(provider_cache_dir, project_root, VectorLayout::V3)?;
+    let mut locked = Vec::new();
+    for location in [&current, &previous] {
+        for path in std::iter::once(&location.path).chain(&location.legacy_path) {
+            if !trusted_existing_parent(&location.root, path)? {
+                continue;
+            }
+            let Some(lock) = try_cache_lock(&path.with_file_name("vectors.lock"))? else {
+                return Err(
+                    "similar-code vector cache lock is contended; retry cache clear".to_owned(),
+                );
+            };
+            locked.push((path, lock));
+        }
     }
-    if lock.is_some() {
-        removed |= remove_cache_file(&location.path)?;
+    let mut removed = false;
+    for (path, _) in &locked {
+        removed |= remove_cache_file(path)?;
     }
     Ok(removed)
 }
@@ -362,6 +353,20 @@ fn trusted_cache_location(
     provider_cache_dir: &Path,
     project_root: &Path,
 ) -> Result<CacheLocation, String> {
+    trusted_location_for(provider_cache_dir, project_root, VectorLayout::V4)
+}
+
+#[derive(Clone, Copy)]
+enum VectorLayout {
+    V3,
+    V4,
+}
+
+fn trusted_location_for(
+    provider_cache_dir: &Path,
+    project_root: &Path,
+    layout: VectorLayout,
+) -> Result<CacheLocation, String> {
     if !provider_cache_dir.is_absolute() {
         return Err("similar-code vector persistence requires an absolute user cache".to_owned());
     }
@@ -402,10 +407,13 @@ fn trusted_cache_location(
         );
     }
 
+    let vectors = canonical_cache_root.join("vectors");
+    let base = match layout {
+        VectorLayout::V3 => vectors,
+        VectorLayout::V4 => vectors.join("fallow-4"),
+    };
     let namespace_directory = |namespace: String| {
-        canonical_cache_root
-            .join("vectors")
-            .join(format!("v{WIRE_PROTOCOL_VERSION}"))
+        base.join(format!("v{WIRE_PROTOCOL_VERSION}"))
             .join(namespace)
             .join(MODEL_REVISION)
     };
@@ -607,6 +615,7 @@ fn read_cache(path: &Path) -> CacheRead {
         return CacheRead::Corrupt;
     }
     match std::fs::read(path) {
+        Ok(bytes) if bytes.starts_with(b"FSCVEC03") => CacheRead::Missing,
         Ok(bytes) if bytes.len() <= MAX_CACHE_BYTES => {
             decode_cache(&bytes).map_or(CacheRead::Corrupt, CacheRead::Hit)
         }
@@ -777,6 +786,7 @@ fn encode_cache(
 fn encode_ordered(entries: &[(SimilarCodeSourceDigest, CachedVector)]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(HEADER_BYTES + entries.len() * record_bytes());
     bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&VECTOR_CACHE_VERSION.to_le_bytes());
     bytes.extend_from_slice(&WIRE_PROTOCOL_VERSION.to_le_bytes());
     bytes.extend_from_slice(&EXTRACTION_SEMANTICS_VERSION.to_le_bytes());
     bytes.extend_from_slice(&EMBEDDING_SEMANTICS_VERSION.to_le_bytes());
@@ -794,10 +804,13 @@ fn encode_ordered(entries: &[(SimilarCodeSourceDigest, CachedVector)]) -> Vec<u8
 }
 
 fn decode_cache(bytes: &[u8]) -> Option<FxHashMap<SimilarCodeSourceDigest, CachedVector>> {
-    if bytes.len() < HEADER_BYTES || bytes.get(..8)? != MAGIC {
+    if bytes.len() < HEADER_BYTES || bytes.get(..MAGIC.len())? != MAGIC {
         return None;
     }
-    let mut cursor = 8usize;
+    let mut cursor = MAGIC.len();
+    if take_u32(bytes, &mut cursor)? != VECTOR_CACHE_VERSION {
+        return None;
+    }
     let protocol = take_u32(bytes, &mut cursor)?;
     let extraction = take_u32(bytes, &mut cursor)?;
     let embedding = take_u32(bytes, &mut cursor)?;
@@ -1119,6 +1132,36 @@ mod tests {
     }
 
     #[test]
+    fn v3_vectors_are_a_miss_then_the_rebuilt_cache_hits() {
+        let fixture = Fixture::new();
+        let location = fixture.location();
+        ensure_secure_parent(&location).unwrap();
+        let mut old = encode_cache(&entries(&[(7, 0.25)]), &FxHashSet::default());
+        old[..8].copy_from_slice(b"FSCVEC03");
+        let v3 = location
+            .root
+            .join("vectors")
+            .join(format!("v{WIRE_PROTOCOL_VERSION}"))
+            .join(project_namespace(
+                &dunce::canonicalize(&fixture.project_root).unwrap(),
+            ))
+            .join(MODEL_REVISION)
+            .join("vectors.bin");
+        std::fs::create_dir_all(v3.parent().unwrap()).unwrap();
+        std::fs::write(&v3, &old).unwrap();
+        std::fs::write(&location.path, &old).unwrap();
+
+        let digest = SimilarCodeSourceDigest::new([7; 32]);
+        let mut cache = fixture.load(false);
+        assert_eq!(cache.load_state, CacheLoadState::Missing);
+        assert!(cache.get(&digest).is_none());
+        assert!(cache.insert(digest, vector(0.5), false));
+        assert_eq!(cache.save().durable_writes, 1);
+        assert_eq!(fixture.load(false).get(&digest), Some(&entry(0.5, false)));
+        assert_eq!(std::fs::read(v3).unwrap(), old);
+    }
+
+    #[test]
     fn corrupt_cache_is_rewritten_without_claiming_vector_writes() {
         let fixture = Fixture::new();
         let location = fixture.location();
@@ -1262,6 +1305,36 @@ mod tests {
     }
 
     #[test]
+    fn clear_locks_and_removes_both_majors_and_both_namespaces() {
+        let fixture = Fixture::new();
+        let (main, _) = linked_worktree_pair(fixture.temp.path());
+        let current = trusted_cache_location(&fixture.provider_cache_dir, &main).unwrap();
+        let previous =
+            trusted_location_for(&fixture.provider_cache_dir, &main, VectorLayout::V3).unwrap();
+        let paths = [
+            &current.path,
+            current.legacy_path.as_ref().unwrap(),
+            &previous.path,
+            previous.legacy_path.as_ref().unwrap(),
+        ];
+        for path in paths {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"vectors").unwrap();
+        }
+        let held = try_cache_lock(&previous.lock_path).unwrap().unwrap();
+        assert!(
+            clear(&fixture.provider_cache_dir, &main)
+                .unwrap_err()
+                .contains("contended")
+        );
+        assert!(paths.iter().all(|path| path.exists()));
+        drop(held);
+        assert!(clear(&fixture.provider_cache_dir, &main).unwrap());
+        assert!(paths.iter().all(|path| !path.exists()));
+        assert!(!clear(&fixture.provider_cache_dir, &main).unwrap());
+    }
+
+    #[test]
     fn contended_clear_removes_nothing() {
         let fixture = Fixture::new();
         let (main, _) = linked_worktree_pair(fixture.temp.path());
@@ -1285,28 +1358,31 @@ mod tests {
     fn clear_does_not_follow_a_linked_legacy_directory() {
         use std::os::unix::fs::symlink;
 
-        let fixture = Fixture::new();
-        let (main, _) = linked_worktree_pair(fixture.temp.path());
-        let location = trusted_cache_location(&fixture.provider_cache_dir, &main).unwrap();
-        let legacy = location.legacy_path.unwrap();
-        let outside = fixture.temp.path().join("outside");
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(outside.join("vectors.bin"), b"must remain").unwrap();
-        std::fs::create_dir_all(legacy.parent().unwrap().parent().unwrap()).unwrap();
-        symlink(&outside, legacy.parent().unwrap()).unwrap();
+        for layout in [VectorLayout::V3, VectorLayout::V4] {
+            let fixture = Fixture::new();
+            let (main, _) = linked_worktree_pair(fixture.temp.path());
+            let location =
+                trusted_location_for(&fixture.provider_cache_dir, &main, layout).unwrap();
+            let legacy = location.legacy_path.unwrap();
+            let outside = fixture.temp.path().join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            let vectors = encode_cache(&entries(&[(1, 0.5)]), &FxHashSet::default());
+            std::fs::write(outside.join("vectors.bin"), &vectors).unwrap();
+            std::fs::create_dir_all(legacy.parent().unwrap().parent().unwrap()).unwrap();
+            symlink(&outside, legacy.parent().unwrap()).unwrap();
 
-        assert!(
-            clear(&fixture.provider_cache_dir, &main)
-                .unwrap_err()
-                .contains("not trusted")
-        );
-        assert_eq!(
-            std::fs::read(outside.join("vectors.bin")).unwrap(),
-            b"must remain"
-        );
-        let mut cache = VectorCache::load(&fixture.provider_cache_dir, &main, false);
-        assert_eq!(cache.load_state, CacheLoadState::Missing);
-        assert!(cache.get(&SimilarCodeSourceDigest::new([1; 32])).is_none());
+            assert!(
+                clear(&fixture.provider_cache_dir, &main)
+                    .unwrap_err()
+                    .contains("not trusted")
+            );
+            assert_eq!(std::fs::read(outside.join("vectors.bin")).unwrap(), vectors);
+            if matches!(layout, VectorLayout::V4) {
+                let mut cache = VectorCache::load(&fixture.provider_cache_dir, &main, false);
+                assert_eq!(cache.load_state, CacheLoadState::Missing);
+                assert!(cache.get(&SimilarCodeSourceDigest::new([1; 32])).is_none());
+            }
+        }
     }
 
     #[test]

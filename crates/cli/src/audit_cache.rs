@@ -115,7 +115,7 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 38 drops React hook and prop weights from cognitive complexity.
 /// Version 39 stores measured coverage for the CRAP comparison.
 /// Version 40 stores invalid range marker and threshold override keys.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 40;
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4000;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -134,7 +134,7 @@ pub(super) struct AuditBaseSnapshotCacheKey {
 
 #[derive(bitcode::Encode, bitcode::Decode)]
 pub(super) struct CachedAuditKeySnapshot {
-    pub(super) version: u8,
+    pub(super) version: u32,
     pub(super) cli_version: String,
     pub(super) key_hash: u64,
     pub(super) base_sha: String,
@@ -657,7 +657,7 @@ fn sweep_stale_snapshot_cache_versions(current_dir: &Path) {
         let Some(version) = name
             .to_str()
             .and_then(|n| n.strip_prefix("audit-base-v"))
-            .and_then(|v| v.parse::<u8>().ok())
+            .and_then(|v| v.parse::<u32>().ok())
         else {
             continue;
         };

@@ -275,13 +275,10 @@ Clear derived project vectors without removing the user-level model:
 npx fallow similar-code cache clear --yes
 ```
 
-In a Git repository, this command clears the shared store, so it also removes
-the vectors of the sibling worktrees. It also removes the store of this
-checkout that earlier releases wrote under the root-path namespace. A run that
-finds such an older store moves its entries into the shared store and then
-removes the older store. A sibling worktree that has not run since the upgrade
-still has its older store, and its next run moves those entries into the
-shared store.
+Fallow 4 stores vectors separately from 3.x, and `cache clear` removes both
+versions for the repository and the current checkout. The repository store
+is shared by sibling worktrees. If you initialize Git after the first run,
+the next save moves the checkout vectors into the repository store.
 
 ## Trust and privacy boundary
 
