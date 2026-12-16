@@ -78,6 +78,21 @@ impl Drop for ProbeScope {
     }
 }
 
+/// Standalone duplication needs no plugin discovery or impact snapshot.
+pub fn begin_duplication(root: &Path, suggestions: bool) -> ProbeScope {
+    begin(&ProbeRequest {
+        root,
+        plugin_base: root,
+        next_steps: if suggestions {
+            NextStepsProbes::Duplication
+        } else {
+            NextStepsProbes::None
+        },
+        head: false,
+        snapshot_impact: false,
+    })
+}
+
 /// Start the probes of `request` on a helper thread.
 pub fn begin(request: &ProbeRequest<'_>) -> ProbeScope {
     if request.next_steps == NextStepsProbes::None && !request.head {
