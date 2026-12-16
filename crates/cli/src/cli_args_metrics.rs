@@ -47,8 +47,8 @@ pub struct HealthArgs {
     #[arg(long, help_heading = "Output")]
     pub complexity_breakdown: bool,
 
-    /// Show only the N most complex functions. Also limits file scores,
-    /// hotspots and refactoring targets to N entries.
+    /// List only the N most complex functions, file scores, hotspots and
+    /// refactoring targets. Never changes the exit code.
     #[arg(long, help_heading = "Output")]
     pub top: Option<usize>,
 
@@ -137,12 +137,11 @@ pub struct HealthArgs {
     pub score: bool,
 
     /// Fail if the health score is below this threshold (0 to 100). Implies
-    /// `--score` and makes complexity findings informational so the exit
-    /// code depends only on the score (and `--min-severity` if also set).
+    /// `--score` and adds the score gate alongside the findings gate (or
+    /// `--min-severity` if also set).
     ///
-    /// Plain `fallow health` exits with code 1 on any complexity finding;
-    /// to gate only newly introduced complexity, use
-    /// `fallow audit --gate new-only`.
+    /// Pass `--report-only` to report without failing, or use
+    /// `fallow audit --gate new-only` to gate only newly introduced complexity.
     #[arg(long, value_name = "N", help_heading = "Gates")]
     pub min_score: Option<f64>,
 

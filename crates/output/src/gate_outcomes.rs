@@ -100,11 +100,10 @@ pub enum GateName {
     /// `observed` is the number of findings at or above the floor, and
     /// `threshold_label` is the floor (`moderate`, `high` or `critical`).
     HealthMinSeverity,
-    /// The health findings gate with no severity floor: a complexity finding
-    /// whose `complexity-*` rule is `error` fails the run. `observed` is the
-    /// number of these findings and `threshold_label` is `error`. Inert when
-    /// `--min-score` is set alone, which is what "complexity findings become
-    /// informational" means.
+    /// The health findings gate with no severity floor: a complexity or
+    /// styling finding whose rule resolves to `error` fails the run.
+    /// `observed` is the number of blocking findings and `threshold_label` is
+    /// `error`.
     HealthFindings,
     /// The coverage-gap gate, configured through `rules.coverage-gaps`.
     HealthCoverageGaps,

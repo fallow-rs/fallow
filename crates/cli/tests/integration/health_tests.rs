@@ -175,7 +175,7 @@ fn module_only_and_grouped_cyclomatic_populations_keep_separate_denominators() {
 }
 
 #[test]
-fn health_min_score_zero_exits_zero_with_findings() {
+fn health_min_score_zero_still_fails_with_findings() {
     let plain = run_fallow("health", "complexity-project", &["--quiet"]);
     assert_eq!(plain.code, 1, "plain health should still fail on findings");
 
@@ -185,8 +185,8 @@ fn health_min_score_zero_exits_zero_with_findings() {
         &["--min-score", "0", "--quiet"],
     );
     assert_eq!(
-        gated.code, 0,
-        "--min-score 0 must exit 0. stderr: {}",
+        gated.code, 1,
+        "--min-score 0 must still fail on blocking findings. stderr: {}",
         gated.stderr
     );
 }
@@ -206,18 +206,16 @@ fn health_min_score_below_threshold_fails() {
 }
 
 #[test]
-fn health_min_score_demotes_rendered_findings_with_informational_note() {
+fn health_min_score_does_not_demote_rendered_findings() {
     let output = run_fallow(
         "health",
         "complexity-project",
         &["--complexity", "--min-score", "0"],
     );
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     assert!(
-        output
-            .stderr
-            .contains("Findings above are informational: --min-score gates on the score"),
-        "expected informational note in stderr, got: {}",
+        !output.stderr.contains("Findings above are informational"),
+        "unexpected informational note in stderr: {}",
         output.stderr
     );
 }

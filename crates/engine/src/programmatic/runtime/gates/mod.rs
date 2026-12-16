@@ -672,13 +672,7 @@ pub fn health_gate_outcomes(
     if input.min_severity.is_none() {
         gates.insert(
             GateName::HealthFindings,
-            if input.min_score.is_some() {
-                // `--min-score` alone turns the findings branch off: complexity
-                // findings become informational.
-                GateOutcome::new(GateStatus::Skipped, false)
-            } else {
-                health_findings_outcome(input.blocking_findings, true)
-            },
+            health_findings_outcome(input.blocking_findings, true),
         );
     }
 

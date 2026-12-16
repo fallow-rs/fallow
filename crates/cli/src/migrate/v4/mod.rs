@@ -3,6 +3,7 @@ mod config;
 mod config_names;
 pub(super) mod files;
 mod gitlab_includes;
+mod health_gates;
 mod invocation_files;
 pub mod invocations;
 #[cfg(test)]
@@ -176,7 +177,12 @@ fn plan_without_config(
         plan.create(PathBuf::from(".fallowrc.json"), format!("{content}\n"))?;
     }
     add_regressions(&mut plan, regression)?;
-    invocation_files::add(&mut plan, &[], &invocation_files::Disabled::default())?;
+    invocation_files::add(
+        &mut plan,
+        &[],
+        &invocation_files::Disabled::default(),
+        health_gates::HealthGateOptions::from_config(preserve, &defaults),
+    )?;
     suppressions::add_edits(&mut plan, &FallowConfig::default())?;
     Ok(plan)
 }
@@ -239,6 +245,7 @@ fn plan(
         .ok_or("Expected a config object")?
         .remove("extends");
     let private_leak_off = promoted::private_leak_off(&merged);
+    let health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
     let mut settings = support::load_upgraded_settings(merged)?;
     let mut clones = support::CloneKeys::new(&root);
     if let Some(keys) = ignored {
@@ -282,14 +289,11 @@ fn plan(
         .workspaces
         .as_ref()
         .map_or(&[][..], |ws| ws.patterns.as_slice());
-    invocation_files::add(
-        &mut plan,
-        patterns,
-        &invocation_files::Disabled {
-            private_leak_off,
-            coverage_parent,
-        },
-    )?;
+    let disabled = invocation_files::Disabled {
+        private_leak_off,
+        coverage_parent,
+    };
+    invocation_files::add(&mut plan, patterns, &disabled, health_gates)?;
     suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
 }

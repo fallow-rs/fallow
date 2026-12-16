@@ -130,15 +130,26 @@ pub const LOUD_CHECK_GATES: [GateName; 2] = [GateName::Regression, GateName::Typ
 /// `--quiet` already shows the findings and the score, so it gets no line. The
 /// line goes to stderr, so the machine output on stdout stays unchanged.
 pub fn print_exit_reason(reason: &ExitReason<'_>) {
+    print_exit_reason_with_hint(reason, None);
+}
+
+/// Like [`print_exit_reason`], with an optional trailing sentence appended to
+/// the single failure line (for example, how to list findings when a failing
+/// health view omitted the findings section).
+pub fn print_exit_reason_with_hint(reason: &ExitReason<'_>, extra_hint: Option<&str>) {
     if !reason.quiet && matches!(reason.output, fallow_config::OutputFormat::Human) {
         return;
     }
-    if let Some(line) = crate::report::gate_outcome_text::exit_reason_line(
+    if let Some(mut line) = crate::report::gate_outcome_text::exit_reason_line(
         reason.gates,
         reason.code,
         reason.fail_on_findings,
         reason.own_lines,
     ) {
+        if let Some(hint) = extra_hint {
+            line.push(' ');
+            line.push_str(hint);
+        }
         eprintln!(
             "{}",
             crate::report::human_status_line(crate::report::HumanStatus::Failure, line)

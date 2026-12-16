@@ -1128,8 +1128,9 @@ renderers:
 - A run whose `sections` does not contain `complexity` gives the count, also
   with a baseline. This applies to `--score`, `--hotspots`, `--file-scores`
   and `--targets`.
-- A run whose `sections` contains `complexity` and lists no finding is clean.
-  With a baseline, the baseline accepts every finding.
+- A run whose `sections` contains `complexity` and lists no finding is clean
+  only when no function above a threshold remains after the baseline. A run
+  that `--top 0` cut to an empty list still gives the count.
 - An envelope without `sections` (from an older fallow, read with
   `report --from`) keeps the earlier rule: a run without `vital_signs`
   (score-only) gives the count, and another run gives the count only without

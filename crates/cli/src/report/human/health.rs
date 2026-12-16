@@ -99,11 +99,13 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
     }
 
     if !quiet {
-        if type_coupling.is_some()
-            && !has_findings
-            && report.coverage_gaps.is_none()
-            && report.runtime_coverage.is_none()
-        {
+        let run_fails = input.flags.contains(HumanFlags::RUN_FAILS);
+        if super::health_status::is_clean_type_coupling_only(
+            report,
+            type_coupling.is_some(),
+            has_findings,
+            run_fails,
+        ) {
             eprintln!(
                 "{}",
                 format!(
@@ -114,12 +116,7 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
                 .bold()
             );
         } else {
-            print_health_final_status(
-                report,
-                elapsed,
-                has_findings,
-                input.flags.contains(HumanFlags::RUN_FAILS),
-            );
+            print_health_final_status(report, elapsed, has_findings, run_fails);
         }
     }
 }
