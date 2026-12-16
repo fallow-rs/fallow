@@ -179,6 +179,66 @@ export const createFallowShim = ({ shimDir, realBin, tracePath, tmpDir = null })
   };
 };
 
+/**
+ * Create a deny-all `fallow` shim for the MCP surface so a host with shell
+ * access (such as Codex) cannot mix untraced host CLI calls into an MCP arm.
+ */
+export const createBlockingFallowShim = ({ shimDir, tracePath }) => {
+  mkdirSync(shimDir, { recursive: true });
+  const runnerPath = join(shimDir, "fallow-block-shim.mjs");
+  const source = `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+const tracePath = ${JSON.stringify(tracePath)};
+const argv = process.argv.slice(2);
+const reason = "blocked fallow CLI invocation on MCP evaluation surface";
+process.stderr.write(\`skill-eval safety guard: \${reason}\\n\`);
+appendFileSync(tracePath, JSON.stringify({
+  type: "cli_blocked",
+  argv,
+  blocked: true,
+  blockedReason: reason,
+  exitCode: 2,
+}) + "\\n", "utf8");
+process.exit(2);
+`;
+  writeFileSync(runnerPath, source, "utf8");
+  chmodSync(runnerPath, 0o755);
+
+  const unixWrapper = join(shimDir, "fallow");
+  writeFileSync(
+    unixWrapper,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(runnerPath)} "$@"\n`,
+    "utf8",
+  );
+  chmodSync(unixWrapper, 0o755);
+
+  const winWrapper = join(shimDir, "fallow.cmd");
+  writeFileSync(winWrapper, `@echo off\r\n"${process.execPath}" "${runnerPath}" %*\r\n`, "utf8");
+
+  const zshPathRestore = `export PATH=${JSON.stringify(shimDir)}:"$PATH"\n`;
+  writeFileSync(join(shimDir, ".zprofile"), zshPathRestore, "utf8");
+  writeFileSync(join(shimDir, ".zshrc"), zshPathRestore, "utf8");
+
+  const pathKey = process.platform === "win32" ? "Path" : "PATH";
+  const pathSep = process.platform === "win32" ? ";" : ":";
+  const currentPath = process.env[pathKey] ?? process.env.PATH ?? "";
+  const shimmedPath = `${shimDir}${pathSep}${currentPath}`;
+
+  return {
+    binDir: shimDir,
+    runnerPath,
+    shimBin: process.platform === "win32" ? winWrapper : unixWrapper,
+    shimmedPath,
+    env: {
+      ...process.env,
+      [pathKey]: shimmedPath,
+      PATH: shimmedPath,
+      ZDOTDIR: shimDir,
+      DO_NOT_TRACK: "1",
+    },
+  };
+};
+
 /** Parse the JSONL trace written by the `fallow` shim. */
 export const readTrace = (tracePath) => {
   try {
