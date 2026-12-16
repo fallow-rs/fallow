@@ -429,7 +429,12 @@ fn include_duplication_reuses_dead_code_discovery_artifacts() {
         check.contains("opts.flags.contains(CheckFlags::INCLUDE_DUPLICATION)")
             && check.contains("cli_production::open_session(opts.run")
             && check.contains("DeadCodeRetention::Files")
-            && check.contains("programmatic::run_dead_code(")
+            && check.contains("programmatic::DeadCodePipeline {")
+            && check.contains("programmatic::SessionDeadCode {")
+            && read_source_without_line_comments(
+                "crates/engine/src/programmatic/runtime/dead_code_pipeline.rs"
+            )
+            .is_ok_and(|source| source.contains("run_dead_code(request)"))
             && read_source_without_line_comments(
                 "crates/engine/src/programmatic/runtime/dead_code.rs"
             )
