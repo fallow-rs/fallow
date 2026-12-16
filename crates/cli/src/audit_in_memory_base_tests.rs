@@ -212,6 +212,55 @@ fn run_in_memory_check(
 }
 
 #[test]
+fn in_memory_base_keeps_inspected_sources_and_cache_key_on_the_same_commit() {
+    let (_tmp, root) = init_sample_repo();
+    let source = root.join("src/helper.ts");
+    let original = std::fs::read_to_string(&source).expect("read original helper");
+    let base_sha = crate::base_worktree::git_rev_parse(&root, "HEAD").expect("initial commit");
+    run_git(&root, &["branch", "base"]);
+    std::fs::write(&source, "export const replacement = 2;\n").expect("replace helper");
+    run_git(&root, &["commit", "-qam", "replace helper"]);
+
+    let cache_dir = root.join(".fallow");
+    let mut opts = test_audit_options(&root, &None, &cache_dir);
+    opts.flags = opts.flags.without(AuditFlags::NO_CACHE);
+    let head = runs::options_run(&opts).expect("resolve head");
+    let backend = AuditArtifacts {
+        opts: &opts,
+        head: &head,
+        host_root: &root,
+        type_aware: AuditTypeAwareOptions::default(),
+        base_ref: "base",
+        base_run: OnceLock::new(),
+    };
+    let input = AuditRunInput {
+        root: &root,
+        gate: opts.gate,
+        worsened: opts.worsened,
+        fail_on_findings: false,
+        gate_test_files: false,
+        base_ref: backend.base_ref,
+        cache_dir: Some(&cache_dir),
+        changed_files: std::iter::once(source.clone()).collect(),
+        inherited_base_refs: &[],
+        compare_line_counts: false,
+    };
+
+    let git = super::inspect_base_git_inputs(&input).expect("inspect base");
+    run_git(&root, &["branch", "-f", "base", "HEAD"]);
+    let super::PreparedBaseGit::NeedBase(need) =
+        super::prepare_base_git_inputs(&backend, &input.changed_files, git).expect("prepare base")
+    else {
+        panic!("expected an uncached base");
+    };
+    let super::InMemoryBaseFiles::Eligible { sources, .. } = need.inspected else {
+        panic!("expected a modified source");
+    };
+    assert_eq!(sources[&source], original);
+    assert_eq!(need.cache_key.expect("cache enabled").base_sha, base_sha);
+}
+
+#[test]
 fn in_memory_base_matches_worktree_base_snapshot_on_modified_sources_and_markdown() {
     let (_tmp, root) = init_sample_repo();
     let clone_body = "export function computeReport(items: number[]): number {\n\
