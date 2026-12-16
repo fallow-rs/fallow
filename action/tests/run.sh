@@ -629,6 +629,16 @@ for code in 0 1 2 8 invalid; do
   fi
 done
 
+run_health_gate() {
+  local report=$1 command=$2
+  shift 2
+  : > "$gate_output"
+  (cd "$RUNNER_TMP" && env PATH="$RUNNER_TMP/bin:$PATH" MOCK_GATE_ENVELOPE="$report" \
+    INPUT_COMMAND="$command" INPUT_ROOT=. GITHUB_ENV="$RUNNER_TMP/env" GITHUB_OUTPUT="$gate_output" \
+    "$@" bash "$DIR/../scripts/analyze.sh" 2>&1)
+}
+source "$DIR/health-gates.sh" INPUT_ "$RUNNER_TMP/output" gates_failed gates_skipped
+
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"
   out=$(cd "$RUNNER_TMP" && env PATH="$RUNNER_TMP/bin:$PATH" MOCK_GATE_ENVELOPE="$RUNNER_TMP/0.json" \

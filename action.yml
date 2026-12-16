@@ -287,10 +287,10 @@ inputs:
     required: false
     default: 'false'
   min-severity:
-    description: 'Minimum health severity. Use moderate, high or critical.'
+    description: 'Set the minimum severity for complexity findings with a rule set to error. Use moderate, high or critical. Include complexity findings in the report.'
     required: false
   min-score:
-    description: 'Minimum health score from 0 to 100. Include complexity findings in the report.'
+    description: 'Minimum health score from 0 to 100. Include complexity findings. If you also set min-severity, either gate can fail the job.'
     required: false
   fail-on-empty-analysis:
     description: 'Fail the job when the run analyzed no source file at all, so every count it reports is zero because nothing was measured. Warns and passes by default, because a repository whose scope legitimately holds no source should keep passing.'

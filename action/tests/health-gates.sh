@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Each test runner supplies its input prefix, output file and gate keys.
+prefix=$1
+gate_output=$2
+failed_key=$3
+skipped_key=$4
+
+# Both CI jobs must use the report exit code, even when the report lists
+# fewer findings than the gate counted.
+check_health_gate() {
+  local command=$1 gate=$2 code=$3 outcome=$4
+  shift 4
+  local report="$RUNNER_TMP/gate.json" label="${command:-combined} $gate" out status
+  jq --arg gate "$gate" --argjson outcome "$outcome" --argjson code "$code" '
+    .exit_code = $code | .gate_outcomes = {($gate): $outcome}
+    | if .kind == "health" then
+        .findings = (if $gate == "health-findings" and $code == 1 then .findings[:1] else [] end)
+        | .summary.total_findings = (.findings | length)
+      else . end
+  ' "$DIR/../../action/tests/fixtures/${command:-combined}.json" > "$report"
+  out=$(run_health_gate "$report" "$command" "$@")
+  status=$?
+  if [ "$status" = "$code" ]; then
+    pass "$label exits $code"
+  else
+    fail "$label exits $code" "exit $status: $out"
+  fi
+  if [ "$gate" = health-coverage-gaps ]; then
+    assert_contains "$out" "fallow health --coverage-gaps" "$label explains coverage gaps"
+  fi
+  if [ "$code" = 1 ]; then
+    assert_contains "$(cat "$gate_output")" "$failed_key=$gate" "$label publishes a failure"
+  else
+    assert_contains "$(cat "$gate_output")" "$skipped_key=$gate" "$label publishes a skip"
+  fi
+}
+
+for command in health ""; do
+  check_health_gate "$command" health-coverage-gaps 1 '{"status":"fail","enforced":true}'
+done
+
+check_health_gate health health-min-severity 1 \
+  '{"status":"fail","enforced":true,"observed":1,"threshold_label":"high"}' \
+  "${prefix}MIN_SEVERITY=high"
+assert_not_contains "$(cat "$RUNNER_TMP/args")" "--complexity" "keep all default sections with only a severity gate"
+
+check_health_gate health health-min-severity 1 \
+  '{"status":"fail","enforced":true,"observed":1,"threshold_label":"high"}' \
+  "${prefix}SCORE=true" "${prefix}MIN_SEVERITY=high"
+assert_contains "$(cat "$RUNNER_TMP/args")" "--min-severity high" "pass the severity threshold"
+assert_contains "$(cat "$RUNNER_TMP/args")" "--score" "keep the score section"
+assert_contains "$(cat "$RUNNER_TMP/args")" "--complexity" "include findings for the severity gate"
+
+check_health_gate health health-min-severity 1 \
+  '{"status":"fail","enforced":true,"observed":1,"threshold_label":"high"}' \
+  "${prefix}MIN_SCORE=80" "${prefix}MIN_SEVERITY=high" "${prefix}ARGS=--complexity"
+if [ "$(grep -cx -- --complexity "$RUNNER_TMP/argv")" = 1 ]; then
+  pass "both thresholds accept an explicit complexity section"
+else
+  fail "both thresholds accept an explicit complexity section" "$(cat "$RUNNER_TMP/args")"
+fi
+
+check_health_gate health health-min-severity 1 \
+  '{"status":"fail","enforced":true,"observed":1,"threshold_label":"high"}' \
+  "${prefix}ARGS=--min-severity=high --effort=high"
+assert_contains "$(cat "$RUNNER_TMP/args")" "--complexity" "include findings when effort selects targets"
+
+check_health_gate health health-findings 1 \
+  '{"status":"fail","enforced":true,"observed":3,"threshold_label":"error"}' "${prefix}ARGS=--top 1"
+assert_contains "$(cat "$RUNNER_TMP/args")" "--top 1" "keep the report limit"
+
+check_health_gate health health-findings 0 '{"status":"skipped","enforced":false}' "${prefix}SCORE=true"
+assert_not_contains "$(cat "$RUNNER_TMP/args")" "--complexity" "keep a score-only report"

@@ -490,6 +490,16 @@ for code in 0 1 2 8 invalid; do
   fi
 done
 
+run_health_gate() {
+  local report=$1 command=$2
+  shift 2
+  rm -f "$gate_output"
+  run_generated_gitlab_fixture "$RUNNER_TMP" MOCK_GATE_ENVELOPE="$report" \
+    FALLOW_COMMAND="$command" FALLOW_FAIL_ON_FINDINGS=true "$@"
+}
+source "$DIR/../../action/tests/health-gates.sh" FALLOW_ "$RUNNER_TMP/fallow-gates.env" \
+  FALLOW_GATES_FAILED FALLOW_GATES_SKIPPED
+
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"
   out=$(run_generated_gitlab_fixture "$RUNNER_TMP" FALLOW_COMMAND="$command" \
