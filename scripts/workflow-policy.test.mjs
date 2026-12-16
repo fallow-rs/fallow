@@ -975,6 +975,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     "package(fallow-engine) & (test(changed_files::tests) | test(churn::tests) | test(repo_refs::tests) | test(write_guard::tests))",
     "binary_id(fallow-cli::integration) & test(/^exit_code_tests::.*null_device/)",
     "package(fallow-core) & test(symlink)",
+    "package(fallow-extract) & test(cache::model::)",
     "package(fallow-lsp) & test(windows_initialization_publishes_uri_safe_diagnostics)",
     "package(fallow-mcp) & test(completed_success_cleans_descendant_process_tree)",
     "package(fallow-process) & test(windows_job_object_terminates_descendants_without_taskkill_lookup)",
@@ -989,7 +990,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   assert.match(windowsRustJob, /name: nextest-junit-windows-rust/);
   assert.match(
     windowsRustJob,
-    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
+    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-extract -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
   );
   assert.match(windowsTypeAwareJob, /needs: changes/);
   assert.match(windowsTypeAwareJob, /if: "?needs\.changes\.outputs\.windows-type-aware == 'true'/);

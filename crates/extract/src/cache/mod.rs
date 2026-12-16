@@ -5,6 +5,8 @@
 //! hashing to detect changes.
 
 mod conversion;
+#[cfg(all(test, not(miri)))]
+mod model;
 mod store;
 mod types;
 

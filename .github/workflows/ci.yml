@@ -159,6 +159,8 @@ jobs:
               - 'scripts/nextest-run-tmpdir.sh'
               - 'rust-toolchain.toml'
             windows-rust:
+              - 'crates/extract/src/cache/store.rs'
+              - 'crates/extract/src/cache/model.rs'
               - 'crates/graph/src/graph/types.rs'
               - 'crates/core/src/discover/walk.rs'
               - 'crates/engine/src/type_aware_setup.rs'
@@ -915,6 +917,7 @@ jobs:
       #   - write confinement and the null device
       #   - report files sent to the null device
       #   - source and manifest symlink containment
+      #   - extract cache keys after case-only renames on NTFS
       #   - LSP diagnostic URI handling
       #   - MCP subprocess cleanup
       #   - CLI subprocess cleanup (the Windows Job Object test lives in
@@ -929,7 +932,7 @@ jobs:
         shell: bash
         run: >-
           cargo nextest run --profile ci
-          -p fallow-engine -p fallow-core -p fallow-lsp -p fallow-mcp
+          -p fallow-engine -p fallow-extract -p fallow-core -p fallow-lsp -p fallow-mcp
           -p fallow-process -p fallow-cli -p fallow-config -p fallow-types -p fallow-io
           -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall
           -E '(package(fallow-engine) & (test(changed_files::tests) | test(churn::tests) | test(repo_refs::tests) | test(write_guard::tests)))
@@ -938,6 +941,7 @@ jobs:
           | (binary_id(fallow-cli::integration) & test(/^exit_code_tests::.*null_device/))
           | (binary_id(fallow-cli::integration) & test(regression_flag_scope_tests::file_only_commands_recover_their_own_baseline))
           | (package(fallow-core) & test(symlink))
+          | (package(fallow-extract) & test(cache::model::))
           | (package(fallow-lsp) & test(windows_initialization_publishes_uri_safe_diagnostics))
           | (package(fallow-mcp) & test(completed_success_cleans_descendant_process_tree))
           | (package(fallow-process) & test(windows_job_object_terminates_descendants_without_taskkill_lookup))
@@ -956,7 +960,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Clippy platform-specific paths
-        run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
+        run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-extract -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
 
   # The drift harness runs in its own Windows job, in parallel with the job
   # above. It has the same trigger, so a change that the job above tests also
