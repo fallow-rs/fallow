@@ -23234,7 +23234,7 @@
         "example_files": [
           {
             "path": "src/index.ts",
-            "code": "// fallow-override-threshold-next-line maxCognitive=40\nexport function parse(input: string) {\n  return input.trim();\n}\n"
+            "code": "const fallback = \"unknown\";\n\n// fallow-override-threshold-next-line maxCognitive=40\nexport function parse(input: string) {\n  return input.trim() || fallback;\n}\n"
           }
         ],
         "example_base_files": [],
