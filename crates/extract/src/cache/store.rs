@@ -107,7 +107,7 @@ pub(super) fn working_set_eviction_message(
 
 /// Cached module information stored on disk.
 ///
-/// Entries are keyed on the ROOT-RELATIVE, forward-slash-normalised path, and
+/// Keys are root-relative paths with directory separators written as `/`, and
 /// the root is recorded once in the header. Absolute keys made the blob
 /// unusable anywhere but the directory that wrote it: a container job, a
 /// matrix over roots, a GitLab shell executor, or a plain `cp -Rp` to a
@@ -515,8 +515,8 @@ impl CacheStore {
         LAST_WORKING_SET_EVICTED_COUNT.with(Cell::get)
     }
 
-    /// Key `path` the way entries are stored: root-relative where possible,
-    /// forward-slash normalised.
+    /// Use a root-relative key where possible. Convert Windows separators
+    /// to slashes, preserving literal backslashes on Unix.
     ///
     /// A path outside the root keeps its own normalised spelling. It is still
     /// stable within one root, which is all a lookup needs, and no root-

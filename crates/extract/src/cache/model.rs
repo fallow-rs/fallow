@@ -221,6 +221,32 @@ fn distinct_paths_survive_a_case_only_rename_without_keeping_the_old_key() {
     run(&[(Step::Rename, ParseNeeds::empty())]);
 }
 
+#[test]
+fn retain_paths_keeps_a_distinct_file_that_differs_only_in_case() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let old = root.join("Card.tsx");
+    let current = root.join("card.tsx");
+    fs::write(&old, "").unwrap();
+    if current.exists() {
+        return; // A case-insensitive volume cannot hold both files.
+    }
+    fs::write(&current, "").unwrap();
+    let mut store = CacheStore::new(root);
+    for path in [&old, &current] {
+        store.insert(
+            path,
+            super::module_to_cached_from_parts(&ModuleInfo::empty(FileId(0)), 0, 0),
+        );
+    }
+    store.retain_paths(&[DiscoveredFile {
+        path: current,
+        id: FileId(0),
+        size_bytes: 0,
+    }]);
+    assert!(store.get_by_path_only(&old).is_some());
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(8))]
     #[test]
