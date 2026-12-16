@@ -137,9 +137,6 @@ pub(super) fn prepare_health_findings(
         .flags
         .contains(HealthGateFlags::FAIL_ON_FINDINGS);
     let mut threshold_overrides = threshold_state_tracker.into_rows(|path, line| {
-        if input.config.rules.invalid_threshold_override == Severity::Off {
-            return None;
-        }
         if input.diff_index.is_some_and(|diff| {
             !super::filters::unit_overlaps_diff(diff, &input.config.root, (path, line, 1))
         }) {

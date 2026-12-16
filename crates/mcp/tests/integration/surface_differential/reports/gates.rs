@@ -203,24 +203,16 @@ fn health_threshold_override_selection() {
         "// fallow-override-threshold-next-line maxCognitive=no -- parser\nexport const tiny = 1;\n",
     )
     .unwrap();
-    let check = |level: &str, selection: &str| {
-        fs::write(
-            run.root.join(".fallowrc.json"),
-            json!({
-                "rules": {rule: level},
-                "overrides": [{"files": ["src/**"], "rules": {rule: "error"}}]
-            })
-            .to_string(),
-        )
-        .unwrap();
-        compare(
-            &run,
-            &["health", "--explain", "--only-rules", selection],
-            "analyze",
-            json!({"kind":"health","only_rules":[selection]}),
-        )
+    let set_rules = |config: Value| {
+        fs::write(run.root.join(".fallowrc.json"), config.to_string()).unwrap();
     };
-    let report = check("warn", "suppressions");
+    set_rules(json!({"rules": {rule: "error"}}));
+    let report = compare(
+        &run,
+        &["health", "--explain", "--only-rules", "suppressions"],
+        "analyze",
+        json!({"kind":"health","only_rules":["suppressions"]}),
+    );
     failed(&report, "health-findings");
     assert_eq!(report["summary"]["total_findings"], 1);
     assert_eq!(report["findings"][0]["rule"], rule);
@@ -237,7 +229,25 @@ fn health_threshold_override_selection() {
         score["gate_outcomes"]["health-findings"]["observed"],
         report["gate_outcomes"]["health-findings"]["observed"]
     );
-    let off = check("off", rule);
+    set_rules(json!({
+        "rules": {rule: "off"},
+        "overrides": [{"files": ["src/**"], "rules": {rule: "error"}}]
+    }));
+    let scoped = compare(
+        &run,
+        &["health", "--explain"],
+        "analyze",
+        json!({"kind":"health"}),
+    );
+    assert_eq!(scoped["summary"]["by_rule"][rule], 1);
+
+    set_rules(json!({"rules": {rule: "off"}}));
+    let off = compare(
+        &run,
+        &["health", "--explain", "--only-rules", rule],
+        "analyze",
+        json!({"kind":"health","only_rules":[rule]}),
+    );
     assert_eq!(off["findings"], json!([]));
     assert_eq!(off["exit_code"], 0);
     assert!(
