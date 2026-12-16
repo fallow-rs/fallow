@@ -896,6 +896,7 @@ fn run_dead_code_and_duplication_with_project_artifacts(
                 retain_graph: input.retain_dead_code_artifacts,
                 changed_files: input.changed_files.cloned(),
                 collect_source_fingerprints: false,
+                collect_file_hashes: false,
             },
         )
         .map_err(|err| {

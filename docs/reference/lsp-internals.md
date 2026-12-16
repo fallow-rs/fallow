@@ -44,12 +44,20 @@ lifecycle behavior.
   editors show stderr as error output. `RUST_LOG` selects more detail.
 - Convert paths through the LSP path helpers. Never construct document URIs by
   string concatenation.
-- Publish only results that still match the current document version.
+- The results of a run go onto a document, or are served for it, only when
+  its buffer has the content that the run read. See "Diagnostic metadata and
+  document staleness".
+- Every map that the server keys by document uses
+  `document_state::document_key`: the URI that `Uri::from_file_path` gives
+  for the path of the file. Each message to the client about an open
+  document uses the URI spelling of the client
+  (`DocumentState::client_uri`).
 - Push and pull diagnostic clients must receive one coherent diagnostic set,
   including clears for stale findings.
 - `publish.rs` decides what a run sends, and the server and the
-  `lsp_save_publish` lab bench share it. A run skips a URI when its filtered
-  diagnostics and its document version equal the pull-cache entry. The
+  `lsp_save_publish` lab bench share it. A run skips a document when its
+  filtered diagnostics, its document version and its content hash equal the
+  pull-cache entry. The
   `workspace/diagnostic/refresh` request goes out only when the cache changed.
   `didClose` marks the cache entry of the URI as not pushed, because the
   server clears the push diagnostics of an open document for a pull client.
@@ -268,29 +276,133 @@ fingerprint. The engine pipeline stamps it once, directly after detection, with
 all read that value. This id depends on the line and column, so it
 changes when code above the finding moves.
 
-`document_state::uri_is_stale` compares the captured disk-match state and
-version with the live document. A dirty initial buffer, a newer version, or a
-document closed during analysis prevents publication. A document opened during
-the run is publishable only if its current text matches disk. Files absent from
-both snapshots, including project manifests, remain valid cross-file targets.
-Keep these checks shared by publishing and cached diagnostic cleanup.
-A document state is the pair of its open generation and its version. The
-server counts each `didOpen` over all documents, because a client starts the
-version again on each open. So a buffer that is closed, opened again and
-edited during a run never matches the snapshot by its version alone.
+### Document identity
 
-The disk match and the `PositionMapper` read a file without its leading UTF-8
-byte order mark, because the editor buffer and the analysis byte columns do
-not count the mark. A second leading U+FEFF is text, so they keep it.
+A client can spell the URI of one file in more than one valid way. The `url`
+crate, which Zed and Helix use, leaves `(`, `)`, `+` and `@` as they are, and
+`Uri::from_file_path` percent-encodes them. VS Code sends a lower-case drive
+letter on Windows (`file:///c%3A/`), and `Uri::from_file_path` gives the upper
+case. `Uri` compares as a string. `document_state::document_key` therefore
+converts a `file` URI to its path and back with `Uri::from_file_path`, which
+is also the function that every diagnostic producer uses. The open documents,
+the pull cache, the set of documents with diagnostics and the run evidence
+all use this key. A URI of another scheme is its own key and has no file
+path. The path of a key equals the path that the analysis reports, so code
+actions, code lenses and hovers compare paths through the key.
 
-A run reads the file of an open document only when the buffer is not known to
-match the disk. `DocumentState::known_clean` is set by `didSave` and by a disk
-read that confirms the match for that version. An edit makes a new state
-without the flag, and a watched-file event for the URI clears it. The reads
-run on the blocking pool after the documents lock is dropped. A watched-file
-event bumps a disk generation under the documents write lock, and the run
-compares that generation under the same lock before it sets the flag. So a
-read that is older than a watched-file event never marks a buffer clean.
+A `textDocument/publishDiagnostics` for an open document carries
+`DocumentState::client_uri`, the spelling of the last `didOpen` or
+`didChange`, because a client may not recognise another spelling. A closed
+file gets the key. The edits of a code action use the URI of the request.
+Locations of other files in `relatedInformation` and in a reference lens use
+`Uri::from_file_path`.
+
+### Document staleness
+
+The analysis reads files from disk. Its results belong to a document only
+when the buffer has the content that the analysis read. The check compares
+content hashes, never document versions: a client starts the version again on
+each open, and a buffer that the user edited and restored has a new version
+and the old content.
+
+`DocumentState::content_hash` is `fallow_api::editor_source_hash` of the
+buffer. `RunEvidence::content(key)` is the hash of the content that the
+results of a run belong to, or `None` when the run does not prove one
+content:
+
+- A source file that the analysis parsed: the `content_hash` of its module,
+  the hash of the bytes that the parse read (or that a cache entry recorded
+  for the module that the run used).
+  `EditorDeadCodeAnalysisOutput::source_hashes` carries it out of
+  `EditorAnalysisSession::analyze_project_with_changed_files`. When the
+  document was open at the start of the run, the disk content at that moment
+  must have the same hash.
+- A file that the analysis reads without a parse, such as a `package.json`,
+  a config file or a `pnpm-workspace.yaml`: the server reads the file after
+  the run. That content counts only when the file did not change during the
+  run: the disk had the same content at the start of the run, or, for a
+  document that was not open then, the timestamps of the file are settled
+  before the start of the run (`SourceFingerprint::is_settled_before`, the
+  three-second rule of the parse cache).
+
+`document_state::uri_is_stale` uses it for publishing:
+
+- an open document is stale unless `RunEvidence::proves` its buffer;
+- a document that was open at the start of the run and is closed now is
+  stale, and the next run publishes for the closed file;
+- a file that was never open is not stale. Its diagnostics describe the file
+  on disk, for example a `package.json` with an unlisted dependency.
+
+A stale document gets no publish and keeps its last cache entry. A publish
+for an open document carries the version of the buffer at publish time. The
+withdrawal of every finding under `requireConfigFile` does not depend on the
+content of a file, so no document is stale for it.
+
+The same check gates each request that puts a position of the last run onto
+a buffer. `LspAnalysisSnapshot::evidence` keeps the evidence of the run:
+
+- code lenses and hovers answer nothing for a buffer that the evidence does
+  not prove;
+- the suppress actions (absent props, constant parameters, namespace escapes,
+  test-only exports, low-signal tests and security candidates) are offered
+  only for an open document that the evidence proves
+  (`CodeActionInput::with_current_source`). The remove-export quick fix
+  parses the live buffer, so it has no gate.
+
+What the evidence does not prove:
+
+- The duplication pass and the type-aware sidecar read a file at another
+  moment of the run than the parse. A file that changes between these reads
+  and has, at the parse, the content of the buffer and of the start of the
+  run (content A, then B, then A again within one run) can get a clone range
+  or a refined finding of content B.
+- For a file without a parse, the two disk reads of the server stand in for
+  the read of the analysis. The same A, B, A change within one run is not
+  seen. The timestamp rule also trusts the clock and the timestamps of the
+  filesystem.
+- The findings of a file depend on other files, such as the importers of an
+  export. The check is about the positions in the file, not about the
+  content of the other files.
+
+The disk read of the server and `PositionMapper` drop the leading UTF-8 byte
+order mark, as the parse does, because the editor buffer and the analysis
+byte columns do not count the mark. A second leading U+FEFF is text.
+
+At the start of a run the server reads the file of each open document.
+`DocumentState::known_clean` saves that read: it is set by `didSave` and by a
+disk read that confirms the match for the content of the buffer. An edit
+makes a new state without the flag, and a watched-file event for the document
+clears it. The server trusts the flag only for a client that registered a
+file watcher. A client without one never reports that another tool rewrote a
+file, so each run reads the file of each open document. The reads run on the
+blocking pool after the documents lock is dropped. A watched-file event bumps
+a disk generation under the documents write lock, and the run compares that
+generation under the same lock before it sets the flag. So a read that is
+older than a watched-file event never marks a buffer clean.
+
+### Pull diagnostics
+
+Each cache entry holds the hash of the content that its diagnostics were
+computed for, and a revision that changes when the diagnostic list changes.
+The revision is the `resultId` of a `textDocument/diagnostic` report. A
+document without an entry has no finding, with the `resultId` `0`.
+`DiagnosticCache::pull` answers a request:
+
+| Buffer | `previousResultId` | Report |
+|---|---|---|
+| has the content of the entry, or the document is not open | the revision | `unchanged` |
+| has the content of the entry, or the document is not open | other or none | `full` with the diagnostics and the `resultId` |
+| has other content | the revision | `unchanged` |
+| has other content | other or none | `full` with no diagnostics and no `resultId` |
+
+For a buffer with other content, the server has no range that is valid. A
+client that holds the cached result keeps it and moves its markers with the
+edits, as a push client does with the last published diagnostics. A client
+that holds nothing gets nothing, as a push client gets no publish for a
+buffer that no run has read. The server never sends the ranges of other
+content as a new result. The next run that reads the content of the buffer
+changes the entry, and the `workspace/diagnostic/refresh` request makes the
+client pull again.
 
 ## Editor parity boundary
 

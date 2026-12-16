@@ -9,6 +9,8 @@ pub use fallow_types::extract::{ModuleInfo, ParseResult, SourceReadFailure};
 
 type CacheStore = fallow_extract::cache::CacheStore;
 
+pub use fallow_extract::source_content_hash;
+
 /// Parse the `fallow-ignore-next-line` and `fallow-ignore-file` comments of
 /// the raw source text of the file at `path`. Unknown tokens are dropped. A
 /// marker inside a string or template literal of the file's scripts has no

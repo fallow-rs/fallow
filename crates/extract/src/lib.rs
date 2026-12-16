@@ -208,6 +208,17 @@ fn strip_bom(source: &str) -> &str {
     source.strip_prefix(BOM_CHAR).unwrap_or(source)
 }
 
+/// The value of [`ModuleInfo::content_hash`] for a file with the content
+/// `raw_source`: the hash of the source without its leading byte order mark.
+///
+/// A caller that holds another copy of a file, such as an editor buffer,
+/// compares this value with the hash of a parsed module to learn whether the
+/// parse read the same content.
+#[must_use]
+pub fn source_content_hash(raw_source: &str) -> u64 {
+    xxhash_rust::xxh3::xxh3_64(strip_bom(raw_source).as_bytes())
+}
+
 /// The optional facts that a parse run must give for each module.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ParseNeeds {

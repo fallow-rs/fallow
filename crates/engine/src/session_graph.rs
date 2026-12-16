@@ -86,8 +86,12 @@ impl AnalysisSession {
     ///
     /// Returns an error if parsing or analysis fails.
     pub fn analyze_dead_code_keeping_graph(&self) -> EngineResult<DeadCodeAnalysisArtifacts> {
-        self.analyze_dead_code_with_reuse_artifacts(false, GraphChoice::GraphOnly, false)
-            .map(SharedDeadCodeAnalysisArtifacts::into_owned)
+        self.analyze_dead_code_with_reuse_artifacts(
+            false,
+            GraphChoice::GraphOnly,
+            crate::session::DeadCodeRetention::default(),
+        )
+        .map(SharedDeadCodeAnalysisArtifacts::into_owned)
     }
 
     /// Build the module graph of this session without the dead-code

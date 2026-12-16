@@ -76,6 +76,7 @@ impl AnalysisSession {
                 graph: retain_graph.into(),
                 retain_modules: need_complexity,
                 retain_files: need_complexity,
+                collect_file_hashes: false,
                 cancellation,
             })
         };

@@ -56,6 +56,7 @@ fn analyze_project_root_for_test(
         config_messages,
         package_scopes: &mut package_scopes,
         unmatched_config_patterns: &mut unmatched_config_patterns,
+        source_hashes: &mut FxHashMap::default(),
     })
     .expect("project analysis succeeds");
     *merged_results = merged_analysis.results;
@@ -2520,8 +2521,7 @@ async fn analysis_complete_notification_reports_dropped_changed_since_scope() {
             }
         }
     };
-    let version_snapshot = VersionSnapshot::default();
-    let apply_output = backend.apply_analysis_output(invalid, root, &version_snapshot);
+    let apply_output = backend.apply_analysis_output(invalid, root, StartSnapshot::default(), 0);
     let ((), notification) = tokio::join!(apply_output, receive_completion);
     let params = notification
         .params()
@@ -2586,20 +2586,14 @@ fn issue_type_mapping_codes_are_singular() {
 async fn install_document(backend: &FallowLspServer, uri: &Uri, version: i32, text: &str) {
     backend.documents.write().await.insert(
         uri.clone(),
-        DocumentState::new(0, version, text.to_string()),
+        DocumentState::new(uri.clone(), version, text.to_string()),
     );
 }
 
-fn snapshot_for(uri: &Uri, version: i32) -> VersionSnapshot {
-    std::iter::once((
-        uri.clone(),
-        DocumentSnapshot {
-            open_generation: 0,
-            version,
-            matches_disk: true,
-        },
-    ))
-    .collect()
+/// The evidence of a run that read `text` for the document `uri`, which was
+/// open when the run started.
+fn snapshot_for(uri: &Uri, text: &str) -> RunEvidence {
+    RunEvidence::for_text(uri, text)
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -2609,7 +2603,7 @@ async fn publish_emits_when_live_version_equals_snapshot() {
 
     let uri = "file:///fresh.ts".parse::<Uri>().unwrap();
     install_document(backend, &uri, 1, "v1").await;
-    let snapshot = snapshot_for(&uri, 1);
+    let snapshot = snapshot_for(&uri, "v1");
 
     let mut diags_by_file: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
     diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
@@ -2636,7 +2630,7 @@ async fn publish_skips_uri_when_opened_mid_run() {
     let backend = service.inner();
 
     let uri = "file:///opened-mid-run.ts".parse::<Uri>().unwrap();
-    let snapshot: VersionSnapshot = FxHashMap::default();
+    let snapshot = RunEvidence::default();
 
     install_document(backend, &uri, 1, "v1").await;
 
@@ -2659,28 +2653,22 @@ async fn publish_skips_uri_when_opened_mid_run() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn publish_caches_diagnostics_for_uri_opened_mid_run_when_buffer_matches_disk() {
-    let temp = tempfile::tempdir().expect("tempdir should be created");
-    let file_path = temp.path().join("opened-mid-run.ts");
-    std::fs::write(&file_path, "export const value = 1;\n")
-        .expect("fixture file should be written");
-
+async fn publish_caches_diagnostics_for_uri_opened_mid_run_when_the_run_parsed_its_content() {
     let (service, _) = LspService::build(FallowLspServer::new).finish();
     let backend = service.inner();
-    let uri = Uri::from_file_path(&file_path).expect("temp path should convert to file URI");
-    let snapshot: VersionSnapshot = FxHashMap::default();
-
-    install_document(backend, &uri, 1, "export const value = 1;\n").await;
+    let uri = "file:///work/opened-mid-run.ts".parse::<Uri>().unwrap();
+    let text = "export const value = 1;\n";
+    install_document(backend, &uri, 1, text).await;
 
     let mut diags_by_file: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
     diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
     backend
-        .publish_collected_diagnostics(diags_by_file, &snapshot)
+        .publish_collected_diagnostics(diags_by_file, &RunEvidence::for_parsed_text(&uri, text))
         .await;
 
     assert!(
         backend.cached_diagnostics.read().await.contains_key(&uri),
-        "opened-mid-run URI should update the pull cache when the live buffer matches disk",
+        "a document opened during the run gets the diagnostics when the run parsed its content",
     );
 }
 
@@ -2707,7 +2695,7 @@ async fn publish_threads_snapshot_version_to_client() {
 
     let uri = "file:///versioned.ts".parse::<Uri>().unwrap();
     install_document(backend, &uri, 7, "v7").await;
-    let snapshot = snapshot_for(&uri, 7);
+    let snapshot = snapshot_for(&uri, "v7");
 
     let mut diags_by_file: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
     diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
@@ -2769,7 +2757,7 @@ async fn publish_requests_workspace_diagnostic_refresh_when_client_pulls() {
     backend.client_pulls.store(true, Ordering::SeqCst);
     let uri = "file:///refresh.ts".parse::<Uri>().unwrap();
     install_document(backend, &uri, 1, "v1").await;
-    let snapshot = snapshot_for(&uri, 1);
+    let snapshot = snapshot_for(&uri, "v1");
     let mut diags_by_file: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
     diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
 
@@ -2841,7 +2829,7 @@ async fn publish_pushes_unopened_file_diagnostics_when_client_pulls() {
     diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
 
     let mut socket = socket;
-    let snapshot = FxHashMap::default();
+    let snapshot = RunEvidence::default();
     let publish = backend.publish_collected_diagnostics(diags_by_file, &snapshot);
     let client = async {
         let mut saw_publish = false;
@@ -2913,7 +2901,7 @@ async fn open_files_keep_push_when_client_never_pulls() {
     // `client_pulls` is intentionally NOT set: this client never pulls.
     let uri = "file:///never-pulled.ts".parse::<Uri>().unwrap();
     install_document(backend, &uri, 1, "v1").await;
-    let snapshot = snapshot_for(&uri, 1);
+    let snapshot = snapshot_for(&uri, "v1");
     let mut diags_by_file: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
     diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
 
@@ -2986,7 +2974,7 @@ async fn security_diagnostics_push_when_client_never_pulls() {
     // `client_pulls` is intentionally NOT set: this client never pulls.
     let uri = "file:///render.ts".parse::<Uri>().unwrap();
     install_document(backend, &uri, 1, "doRender();").await;
-    let snapshot = snapshot_for(&uri, 1);
+    let snapshot = snapshot_for(&uri, "doRender();");
 
     let finding = fallow_api::editor_results::SecurityFinding {
         finding_id: String::new(),
@@ -3153,7 +3141,7 @@ async fn mid_run_first_pull_reclears_pushed_live_diagnostics() {
     let backend = service.inner();
     let uri = "file:///pull-race.ts".parse::<Uri>().unwrap();
     install_document(backend, &uri, 1, "v1").await;
-    let snapshot = snapshot_for(&uri, 1);
+    let snapshot = snapshot_for(&uri, "v1");
     let mut diags_by_file: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
     diags_by_file.insert(uri.clone(), vec![make_diagnostic()]);
 
@@ -3238,14 +3226,15 @@ async fn text_document_diagnostic_returns_cached_diagnostics_after_open_refresh(
 
     let backend = service.inner();
     let uri = "file:///cached-after-open.ts".parse::<Uri>().unwrap();
-    backend
-        .cached_diagnostics
-        .write()
-        .await
-        .insert(uri.clone(), None, vec![make_diagnostic()]);
+    backend.cached_diagnostics.write().await.insert(
+        uri.clone(),
+        None,
+        Some(document_state::buffer_hash("export const value = 1;")),
+        vec![make_diagnostic()],
+    );
     backend.documents.write().await.insert(
         uri.clone(),
-        DocumentState::new(0, 1, "export const value = 1;".to_string()),
+        DocumentState::new(uri.clone(), 1, "export const value = 1;".to_string()),
     );
 
     let diagnostics = Request::build("textDocument/diagnostic")
@@ -3479,7 +3468,7 @@ async fn stale_clearing_skips_uri_when_live_version_advanced() {
 
     let uri = "file:///clearing.ts".parse::<Uri>().unwrap();
     install_document(backend, &uri, 1, "v1").await;
-    let snapshot_v1 = snapshot_for(&uri, 1);
+    let snapshot_v1 = snapshot_for(&uri, "v1");
 
     let mut first_run: FxHashMap<Uri, Vec<Diagnostic>> = FxHashMap::default();
     first_run.insert(uri.clone(), vec![make_diagnostic()]);
@@ -3561,6 +3550,7 @@ fn muted_analysis_output(source: &Path) -> BlockingAnalysisOutput {
         changed_since_scope: None,
         package_scopes: Vec::new(),
         parse_work: analysis::RunParseWork::default(),
+        source_hashes: FxHashMap::default(),
     }
 }
 
@@ -3626,8 +3616,7 @@ async fn initialization_mutes_the_same_diagnostics_for_push_and_pull() {
         }
     };
     let output = muted_analysis_output(&source);
-    let version_snapshot = VersionSnapshot::default();
-    let apply = backend.apply_analysis_output(output, &root, &version_snapshot);
+    let apply = backend.apply_analysis_output(output, &root, StartSnapshot::default(), 0);
     let ((), (pushed, completion)) = tokio::join!(apply, receive_protocol_output);
 
     let cached = backend.cached_diagnostics.read().await;
@@ -3832,115 +3821,6 @@ fn filter_disabled_diagnostics_keeps_codeless_diagnostics() {
         result.len(),
         1,
         "diagnostics without a code must always pass through"
-    );
-}
-
-// -------------------------------------------------------------------------
-// uri_is_stale
-// -------------------------------------------------------------------------
-
-fn make_doc(version: i32, text: &str) -> DocumentState {
-    DocumentState::new(0, version, text.to_string())
-}
-
-fn clean_snapshot(uri: &Uri, version: i32) -> VersionSnapshot {
-    std::iter::once((
-        uri.clone(),
-        DocumentSnapshot {
-            open_generation: 0,
-            version,
-            matches_disk: true,
-        },
-    ))
-    .collect()
-}
-
-fn dirty_snapshot(uri: &Uri, version: i32) -> VersionSnapshot {
-    std::iter::once((
-        uri.clone(),
-        DocumentSnapshot {
-            open_generation: 0,
-            version,
-            matches_disk: false,
-        },
-    ))
-    .collect()
-}
-
-#[test]
-fn uri_is_stale_same_version_and_clean_snapshot_is_not_stale() {
-    let uri: Uri = "file:///a.ts".parse().unwrap();
-    let snapshot = clean_snapshot(&uri, 5);
-    let mut live: FxHashMap<Uri, DocumentState> = FxHashMap::default();
-    live.insert(uri.clone(), make_doc(5, "content"));
-
-    assert!(
-        !uri_is_stale(&uri, &snapshot, &live),
-        "same version + clean snapshot = not stale"
-    );
-}
-
-#[test]
-fn uri_is_stale_advanced_version_is_stale() {
-    let uri: Uri = "file:///a.ts".parse().unwrap();
-    let snapshot = clean_snapshot(&uri, 3);
-    let mut live: FxHashMap<Uri, DocumentState> = FxHashMap::default();
-    live.insert(uri.clone(), make_doc(4, "edited"));
-
-    assert!(
-        uri_is_stale(&uri, &snapshot, &live),
-        "live version > snapshot version is stale (user edited mid-run)"
-    );
-}
-
-#[test]
-fn uri_is_stale_closed_mid_run_is_stale() {
-    let uri: Uri = "file:///closed.ts".parse().unwrap();
-    let snapshot = clean_snapshot(&uri, 1);
-    let live: FxHashMap<Uri, DocumentState> = FxHashMap::default();
-
-    assert!(
-        uri_is_stale(&uri, &snapshot, &live),
-        "URI in snapshot but absent from live documents is stale (closed mid-run)"
-    );
-}
-
-#[test]
-fn uri_is_stale_absent_from_both_is_not_stale() {
-    let uri: Uri = "file:///package.json".parse().unwrap();
-    let snapshot: VersionSnapshot = FxHashMap::default();
-    let live: FxHashMap<Uri, DocumentState> = FxHashMap::default();
-
-    assert!(
-        !uri_is_stale(&uri, &snapshot, &live),
-        "URI absent from both snapshot and live (e.g. package.json) must not be stale"
-    );
-}
-
-#[test]
-fn uri_is_stale_reopened_document_at_the_snapshot_version_is_stale() {
-    let uri: Uri = "file:///reopened.ts".parse().unwrap();
-    let snapshot = clean_snapshot(&uri, 2);
-    let mut reopened = make_doc(2, "edited after reopen");
-    reopened.open_generation = 1;
-    let live: FxHashMap<Uri, DocumentState> = std::iter::once((uri.clone(), reopened)).collect();
-
-    assert!(
-        uri_is_stale(&uri, &snapshot, &live),
-        "a buffer from a later open must not match the snapshot by version alone",
-    );
-}
-
-#[test]
-fn uri_is_stale_dirty_snapshot_is_stale() {
-    let uri: Uri = "file:///dirty.ts".parse().unwrap();
-    let snapshot = dirty_snapshot(&uri, 1);
-    let mut live: FxHashMap<Uri, DocumentState> = FxHashMap::default();
-    live.insert(uri.clone(), make_doc(1, "buffer content"));
-
-    assert!(
-        uri_is_stale(&uri, &snapshot, &live),
-        "snapshot with matches_disk=false must be treated as stale"
     );
 }
 
@@ -4363,11 +4243,11 @@ async fn unchanged_diagnostics_are_not_published_again() {
     };
 
     backend
-        .publish_collected_diagnostics(run(), &VersionSnapshot::default())
+        .publish_collected_diagnostics(run(), &RunEvidence::default())
         .await;
     let first = drain_client_messages(&mut socket).await;
     backend
-        .publish_collected_diagnostics(run(), &VersionSnapshot::default())
+        .publish_collected_diagnostics(run(), &RunEvidence::default())
         .await;
     let second = drain_client_messages(&mut socket).await;
 
@@ -4396,12 +4276,12 @@ async fn same_diagnostics_publish_again_for_a_new_document_version() {
 
     install_document(backend, &uri, 1, "v1").await;
     backend
-        .publish_collected_diagnostics(run(), &snapshot_for(&uri, 1))
+        .publish_collected_diagnostics(run(), &snapshot_for(&uri, "v1"))
         .await;
     let first = drain_client_messages(&mut socket).await;
     install_document(backend, &uri, 2, "v1").await;
     backend
-        .publish_collected_diagnostics(run(), &snapshot_for(&uri, 2))
+        .publish_collected_diagnostics(run(), &snapshot_for(&uri, "v1"))
         .await;
     let second = drain_client_messages(&mut socket).await;
 
@@ -4434,11 +4314,11 @@ async fn pull_refresh_is_skipped_when_no_diagnostics_changed() {
     };
 
     backend
-        .publish_collected_diagnostics(run(), &VersionSnapshot::default())
+        .publish_collected_diagnostics(run(), &RunEvidence::default())
         .await;
     let first = drain_client_messages(&mut socket).await;
     backend
-        .publish_collected_diagnostics(run(), &VersionSnapshot::default())
+        .publish_collected_diagnostics(run(), &RunEvidence::default())
         .await;
     let second = drain_client_messages(&mut socket).await;
 
@@ -4493,7 +4373,7 @@ async fn pull_client_gets_diagnostics_pushed_again_after_open_and_close() {
     };
 
     backend
-        .publish_collected_diagnostics(run(), &VersionSnapshot::default())
+        .publish_collected_diagnostics(run(), &RunEvidence::default())
         .await;
     open_document(backend, &uri, 1, "export const value = 1;").await;
     backend
@@ -4502,7 +4382,7 @@ async fn pull_client_gets_diagnostics_pushed_again_after_open_and_close() {
         })
         .await;
     backend
-        .publish_collected_diagnostics(run(), &VersionSnapshot::default())
+        .publish_collected_diagnostics(run(), &RunEvidence::default())
         .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     let messages = received.lock().unwrap().clone();
@@ -4542,20 +4422,36 @@ async fn save_document(backend: &FallowLspServer, uri: &Uri) {
         .await;
 }
 
+/// The disk reads of the next run, for a client that reports file changes.
 async fn pending_disk_reads(backend: &FallowLspServer) -> usize {
-    partition_document_snapshot(&*backend.documents.read().await)
+    partition_document_snapshot(&*backend.documents.read().await, true)
         .1
         .len()
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn saved_documents_need_no_disk_read() {
-    let dir = tempfile::tempdir().expect("temp dir");
+/// A server without a root, for a client that registered a file watcher.
+fn watching_backend() -> LspService<FallowLspServer> {
     let (service, _socket) = LspService::build(FallowLspServer::new).finish();
     let backend = service.inner();
     backend
         .startup_analysis_started
         .store(true, Ordering::SeqCst);
+    backend
+        .watched_file_registration
+        .store(true, Ordering::SeqCst);
+    service
+}
+
+/// The hash of a file with the content `text`.
+fn disk_content(text: &str) -> u64 {
+    document_state::buffer_hash(text)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn saved_documents_need_no_disk_read() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let service = watching_backend();
+    let backend = service.inner();
     let first = write_open_document_fixture(dir.path(), "first.ts", "export const a = 1;\n");
     let second = write_open_document_fixture(dir.path(), "second.ts", "export const b = 1;\n");
     open_document(backend, &first, 1, "export const a = 1;\n").await;
@@ -4575,18 +4471,22 @@ async fn saved_documents_need_no_disk_read() {
         0,
         "a saved buffer equals the file on disk, so a run reads no file for it",
     );
-    let snapshot = backend.snapshot_document_versions().await;
-    assert!(snapshot.values().all(|state| state.matches_disk));
+    let snapshot = backend.snapshot_documents().await;
+    assert_eq!(
+        snapshot[&first],
+        Some(disk_content("export const a = 1;\n"))
+    );
+    assert_eq!(
+        snapshot[&second],
+        Some(disk_content("export const b = 1;\n"))
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn edit_or_watched_change_after_save_needs_a_disk_read_again() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let (service, _socket) = LspService::build(FallowLspServer::new).finish();
+    let service = watching_backend();
     let backend = service.inner();
-    backend
-        .startup_analysis_started
-        .store(true, Ordering::SeqCst);
     let edited = write_open_document_fixture(dir.path(), "edited.ts", "export const a = 1;\n");
     let touched = write_open_document_fixture(dir.path(), "touched.ts", "export const b = 1;\n");
     open_document(backend, &edited, 1, "export const a = 1;\n").await;
@@ -4612,13 +4512,15 @@ async fn edit_or_watched_change_after_save_needs_a_disk_read_again() {
         .await;
 
     assert_eq!(pending_disk_reads(backend).await, 2);
-    let snapshot = backend.snapshot_document_versions().await;
-    assert!(
-        !snapshot[&edited].matches_disk,
+    let snapshot = backend.snapshot_documents().await;
+    assert_eq!(
+        snapshot[&edited],
+        Some(disk_content("export const a = 1;\n")),
         "the edited buffer differs from disk"
     );
-    assert!(
-        !snapshot[&touched].matches_disk,
+    assert_eq!(
+        snapshot[&touched],
+        Some(disk_content("export const b = 2;\n")),
         "another tool changed the file under the buffer",
     );
 }
@@ -4626,11 +4528,8 @@ async fn edit_or_watched_change_after_save_needs_a_disk_read_again() {
 #[tokio::test(flavor = "current_thread")]
 async fn watched_event_without_a_content_change_keeps_the_saved_buffer_proven() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let (service, _socket) = LspService::build(FallowLspServer::new).finish();
+    let service = watching_backend();
     let backend = service.inner();
-    backend
-        .startup_analysis_started
-        .store(true, Ordering::SeqCst);
     let touched = write_open_document_fixture(dir.path(), "touched.ts", "export const b = 1;\n");
     open_document(backend, &touched, 1, "export const b = 1;\n").await;
     save_document(backend, &touched).await;
@@ -4641,22 +4540,22 @@ async fn watched_event_without_a_content_change_keeps_the_saved_buffer_proven() 
         .await;
 
     assert_eq!(pending_disk_reads(backend).await, 0);
-    assert!(backend.snapshot_document_versions().await[&touched].matches_disk);
+    assert_eq!(
+        backend.snapshot_documents().await[&touched],
+        Some(disk_content("export const b = 1;\n"))
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_confirmed_disk_match_is_not_read_again() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let (service, _socket) = LspService::build(FallowLspServer::new).finish();
+    let service = watching_backend();
     let backend = service.inner();
-    backend
-        .startup_analysis_started
-        .store(true, Ordering::SeqCst);
     let uri = write_open_document_fixture(dir.path(), "opened.ts", "export const a = 1;\n");
     open_document(backend, &uri, 1, "export const a = 1;\n").await;
 
-    let first = backend.snapshot_document_versions().await;
-    assert!(first[&uri].matches_disk);
+    let first = backend.snapshot_documents().await;
+    assert_eq!(first[&uri], Some(disk_content("export const a = 1;\n")));
 
     assert_eq!(
         pending_disk_reads(backend).await,
@@ -4668,11 +4567,8 @@ async fn a_confirmed_disk_match_is_not_read_again() {
 #[tokio::test(flavor = "current_thread")]
 async fn watched_change_after_the_disk_reads_keeps_the_buffer_unproven() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let (service, _socket) = LspService::build(FallowLspServer::new).finish();
+    let service = watching_backend();
     let backend = service.inner();
-    backend
-        .startup_analysis_started
-        .store(true, Ordering::SeqCst);
     let uri = write_open_document_fixture(dir.path(), "watched.ts", "export const a = 1;\n");
     open_document(backend, &uri, 1, "export const a = 1;\n").await;
 
@@ -4681,7 +4577,7 @@ async fn watched_change_after_the_disk_reads_keeps_the_buffer_unproven() {
     // The watched-file handler clears the flag before the run takes the
     // documents lock to record its reads, which are now older than the disk.
     backend
-        .mark_documents_changed_on_disk(std::iter::once(&uri))
+        .mark_documents_changed_on_disk(std::iter::once(uri.clone()))
         .await;
     backend
         .remember_disk_matches(checked, generation, &mut snapshot)
@@ -4697,11 +4593,8 @@ async fn watched_change_after_the_disk_reads_keeps_the_buffer_unproven() {
 #[tokio::test(flavor = "current_thread")]
 async fn disk_read_of_a_closed_buffer_does_not_mark_its_reopen_clean() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let (service, _socket) = LspService::build(FallowLspServer::new).finish();
+    let service = watching_backend();
     let backend = service.inner();
-    backend
-        .startup_analysis_started
-        .store(true, Ordering::SeqCst);
     let uri = write_open_document_fixture(dir.path(), "reopened.ts", "export const a = 1;\n");
     open_document(backend, &uri, 1, "export const a = 1;\n").await;
 
@@ -5766,7 +5659,7 @@ fn absent_component_prop_editor_analysis_severity_and_live_suppression() {
             &diagnostic.range,
             crate::code_actions::DocumentText::new(&text, &lines),
         )
-        .with_current_absent_prop_source(&text),
+        .with_current_source(&text),
     )
     .expect("actions");
     assert_eq!(actions.len(), 1, "candidate has suppression only");
@@ -5932,7 +5825,7 @@ fn absent_prop_framework_code_comments_roundtrip_through_shared_analysis() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn absent_prop_actions_require_the_saved_analysed_document_version() {
+async fn absent_prop_actions_require_the_content_that_the_run_read() {
     let project = tempfile::tempdir().expect("project");
     let root = &dunce::canonicalize(project.path()).expect("canonical root");
     let card = root.join("Card.tsx");
@@ -5981,7 +5874,7 @@ async fn absent_prop_actions_require_the_saved_analysed_document_version() {
     *backend.root.write().await = Some(root.clone());
     *backend.analysis.write().await = Some(
         analysis::LspAnalysisSnapshot::new(results, duplication, vec![])
-            .with_document_versions(snapshot_for(&uri, 7)),
+            .with_evidence(snapshot_for(&uri, source)),
     );
     install_document(backend, &uri, 7, source).await;
     let request = || {
@@ -6025,13 +5918,13 @@ async fn absent_prop_actions_require_the_saved_analysed_document_version() {
         );
     }
     std::fs::write(&card, source).expect("restore saved declaration");
-    install_document(backend, &uri, 8, source).await;
+    install_document(backend, &uri, 9, source).await;
     assert!(
         backend
             .code_action(request())
             .await
-            .expect("newer version")
-            .is_none()
+            .expect("a newer version with the content of the run")
+            .is_some()
     );
 }
 

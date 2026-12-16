@@ -11,19 +11,28 @@ use ls_types::{Diagnostic, Uri};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::diagnostic_filter::filter_disabled_diagnostics;
-use crate::document_state::{DocumentState, VersionSnapshot, uri_is_stale};
+use crate::document_state::{Documents, RunEvidence, uri_is_stale};
 
-/// The last diagnostics sent for each URI, with the document version they
-/// went out with. Pull requests read it, and a run compares against it to
-/// skip URIs whose diagnostics did not change.
+/// The last diagnostics of each document, by document key, with the
+/// document version they went out with and the content they belong to. Pull
+/// requests read it, and a run compares against it to skip documents whose
+/// diagnostics did not change.
 #[derive(Debug, Default)]
 pub struct DiagnosticCache {
     entries: FxHashMap<Uri, CachedDiagnostics>,
+    /// The revision of the last changed diagnostic list.
+    revisions: u64,
 }
 
 #[derive(Debug)]
 struct CachedDiagnostics {
     version: Option<i32>,
+    /// The hash of the file content that the diagnostics were computed for.
+    /// `None` when the run did not prove one content.
+    content: Option<u64>,
+    /// Changes when the diagnostic list changes. It is the `resultId` of a
+    /// pull report.
+    revision: u64,
     diagnostics: Vec<Diagnostic>,
     /// The push namespace of the client holds these diagnostics. The server
     /// clears that namespace for an open document of a pull client, so the
@@ -31,37 +40,72 @@ struct CachedDiagnostics {
     pushed: bool,
 }
 
+/// What a `textDocument/diagnostic` request gets.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PullReport {
+    /// The diagnostics of the document, with the `resultId` when the server
+    /// has a result for the buffer.
+    Full {
+        result_id: Option<String>,
+        items: Vec<Diagnostic>,
+    },
+    /// The client keeps the result with this `resultId`.
+    Unchanged { result_id: String },
+}
+
+/// The `resultId` of a document without a cache entry: no finding.
+const NO_FINDINGS_REVISION: u64 = 0;
+
 impl DiagnosticCache {
-    pub fn get(&self, uri: &Uri) -> Option<&Vec<Diagnostic>> {
-        self.entries.get(uri).map(|entry| &entry.diagnostics)
+    #[cfg(test)]
+    pub(crate) fn get(&self, key: &Uri) -> Option<&Vec<Diagnostic>> {
+        self.entries.get(key).map(|entry| &entry.diagnostics)
     }
 
     #[cfg(test)]
-    pub(crate) fn contains_key(&self, uri: &Uri) -> bool {
-        self.entries.contains_key(uri)
+    pub(crate) fn contains_key(&self, key: &Uri) -> bool {
+        self.entries.contains_key(key)
     }
 
-    pub fn insert(&mut self, uri: Uri, version: Option<i32>, diagnostics: Vec<Diagnostic>) {
+    /// Store the diagnostics of `key`. The revision changes only when the
+    /// diagnostic list changes, so a pull client that holds the same list
+    /// gets an `unchanged` report.
+    pub fn insert(
+        &mut self,
+        key: Uri,
+        version: Option<i32>,
+        content: Option<u64>,
+        diagnostics: Vec<Diagnostic>,
+    ) {
+        let revision = match self.entries.get(&key) {
+            Some(entry) if entry.diagnostics == diagnostics => entry.revision,
+            _ => {
+                self.revisions += 1;
+                self.revisions
+            }
+        };
         self.entries.insert(
-            uri,
+            key,
             CachedDiagnostics {
                 version,
+                content,
+                revision,
                 diagnostics,
                 pushed: true,
             },
         );
     }
 
-    /// The client may no longer hold the pushed diagnostics for `uri`. The
+    /// The client may no longer hold the pushed diagnostics for `key`. The
     /// entry stays for pull requests, but the next run sends it again.
-    pub fn forget_push(&mut self, uri: &Uri) {
-        if let Some(entry) = self.entries.get_mut(uri) {
+    pub fn forget_push(&mut self, key: &Uri) {
+        if let Some(entry) = self.entries.get_mut(key) {
             entry.pushed = false;
         }
     }
 
-    pub fn remove(&mut self, uri: &Uri) {
-        self.entries.remove(uri);
+    pub fn remove(&mut self, key: &Uri) {
+        self.entries.remove(key);
     }
 
     #[cfg(all(test, windows))]
@@ -71,11 +115,64 @@ impl DiagnosticCache {
             .map(|(uri, entry)| (uri, &entry.diagnostics))
     }
 
-    /// Whether `uri` already went out with these diagnostics and this version.
-    fn holds(&self, uri: &Uri, version: Option<i32>, diagnostics: &[Diagnostic]) -> bool {
-        self.entries.get(uri).is_some_and(|entry| {
-            entry.pushed && entry.version == version && entry.diagnostics.as_slice() == diagnostics
+    /// Whether `key` already went out with these diagnostics, this version
+    /// and this content.
+    fn holds(
+        &self,
+        key: &Uri,
+        version: Option<i32>,
+        content: Option<u64>,
+        diagnostics: &[Diagnostic],
+    ) -> bool {
+        self.entries.get(key).is_some_and(|entry| {
+            entry.pushed
+                && entry.version == version
+                && entry.content == content
+                && entry.diagnostics.as_slice() == diagnostics
         })
+    }
+
+    /// Answer a pull request for `key`.
+    ///
+    /// `buffer` is the content hash of the open document, or `None` when the
+    /// client did not open it. `previous_result_id` is the `resultId` that
+    /// the client holds.
+    ///
+    /// The cached diagnostics are the result for the buffer when they were
+    /// computed for its content, and for a document that is not open. The
+    /// client then gets them, or an `unchanged` report when it holds them
+    /// already. A document without an entry has no finding.
+    ///
+    /// When the buffer has other content, the server has no range that is
+    /// valid for it. A client that holds the cached result keeps it, as a
+    /// push client keeps the last published diagnostics while the user
+    /// edits. Any other client gets an empty report without a `resultId`,
+    /// as a push client gets no publish for a buffer that no run has read.
+    pub fn pull(
+        &self,
+        key: &Uri,
+        buffer: Option<u64>,
+        previous_result_id: Option<&str>,
+    ) -> PullReport {
+        let entry = self.entries.get(key);
+        let revision = entry.map_or(NO_FINDINGS_REVISION, |entry| entry.revision);
+        let result_id = revision.to_string();
+        let current =
+            entry.is_none_or(|entry| buffer.is_none_or(|hash| entry.content == Some(hash)));
+        if previous_result_id == Some(result_id.as_str()) {
+            return PullReport::Unchanged { result_id };
+        }
+        if current {
+            PullReport::Full {
+                result_id: Some(result_id),
+                items: entry.map_or_else(Vec::new, |entry| entry.diagnostics.clone()),
+            }
+        } else {
+            PullReport::Full {
+                result_id: None,
+                items: Vec::new(),
+            }
+        }
     }
 }
 
@@ -87,17 +184,35 @@ impl Index<&Uri> for DiagnosticCache {
     }
 }
 
-/// Per-run inputs that decide whether a URI is fresh enough to publish.
+/// Per-run inputs that decide whether a document is fresh enough to publish.
 pub struct PublishContext<'a> {
     pub disabled: &'a FxHashSet<String>,
-    pub snapshot: &'a VersionSnapshot,
-    pub live_documents: &'a FxHashMap<Uri, DocumentState>,
+    pub evidence: &'a RunEvidence,
+    pub live_documents: &'a Documents,
+}
+
+impl PublishContext<'_> {
+    /// The publish of `diagnostics` for the document `key`: with the version
+    /// and the URI spelling of the open document, when the client has it
+    /// open.
+    fn planned(&self, key: &Uri, diagnostics: Vec<Diagnostic>) -> PlannedPublish {
+        let live = self.live_documents.get(key);
+        PlannedPublish {
+            uri: live.map_or_else(|| key.clone(), |document| document.client_uri.clone()),
+            diagnostics,
+            version: live.map(|document| document.version),
+            is_live: live.is_some(),
+        }
+    }
 }
 
 /// One `textDocument/publishDiagnostics` message that a run may send.
 pub struct PlannedPublish {
+    /// The URI for the client: its own spelling for an open document.
     pub uri: Uri,
     pub diagnostics: Vec<Diagnostic>,
+    /// The version of the open document. Its buffer has the content that
+    /// the diagnostics were computed for.
     pub version: Option<i32>,
     /// The client has the document open. A pull client reads open documents
     /// from the cache, so the server does not push them.
@@ -107,15 +222,16 @@ pub struct PlannedPublish {
 /// The publishes for the URIs that have findings in this run.
 pub struct NewDiagnosticsPlan {
     pub publishes: Vec<PlannedPublish>,
-    /// Every URI with findings in this run, stale or not. The clear step and
-    /// the next run use it.
+    /// Every document key with findings in this run, stale or not. The clear
+    /// step and the next run use it.
     pub new_uris: FxHashSet<Uri>,
 }
 
 /// Put the fresh diagnostics of this run into `cache` and return the
-/// publishes. A stale URI keeps its last valid cache entry and gets no
-/// publish. A URI whose diagnostics and version equal the cache entry also
-/// gets no publish: the client already has them.
+/// publishes. `diagnostics_by_file` is keyed by document key. A stale
+/// document keeps its last valid cache entry and gets no publish. A document
+/// whose diagnostics, version and content equal the cache entry also gets no
+/// publish: the client already has them.
 pub fn plan_new_diagnostics(
     cache: &mut DiagnosticCache,
     diagnostics_by_file: FxHashMap<Uri, Vec<Diagnostic>>,
@@ -123,23 +239,19 @@ pub fn plan_new_diagnostics(
 ) -> NewDiagnosticsPlan {
     let mut new_uris = FxHashSet::default();
     let mut publishes = Vec::with_capacity(diagnostics_by_file.len());
-    for (uri, diagnostics) in diagnostics_by_file {
-        new_uris.insert(uri.clone());
-        if uri_is_stale(&uri, context.snapshot, context.live_documents) {
+    for (key, diagnostics) in diagnostics_by_file {
+        new_uris.insert(key.clone());
+        if uri_is_stale(&key, context.evidence, context.live_documents) {
             continue;
         }
         let filtered = filter_disabled_diagnostics(diagnostics, context.disabled);
-        let version = context.snapshot.get(&uri).map(|state| state.version);
-        if cache.holds(&uri, version, &filtered) {
+        let planned = context.planned(&key, filtered);
+        let content = context.evidence.content(&key);
+        if cache.holds(&key, planned.version, content, &planned.diagnostics) {
             continue;
         }
-        cache.insert(uri.clone(), version, filtered.clone());
-        publishes.push(PlannedPublish {
-            is_live: context.live_documents.contains_key(&uri),
-            uri,
-            diagnostics: filtered,
-            version,
-        });
+        cache.insert(key, planned.version, content, planned.diagnostics.clone());
+        publishes.push(planned);
     }
     NewDiagnosticsPlan {
         publishes,
@@ -147,9 +259,10 @@ pub fn plan_new_diagnostics(
     }
 }
 
-/// Remove the URIs that had findings in the previous run but have none now,
-/// and return an empty publish for each. A stale URI keeps its diagnostics:
-/// it goes back into `new_uris`, so the next run checks it again.
+/// Remove the documents that had findings in the previous run but have none
+/// now, and return an empty publish for each. A stale document keeps its
+/// diagnostics: it goes back into `new_uris`, so the next run checks it
+/// again.
 pub fn plan_clears(
     cache: &mut DiagnosticCache,
     previous_uris: &FxHashSet<Uri>,
@@ -157,21 +270,16 @@ pub fn plan_clears(
     context: &PublishContext<'_>,
 ) -> Vec<PlannedPublish> {
     let mut clears = Vec::new();
-    for old_uri in previous_uris {
-        if new_uris.contains(old_uri) {
+    for old_key in previous_uris {
+        if new_uris.contains(old_key) {
             continue;
         }
-        if uri_is_stale(old_uri, context.snapshot, context.live_documents) {
-            new_uris.insert(old_uri.clone());
+        if uri_is_stale(old_key, context.evidence, context.live_documents) {
+            new_uris.insert(old_key.clone());
             continue;
         }
-        cache.remove(old_uri);
-        clears.push(PlannedPublish {
-            uri: old_uri.clone(),
-            diagnostics: Vec::new(),
-            version: context.snapshot.get(old_uri).map(|state| state.version),
-            is_live: context.live_documents.contains_key(old_uri),
-        });
+        cache.remove(old_key);
+        clears.push(context.planned(old_key, Vec::new()));
     }
     clears
 }

@@ -140,10 +140,16 @@ impl AnalysisSession {
             .collect_source_fingerprints
             .then(|| self.source_fingerprints());
         Ok(ProjectAnalysisArtifacts {
-            dead_code: self.analyze_dead_code_with_artifacts(
-                options.retain_complexity_artifacts,
-                options.retain_graph,
-            )?,
+            dead_code: self
+                .analyze_dead_code_with_reuse_artifacts(
+                    options.retain_complexity_artifacts,
+                    options.retain_graph,
+                    crate::session::DeadCodeRetention {
+                        files: options.retain_complexity_artifacts,
+                        file_hashes: options.collect_file_hashes,
+                    },
+                )?
+                .into_owned(),
             duplication: duplication.report,
             ignored_clone_groups: duplication.ignored_clone_groups,
             changed_files: options.changed_files,

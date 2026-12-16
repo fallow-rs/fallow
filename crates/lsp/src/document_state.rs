@@ -1,155 +1,306 @@
+//! Open documents, and what one analysis run proves about the content that
+//! it read.
+//!
+//! The analysis reads files from disk. Its results belong to a document only
+//! when the buffer of the document has the content that the analysis read.
+//! [`RunEvidence::content`] gives the hash of that content, and every
+//! surface that puts a position of a run onto a buffer compares it with
+//! [`DocumentState::content_hash`]: publishing, pull diagnostics, code
+//! actions, code lens and hover. See "Diagnostic metadata and document
+//! staleness" in `docs/reference/lsp-internals.md`.
+
+use std::path::{Path, PathBuf};
+
+use fallow_types::source_fingerprint::SourceFingerprint;
 use ls_types::Uri;
 use rustc_hash::FxHashMap;
 
-/// Per-document state tracked by the LSP: the `version` integer supplied by
-/// the client on every `did_open` / `did_change` plus the latest text. The
-/// version is the load-bearing piece for the staleness check in
-/// diagnostic publishing; see `docs/reference/lsp-internals.md` for the
-/// "diagnostic publish staleness" invariant.
+/// The key of a document in every map of the server.
+///
+/// A client can spell the URI of a file in more than one valid way: with or
+/// without percent-encoding for characters such as `(`, `+` and `@`, and on
+/// Windows with either case of the drive letter. `Uri` compares as a string,
+/// so the server keys its maps by the one spelling that
+/// [`Uri::from_file_path`] gives for the path of the file. The diagnostics of
+/// a run use the same function. A URI without a file path is its own key.
+pub fn document_key(uri: &Uri) -> Uri {
+    file_path(uri)
+        .and_then(Uri::from_file_path)
+        .unwrap_or_else(|| uri.clone())
+}
+
+/// The path of a `file` URI. Another scheme, such as `untitled` or `git`,
+/// can carry the path of a file that it does not name.
+pub fn file_path(uri: &Uri) -> Option<PathBuf> {
+    if !uri.scheme().as_str().eq_ignore_ascii_case("file") {
+        return None;
+    }
+    uri.to_file_path().map(std::borrow::Cow::into_owned)
+}
+
+/// The hash of the text of a buffer, comparable with the hashes of a run.
+pub fn buffer_hash(text: &str) -> u64 {
+    fallow_api::editor_source_hash(text)
+}
+
+/// The hash of the content of the file at `path`, as the analysis hashes a
+/// source that it parses. `None` when the file is not readable UTF-8 text.
+pub fn disk_hash(path: &Path) -> Option<u64> {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|text| buffer_hash(&text))
+}
+
+/// One open document: the last text that the client sent for it.
 #[derive(Debug, Clone)]
 pub struct DocumentState {
-    /// The `did_open` that started this buffer. The server counts opens over
-    /// all documents, because a client starts the version of each open
-    /// again, so a reopened buffer can reach the version of an older one.
-    pub open_generation: u64,
+    /// The URI as the client spelled it. Every message to the client about
+    /// this document uses this spelling, because a client may not recognise
+    /// another one.
+    pub client_uri: Uri,
     pub version: i32,
     pub text: String,
+    /// [`buffer_hash`] of `text`.
+    pub content_hash: u64,
     /// The buffer is known to equal the file on disk: the client saved this
     /// version, or a disk read confirmed it. An edit makes a new state with
-    /// the flag off, and a watched-file event for the URI clears it. While
-    /// it is set, a run does not read the file to compare.
+    /// the flag off, and a watched-file event for the document clears it.
+    /// Only a client that registered a file watcher sends that event, so
+    /// only for such a client does a run skip the read of the file.
     pub known_clean: bool,
 }
 
 impl DocumentState {
     /// A buffer that is not known to equal the file on disk.
-    pub const fn new(open_generation: u64, version: i32, text: String) -> Self {
+    pub fn new(client_uri: Uri, version: i32, text: String) -> Self {
         Self {
-            open_generation,
+            client_uri,
             version,
+            content_hash: buffer_hash(&text),
             text,
             known_clean: false,
         }
     }
 }
 
-/// Per-URI document state captured at `run_analysis` entry, threaded through to
-/// diagnostic publishing so it can drop per-URI publishes whose open buffer
-/// differs from what the disk-based analyzer saw.
-#[derive(Debug, Clone, Copy)]
-pub struct DocumentSnapshot {
-    pub open_generation: u64,
-    pub version: i32,
-    pub matches_disk: bool,
-}
+/// The open documents, by [`document_key`].
+pub type Documents = FxHashMap<Uri, DocumentState>;
 
-pub type VersionSnapshot = FxHashMap<Uri, DocumentSnapshot>;
+/// The disk content of each document that was open when a run started, by
+/// document key. `None` is a file that the server could not read.
+pub type StartSnapshot = FxHashMap<Uri, Option<u64>>;
 
-/// Compare an open buffer with its file on disk. Each side is compared
-/// without its leading byte order mark, because most editors drop the mark
-/// from the buffer and some clients keep it.
-pub fn document_matches_disk(uri: &Uri, text: &str) -> bool {
-    let text = &text[crate::position::byte_order_mark_len(text)..];
-    uri.to_file_path()
-        .and_then(|path| crate::position::read_document_text(&path))
-        .is_some_and(|disk_text| disk_text == text)
-}
-
-/// An open document whose disk match a run must read the file to decide.
+/// An open document whose disk content a run must read.
 pub struct PendingDiskCheck {
-    uri: Uri,
-    open_generation: u64,
-    version: i32,
-    text: String,
+    key: Uri,
+    /// The hash of the buffer when the run started.
+    buffer: u64,
 }
 
-/// Snapshot the known-clean documents, and list the others, which need a
-/// disk read. The caller does the reads with [`check_disk`] after it drops
-/// the documents lock.
+/// A disk read for one open document.
+pub struct DiskCheck {
+    pub key: Uri,
+    /// The hash of the buffer when the run started.
+    pub buffer: u64,
+    pub disk: Option<u64>,
+}
+
+/// Snapshot the documents whose disk content is known, and list the others,
+/// which need a disk read. The caller does the reads with [`check_disk`]
+/// after it drops the documents lock.
+///
+/// `trust_known_clean` is false for a client without a file watcher. Such a
+/// client does not report that another tool rewrote a file, so the server
+/// reads the file of each open document for every run.
 pub fn partition_document_snapshot(
-    documents: &FxHashMap<Uri, DocumentState>,
-) -> (VersionSnapshot, Vec<PendingDiskCheck>) {
-    let mut snapshot = VersionSnapshot::default();
+    documents: &Documents,
+    trust_known_clean: bool,
+) -> (StartSnapshot, Vec<PendingDiskCheck>) {
+    let mut snapshot = StartSnapshot::default();
     let mut checks = Vec::new();
-    for (uri, state) in documents {
-        if state.known_clean {
-            snapshot.insert(
-                uri.clone(),
-                DocumentSnapshot {
-                    open_generation: state.open_generation,
-                    version: state.version,
-                    matches_disk: true,
-                },
-            );
+    for (key, state) in documents {
+        if trust_known_clean && state.known_clean {
+            snapshot.insert(key.clone(), Some(state.content_hash));
         } else {
             checks.push(PendingDiskCheck {
-                uri: uri.clone(),
-                open_generation: state.open_generation,
-                version: state.version,
-                text: state.text.clone(),
+                key: key.clone(),
+                buffer: state.content_hash,
             });
         }
     }
     (snapshot, checks)
 }
 
-/// Read the file of each pending document and compare it with the buffer.
-/// This does blocking I/O.
-pub fn check_disk(checks: Vec<PendingDiskCheck>) -> Vec<(Uri, DocumentSnapshot)> {
+/// Read the file of each pending document. This does blocking I/O.
+pub fn check_disk(checks: Vec<PendingDiskCheck>) -> Vec<DiskCheck> {
     checks
         .into_iter()
-        .map(|check| {
-            let matches_disk = document_matches_disk(&check.uri, &check.text);
-            (
-                check.uri,
-                DocumentSnapshot {
-                    open_generation: check.open_generation,
-                    version: check.version,
-                    matches_disk,
-                },
-            )
+        .map(|check| DiskCheck {
+            disk: file_path(&check.key).and_then(|path| disk_hash(&path)),
+            key: check.key,
+            buffer: check.buffer,
         })
         .collect()
 }
 
-/// Decide whether a URI is stale relative to a captured version snapshot.
+/// A disk read after a run, for a file that the analysis did not parse.
+#[derive(Debug, Clone, Copy)]
+struct EndRead {
+    hash: u64,
+    /// The timestamps of the file are older than the start of the run by the
+    /// settle window, so no write changed the file during the run.
+    settled_before_run: bool,
+}
+
+/// What one run proves about the content that it read.
 ///
-/// A URI is stale when we cannot prove that the analysis ran against the same
-/// document state the LSP currently holds for that URI. Three conditions count:
-///   1. The URI was in the snapshot and the live buffer comes from a later
-///      `did_open`, or its version advanced past the snapshot (strict `>`;
-///      the same open and version mean the same document state). The user
-///      edited, or closed and reopened, the file during the analysis run.
-///   2. The URI was in the snapshot and the live document is now absent
-///      (closed via `did_close` between snapshot and publish; we cannot prove
-///      the client still owns the document).
-///   3. The URI is absent from the snapshot but present in `live_documents`
-///      and the live buffer differs from the on-disk file (opened or edited
-///      between snapshot and publish; the analysis ran without seeing the
-///      buffer the client now holds). If the live buffer still matches disk,
-///      the analysis did see the same text and the URI is safe to publish/cache.
+/// The analysis parses each source file once and records the hash of the
+/// content that it parsed. That hash is the proof for a source file. A file
+/// that the analysis reads without a parse, such as a `package.json` or a
+/// config file, has no such hash. For these files the server reads the disk
+/// after the run, and accepts that content only when the file did not change
+/// during the run: the disk had the same content when the run started, or
+/// the timestamps of the file are settled before the start of the run.
+#[derive(Debug, Clone, Default)]
+pub struct RunEvidence {
+    start: StartSnapshot,
+    /// The content hash of each file that the analysis parsed.
+    parsed: FxHashMap<PathBuf, u64>,
+    end: FxHashMap<Uri, EndRead>,
+    /// Wall-clock time before the start snapshot, in nanoseconds.
+    started_ns: u64,
+    /// The results do not depend on the content of any file.
+    content_independent: bool,
+}
+
+impl RunEvidence {
+    /// The evidence of a run that started at `started_ns` with the disk
+    /// contents `start`, and parsed the files in `parsed`.
+    pub const fn new(
+        start: StartSnapshot,
+        parsed: FxHashMap<PathBuf, u64>,
+        started_ns: u64,
+    ) -> Self {
+        Self {
+            start,
+            parsed,
+            end: FxHashMap::with_hasher(rustc_hash::FxBuildHasher),
+            started_ns,
+            content_independent: false,
+        }
+    }
+
+    /// The evidence of a result that holds for any content, such as the
+    /// withdrawal of every finding. No document is stale for it.
+    pub fn content_independent() -> Self {
+        Self {
+            content_independent: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the analysis parsed the file of `key`.
+    pub fn parsed_file(&self, key: &Uri) -> bool {
+        file_path(key).is_some_and(|path| self.parsed.contains_key(&path))
+    }
+
+    /// Read the files of `keys` that the analysis did not parse. This does
+    /// blocking I/O. Call it after the analysis and before
+    /// [`Self::content`].
+    pub fn read_unparsed<'a>(&mut self, keys: impl Iterator<Item = &'a Uri>) {
+        for key in keys {
+            if self.end.contains_key(key) {
+                continue;
+            }
+            let Some(path) = file_path(key) else {
+                continue;
+            };
+            if self.parsed.contains_key(&path) {
+                continue;
+            }
+            // The timestamps first: a write between the two reads then shows
+            // in the content, or leaves timestamps that are not settled.
+            let settled_before_run = std::fs::metadata(&path).is_ok_and(|metadata| {
+                SourceFingerprint::from_metadata(&metadata).is_settled_before(self.started_ns)
+            });
+            if let Some(hash) = disk_hash(&path) {
+                self.end.insert(
+                    key.clone(),
+                    EndRead {
+                        hash,
+                        settled_before_run,
+                    },
+                );
+            }
+        }
+    }
+
+    /// The hash of the content of the file of `key` that the results of the
+    /// run belong to. `None` when the run does not prove one content: the
+    /// file changed during the run, or the server could not read it.
+    pub fn content(&self, key: &Uri) -> Option<u64> {
+        let start = self.start.get(key);
+        let unchanged_since_start = |hash: u64| start.is_none_or(|start| *start == Some(hash));
+        let parsed = file_path(key).and_then(|path| self.parsed.get(&path).copied());
+        if let Some(hash) = parsed {
+            return unchanged_since_start(hash).then_some(hash);
+        }
+        let end = self.end.get(key)?;
+        let unchanged = match start {
+            Some(start) => *start == Some(end.hash),
+            None => end.settled_before_run,
+        };
+        unchanged.then_some(end.hash)
+    }
+
+    /// Whether the results of the run belong to the buffer `document` of
+    /// `key`.
+    pub fn proves(&self, key: &Uri, document: &DocumentState) -> bool {
+        self.content_independent || self.content(key) == Some(document.content_hash)
+    }
+
+    /// Evidence that the run read `text` for `key`.
+    #[cfg(test)]
+    pub(crate) fn for_text(key: &Uri, text: &str) -> Self {
+        let hash = buffer_hash(text);
+        let mut evidence = Self::default();
+        evidence.start.insert(key.clone(), Some(hash));
+        evidence.end.insert(
+            key.clone(),
+            EndRead {
+                hash,
+                settled_before_run: true,
+            },
+        );
+        evidence
+    }
+
+    /// Evidence of a run that parsed `text` for the file of `key`, which was
+    /// not open when the run started.
+    #[cfg(test)]
+    pub(crate) fn for_parsed_text(key: &Uri, text: &str) -> Self {
+        let mut evidence = Self::default();
+        evidence
+            .parsed
+            .insert(file_path(key).expect("a file URI"), buffer_hash(text));
+        evidence
+    }
+}
+
+/// Decide whether the results of a run are stale for the document of `key`.
 ///
-/// URIs absent from both the snapshot and `live_documents` are not stale:
-/// these are cross-file diagnostics anchored to files the user never
-/// `did_open`'d via the LSP (for example `package.json` for unlisted
-/// dependencies or `pnpm-workspace.yaml` for catalog references). No version
-/// race exists for them.
-pub fn uri_is_stale(
-    uri: &Uri,
-    snapshot: &VersionSnapshot,
-    live_documents: &FxHashMap<Uri, DocumentState>,
-) -> bool {
-    match (snapshot.get(uri), live_documents.get(uri)) {
-        (Some(snapshot_state), Some(live_state)) => {
-            !snapshot_state.matches_disk
-                || live_state.open_generation != snapshot_state.open_generation
-                || live_state.version > snapshot_state.version
-        }
-        (Some(_), None) => true,
-        (None, Some(live_state)) => {
-            !live_state.known_clean && !document_matches_disk(uri, &live_state.text)
-        }
-        (None, None) => false,
+/// - An open document is stale unless its buffer has the content that the
+///   run read ([`RunEvidence::proves`]). The version does not count: a
+///   buffer that the user edited and restored during the run has the content
+///   that the analysis read.
+/// - A document that was open when the run started and is closed now is
+///   stale: the next run publishes for the closed file.
+/// - A file that was never open is not stale. Its diagnostics describe the
+///   file on disk, for example a `package.json` with an unlisted dependency.
+pub fn uri_is_stale(key: &Uri, evidence: &RunEvidence, live_documents: &Documents) -> bool {
+    match live_documents.get(key) {
+        Some(document) => !evidence.proves(key, document),
+        None => !evidence.content_independent && evidence.start.contains_key(key),
     }
 }
 
@@ -162,12 +313,116 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("module.ts");
         std::fs::write(&path, "\u{feff}export const helper = 1;\n").unwrap();
-        let uri = Uri::from_file_path(&path).unwrap();
-        assert!(document_matches_disk(&uri, "export const helper = 1;\n"));
-        assert!(document_matches_disk(
-            &uri,
-            "\u{feff}export const helper = 1;\n"
-        ));
-        assert!(!document_matches_disk(&uri, "export const other = 1;\n"));
+        let disk = disk_hash(&path);
+        assert_eq!(disk, Some(buffer_hash("export const helper = 1;\n")));
+        assert_eq!(
+            disk,
+            Some(buffer_hash("\u{feff}export const helper = 1;\n"))
+        );
+        assert_ne!(disk, Some(buffer_hash("export const other = 1;\n")));
+    }
+
+    #[test]
+    fn every_valid_spelling_of_a_file_uri_has_one_key() {
+        let encoded: Uri = "file:///work/app/%28group%29/%2Bpage.ts".parse().unwrap();
+        let plain: Uri = "file:///work/app/(group)/+page.ts".parse().unwrap();
+        assert_eq!(document_key(&plain), encoded);
+        assert_eq!(document_key(&encoded), encoded);
+        assert_eq!(
+            Uri::from_file_path("/work/app/(group)/+page.ts").unwrap(),
+            encoded,
+            "the diagnostics of a run use the key spelling"
+        );
+    }
+
+    #[test]
+    fn a_uri_of_another_scheme_keeps_its_own_key() {
+        let untitled: Uri = "untitled:/work/app/page.ts".parse().unwrap();
+        assert_eq!(document_key(&untitled), untitled);
+        assert_eq!(file_path(&untitled), None);
+    }
+
+    /// VS Code spells the drive letter in lower case, and the diagnostics of
+    /// a run use the upper case of `Uri::from_file_path`.
+    #[cfg(windows)]
+    #[test]
+    fn both_cases_of_a_drive_letter_have_one_key() {
+        let lower: Uri = "file:///c%3A/work/page.ts".parse().unwrap();
+        let upper: Uri = "file:///C%3A/work/page.ts".parse().unwrap();
+        let unencoded: Uri = "file:///c:/work/page.ts".parse().unwrap();
+        assert_eq!(document_key(&lower), upper);
+        assert_eq!(document_key(&unencoded), upper);
+        assert_eq!(
+            Uri::from_file_path(r"C:\work\page.ts").unwrap(),
+            upper,
+            "the diagnostics of a run use the key spelling"
+        );
+        assert_eq!(
+            file_path(&document_key(&lower)).unwrap(),
+            std::path::PathBuf::from(r"C:\work\page.ts"),
+            "the key gives the path that the analysis reports"
+        );
+    }
+
+    fn open(key: &Uri, text: &str) -> Documents {
+        std::iter::once((
+            key.clone(),
+            DocumentState::new(key.clone(), 1, text.to_string()),
+        ))
+        .collect()
+    }
+
+    #[test]
+    fn a_parsed_file_is_proven_by_the_hash_of_its_parse() {
+        let key: Uri = "file:///work/a.ts".parse().unwrap();
+        let evidence = RunEvidence::for_parsed_text(&key, "read");
+        assert!(!uri_is_stale(&key, &evidence, &open(&key, "read")));
+        assert!(uri_is_stale(&key, &evidence, &open(&key, "edited")));
+    }
+
+    #[test]
+    fn a_parsed_file_that_changed_since_the_start_of_the_run_is_stale() {
+        let key: Uri = "file:///work/a.ts".parse().unwrap();
+        let mut evidence = RunEvidence::for_parsed_text(&key, "read");
+        evidence
+            .start
+            .insert(key.clone(), Some(buffer_hash("before")));
+        assert!(
+            uri_is_stale(&key, &evidence, &open(&key, "read")),
+            "another pass of the run can have read the earlier content"
+        );
+    }
+
+    #[test]
+    fn an_unparsed_file_needs_a_settled_file_or_the_same_content_at_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package.json");
+        std::fs::write(&path, "{}").unwrap();
+        let key = Uri::from_file_path(&path).unwrap();
+        let documents = open(&key, "{}");
+
+        // The file was written a moment ago, so its timestamps are not
+        // settled before a run that starts now.
+        let mut opened_during_run = RunEvidence::new(
+            StartSnapshot::default(),
+            FxHashMap::default(),
+            fallow_types::source_fingerprint::now_ns(),
+        );
+        opened_during_run.read_unparsed(std::iter::once(&key));
+        assert!(uri_is_stale(&key, &opened_during_run, &documents));
+
+        let start: StartSnapshot = std::iter::once((key.clone(), disk_hash(&path))).collect();
+        let mut open_at_start = RunEvidence::new(start, FxHashMap::default(), 0);
+        open_at_start.read_unparsed(std::iter::once(&key));
+        assert!(!uri_is_stale(&key, &open_at_start, &documents));
+        assert!(uri_is_stale(&key, &open_at_start, &open(&key, "{ }")));
+    }
+
+    #[test]
+    fn a_document_closed_during_the_run_is_stale_and_a_file_never_opened_is_not() {
+        let key: Uri = "file:///work/a.ts".parse().unwrap();
+        let none = Documents::default();
+        assert!(uri_is_stale(&key, &RunEvidence::for_text(&key, "x"), &none));
+        assert!(!uri_is_stale(&key, &RunEvidence::default(), &none));
     }
 }

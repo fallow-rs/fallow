@@ -325,6 +325,49 @@ mod tests {
         );
     }
 
+    /// The action inserts its comment above the line of the finding in the
+    /// last run. In a buffer with other content, that line holds other code
+    /// (#6702).
+    #[test]
+    fn suppress_actions_need_a_buffer_with_the_content_of_the_run() {
+        let root = test_root();
+        let path = root.join("src/render.ts");
+        let uri = Uri::from_file_path(&path).unwrap();
+        let mut results = AnalysisResults::default();
+        results.security_findings.push(sink(path.clone(), 3));
+        let source = "line1\nline2\n  doRender();\nline4\n";
+        let file_lines: Vec<&str> = source.lines().collect();
+        let cursor = Range {
+            start: Position {
+                line: 2,
+                character: 0,
+            },
+            end: Position {
+                line: 2,
+                character: 0,
+            },
+        };
+        let input = || {
+            crate::code_actions::CodeActionInput::new(
+                &results,
+                Some(root.as_path()),
+                &path,
+                &uri,
+                &cursor,
+                crate::code_actions::DocumentText::new(source, &file_lines),
+            )
+        };
+
+        assert_eq!(
+            crate::code_actions::build_code_action_response(input()),
+            None
+        );
+        let actions =
+            crate::code_actions::build_code_action_response(input().with_current_source(source))
+                .expect("actions for the content of the run");
+        assert_eq!(actions.len(), 2);
+    }
+
     #[test]
     fn file_level_action_deduped_per_kind() {
         let root = test_root();

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_types::{discover::DiscoveredFile, extract::ModuleInfo};
 
@@ -282,6 +282,14 @@ pub struct EditorDeadCodeAnalysisOutput {
     pub modules: Option<Vec<ModuleInfo>>,
     /// Retained discovered-file records matching `modules`.
     pub files: Option<Vec<DiscoveredFile>>,
+    /// The content hash of each source file that this analysis parsed, by
+    /// path. A finding in a file belongs to the content with this hash.
+    /// [`editor_source_hash`] gives the comparable hash of an editor buffer.
+    /// A file that the analysis reads without a parse, such as a
+    /// `package.json`, has no entry. Only
+    /// [`EditorAnalysisSession::analyze_project_with_changed_files`] fills
+    /// the map.
+    pub source_hashes: FxHashMap<PathBuf, u64>,
 }
 
 impl EditorDeadCodeAnalysisOutput {
@@ -290,8 +298,17 @@ impl EditorDeadCodeAnalysisOutput {
             results: output.results,
             modules: output.modules,
             files: output.files,
+            source_hashes: FxHashMap::default(),
         }
     }
+}
+
+/// The hash that [`EditorDeadCodeAnalysisOutput::source_hashes`] has for a
+/// file with the content `text`. The leading byte order mark does not count,
+/// because an editor buffer usually has none.
+#[must_use]
+pub fn editor_source_hash(text: &str) -> u64 {
+    fallow_engine::source::source_content_hash(text)
 }
 
 /// Editor-facing inline complexity signal for code lens and similar surfaces.
@@ -750,12 +767,13 @@ impl EditorAnalysisSession {
         retain_complexity_artifacts: bool,
         changed_files: Option<&FxHashSet<PathBuf>>,
     ) -> fallow_engine::EngineResult<EditorProjectAnalysisOutput> {
-        let artifacts = if self.runs_duplication {
+        let mut artifacts = if self.runs_duplication {
             self.inner.analyze_project_with_artifacts(
                 duplicates_config,
                 fallow_engine::project_analysis::ProjectAnalysisArtifactOptions {
                     retain_complexity_artifacts,
                     changed_files: changed_files.cloned(),
+                    collect_file_hashes: true,
                     ..fallow_engine::project_analysis::ProjectAnalysisArtifactOptions::default()
                 },
             )?
@@ -763,18 +781,17 @@ impl EditorAnalysisSession {
             fallow_engine::project_analysis::ProjectAnalysisArtifacts {
                 dead_code: self
                     .inner
-                    .analyze_dead_code_with_artifacts(retain_complexity_artifacts, false)?,
+                    .analyze_dead_code_with_file_hashes(retain_complexity_artifacts)?,
                 duplication: fallow_types::duplicates::DuplicationReport::default(),
                 ignored_clone_groups: Vec::new(),
                 changed_files: changed_files.cloned(),
                 source_fingerprints: None,
             }
         };
-        Ok(
-            self.with_resolved_rule_severities(EditorProjectAnalysisOutput::from_engine(
-                artifacts.into_output(),
-            )),
-        )
+        let source_hashes = std::mem::take(&mut artifacts.dead_code.file_hashes);
+        let mut output = EditorProjectAnalysisOutput::from_engine(artifacts.into_output());
+        output.dead_code.source_hashes = source_hashes;
+        Ok(self.with_resolved_rule_severities(output))
     }
 
     /// Narrow the dead-code findings and clone groups of this project to a
