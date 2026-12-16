@@ -485,6 +485,7 @@ fn analyze_project_artifacts_for_combined(
                 retain_graph: retain_dead_code_artifacts,
                 changed_files: run.changed_files.cloned(),
                 collect_source_fingerprints: false,
+                collect_file_hashes: false,
             },
         )
         .map_err(|err| {

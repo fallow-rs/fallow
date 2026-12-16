@@ -13,7 +13,7 @@ use ls_types::MessageType;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::config_patterns::{self, UnmatchedConfigPattern};
-use crate::document_state::VersionSnapshot;
+use crate::document_state::RunEvidence;
 use crate::initialization::{LspDuplicationOptions, LspInitializationOptions};
 use crate::path_utils::canonicalize_for_lsp;
 use crate::protocol::{ChangedSinceScopeState, ChangedSinceScopeStatus, config_load_error_detail};
@@ -201,6 +201,8 @@ pub struct ProjectRootAnalysisInput<'a> {
     pub package_scopes: &'a mut Vec<PackageChangeScope>,
     /// Config entries that had no effect in this run.
     pub unmatched_config_patterns: &'a mut Vec<UnmatchedConfigPattern>,
+    /// The content hash of each source file that the run parsed.
+    pub source_hashes: &'a mut FxHashMap<PathBuf, u64>,
 }
 
 pub struct BlockingAnalysisInput {
@@ -234,6 +236,9 @@ pub struct BlockingAnalysisOutput {
     pub changed_since_scope: Option<ChangedSinceScopeStatus>,
     pub package_scopes: Vec<PackageChangeScope>,
     pub parse_work: RunParseWork,
+    /// The content hash of each source file that the run parsed, by path.
+    /// The findings of a file belong to the content with this hash.
+    pub source_hashes: FxHashMap<PathBuf, u64>,
 }
 
 #[derive(Debug)]
@@ -301,7 +306,10 @@ pub struct LspAnalysisSnapshot {
     pub results: AnalysisResults,
     pub duplication: DuplicationReport,
     pub inline_complexity: Vec<InlineComplexityFinding>,
-    pub document_versions: VersionSnapshot,
+    /// What the run proves about the content that it read. A request puts a
+    /// position of these results onto a buffer only when the evidence proves
+    /// the buffer.
+    pub evidence: RunEvidence,
 }
 
 impl LspAnalysisSnapshot {
@@ -314,13 +322,13 @@ impl LspAnalysisSnapshot {
             results,
             duplication,
             inline_complexity,
-            document_versions: VersionSnapshot::default(),
+            evidence: RunEvidence::default(),
         }
     }
 
     #[must_use]
-    pub fn with_document_versions(mut self, versions: VersionSnapshot) -> Self {
-        self.document_versions = versions;
+    pub fn with_evidence(mut self, evidence: RunEvidence) -> Self {
+        self.evidence = evidence;
         self
     }
 }
@@ -478,6 +486,9 @@ fn run_typed_project_analysis(
         fallow_api::filter_inline_complexity_by_change_scope(&mut findings, &change_scope);
         input.merged_inline_complexity.extend(findings);
     }
+    input
+        .source_hashes
+        .extend(std::mem::take(&mut output.dead_code.source_hashes));
     input.merged_analysis.merge_project_output(output);
     if let Some(packages) = change_scope.packages() {
         input.package_scopes.push(packages.clone());
@@ -622,6 +633,7 @@ pub fn run_blocking_analysis(
     let retired = lock_store(&input.sessions).retire(&input.project_roots);
     flush_sessions(retired);
     let mut parse_work = RunParseWork::default();
+    let mut source_hashes = FxHashMap::default();
     for (index, project_root) in input.project_roots.iter().enumerate() {
         analyze_project_root(&mut ProjectRootAnalysisInput {
             project_root,
@@ -641,6 +653,7 @@ pub fn run_blocking_analysis(
             config_messages: &mut config_messages,
             package_scopes: &mut package_scopes,
             unmatched_config_patterns: &mut unmatched_config_patterns,
+            source_hashes: &mut source_hashes,
         })
         .map_err(|error| {
             if index == 0 {
@@ -669,6 +682,7 @@ pub fn run_blocking_analysis(
         changed_since_scope: changed_scope.status,
         package_scopes,
         parse_work,
+        source_hashes,
     })
 }
 

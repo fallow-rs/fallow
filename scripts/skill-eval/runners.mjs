@@ -25,6 +25,7 @@ const extractClaudeResult = (stdout) => {
         responseText: typeof parsed.result === "string" ? parsed.result : "",
         usage: parsed.usage ?? null,
         costUsd: parsed.total_cost_usd ?? null,
+        turns: typeof parsed.num_turns === "number" ? parsed.num_turns : null,
         error: typeof parsed.result === "string" ? parsed.result : "claude returned is_error",
       };
     }
@@ -33,33 +34,43 @@ const extractClaudeResult = (stdout) => {
         responseText: parsed.result,
         usage: parsed.usage ?? null,
         costUsd: parsed.total_cost_usd ?? null,
+        turns: typeof parsed.num_turns === "number" ? parsed.num_turns : null,
         error: null,
       };
     }
   } catch {
     // Fall back to raw stdout when Claude emits plain text.
   }
-  return { responseText: stdout.trim(), usage: null, costUsd: null, error: null };
+  return { responseText: stdout.trim(), usage: null, costUsd: null, turns: null, error: null };
 };
 
 const extractCodexUsage = (stdout) => {
   let usage = null;
+  let turns = 0;
   for (const line of stdout.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("{")) continue;
     try {
       const event = JSON.parse(trimmed);
-      if (event.type === "turn.completed" && event.usage) {
-        usage = event.usage;
+      if (event.type === "turn.completed") {
+        turns += 1;
+        if (event.usage) {
+          usage = event.usage;
+        }
       }
     } catch {
       // Ignore non-JSON lines.
     }
   }
-  return usage;
+  return { usage, turns: turns > 0 ? turns : null };
 };
 
 const tomlString = (value) => JSON.stringify(value);
+const tomlArray = (items) => `[${items.map((item) => tomlString(item)).join(",")}]`;
+const tomlInlineTable = (entries) =>
+  `{${Object.entries(entries)
+    .map(([key, value]) => `${tomlString(key)}=${tomlString(String(value))}`)
+    .join(",")}}`;
 
 /**
  * Prepare an isolated `CODEX_HOME` directory that keeps only `auth.json` from
@@ -84,8 +95,10 @@ export const buildCodexArgs = ({
   traceDir,
   fallowTmpDir = null,
   lastMessageFile,
-  shimmedPath,
-  zdotdir,
+  shimmedPath = null,
+  zdotdir = null,
+  surface = "cli",
+  mcpServer = null,
   model = null,
 }) => {
   const args = [
@@ -98,11 +111,25 @@ export const buildCodexArgs = ({
     "-c",
     "shell_environment_policy.inherit=core",
     "-c",
-    `shell_environment_policy.set.PATH=${tomlString(shimmedPath)}`,
-    "-c",
-    `shell_environment_policy.set.ZDOTDIR=${tomlString(zdotdir)}`,
-    "-c",
     'shell_environment_policy.set.DO_NOT_TRACK="1"',
+  ];
+  if (shimmedPath) {
+    args.push("-c", `shell_environment_policy.set.PATH=${tomlString(shimmedPath)}`);
+  }
+  if (zdotdir) {
+    args.push("-c", `shell_environment_policy.set.ZDOTDIR=${tomlString(zdotdir)}`);
+  }
+  if (surface === "mcp" && mcpServer) {
+    args.push(
+      "-c",
+      `mcp_servers.fallow.command=${tomlString(mcpServer.command)}`,
+      "-c",
+      `mcp_servers.fallow.args=${tomlArray(mcpServer.args)}`,
+      "-c",
+      `mcp_servers.fallow.env=${tomlInlineTable(mcpServer.env)}`,
+    );
+  }
+  args.push(
     "--sandbox",
     "workspace-write",
     "-C",
@@ -113,7 +140,7 @@ export const buildCodexArgs = ({
     "--json",
     "-o",
     lastMessageFile,
-  ];
+  );
   if (model) {
     args.push("-m", model);
   }
@@ -133,7 +160,9 @@ export const runWithCodex = ({
   skillDir = null,
   skillName = null,
   mode,
-  shim,
+  surface = "cli",
+  shim = null,
+  mcpServer = null,
   model = null,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 }) => {
@@ -144,16 +173,19 @@ export const runWithCodex = ({
     traceDir,
     fallowTmpDir,
     lastMessageFile,
-    shimmedPath: shim.shimmedPath,
-    zdotdir: shim.binDir,
+    shimmedPath: shim?.shimmedPath ?? null,
+    zdotdir: shim?.binDir ?? null,
+    surface,
+    mcpServer,
     model,
   });
 
   const started = Date.now();
+  const baseEnv = shim ? shim.env : { ...process.env, DO_NOT_TRACK: "1" };
   const result = spawnSync(resolveCliBinary("codex"), args, {
     cwd: workspaceDir,
     env: {
-      ...shim.env,
+      ...baseEnv,
       CODEX_HOME: codexHomeDir,
     },
     input: prompt,
@@ -165,12 +197,14 @@ export const runWithCodex = ({
   const responseText = existsSync(lastMessageFile)
     ? readFileSync(lastMessageFile, "utf8").trim()
     : (result.stdout ?? "").trim();
+  const codexStats = extractCodexUsage(result.stdout ?? "");
 
   return {
     exitCode: result.status ?? (result.error ? 2 : 1),
     responseText,
     durationMs: Date.now() - started,
-    usage: extractCodexUsage(result.stdout ?? ""),
+    usage: codexStats.usage,
+    turns: codexStats.turns,
     stderr: (result.stderr ?? "").slice(0, 600),
     error: result.error ? result.error.message : null,
   };
@@ -178,11 +212,20 @@ export const runWithCodex = ({
 
 /**
  * Build deterministic `claude -p` arguments.
- * Both baseline and treatment use `--setting-sources project` and an empty
- * `--strict-mcp-config`, so host skills, hooks, and MCP servers cannot leak
- * into either arm. Treatment appends only the staged released `SKILL.md`.
+ * Both baseline and treatment use `--setting-sources project` and
+ * `--strict-mcp-config`, so host skills, hooks, and unrelated MCP servers
+ * cannot leak into either arm. On the MCP surface, `Bash(fallow *)` is
+ * omitted so the arm uses only MCP tools.
  */
-export const buildClaudeArgs = ({ mode, skillPath = null, skillDir = null, model = null }) => {
+export const buildClaudeArgs = ({
+  mode,
+  surface = "cli",
+  mcpConfigPath = null,
+  skillPath = null,
+  skillDir = null,
+  model = null,
+}) => {
+  const isMcp = surface === "mcp";
   const args = [
     "-p",
     "--no-session-persistence",
@@ -192,11 +235,11 @@ export const buildClaudeArgs = ({ mode, skillPath = null, skillDir = null, model
     "project",
     "--strict-mcp-config",
     "--mcp-config",
-    '{"mcpServers":{}}',
+    isMcp && mcpConfigPath ? mcpConfigPath : '{"mcpServers":{}}',
     "--permission-mode",
     "dontAsk",
     "--allowedTools",
-    "Bash(fallow *),Read,Glob,Grep",
+    isMcp ? "mcp__fallow__*,Read,Glob,Grep" : "Bash(fallow *),Read,Glob,Grep",
     "--disallowedTools",
     "WebSearch,WebFetch",
     "--max-budget-usd",
@@ -220,12 +263,21 @@ export const runWithClaude = ({
   workspaceDir,
   env,
   mode,
+  surface = "cli",
+  mcpServer = null,
   skillPath = null,
   skillDir = null,
   model = null,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 }) => {
-  const args = buildClaudeArgs({ mode, skillPath, skillDir, model });
+  const args = buildClaudeArgs({
+    mode,
+    surface,
+    mcpConfigPath: mcpServer?.configPath ?? null,
+    skillPath,
+    skillDir,
+    model,
+  });
 
   const started = Date.now();
   const result = spawnSync(resolveCliBinary("claude"), args, {
@@ -244,6 +296,7 @@ export const runWithClaude = ({
     durationMs: Date.now() - started,
     usage: extracted.usage,
     costUsd: extracted.costUsd,
+    turns: extracted.turns,
     stderr: (result.stderr ?? "").slice(0, 600),
     error: result.error ? result.error.message : extracted.error,
   };
@@ -251,8 +304,9 @@ export const runWithClaude = ({
 
 /**
  * Run a single eval case through a user-supplied shell command.
- * The command receives the workspace, mode, prompt, and staged skill copy path
- * via `FALLOW_EVAL_*` environment variables and prints its final response to stdout.
+ * The command receives the workspace, surface, mode, prompt, optional MCP
+ * config path, and staged skill copy path via `FALLOW_EVAL_*` environment
+ * variables and prints its final response to stdout.
  */
 export const runWithCustomCommand = ({
   runnerCmd,
@@ -260,6 +314,9 @@ export const runWithCustomCommand = ({
   workspaceDir,
   skillPath,
   mode,
+  surface = "cli",
+  mcpServer = null,
+  tracePath = null,
   env,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 }) => {
@@ -269,10 +326,13 @@ export const runWithCustomCommand = ({
     shell: true,
     env: {
       ...env,
+      FALLOW_EVAL_SURFACE: surface,
       FALLOW_EVAL_MODE: mode,
       FALLOW_EVAL_PROMPT: prompt,
       FALLOW_EVAL_WORKSPACE: workspaceDir,
       FALLOW_EVAL_SKILL_PATH: skillPath ?? "",
+      FALLOW_EVAL_MCP_CONFIG: mcpServer?.configPath ?? "",
+      FALLOW_EVAL_MCP_TRACE: tracePath ?? "",
     },
     encoding: "utf8",
     timeout: timeoutMs,
@@ -284,6 +344,7 @@ export const runWithCustomCommand = ({
     responseText: (result.stdout ?? "").trim(),
     durationMs: Date.now() - started,
     usage: null,
+    turns: null,
     stderr: (result.stderr ?? "").slice(0, 600),
     error: result.error ? result.error.message : null,
   };

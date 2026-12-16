@@ -17,6 +17,7 @@ mod diagnostic_filter;
 mod diagnostics;
 mod disk_fingerprints;
 mod document_state;
+mod document_sync;
 mod hover;
 mod initialization;
 mod markdown;
@@ -175,10 +176,10 @@ use analysis::{ProjectRootAnalysisInput, analyze_project_root};
 use diagnostic_filter::filter_disabled_diagnostics;
 use diagnostic_filter::{attach_changed_since_data, attach_package_changed_since_data};
 #[cfg(test)]
-use document_state::uri_is_stale;
-#[cfg(test)]
-use document_state::{DocumentSnapshot, partition_document_snapshot};
-use document_state::{DocumentState, VersionSnapshot};
+use document_state::partition_document_snapshot;
+use document_state::{
+    DocumentState, Documents, RunEvidence, RunStart, document_key, file_path as document_path,
+};
 #[cfg(test)]
 use fallow_api::EditorAnalysisOutput;
 #[cfg(test)]
@@ -209,7 +210,10 @@ use protocol::{
     AnalysisComplete, AnalysisCompleteInput, IssueTypeInfo, analysis_complete_params,
     diagnostic_issue_types,
 };
-use publish::{DiagnosticCache, PlannedPublish, PublishContext, plan_clears, plan_new_diagnostics};
+use publish::{
+    ClientSpellings, DiagnosticCache, PlannedPublish, PublishContext, PullReport, plan_clears,
+    plan_new_diagnostics,
+};
 use schedule::{RunOutcome, RunScheduler};
 use server_capabilities::{
     build_server_capabilities, client_supports_watched_file_registration,
@@ -292,7 +296,8 @@ struct CompletedRun<'a> {
         tokio::task::JoinError,
     >,
     root: &'a Path,
-    version_snapshot: &'a VersionSnapshot,
+    /// What the server read before the run started.
+    start: RunStart,
     analysis_epoch: u64,
     attempted_type_aware_changes: &'a fallow_api::TypeAwareFileChanges,
 }
@@ -338,12 +343,12 @@ struct FallowLspServer {
     /// ("no epoch completed") so the epoch-0 startup analysis is never
     /// skipped.
     last_completed_epoch: Arc<AtomicU64>,
-    /// Per-URI document state tracked from `did_open` / `did_change` /
-    /// `did_close`. The `version` field is the LSP-supplied integer used by
-    /// `run_analysis` to snapshot the document state at analysis start and
-    /// by `publish_collected_diagnostics` to skip stale publishes; see
-    /// `.claude/rules/lsp-server.md` for the staleness invariant.
-    documents: Arc<RwLock<FxHashMap<Uri, DocumentState>>>,
+    /// The open documents, by `document_state::document_key`, tracked from
+    /// `did_open` / `did_change` / `did_close`. A run, a pull request, a
+    /// code action, a code lens and a hover compare the content hash of a
+    /// document with the content that the last run read. See "Diagnostic
+    /// metadata and document staleness" in `docs/reference/lsp-internals.md`.
+    documents: Arc<RwLock<Documents>>,
     /// Guards the first automatic analysis. Startup `initialized` is too early
     /// for VS Code and VS Codium, which can show provisional counts before open
     /// documents and project state are ready. The first open or save runs the
@@ -403,7 +408,10 @@ struct FallowLspServer {
     /// therefore all key on THIS flag so push-only clients keep receiving
     /// open-file diagnostics.
     client_pulls: Arc<AtomicBool>,
-    /// Whether the client accepts dynamic watched-file registration.
+    /// The URI spelling that the client last opened each document with.
+    client_spellings: Arc<RwLock<ClientSpellings>>,
+    /// Whether the client reports file changes: it accepts dynamic
+    /// watched-file registration, and the registration did not fail.
     watched_file_registration: Arc<AtomicBool>,
     /// Set by `shutdown()`. `run_analysis` checks this at the top and
     /// before publishing diagnostics so a closing client does not receive
@@ -418,9 +426,6 @@ struct FallowLspServer {
     scheduler: Arc<StdMutex<RunScheduler>>,
     /// A debounce task waits for the scheduler deadline. One at a time.
     debounce_armed: Arc<AtomicBool>,
-    /// The number of `did_open` notifications so far. See
-    /// `DocumentState::open_generation`.
-    open_generation: Arc<AtomicU64>,
     #[cfg(test)]
     debounce_tasks: Arc<DebounceTaskCount>,
     /// The log lines of the last run for config patterns without a location
@@ -530,6 +535,10 @@ impl LanguageServer for FallowLspServer {
                 register_options: serde_json::to_value(options).ok(),
             };
             if let Err(error) = self.client.register_capability(vec![registration]).await {
+                // Without the events, a buffer that is marked as equal to the
+                // disk can be out of date, so each run reads the disk.
+                self.watched_file_registration
+                    .store(false, Ordering::SeqCst);
                 self.client
                     .log_message(
                         MessageType::WARNING,
@@ -578,12 +587,16 @@ impl LanguageServer for FallowLspServer {
     }
 
     /// Pull-model diagnostic handler (`textDocument/diagnostic`, LSP 3.17).
-    /// Returns cached diagnostics for the requested document.
+    ///
+    /// Returns the cached diagnostics of the document when they were
+    /// computed for the content of its buffer, with a `resultId`. See
+    /// `DiagnosticCache::pull` for the `unchanged` report and for a buffer
+    /// with other content.
     async fn diagnostic(
         &self,
         params: DocumentDiagnosticParams,
     ) -> Result<DocumentDiagnosticReportResult> {
-        let uri = params.text_document.uri;
+        let key = document_key(&params.text_document.uri);
 
         // The first pull request proves this client genuinely consumes pull
         // diagnostics. On that transition, clear any push-model
@@ -592,38 +605,51 @@ impl LanguageServer for FallowLspServer {
         // like Neovim that surface both. The client re-pulls each open buffer,
         // so the pull namespace stays authoritative.
         if !self.client_pulls.swap(true, Ordering::SeqCst) {
-            let open_uris: Vec<Uri> = self.documents.read().await.keys().cloned().collect();
-            for open_uri in open_uris {
-                self.client
-                    .publish_diagnostics(open_uri, vec![], None)
-                    .await;
+            let open_keys: Vec<Uri> = self.documents.read().await.keys().cloned().collect();
+            for key in &open_keys {
+                self.publish_to_client(key, vec![], None).await;
             }
         }
 
-        let items = self
-            .cached_diagnostics
+        let buffer = self
+            .documents
             .read()
             .await
-            .get(&uri)
-            .cloned()
-            .unwrap_or_default();
-        Ok(DocumentDiagnosticReportResult::Report(
-            DocumentDiagnosticReport::Full(RelatedFullDocumentDiagnosticReport {
-                related_documents: None,
-                full_document_diagnostic_report: FullDocumentDiagnosticReport {
-                    result_id: None,
-                    items,
-                },
-            }),
-        ))
+            .get(&key)
+            .map(|document| document.content_hash);
+        let report = self.cached_diagnostics.read().await.pull(
+            &key,
+            buffer,
+            params.previous_result_id.as_deref(),
+        );
+        Ok(DocumentDiagnosticReportResult::Report(match report {
+            PullReport::Full { result_id, items } => {
+                DocumentDiagnosticReport::Full(RelatedFullDocumentDiagnosticReport {
+                    related_documents: None,
+                    full_document_diagnostic_report: FullDocumentDiagnosticReport {
+                        result_id,
+                        items,
+                    },
+                })
+            }
+            PullReport::Unchanged { result_id } => {
+                DocumentDiagnosticReport::Unchanged(RelatedUnchangedDocumentDiagnosticReport {
+                    related_documents: None,
+                    unchanged_document_diagnostic_report: UnchangedDocumentDiagnosticReport {
+                        result_id,
+                    },
+                })
+            }
+        }))
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
-        self.mark_document_saved(&params.text_document.uri).await;
-        if let Some(path) = params.text_document.uri.to_file_path() {
+        let key = document_key(&params.text_document.uri);
+        self.mark_document_saved(&key).await;
+        if let Some(path) = document_path(&key) {
             // A save always starts a run. The record lets the watched-file
             // event of the same save start none.
-            self.record_disk_contents(vec![path.to_path_buf()]).await;
+            self.record_disk_contents(vec![path.clone()]).await;
             if session_input_file(&path) {
                 self.lock_sessions().mark_stale();
             }
@@ -631,7 +657,7 @@ impl LanguageServer for FallowLspServer {
                 .pending_type_aware_changes
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            record_type_aware_file_change(&mut changes, path.into_owned(), FileChangeType::CHANGED);
+            record_type_aware_file_change(&mut changes, path, FileChangeType::CHANGED);
         }
         self.startup_analysis_started.store(true, Ordering::SeqCst);
         self.note_workspace_event();
@@ -654,7 +680,7 @@ impl LanguageServer for FallowLspServer {
         if changes.is_empty() {
             return;
         }
-        self.mark_documents_changed_on_disk(changes.iter().map(|change| &change.uri))
+        self.mark_documents_changed_on_disk(changes.iter().map(|change| document_key(&change.uri)))
             .await;
         {
             let mut pending = self
@@ -678,12 +704,12 @@ impl LanguageServer for FallowLspServer {
         let TextDocumentItem {
             uri, version, text, ..
         } = params.text_document;
-        // Take the generation under the write lock, so two opens of one URI
-        // insert in the order of their generations.
-        let mut documents = self.documents.write().await;
-        let generation = self.next_open_generation();
-        documents.insert(uri.clone(), DocumentState::new(generation, version, text));
-        drop(documents);
+        let key = document_key(&uri);
+        let document = DocumentState::new(version, text);
+        let buffer = document.content_hash;
+        self.documents.write().await.insert(key.clone(), document);
+        self.adopt_client_spelling(&key, &uri, version, buffer)
+            .await;
 
         if self.client_pulls.load(Ordering::SeqCst) {
             self.client
@@ -694,32 +720,41 @@ impl LanguageServer for FallowLspServer {
 
         if !self.startup_analysis_started.swap(true, Ordering::SeqCst) {
             self.spawn_analysis();
+        } else if self.diagnostics_are_for_other_content(&key, buffer).await {
+            // The last run did not prove the content of this file, for
+            // example because the file changed just before the run. A run
+            // with the document open reads its disk content at the start.
+            self.note_workspace_event();
         }
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         if let Some(change) = params.content_changes.into_iter().last() {
-            let uri = params.text_document.uri;
-            let mut documents = self.documents.write().await;
-            let generation = documents.get(&uri).map_or_else(
-                || self.next_open_generation(),
-                |state| state.open_generation,
-            );
-            documents.insert(
-                uri,
-                DocumentState::new(generation, params.text_document.version, change.text),
-            );
-            drop(documents);
+            let key = document_key(&params.text_document.uri);
+            let document = DocumentState::new(params.text_document.version, change.text);
+            let buffer = document.content_hash;
+            self.documents.write().await.insert(key.clone(), document);
+            if self.last_run_read(&key, buffer).await
+                && self.diagnostics_are_for_other_content(&key, buffer).await
+            {
+                // The buffer differed from the file when the last run
+                // published, so the document did not get the results of
+                // that run, and now has the content that the run read
+                // again. Nothing else starts a run for a buffer that
+                // equals the file.
+                self.note_workspace_event();
+            }
         }
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
-        let uri = params.text_document.uri;
-        self.documents.write().await.remove(&uri);
+        let key = document_key(&params.text_document.uri);
+        self.documents.write().await.remove(&key);
+        self.forget_unused_spelling(&key).await;
         // For a pull client, `didOpen` and the first pull cleared the push
         // diagnostics of an open document, and a closed document gets only
         // pushes. The next run must push its diagnostics again.
-        self.cached_diagnostics.write().await.forget_push(&uri);
+        self.cached_diagnostics.write().await.forget_push(&key);
     }
 
     #[expect(
@@ -732,12 +767,29 @@ impl LanguageServer for FallowLspServer {
             return Ok(None);
         };
 
+        // The client spelling goes into the edits. The key gives the path as
+        // the analysis reports it.
         let uri = &params.text_document.uri;
-        let Some(file_path) = uri.to_file_path() else {
+        let key = document_key(uri);
+        let Some(file_path) = document_path(&key) else {
             return Ok(None);
         };
 
-        let file_content = self.code_action_file_content(uri, &file_path).await;
+        // One read of the document gives the text and the staleness verdict,
+        // so both describe the same buffer.
+        let (file_content, run_read_buffer) = {
+            let documents = self.documents.read().await;
+            match documents.get(&key) {
+                Some(document) => (
+                    document.text.clone(),
+                    analysis.evidence.proves(&key, document),
+                ),
+                None => (
+                    crate::position::read_document_text(&file_path).unwrap_or_default(),
+                    false,
+                ),
+            }
+        };
         let file_lines: Vec<&str> = file_content.lines().collect();
         let root = self.root.read().await.clone();
 
@@ -749,18 +801,10 @@ impl LanguageServer for FallowLspServer {
             &params.range,
             code_actions::DocumentText::new(&file_content, &file_lines),
         );
-        if analysis
-            .document_versions
-            .get(uri)
-            .is_some_and(|snapshot| snapshot.matches_disk)
-            && self.documents.read().await.get(uri).is_some_and(|live| {
-                analysis.document_versions.get(uri).is_some_and(|snapshot| {
-                    snapshot.open_generation == live.open_generation
-                        && snapshot.version == live.version
-                })
-            })
-        {
-            input = input.with_current_absent_prop_source(&file_content);
+        // An action that takes its position from the last run needs a
+        // buffer with the content that the run read.
+        if run_read_buffer {
+            input = input.with_current_source(&file_content);
         }
         Ok(code_actions::build_code_action_response(input))
     }
@@ -775,9 +819,14 @@ impl LanguageServer for FallowLspServer {
             return Ok(None);
         };
 
-        let Some(file_path) = params.text_document.uri.to_file_path() else {
+        let key = document_key(&params.text_document.uri);
+        let Some(file_path) = document_path(&key) else {
             return Ok(None);
         };
+        // A lens sits on a line of the last run.
+        if !self.run_read_buffer(&analysis.evidence, &key).await {
+            return Ok(None);
+        }
 
         let lenses = code_lens::build_code_lenses(code_lens::CodeLensInput::new(
             &analysis.results,
@@ -803,10 +852,14 @@ impl LanguageServer for FallowLspServer {
             return Ok(None);
         };
 
-        let uri = &params.text_document_position_params.text_document.uri;
-        let Some(file_path) = uri.to_file_path() else {
+        let key = document_key(&params.text_document_position_params.text_document.uri);
+        let Some(file_path) = document_path(&key) else {
             return Ok(None);
         };
+        // A hover matches the position against a line of the last run.
+        if !self.run_read_buffer(&analysis.evidence, &key).await {
+            return Ok(None);
+        }
 
         let position = params.text_document_position_params.position;
 
@@ -851,25 +904,17 @@ impl FallowLspServer {
             git_toplevel: Arc::new(RwLock::new(None)),
             cached_diagnostics: Arc::new(RwLock::new(DiagnosticCache::default())),
             client_pulls: Arc::new(AtomicBool::new(false)),
+            client_spellings: Arc::default(),
             watched_file_registration: Arc::new(AtomicBool::new(false)),
             cancellation: Arc::new(AtomicBool::new(false)),
             scheduler: Arc::new(StdMutex::new(RunScheduler::default())),
             debounce_armed: Arc::new(AtomicBool::new(false)),
-            open_generation: Arc::new(AtomicU64::new(0)),
             #[cfg(test)]
             debounce_tasks: Arc::default(),
             logged_config_patterns: Arc::default(),
             logged_missing_config: Arc::new(AtomicBool::new(false)),
             analysis_runner: Arc::new(run_blocking_analysis),
         }
-    }
-
-    async fn code_action_file_content(&self, uri: &Uri, file_path: &Path) -> String {
-        let documents = self.documents.read().await;
-        documents.get(uri).map_or_else(
-            || crate::position::read_document_text(file_path).unwrap_or_default(),
-            |state| state.text.clone(),
-        )
     }
 
     #[expect(
@@ -894,11 +939,17 @@ impl FallowLspServer {
     /// No-op for push-only clients: without pull diagnostics the editor
     /// re-publishes the push collection from its own cache, so a
     /// `workspace/diagnostic/refresh` would do nothing useful.
-    #[expect(
-        clippy::unused_async,
-        reason = "tower-lsp-server custom_method handlers are async methods"
-    )]
+    ///
+    /// The client asks for the refresh because it changed what it shows for
+    /// the same server result. It applies that change to a full report
+    /// only, so the server first makes every `resultId` of the client
+    /// unknown: the next pull of each document gets a full report, not an
+    /// `unchanged` one.
     async fn refresh_diagnostics(&self) -> Result<()> {
+        self.cached_diagnostics
+            .write()
+            .await
+            .invalidate_result_ids();
         if self.client_pulls.load(Ordering::SeqCst) {
             self.spawn_diagnostic_refresh();
         }
@@ -967,10 +1018,6 @@ impl FallowLspServer {
         });
     }
 
-    fn next_open_generation(&self) -> u64 {
-        self.open_generation.fetch_add(1, Ordering::SeqCst)
-    }
-
     fn lock_sessions(&self) -> std::sync::MutexGuard<'_, session_store::EditorSessionStore> {
         self.editor_sessions
             .lock()
@@ -983,7 +1030,9 @@ impl FallowLspServer {
             .unwrap_or_else(|error| error.into_inner())
     }
 
-    /// A save, watched-file change or configuration change arrived. Bump the
+    /// A save, watched-file change or configuration change arrived, or a
+    /// document lacks the results of its content (see "Document staleness"
+    /// in `docs/reference/lsp-internals.md`). Bump the
     /// epoch, let the scheduler cancel a superseded run, and make sure a
     /// debounce task waits for the next run.
     fn note_workspace_event(&self) {
@@ -1150,9 +1199,12 @@ impl FallowLspServer {
     /// cleared results gets an empty `fallow/analysisComplete`. The first
     /// skip logs the reason.
     async fn withdraw_for_missing_config(&self) {
-        let version_snapshot = self.snapshot_document_versions().await;
-        self.publish_collected_diagnostics(FxHashMap::default(), &version_snapshot)
-            .await;
+        // No finding stays, whatever the content of a buffer is.
+        self.publish_collected_diagnostics(
+            FxHashMap::default(),
+            &RunEvidence::content_independent(),
+        )
+        .await;
         if self.analysis.write().await.take().is_some() {
             let empty = analysis_complete_params(AnalysisCompleteInput::new(
                 &fallow_api::EditorAnalysisResults::default(),
@@ -1248,7 +1300,14 @@ impl FallowLspServer {
             (analysis_epoch, scheduler.start_run())
         };
 
-        let version_snapshot = self.snapshot_document_versions().await;
+        // Taken before the disk reads of the snapshot: a file whose
+        // timestamps are settled before this time did not change since.
+        let started_ns = fallow_types::source_fingerprint::now_ns();
+        let start = RunStart {
+            open: self.snapshot_documents().await,
+            closed: self.snapshot_closed_unparsed_files().await,
+            started_ns,
+        };
 
         self.client
             .log_message(MessageType::INFO, "Running fallow analysis...")
@@ -1303,7 +1362,7 @@ impl FallowLspServer {
             .complete_run(CompletedRun {
                 result: join_result,
                 root: &root,
-                version_snapshot: &version_snapshot,
+                start,
                 analysis_epoch,
                 attempted_type_aware_changes: &attempted_type_aware_changes,
             })
@@ -1318,12 +1377,12 @@ impl FallowLspServer {
     async fn complete_run(&self, run: CompletedRun<'_>) -> RunOutcome {
         let (level, message, outcome) = match run.result {
             // A finished run publishes even when newer events arrived during
-            // it. The per-URI staleness check keeps its results off buffers
-            // that changed since the run started, and the newer events have
-            // their own run. Without this, autosave faster than the analysis
+            // it. The staleness check for each document keeps its results off
+            // buffers that do not have the content that the run read, and the
+            // newer events have their own run. Without this, autosave faster than the analysis
             // would discard every run.
             Ok(Ok(output)) => {
-                self.apply_analysis_output(output, run.root, run.version_snapshot)
+                self.apply_analysis_output(output, run.root, run.start)
                     .await;
                 self.last_completed_epoch
                     .store(run.analysis_epoch, Ordering::SeqCst);
@@ -1373,63 +1432,6 @@ impl FallowLspServer {
         };
         self.client.log_message(level, message).await;
         outcome
-    }
-
-    /// Snapshot every open document's version + disk-match state at analysis
-    /// entry, used by `publish_collected_diagnostics` for the staleness check.
-    ///
-    /// A known-clean document needs no file read. The other documents are
-    /// read on the blocking pool after the documents lock is dropped, and a
-    /// confirmed match is remembered for that document version.
-    async fn snapshot_document_versions(&self) -> VersionSnapshot {
-        let (mut snapshot, checks, generation) = self.partition_documents().await;
-        if checks.is_empty() {
-            return snapshot;
-        }
-        let checked = tokio::task::spawn_blocking(move || document_state::check_disk(checks))
-            .await
-            .unwrap_or_default();
-        self.remember_disk_matches(checked, generation, &mut snapshot)
-            .await;
-        snapshot
-    }
-
-    /// Split the open documents into known-clean snapshots and pending disk
-    /// reads, with the disk generation at that moment.
-    async fn partition_documents(
-        &self,
-    ) -> (VersionSnapshot, Vec<document_state::PendingDiskCheck>, u64) {
-        let documents = self.documents.read().await;
-        let (snapshot, checks) = document_state::partition_document_snapshot(&documents);
-        let generation = self.disk_generation.load(Ordering::SeqCst);
-        drop(documents);
-        (snapshot, checks, generation)
-    }
-
-    /// Add the disk reads to `snapshot`, and mark a matched document clean
-    /// for its version when no watched-file event arrived after
-    /// `generation_before_reads`.
-    async fn remember_disk_matches(
-        &self,
-        checked: Vec<(Uri, document_state::DocumentSnapshot)>,
-        generation_before_reads: u64,
-        snapshot: &mut VersionSnapshot,
-    ) {
-        let mut documents = self.documents.write().await;
-        let reads_are_current =
-            self.disk_generation.load(Ordering::SeqCst) == generation_before_reads;
-        for (uri, state) in checked {
-            if reads_are_current
-                && state.matches_disk
-                && let Some(live) = documents.get_mut(&uri)
-                && live.open_generation == state.open_generation
-                && live.version == state.version
-            {
-                live.known_clean = true;
-            }
-            snapshot.insert(uri, state);
-        }
-        drop(documents);
     }
 
     /// Record the current content of `paths`. Returns for each path whether
@@ -1562,20 +1564,21 @@ impl FallowLspServer {
         }
     }
 
-    /// The client saved `uri`, so its buffer equals the file on disk.
-    async fn mark_document_saved(&self, uri: &Uri) {
-        if let Some(state) = self.documents.write().await.get_mut(uri) {
+    /// The client saved the document `key`, so its buffer equals the file
+    /// on disk.
+    async fn mark_document_saved(&self, key: &Uri) {
+        if let Some(state) = self.documents.write().await.get_mut(key) {
             state.known_clean = true;
         }
     }
 
-    /// The files behind these URIs changed on disk, so an open buffer for
-    /// one of them is no longer known to match.
-    async fn mark_documents_changed_on_disk<'a>(&self, uris: impl Iterator<Item = &'a Uri>) {
+    /// The files of these document keys changed on disk, so an open buffer
+    /// for one of them is no longer known to match.
+    async fn mark_documents_changed_on_disk(&self, keys: impl Iterator<Item = Uri>) {
         let mut documents = self.documents.write().await;
         self.disk_generation.fetch_add(1, Ordering::SeqCst);
-        for uri in uris {
-            if let Some(state) = documents.get_mut(uri) {
+        for key in keys {
+            if let Some(state) = documents.get_mut(&key) {
                 state.known_clean = false;
             }
         }
@@ -1588,7 +1591,7 @@ impl FallowLspServer {
         &self,
         output: BlockingAnalysisOutput,
         root: &Path,
-        version_snapshot: &VersionSnapshot,
+        start: RunStart,
     ) {
         if self.cancellation.load(Ordering::SeqCst) {
             return;
@@ -1620,7 +1623,13 @@ impl FallowLspServer {
         // After the `changedSince` stamp: a config pattern is not a finding in
         // a changed file, so the scope does not apply to it.
         config_patterns::push_diagnostics(&mut all_diagnostics, &output.unmatched_config_patterns);
-        self.publish_collected_diagnostics(all_diagnostics, version_snapshot)
+        let evidence = self
+            .run_evidence(
+                RunEvidence::new(start, output.source_hashes),
+                &all_diagnostics,
+            )
+            .await;
+        self.publish_collected_diagnostics(all_diagnostics, &evidence)
             .await;
 
         let package_baselines = package_baseline_statuses(&output.package_scopes, root);
@@ -1635,8 +1644,11 @@ impl FallowLspServer {
                 output.analysis.duplication,
                 output.inline_complexity,
             )
-            .with_document_versions(version_snapshot.clone()),
+            .with_evidence(evidence),
         );
+        if self.open_document_lacks_last_run().await {
+            self.note_workspace_event();
+        }
 
         self.client
             .send_notification::<AnalysisComplete>(complete_params)
@@ -1667,23 +1679,19 @@ impl FallowLspServer {
         lines
     }
 
+    /// Publish the diagnostics of a run. `diagnostics_by_file` is keyed by
+    /// document key, which is the URI that `Uri::from_file_path` gives.
     async fn publish_collected_diagnostics(
         &self,
         diagnostics_by_file: FxHashMap<Uri, Vec<Diagnostic>>,
-        snapshot: &VersionSnapshot,
+        evidence: &RunEvidence,
     ) {
         let disabled = self.disabled_diagnostic_codes.read().await.clone();
 
-        let live_documents: FxHashMap<Uri, DocumentState> = self
-            .documents
-            .read()
-            .await
-            .iter()
-            .map(|(uri, state)| (uri.clone(), state.clone()))
-            .collect();
+        let live_documents: Documents = self.documents.read().await.clone();
         let context = PublishContext {
             disabled: &disabled,
-            snapshot,
+            evidence,
             live_documents: &live_documents,
         };
 
@@ -1696,17 +1704,17 @@ impl FallowLspServer {
         let mut new_uris = plan.new_uris;
         let changed_uris = plan.publishes.len();
 
-        // Live-document URIs pushed while the client had not pulled yet. The
+        // Live documents pushed while the client had not pulled yet. The
         // first-pull transition clears push diagnostics for open documents,
         // but a pull landing mid-loop cannot clear pushes emitted after its
-        // clear; those URIs are re-cleared below once the flip is observed.
-        let mut pushed_live_uris: Vec<Uri> = Vec::new();
+        // clear; those documents are re-cleared below once the flip is observed.
+        let mut pushed_live_keys: Vec<Uri> = Vec::new();
         for planned in plan.publishes {
             let has_findings = !planned.diagnostics.is_empty();
-            if let Some(uri) = self.push_planned(planned).await
+            if let Some(key) = self.push_planned(planned).await
                 && has_findings
             {
-                pushed_live_uris.push(uri);
+                pushed_live_keys.push(key);
             }
         }
 
@@ -1730,15 +1738,15 @@ impl FallowLspServer {
             // the pull namespace forever (subsequent runs skip live-document
             // pushes and clears). Re-clear only the push namespace; the pull
             // cache stays authoritative.
-            for uri in pushed_live_uris {
-                self.client.publish_diagnostics(uri, vec![], None).await;
+            for key in &pushed_live_keys {
+                self.publish_to_client(key, vec![], None).await;
             }
             self.spawn_diagnostic_refresh();
         }
     }
 
     /// Push one planned publish unless a pull client reads it from the cache.
-    /// Returns the URI when the push went to an open document.
+    /// Returns the document key when the push went to an open document.
     ///
     /// `client_pulls` is read again for each message: the first
     /// `textDocument/diagnostic` request can arrive while a run publishes,
@@ -1747,11 +1755,9 @@ impl FallowLspServer {
         if self.client_pulls.load(Ordering::SeqCst) && planned.is_live {
             return None;
         }
-        let live_uri = planned.is_live.then(|| planned.uri.clone());
-        self.client
-            .publish_diagnostics(planned.uri, planned.diagnostics, planned.version)
+        self.publish_to_client(&planned.key, planned.diagnostics, planned.version)
             .await;
-        live_uri
+        planned.is_live.then_some(planned.key)
     }
 
     /// Fire `workspace/diagnostic/refresh` without blocking on the client's
@@ -1936,6 +1942,10 @@ mod production_rules_tests;
 #[cfg(test)]
 #[path = "tests_watched_files.rs"]
 mod watched_files_tests;
+
+#[cfg(test)]
+#[path = "tests_document_staleness.rs"]
+mod document_staleness_tests;
 
 #[cfg(test)]
 #[path = "tests_require_config.rs"]

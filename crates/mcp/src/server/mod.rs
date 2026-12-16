@@ -823,9 +823,12 @@ impl ServerHandler for FallowMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        let tool = request.name.clone();
         let scope = match self.check_project_paths(&request, &context).await {
             Ok(scope) => scope,
-            Err(response) => return Ok(*response),
+            Err(response) => {
+                return track_call(&self.binary, &tool, std::future::ready(Ok(*response))).await;
+            }
         };
         if crate::tasks::request_declares_tasks(&context)
             && let Some(pace) = crate::tasks::task_pace(&request).await
@@ -833,7 +836,6 @@ impl ServerHandler for FallowMcp {
             return Ok(self.start_task(pace, request, context, scope));
         }
         let cancellation = context.ct.clone();
-        let tool = request.name.clone();
         let route = crate::tools::confirm_route(
             context.protocol_version().as_ref(),
             context.client_capabilities().as_ref(),

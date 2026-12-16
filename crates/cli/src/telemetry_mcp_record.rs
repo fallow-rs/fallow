@@ -17,11 +17,15 @@ use fallow_config::OutputFormat;
 
 use super::{
     AnalysisMode, AuditMode, ConfigShape, EffectiveMode, FailureReason, IntegrationSurface,
-    OutputDestination, RunScope, SPOOL_FILE_NAME, Workflow, WorkflowContext, WorkflowRecord,
-    build_workflow_event_with, drain_spool_file, effective_config, exit_codes, integration_surface,
-    mcp_tool, note_result_count, parent_run_context, post_telemetry_payload, print_event_to_stderr,
-    resolve_install_id_for_send, snapshot_run_accumulators, spool_event, spool_file,
+    OutputDestination, RunScope, SPOOL_FILE_NAME, TruncationReason, Workflow, WorkflowContext,
+    WorkflowRecord, build_workflow_event_with, drain_spool_file, effective_config, exit_codes,
+    integration_surface, mcp_tool, note_report_truncation, note_result_count, parent_run_context,
+    post_telemetry_payload, print_event_to_stderr, resolve_install_id_for_send,
+    snapshot_run_accumulators, spool_event, spool_file,
 };
+
+const MCP_FAILURE_REASON_ENV: &str = "FALLOW_MCP_FAILURE_REASON";
+const MCP_TRUNCATED_ENV: &str = "FALLOW_MCP_TRUNCATED";
 
 #[path = "telemetry_prompt.rs"]
 mod prompt;
@@ -86,7 +90,7 @@ fn record_mcp_call(call: McpCall) -> ExitCode {
         } else {
             ExitCode::SUCCESS
         },
-        failure_reason: failed.then_some(FailureReason::Unknown),
+        failure_reason: failed.then(|| mcp_failure_reason().unwrap_or(FailureReason::Unknown)),
         parent_run: None,
         context: WorkflowContext {
             run_scope: RunScope::Unknown,
@@ -96,10 +100,18 @@ fn record_mcp_call(call: McpCall) -> ExitCode {
             audit_mode: audit_mode_for_mcp_tool(tool),
         },
     };
-    // This process runs no analysis, so the count from the server is the
-    // only value in the accumulators.
+    // This process runs no analysis, so the server-supplied count and
+    // truncation flag are the only values in the accumulators.
     if let Some(count) = result_count {
         note_result_count(count);
+    }
+    if let Some(truncated) = mcp_truncated() {
+        let reason = if truncated {
+            TruncationReason::SizeLimit
+        } else {
+            TruncationReason::Unknown
+        };
+        note_report_truncation(truncated, reason);
     }
     let parent_run = parent_run_context(None, workflow);
     let event = build_workflow_event_with(&record, &parent_run, &snapshot_run_accumulators());
@@ -118,6 +130,41 @@ fn record_mcp_call(call: McpCall) -> ExitCode {
         EffectiveMode::Off | EffectiveMode::DisabledByAdmin => {}
     }
     ExitCode::SUCCESS
+}
+
+/// Parse the allowlisted failure reason passed by the MCP server, ignoring any
+/// unrecognized value.
+fn mcp_failure_reason() -> Option<FailureReason> {
+    parse_mcp_failure_reason(std::env::var(MCP_FAILURE_REASON_ENV).ok()?.as_str())
+}
+
+fn parse_mcp_failure_reason(value: &str) -> Option<FailureReason> {
+    match value.trim() {
+        "validation" => Some(FailureReason::Validation),
+        "unsupported_format" => Some(FailureReason::UnsupportedFormat),
+        "config" => Some(FailureReason::Config),
+        "analysis" => Some(FailureReason::Analysis),
+        "diff" => Some(FailureReason::Diff),
+        "network" => Some(FailureReason::Network),
+        "auth" => Some(FailureReason::Auth),
+        "gate" => Some(FailureReason::Gate),
+        "signal" => Some(FailureReason::Signal),
+        "unknown" => Some(FailureReason::Unknown),
+        _ => None,
+    }
+}
+
+/// Parse the MCP server truncation flag (`1`/`true` or `0`/`false`).
+fn mcp_truncated() -> Option<bool> {
+    parse_mcp_truncated(std::env::var(MCP_TRUNCATED_ENV).ok()?.as_str())
+}
+
+fn parse_mcp_truncated(value: &str) -> Option<bool> {
+    match value.trim() {
+        "1" | "true" => Some(true),
+        "0" | "false" => Some(false),
+        _ => None,
+    }
 }
 
 /// The workflow and the analysis mode of the CLI command that does the same

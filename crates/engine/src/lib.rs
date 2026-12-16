@@ -791,6 +791,7 @@ mod tests {
                     retain_graph: true,
                     changed_files: Some(changed_files),
                     collect_source_fingerprints: true,
+                    collect_file_hashes: false,
                 },
             )
             .expect("project analysis succeeds");
