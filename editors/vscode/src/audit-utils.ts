@@ -115,34 +115,8 @@ export const auditVerdictPresentation = (verdict: AuditVerdict): AuditVerdictPre
   return { icon: "$(pass)", label: "pass", background: null };
 };
 
-/**
- * Count of gating findings that drove the verdict, matched to the active gate.
- *
- * The CLI owns the verdict; this count exists only so the number the user sees
- * in the status bar and tooltip is the number the active gate actually fails
- * on. Under `new-only` the verdict reflects *introduced* findings, so the count
- * sums the `*_introduced` attribution fields (inherited noise that does not
- * flip the verdict is excluded). Under `all` every finding in the changed set
- * is gating, so the count sums the `summary` totals.
- */
-export const gatingCount = (audit: AuditOutput): number => {
-  if (audit.attribution.gate === "all") {
-    return (
-      audit.summary.dead_code_findings +
-      audit.summary.complexity_findings +
-      audit.summary.duplication_clone_groups +
-      stylingGatingCount(audit) +
-      diffRiskGatingCount(audit)
-    );
-  }
-  return (
-    audit.attribution.dead_code_introduced +
-    audit.attribution.complexity_introduced +
-    audit.attribution.duplication_introduced +
-    stylingGatingCount(audit) +
-    diffRiskGatingCount(audit)
-  );
-};
+/** The status bar and the tooltip count the same findings for the active gate. */
+export const gatingCount = (audit: AuditOutput): number => countRows(gatingRows(audit));
 
 /** Header line framing audit output as static candidates pending verification (#903). */
 export const AUDIT_CANDIDATE_HEADER =
@@ -190,10 +164,10 @@ interface GatingRow {
   readonly label: string;
 }
 
-/**
- * Per-category gating breakdown for the active gate. Mirrors `gatingCount`'s
- * source selection so the rows sum to the displayed count.
- */
+const countRows = (rows: readonly GatingRow[]): number =>
+  rows.reduce((total, row) => total + row.count, 0);
+
+// Older CLIs omit the invalid comment counts.
 const gatingRows = (audit: AuditOutput): readonly GatingRow[] => {
   const all = audit.attribution.gate === "all";
   return [
@@ -213,6 +187,20 @@ const gatingRows = (audit: AuditOutput): readonly GatingRow[] => {
         : audit.attribution.duplication_introduced,
       icon: "$(copy)",
       label: "duplication candidate",
+    },
+    {
+      count: all
+        ? (audit.summary.invalid_suppression_marker_findings ?? 0)
+        : (audit.attribution.invalid_suppression_marker_introduced ?? 0),
+      icon: "$(comment)",
+      label: "invalid suppression marker",
+    },
+    {
+      count: all
+        ? (audit.summary.invalid_threshold_override_findings ?? 0)
+        : (audit.attribution.invalid_threshold_override_introduced ?? 0),
+      icon: "$(settings-gear)",
+      label: "invalid threshold override",
     },
     {
       count: stylingGatingCount(audit),
@@ -241,7 +229,8 @@ const gatingRows = (audit: AuditOutput): readonly GatingRow[] => {
  */
 export const buildAuditSummaryLines = (audit: AuditOutput): string[] => {
   const presentation = auditVerdictPresentation(audit.verdict);
-  const count = gatingCount(audit);
+  const rows = gatingRows(audit);
+  const count = countRows(rows);
   const gating = count > 0 ? ` (${count} gating ${count === 1 ? "candidate" : "candidates"})` : "";
   const base = formatAuditBase(audit, escapeMarkdownText);
   const fileWord = audit.changed_files_count === 1 ? "file" : "files";
@@ -250,7 +239,7 @@ export const buildAuditSummaryLines = (audit: AuditOutput): string[] => {
     `$(git-branch) ${audit.changed_files_count} changed ${fileWord} vs ${base}`,
   ];
 
-  for (const row of gatingRows(audit)) {
+  for (const row of rows) {
     if (row.count > 0) {
       lines.push(`${row.icon} ${row.count} ${row.label}${row.count === 1 ? "" : "s"}`);
     }

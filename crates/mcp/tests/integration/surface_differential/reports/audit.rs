@@ -239,3 +239,104 @@ fn counted_warning_uses_the_audit_findings_gate() {
         assert_eq!(report["exit_code"], code);
     }
 }
+
+#[test]
+fn invalid_comments_follow_the_audit_gate_on_every_surface() {
+    for (rule, section, comment) in [
+        (
+            "invalid-suppression-marker",
+            "duplication",
+            "// fallow-ignore-start unused-export",
+        ),
+        (
+            "invalid-threshold-override",
+            "health",
+            "// fallow-override-threshold-next-line maxCognitive=no -- parser",
+        ),
+    ] {
+        for (severity, override_level, edit, gate, promote, verdict) in [
+            ("error", None, "token", "new-only", false, "fail"),
+            ("error", None, "shift", "new-only", false, "pass"),
+            ("error", None, "shift", "all", false, "fail"),
+            ("error", Some("warn"), "token", "new-only", false, "warn"),
+            ("warn", None, "token", "new-only", true, "fail"),
+            ("warn", None, "shift", "new-only", true, "pass"),
+            ("warn", None, "copy", "new-only", true, "fail"),
+            ("off", None, "token", "all", true, "pass"),
+            ("error", Some("off"), "token", "new-only", true, "pass"),
+            ("off", Some("error"), "token", "new-only", false, "fail"),
+        ] {
+            let mut project = super::Project::default();
+            let mut config = json!({"rules":{(rule):severity,"added-suppression":"off"}});
+            if let Some(level) = override_level {
+                config["overrides"] = json!([{"files":["src/**"],"rules":{(rule):level}}]);
+            }
+            project.file(".fallowrc.json", config.to_string());
+            project.file(
+                "package.json",
+                r#"{"name":"comments","main":"src/index.ts"}"#,
+            );
+            let source = format!("{comment}\nexport const f = () => 1;\n");
+            project.file("src/index.ts", &source);
+            let run = super::materialize(&project);
+            let head = match edit {
+                "token" => source
+                    .replace("unused-export", "unused-type")
+                    .replace("=no", "=bad"),
+                "shift" => format!("\n{source}"),
+                "copy" => format!("{source}{comment}\nexport const g = () => 2;\n"),
+                _ => unreachable!(),
+            };
+            std::fs::write(run.root.join("src/index.ts"), head).unwrap();
+            let mut args = vec!["audit", "--explain", "--base", "HEAD", "--gate", gate];
+            if promote {
+                args.push("--fail-on-findings");
+            }
+            let report = compare(
+                &run,
+                &args,
+                "audit",
+                json!({
+                    "base":"HEAD", "gate":gate, "fail_on_findings":promote,
+                }),
+            );
+            assert_eq!(
+                report["verdict"], verdict,
+                "{rule} {config} {args:?} {report}"
+            );
+            assert_eq!(report["gate_outcomes"]["audit-verdict"]["status"], verdict);
+            assert_eq!(report["exit_code"], i32::from(verdict == "fail"));
+            let level = override_level.unwrap_or(severity);
+            let rows = report[section]["findings"].as_array().unwrap();
+            let total = if level == "off" {
+                0
+            } else if edit == "copy" {
+                2
+            } else {
+                1
+            };
+            assert_eq!(rows.len(), total, "{report}");
+            let compared = gate == "new-only";
+            let introduced = usize::from(compared && total > 0 && edit != "shift");
+            let inherited = if compared { total - introduced } else { 0 };
+            let prefix = rule.replace('-', "_");
+            assert_eq!(report["summary"][format!("{prefix}_findings")], total);
+            assert_eq!(
+                report["attribution"][format!("{prefix}_introduced")],
+                introduced
+            );
+            assert_eq!(
+                report["attribution"][format!("{prefix}_inherited")],
+                inherited
+            );
+            for (index, row) in rows.iter().enumerate() {
+                assert_eq!(row["rule"], rule);
+                assert_eq!(row["severity"], level);
+                assert_eq!(
+                    row["details"]["introduced"].as_bool(),
+                    compared.then_some(index >= inherited)
+                );
+            }
+        }
+    }
+}

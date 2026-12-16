@@ -164,6 +164,7 @@ pub(super) fn collect_problems(
         })
         .flat_map(|(path, problems)| {
             problems.iter().map(|problem| RangeMarkerFinding {
+                introduced: None,
                 path: path.clone(),
                 problem: problem.clone(),
                 effective_severity: None,

@@ -371,6 +371,7 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
                 critical_entries: None,
             }),
             duplication: duplication.as_ref().map(|duplication| DuplicationView {
+                range_marker_problems: &duplication.output.report.range_marker_problems,
                 ignored_groups: &duplication.ignored_clone_groups,
                 clone_groups: duplication
                     .output
@@ -399,6 +400,15 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
             .dead_code
             .as_mut()
             .map(|dead_code| &mut dead_code.output.results)
+    }
+
+    fn range_marker_problems_mut(
+        &mut self,
+    ) -> &mut [fallow_types::duplication::RangeMarkerFinding] {
+        self.subanalyses
+            .duplication
+            .as_mut()
+            .map_or(&mut [], |d| &mut d.output.report.range_marker_problems)
     }
 
     fn health_report_mut(&mut self) -> Option<&mut fallow_output::HealthReport> {
@@ -581,6 +591,8 @@ fn empty_audit_output(
             complexity_findings: 0,
             max_cyclomatic: None,
             duplication_clone_groups: 0,
+            invalid_suppression_marker_findings: 0,
+            invalid_threshold_override_findings: 0,
         },
         attribution: AuditAttribution {
             gate: options.gate.unwrap_or_default(),

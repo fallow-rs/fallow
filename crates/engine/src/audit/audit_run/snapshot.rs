@@ -53,6 +53,10 @@ pub struct AuditKeySnapshot {
     /// Complexity findings by identity key, with their metric values. The
     /// new-only gate compares the metric values of matched findings.
     pub health: ComplexityBaseline,
+    /// Keys of invalid markers.
+    pub invalid_markers: FxHashSet<String>,
+    /// Keys of invalid thresholds.
+    pub invalid_thresholds: FxHashSet<String>,
     /// Styling keys.
     pub styling: FxHashSet<String>,
     /// Clone-group keys.
@@ -172,6 +176,8 @@ impl AuditKeySnapshot {
             snapshot.own_config_unused_code = dead_code.own_config_unused_code.cloned();
             snapshot.critical_entries = dead_code.critical_entries.cloned();
         }
+        snapshot.invalid_thresholds = super::comments::invalid_thresholds(view).collect();
+        snapshot.invalid_markers = super::comments::invalid_markers(view).collect();
         if let Some(health) = view.health.as_ref() {
             snapshot.health = complexity_baseline(health.report, health.root);
             snapshot.styling = styling_keys(health.report, health.root);
@@ -289,6 +295,8 @@ impl AuditKeySnapshot {
         self.unprovable_dead_code
             .extend(inherited.unprovable_dead_code);
         self.styling.extend(inherited.styling);
+        self.invalid_thresholds.extend(inherited.invalid_thresholds);
+        self.invalid_markers.extend(inherited.invalid_markers);
         self.duplication.extend(inherited.duplication);
         self.boundary_edges.extend(inherited.boundary_edges);
         self.cycles.extend(inherited.cycles);
@@ -367,6 +375,8 @@ impl AuditKeySnapshot {
         self.health =
             remap_complexity_baseline_for_renames(std::mem::take(&mut self.health), &rename_map);
         self.styling = remap_keys_for_renames(&self.styling, &rename_map);
+        super::comments::remap(&mut self.invalid_thresholds, &rename_map);
+        super::comments::remap(&mut self.invalid_markers, &rename_map);
         self.duplication = remap_keys_for_renames(&self.duplication, &rename_map);
         self.cycles = remap_keys_for_renames(&self.cycles, &rename_map);
         self.public_api = self
@@ -408,15 +418,20 @@ impl AuditKeySnapshot {
     }
 
     /// The public key snapshot of the programmatic audit output. Its health
-    /// set also holds the styling keys.
+    /// set also holds styling and invalid threshold keys.
     #[must_use]
     pub(crate) fn to_programmatic(&self) -> AuditProgrammaticKeySnapshot {
         let mut health = complexity_baseline_keys(&self.health);
         health.extend(self.styling.iter().cloned());
+        health.extend(self.invalid_thresholds.iter().cloned());
         AuditProgrammaticKeySnapshot {
             dead_code: self.dead_code.clone(),
             health,
-            duplication: self.duplication.clone(),
+            duplication: self
+                .duplication
+                .union(&self.invalid_markers)
+                .cloned()
+                .collect(),
         }
     }
 }

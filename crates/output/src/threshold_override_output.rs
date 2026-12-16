@@ -286,6 +286,7 @@ mod tests {
                 reason: "cap".to_string(),
             }],
             threshold_findings: vec![InvalidThresholdOverrideFinding {
+                introduced: None,
                 path: "/root/src/a.ts".into(),
                 line: 9,
                 effective_severity: fallow_types::output_dead_code::EffectiveSeverity::Warn,

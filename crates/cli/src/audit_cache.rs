@@ -114,7 +114,8 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 37 uses `duplication` in the snapshot and the serialized cache key.
 /// Version 38 drops React hook and prop weights from cognitive complexity.
 /// Version 39 stores measured coverage for the CRAP comparison.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 39;
+/// Version 40 stores invalid range marker and threshold override keys.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 40;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -159,6 +160,8 @@ pub(super) struct CachedAuditKeySnapshot {
     /// Base complexity findings, sorted by key and line.
     pub(super) health: Vec<CachedComplexityFinding>,
     pub(super) styling: Vec<String>,
+    pub(super) invalid_thresholds: Vec<String>,
+    pub(super) invalid_markers: Vec<String>,
     pub(super) duplication: Vec<String>,
     pub(super) boundary_edges: Vec<String>,
     pub(super) cycles: Vec<String>,
@@ -374,6 +377,8 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         unprovable_dead_code: cached.unprovable_dead_code.into_iter().collect(),
         health: complexity_from_cached(cached.health)?,
         styling: cached.styling.into_iter().collect(),
+        invalid_thresholds: cached.invalid_thresholds.into_iter().collect(),
+        invalid_markers: cached.invalid_markers.into_iter().collect(),
         duplication: cached.duplication.into_iter().collect(),
         boundary_edges: cached.boundary_edges.into_iter().collect(),
         cycles: cached.cycles.into_iter().collect(),
@@ -457,6 +462,8 @@ pub(super) fn cached_from_snapshot(
         unprovable_dead_code: sorted_keys(&snapshot.unprovable_dead_code),
         health: sorted_complexity(&snapshot.health),
         styling: sorted_keys(&snapshot.styling),
+        invalid_thresholds: sorted_keys(&snapshot.invalid_thresholds),
+        invalid_markers: sorted_keys(&snapshot.invalid_markers),
         duplication: sorted_keys(&snapshot.duplication),
         boundary_edges: sorted_keys(&snapshot.boundary_edges),
         cycles: sorted_keys(&snapshot.cycles),

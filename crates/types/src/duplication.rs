@@ -649,6 +649,9 @@ pub struct DuplicationReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct RangeMarkerFinding {
+    /// Whether the base snapshot lacks this comment problem. Audit only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced: Option<bool>,
     /// Path to the file that holds the marker.
     #[serde(serialize_with = "serde_path::serialize")]
     pub path: PathBuf,

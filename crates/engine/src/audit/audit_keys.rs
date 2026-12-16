@@ -363,6 +363,10 @@ pub struct AuditComparison {
     /// The clone regions: the head groups whose instances overlap, with a
     /// grade each. Empty until the audit grades them, or without a base.
     pub dupe_regions: crate::audit::audit_run::CloneRegions,
+    /// Invalid range markers, independent of clone region grades.
+    pub invalid_markers: AuditDomainLedger,
+    /// Invalid inline threshold overrides, independent of complexity metrics.
+    pub invalid_thresholds: AuditDomainLedger,
     /// Styling finding membership.
     pub styling: AuditDomainLedger,
 }

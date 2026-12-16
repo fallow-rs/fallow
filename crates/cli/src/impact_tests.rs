@@ -55,6 +55,8 @@ fn summary(dead: usize, complexity: usize, duplication: usize) -> AuditSummary {
         complexity_findings: complexity,
         max_cyclomatic: None,
         duplication_clone_groups: duplication,
+        invalid_suppression_marker_findings: 0,
+        invalid_threshold_override_findings: 0,
     }
 }
 

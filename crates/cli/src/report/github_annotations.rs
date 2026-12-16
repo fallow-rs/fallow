@@ -1428,7 +1428,7 @@ fn collect_range_marker_problems(env: &Value, out: &mut Vec<Annotation>) {
                 "{}{token}.\n\nFix the marker: a range needs `// fallow-ignore-start code-duplication` and `// fallow-ignore-end code-duplication`, each on its own line.",
                 kind.description(),
             ),
-            introduced: None,
+            introduced: problem.get("introduced").and_then(Value::as_bool),
         });
     }
 }

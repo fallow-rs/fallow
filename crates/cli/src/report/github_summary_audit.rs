@@ -30,13 +30,10 @@ pub(super) fn render_audit_summary(env: &Value) -> String {
             .then_with(|| a.item.cmp(&b.item))
     });
 
-    let styling_count = env
-        .get("complexity")
-        .and_then(|complexity| complexity.get("styling_findings"))
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len)
+    let styling_count = arr(&env["complexity"], "styling_findings")
+        .count()
         .to_string();
-    let rows = [
+    let mut rows = [
         audit_category_row(
             "Dead code",
             &summary,
@@ -72,6 +69,8 @@ pub(super) fn render_audit_summary(env: &Value) -> String {
     ]
     .join("\n");
 
+    let comments = invalid_comment_sections(env, &mut rows);
+
     let mut out = format!(
         "## Fallow audit report\n\n> {}, {}\n\n| Category | Findings | Introduced | Inherited |\n|:---------|---------:|-----------:|----------:|\n{rows}\n\n",
         audit_verdict_label(verdict),
@@ -105,6 +104,7 @@ pub(super) fn render_audit_summary(env: &Value) -> String {
     }
     out.push_str(&audit_complexity_section(env));
     out.push_str(&audit_duplication_section(env));
+    out.push_str(&comments);
     out.push_str(&audit_styling_section(env));
     out.push_str(&audit_diff_risk_section(env));
     out.push_str(match s(&attribution, "gate") {
@@ -118,4 +118,53 @@ pub(super) fn render_audit_summary(env: &Value) -> String {
         _ => "*Audit gate: unknown. New-versus-inherited attribution is unavailable.*",
     });
     out
+}
+
+fn invalid_comment_sections(env: &Value, rows: &mut String) -> String {
+    let mut comments = String::new();
+    for (name, section, key, prefix) in [
+        (
+            "Invalid suppression markers",
+            "duplication",
+            "range_marker_problems",
+            "invalid_suppression_marker",
+        ),
+        (
+            "Invalid threshold overrides",
+            "complexity",
+            "threshold_findings",
+            "invalid_threshold_override",
+        ),
+    ] {
+        let total = u(&env["summary"], &format!("{prefix}_findings"));
+        if total == 0 {
+            continue;
+        }
+        let _ = write!(
+            rows,
+            "\n| {name} | {total} | {} | {} |",
+            u(&env["attribution"], &format!("{prefix}_introduced")),
+            u(&env["attribution"], &format!("{prefix}_inherited"))
+        );
+        let findings = sorted_audit_findings(env, &env[section], key);
+        if findings.is_empty() {
+            continue;
+        }
+        let _ = writeln!(
+            comments,
+            "### {name}\n\n| Location | Problem | Status | Rule severity |\n|:---------|:--------|:-------|:--------------|"
+        );
+        for row in findings {
+            let _ = writeln!(
+                comments,
+                "| {} | {} | {} | {} |",
+                path_line(row),
+                code_cell(row, "problem"),
+                introduced_label(row),
+                audit_rule_severity(row)
+            );
+        }
+        comments.push('\n');
+    }
+    comments
 }

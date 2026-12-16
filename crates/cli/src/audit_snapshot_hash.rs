@@ -29,11 +29,14 @@ pub(super) fn compute_graph_snapshot_hash(
     let snapshot = AuditKeySnapshot::from_view(&analyses_view(check, duplication, health));
     let mut bytes: Vec<u8> = Vec::new();
     // Sorted key sets, each length-prefixed, so the byte stream is unambiguous.
-    let health = keys::complexity_baseline_keys(&snapshot.health);
+    let mut health = keys::complexity_baseline_keys(&snapshot.health);
+    health.extend(snapshot.invalid_thresholds);
+    let mut duplication = snapshot.duplication;
+    duplication.extend(snapshot.invalid_markers);
     for set in [
         &snapshot.dead_code,
         &health,
-        &snapshot.duplication,
+        &duplication,
         &snapshot.boundary_edges,
         &snapshot.cycles,
         &snapshot.public_api,

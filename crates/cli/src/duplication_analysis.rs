@@ -16,6 +16,7 @@ impl DuplicationResult {
     /// The duplication analysis of this result, as `fallow audit` reads it.
     pub(crate) fn audit_view(&self) -> DuplicationView<'_> {
         DuplicationView {
+            range_marker_problems: &self.report.range_marker_problems,
             clone_groups: self.report.clone_groups.iter().collect(),
             ignored_groups: &self.ignored_clone_groups,
             root: &self.config.root,

@@ -53,12 +53,21 @@ const fn quiet_filters_format(output: OutputFormat) -> bool {
 /// Those records stay when every complexity finding is inherited.
 pub(super) fn complexity_section_has_rows(result: &AuditResult, quiet: bool) -> bool {
     result.summary.complexity_findings > 0
-        || (quiet
-            && result.health.as_ref().is_some_and(|health| {
-                !health.report.threshold_overrides.is_empty()
-                    || !health.report.inline_threshold_overrides.is_empty()
-                    || !health.report.threshold_findings.is_empty()
-            }))
+        || result.health.as_ref().is_some_and(|health| {
+            !health.report.threshold_findings.is_empty()
+                || (quiet
+                    && (!health.report.threshold_overrides.is_empty()
+                        || !health.report.inline_threshold_overrides.is_empty()))
+        })
+}
+
+/// A range marker can fail the audit in a file without a clone.
+pub(super) fn duplication_section_has_rows(result: &AuditResult) -> bool {
+    result.summary.duplication_clone_groups > 0
+        || result
+            .duplication
+            .as_ref()
+            .is_some_and(|run| !run.report.range_marker_problems.is_empty())
 }
 
 /// Print one line when the quiet human or markdown report has no row. The
@@ -80,6 +89,7 @@ fn retain_actionable(result: &mut AuditResult) {
     if let Some(health) = result.health.as_mut() {
         retain_actionable_health(&mut health.report, attributed);
         result.summary.complexity_findings = health.report.findings.len();
+        result.summary.invalid_threshold_override_findings = health.report.threshold_findings.len();
     }
     if !attributed {
         return;
@@ -94,12 +104,18 @@ fn retain_actionable(result: &mut AuditResult) {
         result.summary.dead_code_findings = comparison.dead_code.visible_introduced_count();
     }
     if let Some(duplication) = result.duplication.as_mut() {
+        duplication
+            .report
+            .range_marker_problems
+            .retain(|row| row.introduced != Some(false));
         let mut introduced = comparison.duplication.introduced();
         duplication
             .report
             .clone_groups
             .retain(|_| introduced.next().unwrap_or(true));
         result.summary.duplication_clone_groups = duplication.report.clone_groups.len();
+        result.summary.invalid_suppression_marker_findings =
+            duplication.report.range_marker_problems.len();
     }
 }
 
@@ -108,6 +124,9 @@ fn retain_actionable_health(report: &mut HealthReport, attributed: bool) {
         report
             .findings
             .retain(|finding| finding.attribution != Some(AuditFindingAttribution::Inherited));
+        report
+            .threshold_findings
+            .retain(|row| row.introduced != Some(false));
         report
             .styling_findings
             .retain(|finding| finding.internal.introduced != Some(false));

@@ -245,6 +245,14 @@ pub fn compare(
         dead_code,
         health,
         health_classes,
+        invalid_thresholds: AuditDomainLedger::compare(
+            super::comments::invalid_thresholds(view),
+            base.map(|snapshot| &snapshot.invalid_thresholds),
+        ),
+        invalid_markers: AuditDomainLedger::compare(
+            super::comments::invalid_markers(view),
+            base.map(|snapshot| &snapshot.invalid_markers),
+        ),
         duplication,
         dupe_regions: super::clone_regions::CloneRegions::default(),
         styling,
@@ -601,7 +609,7 @@ fn verdict_flags(
                 .threshold
                 .is_some_and(|limit| duplication.duplication_percentage > limit)
     });
-    VerdictFlags {
+    let mut flags = VerdictFlags {
         errors: dead_code_errors
             || complexity.errors
             || styling_errors
@@ -611,7 +619,17 @@ fn verdict_flags(
             || complexity.counted_warnings
             || clone_warnings,
         warnings: dead_code_warnings || complexity.warnings || clone_warnings,
+    };
+    for severity in super::comments::counted_severities(view, comparison, new_only) {
+        match severity {
+            EffectiveSeverity::Error => flags.errors = true,
+            EffectiveSeverity::Warn => {
+                flags.counted_warnings = true;
+                flags.warnings = true;
+            }
+        }
     }
+    flags
 }
 
 /// Whether the head dead-code findings hold an error-severity finding, by the
@@ -659,11 +677,17 @@ fn attribution(
         complexity_inherited: comparison.health.inherited_count(),
         duplication_introduced: comparison.duplication_introduced_count(),
         duplication_inherited: comparison.duplication_inherited_count(),
+        invalid_suppression_marker_introduced: comparison.invalid_markers.introduced_count(),
+        invalid_suppression_marker_inherited: comparison.invalid_markers.inherited_count(),
+        invalid_threshold_override_introduced: comparison.invalid_thresholds.introduced_count(),
+        invalid_threshold_override_inherited: comparison.invalid_thresholds.inherited_count(),
     }
 }
 
 fn summary(view: &AuditAnalysesView<'_>, comparison: &AuditComparison) -> AuditSummary {
     AuditSummary {
+        invalid_suppression_marker_findings: comparison.invalid_markers.keys().len(),
+        invalid_threshold_override_findings: comparison.invalid_thresholds.keys().len(),
         dead_code_findings: comparison.dead_code.visible_count(),
         dead_code_has_errors: dead_code_has_errors(view),
         dead_code_skipped: view.dead_code.is_none(),

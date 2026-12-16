@@ -59,6 +59,10 @@ pub struct AuditSummary {
     pub max_cyclomatic: Option<u16>,
     /// Clone groups touching the changed files.
     pub duplication_clone_groups: usize,
+    /// Invalid suppression markers in changed files.
+    pub invalid_suppression_marker_findings: usize,
+    /// Invalid threshold overrides in changed files.
+    pub invalid_threshold_override_findings: usize,
 }
 
 /// New-vs-inherited finding counts for audit.
@@ -96,6 +100,14 @@ pub struct AuditAttribution {
     /// Clone regions that do not fail the new-only gate, also the regions
     /// whose copies the change edited.
     pub duplication_inherited: usize,
+    /// Invalid suppression markers absent from the base snapshot.
+    pub invalid_suppression_marker_introduced: usize,
+    /// Invalid suppression markers present in the base snapshot.
+    pub invalid_suppression_marker_inherited: usize,
+    /// Invalid threshold overrides absent from the base snapshot.
+    pub invalid_threshold_override_introduced: usize,
+    /// Invalid threshold overrides present in the base snapshot.
+    pub invalid_threshold_override_inherited: usize,
 }
 
 /// Header fields shared by audit JSON and review-brief subtract sections.
@@ -661,6 +673,8 @@ mod tests {
                 complexity_findings: 0,
                 max_cyclomatic: None,
                 duplication_clone_groups: 0,
+                invalid_suppression_marker_findings: 0,
+                invalid_threshold_override_findings: 0,
             },
             attribution: AuditAttribution {
                 gate: AuditGate::NewOnly,

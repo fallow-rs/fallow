@@ -4102,6 +4102,14 @@ max_cyclomatic?: (number | null)
  * Clone groups touching the changed files.
  */
 duplication_clone_groups: number
+/**
+ * Invalid suppression markers in changed files.
+ */
+invalid_suppression_marker_findings: number
+/**
+ * Invalid threshold overrides in changed files.
+ */
+invalid_threshold_override_findings: number
 total_findings: number
 by_rule: {
 [k: string]: number
@@ -4150,6 +4158,22 @@ duplication_introduced: number
  * whose copies the change edited.
  */
 duplication_inherited: number
+/**
+ * Invalid suppression markers absent from the base snapshot.
+ */
+invalid_suppression_marker_introduced: number
+/**
+ * Invalid suppression markers present in the base snapshot.
+ */
+invalid_suppression_marker_inherited: number
+/**
+ * Invalid threshold overrides absent from the base snapshot.
+ */
+invalid_threshold_override_introduced: number
+/**
+ * Invalid threshold overrides present in the base snapshot.
+ */
+invalid_threshold_override_inherited: number
 styling_introduced: number
 styling_inherited: number
 duplication_demoted: number
@@ -10094,6 +10118,10 @@ region?: (number | null)
  */
 export interface RangeMarkerFindingDetails {
 /**
+ * Whether the base snapshot lacks this comment problem. Audit only.
+ */
+introduced?: (boolean | null)
+/**
  * Path to the file that holds the marker.
  */
 path: string
@@ -14951,6 +14979,10 @@ lines?: number
  * comment has no effect.
  */
 export interface InvalidThresholdOverrideFindingDetails {
+/**
+ * Whether the base snapshot lacks this comment problem. Audit only.
+ */
+introduced?: (boolean | null)
 /**
  * File that holds the comment.
  */
@@ -31313,6 +31345,10 @@ reachability_caveats?: ReachabilityCaveat[]
  */
 export interface RangeMarkerFinding {
 /**
+ * Whether the base snapshot lacks this comment problem. Audit only.
+ */
+introduced?: (boolean | null)
+/**
  * Path to the file that holds the marker.
  */
 path: string
@@ -31532,6 +31568,10 @@ effective_severity?: (EffectiveSeverity | null)
  * comment has no effect.
  */
 export interface InvalidThresholdOverrideFinding {
+/**
+ * Whether the base snapshot lacks this comment problem. Audit only.
+ */
+introduced?: (boolean | null)
 /**
  * File that holds the comment.
  */

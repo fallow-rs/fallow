@@ -2,6 +2,24 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Invalid comments in v4 audits (2026-12-16)
+
+`fallow audit` now counts `invalid-suppression-marker` in duplication and
+`invalid-threshold-override` in health
+([#6789](https://github.com/fallow-rs/fallow/issues/6789)).
+With `--gate new-only`, each row has `details.introduced`. The audit compares
+the rule, relative path, problem, optional token and occurrence with the base.
+A line shift preserves attribution. Each extra copy of the same problem in
+a file counts as new. The summary gives the total for each rule. The
+attribution gives the number of new and inherited findings for each rule.
+Only new findings affect the verdict. With `--gate all`, the audit skips the
+base comparison and counts all findings in changed files.
+
+The audit uses the severity for each path after it applies `overrides`.
+An `off` rule emits no row. An `error` fails the audit. A counted `warn`
+gives a warning verdict unless `--fail-on-findings`, `--ci` or
+`audit.failOnFindings` makes the verdict fail. The row keeps its severity.
+
 ## Audit complexity budgets in v4 (2026-12-16)
 
 `fallow health --save-baseline health.json` saves `health.anchors` by path and

@@ -330,12 +330,13 @@ pub fn build_health_codeclimate(report: &HealthReport, root: &Path) -> Vec<CodeC
             });
         cc_rows.push(cc_row);
     }
-    cc_rows.extend(
-        report
-            .threshold_findings
-            .iter()
-            .map(|finding| ctx.threshold_finding(finding)),
-    );
+    for finding in &report.threshold_findings {
+        let mut row = ctx.threshold_finding(finding);
+        row.audit = finding
+            .introduced
+            .map(crate::dead_code_codeclimate::audit_review_context);
+        cc_rows.push(row);
+    }
     for finding in &report.styling_findings {
         let mut cc_row = ctx.styling_finding(finding);
         cc_row.audit = finding
