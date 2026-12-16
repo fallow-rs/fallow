@@ -569,7 +569,7 @@ INPUT_ISSUE_TYPES=cycles,circular-deps only-rules: cycles
 INPUT_COMMAND=dupes command: duplication
 INPUT_ONLY=health only-analyses
 INPUT_SKIP=health skip-analyses
-INPUT_FAIL_ON_ISSUES=false fail-on-findings
+INPUT_FAIL_ON_ISSUES=false findings-gate
 INPUTS
 
 RUNNER_TMP="$INSTALL_TMP/runner"
@@ -585,6 +585,7 @@ case "$1" in
   *)
     printf '%s\n' "$*" > "$PWD/args"
     printf '%s\n' "$@" > "$PWD/argv"
+    printf '%s\n' "$FALLOW_CI_FINDINGS" > "$PWD/findings-gate"
     cat "$MOCK_GATE_ENVELOPE"
     exit 1 ;;
 esac
@@ -614,7 +615,7 @@ for code in 0 1 2 8 invalid; do
     jq --argjson code "$code" '.exit_code = $code | .gate_outcomes = {"example":{"status":"fail","enforced":true}}' "$FIXTURES/duplication.json" > "$file"
   fi
   out=$(cd "$RUNNER_TMP" && PATH="$RUNNER_TMP/bin:$PATH" MOCK_GATE_ENVELOPE="$file" \
-    INPUT_COMMAND=architecture INPUT_REPORT_ONLY=true INPUT_ONLY_RULES="cycles, policy-violation" INPUT_ROOT=. GITHUB_ENV="$RUNNER_TMP/env" GITHUB_OUTPUT="$RUNNER_TMP/output" \
+    INPUT_COMMAND=architecture INPUT_REPORT_ONLY=true INPUT_FAIL_ON_FINDINGS=true INPUT_ONLY_RULES="cycles, policy-violation" INPUT_ROOT=. GITHUB_ENV="$RUNNER_TMP/env" GITHUB_OUTPUT="$RUNNER_TMP/output" \
     bash "$DIR/../scripts/analyze.sh" 2>&1)
   status=$?
   if [ "$status" = "$code" ]; then
@@ -622,6 +623,7 @@ for code in 0 1 2 8 invalid; do
   else
     fail "report verdict: $(basename "$file")" "exit $status: $out"
   fi
+  assert_contains "$(cat "$RUNNER_TMP/argv")" "--fail-on-findings" "request warning promotion"
   assert_contains "$(cat "$RUNNER_TMP/args")" "--report-only" "request report-only"
   if [ "$code" = 0 ]; then
     assert_contains "$(cat "$RUNNER_TMP/argv")" "--only-rules=cycles, policy-violation" "pass --only-rules as one argument"

@@ -142,6 +142,9 @@ esac
 if [ "$INPUT_COMMAND" != fix ] && [ "${INPUT_REPORT_ONLY:-false}" = true ]; then
   ARGS+=(--report-only)
 fi
+if [ "$INPUT_COMMAND" != fix ] && [ "${INPUT_FAIL_ON_FINDINGS:-false}" = true ]; then
+  ARGS+=(--fail-on-findings)
+fi
 [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = true ] && ARGS+=(--fail-on-stale-baseline)
 [ -n "${INPUT_SAVE_BASELINE:-}" ] && ARGS+=(--save-baseline "$INPUT_SAVE_BASELINE")
 if [ -z "$INPUT_COMMAND" ] || [ "$INPUT_COMMAND" = audit ]; then
@@ -261,7 +264,7 @@ if [ -n "${GITHUB_ENV:-}" ]; then
     "FALLOW_RENDER_PATH_PREFIX_SET=$FALLOW_RENDER_PATH_PREFIX_SET" \
     "FALLOW_RENDER_PATH_PREFIX=$FALLOW_RENDER_PATH_PREFIX" >> "$GITHUB_ENV"
 fi
-FALLOW_CI_FINDINGS="${INPUT_FAIL_ON_FINDINGS:-true}" \
+FALLOW_CI_FINDINGS="${INPUT_FINDINGS_GATE:-true}" \
   FALLOW_CI_BASELINE="$CI_BASELINE" \
   FALLOW_CI_EMPTY_ANALYSIS="${INPUT_FAIL_ON_EMPTY_ANALYSIS:-false}" \
   fallow "${ARGS[@]}" "${EXTRA_ARGS[@]}" > "$RESULTS_FILE" 2> "$STDERR_FILE" || {

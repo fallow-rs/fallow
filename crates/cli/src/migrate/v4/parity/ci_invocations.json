@@ -1,6 +1,6 @@
 {
   "files": {
-    ".gitlab-ci.yml": "include:\n  - local: /ci/fallow.yml\nvariables:\n  FALLOW_ISSUE_TYPES: unused-files\n",
+    ".gitlab-ci.yml": "include:\n  - local: /ci/fallow.yml\nvariables:\n  FALLOW_ISSUE_TYPES: unused-files\n  FALLOW_FAIL_ON_ISSUES: \"false\"\n",
     "ci/fallow.yml": "lint:\n  script:\n    - fallow dupes --fail-on-issues\n",
     ".github/workflows/check.yml": "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dead-code\n          issue-types: unused-exports\n          fail-on-issues: true\n",
     "scripts/lint.sh": "fallow dead-code --unused-files\n"
@@ -15,11 +15,11 @@
       "changes": [
         {
           "path": ".gitlab-ci.yml",
-          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,4 +1,4 @@\n include:\n   - local: /ci/fallow.yml\n variables:\n-  FALLOW_ISSUE_TYPES: unused-files\n+  FALLOW_ONLY_RULES: unused-file\n"
+          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,5 +1,5 @@\n include:\n   - local: /ci/fallow.yml\n variables:\n-  FALLOW_ISSUE_TYPES: unused-files\n-  FALLOW_FAIL_ON_ISSUES: \"false\"\n+  FALLOW_ONLY_RULES: unused-file\n+  FALLOW_FINDINGS_GATE: \"false\"\n"
         },
         {
           "path": ".github/workflows/check.yml",
-          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -4,5 +4,5 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: dead-code\n-          issue-types: unused-exports\n-          fail-on-issues: true\n+          only-rules: unused-export\n+          fail-on-findings: true\n"
+          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -4,5 +4,5 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: dead-code\n-          issue-types: unused-exports\n-          fail-on-issues: true\n+          only-rules: unused-export\n+          findings-gate: true\n"
         },
         {
           "path": "ci/fallow.yml",
@@ -29,7 +29,7 @@
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
         "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
-        ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FAIL_ON_FINDINGS for FALLOW_FAIL_ON_ISSUES.",
+        ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
         "scripts/lint.sh:1: left unchanged. Use `fallow dead-code --only-rules unused-file`.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
       ],
@@ -54,11 +54,11 @@
         },
         {
           "path": ".gitlab-ci.yml",
-          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,4 +1,4 @@\n include:\n   - local: /ci/fallow.yml\n variables:\n-  FALLOW_ISSUE_TYPES: unused-files\n+  FALLOW_ONLY_RULES: unused-file\n"
+          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,5 +1,5 @@\n include:\n   - local: /ci/fallow.yml\n variables:\n-  FALLOW_ISSUE_TYPES: unused-files\n-  FALLOW_FAIL_ON_ISSUES: \"false\"\n+  FALLOW_ONLY_RULES: unused-file\n+  FALLOW_FINDINGS_GATE: \"false\"\n"
         },
         {
           "path": ".github/workflows/check.yml",
-          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -4,5 +4,5 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: dead-code\n-          issue-types: unused-exports\n-          fail-on-issues: true\n+          only-rules: unused-export\n+          fail-on-findings: true\n"
+          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -4,5 +4,5 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: dead-code\n-          issue-types: unused-exports\n-          fail-on-issues: true\n+          only-rules: unused-export\n+          findings-gate: true\n"
         },
         {
           "path": "ci/fallow.yml",
@@ -68,7 +68,7 @@
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
         "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
-        ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FAIL_ON_FINDINGS for FALLOW_FAIL_ON_ISSUES.",
+        ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
         "scripts/lint.sh:1: left unchanged. Use `fallow dead-code --only-rules unused-file`.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
       ],

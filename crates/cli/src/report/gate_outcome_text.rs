@@ -314,12 +314,8 @@ pub fn summary_line_for_gates(gates: Option<&fallow_output::GateOutcomes>) -> Op
 /// The same verdict as a GitHub workflow-command annotation, or `None` when the
 /// run armed no gate.
 ///
-/// Always `::notice::`, never `::error::`. The render cannot know whether the
-/// consumer armed the gate through its own inputs, and `audit-verdict` is
-/// always enforced by the CLI while `command: audit` with `fail-on-findings:
-/// false` is a passing reporting job, so an error-level line here paints a red
-/// annotation on a green run. The integration owns the `::error::` and the
-/// failing exit; this line owns the fact.
+/// Use a notice because a failed verdict can be advisory. The integration
+/// reports an error when an enforced gate fails.
 pub fn annotation_line(envelope: &Value) -> Option<String> {
     let line = summary_line(envelope)?;
     Some(format!("::notice::Fallow: {line}"))

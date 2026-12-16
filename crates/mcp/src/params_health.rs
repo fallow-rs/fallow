@@ -4,6 +4,9 @@ use super::*;
 
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
 pub struct HealthParams {
+    #[serde(flatten)]
+    #[schemars(skip)]
+    pub findings: FindingsParams,
     /// Report only these rule codes or groups.
     pub only_rules: Option<Vec<String>>,
     /// Exclude these rule codes or groups.

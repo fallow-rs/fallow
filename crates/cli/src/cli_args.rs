@@ -223,7 +223,7 @@ pub enum Command {
     /// Supports `--root`, `--format` (`human`, `json`, `sarif`),
     /// `--changed-since`, `--file`, `--gate`, `--diff-file`, `--diff-stdin`,
     /// `--workspace`, `--changed-workspaces`, `--ci`, `--fail-on-findings`,
-    /// `--sarif-file`, `--summary`, `--explain`, and `--surface`.
+    /// `--no-findings-gate`, `--sarif-file`, `--summary`, `--explain`, and `--surface`.
     Security(Box<SecurityArgs>),
 
     /// Render a saved `--format json` results file in another output format

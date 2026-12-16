@@ -366,6 +366,7 @@ pub(super) fn health_options_from_params(
             .map_err(super::validation_error_body)?;
     // Health baselines always use identity matching.
     let (None | Some(crate::params::BaselineModeParam::Identity)) = params.baseline_mode;
+    params.findings.apply(&mut gates);
     gates.baselines.health = super::api_runtime::non_empty_path(params.baseline.as_deref());
     let call = typed_call(
         TypedTool::CheckHealth,

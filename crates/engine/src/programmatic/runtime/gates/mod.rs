@@ -32,6 +32,26 @@ fn finish(mut gates: GateOutcomes, advisory: bool) -> Option<GateOutcomes> {
     gates.into_option()
 }
 
+/// Keep the verdicts of default findings gates when the caller disables enforcement.
+#[must_use]
+pub fn apply_findings_gate(mut gates: GateOutcomes, enabled: bool) -> GateOutcomes {
+    if !enabled {
+        // Explicit gates, such as a score floor or a stale baseline, remain active.
+        for name in [
+            GateName::ErrorSeverityFindings,
+            GateName::HealthFindings,
+            GateName::DuplicationFindings,
+            GateName::AuditVerdict,
+        ] {
+            if let Some(mut outcome) = gates.get(&name).cloned() {
+                outcome.enforced = false;
+                gates.insert(name, outcome);
+            }
+        }
+    }
+    gates
+}
+
 pub use tolerance::Tolerance;
 
 /// Result of a regression check.

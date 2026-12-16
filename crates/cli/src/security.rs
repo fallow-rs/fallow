@@ -899,7 +899,7 @@ fn build_security_command_output(opts: &SecurityOptions<'_>) -> Result<SecurityR
                 CANDIDATES: opts.flags.contains(SecurityFlags::CANDIDATES),
                 SURFACE: opts.flags.contains(SecurityFlags::SURFACE),
                 REPORT_ONLY: crate::gates::report_only()
-                    || (opts.gate.is_none() && crate::exit_codes::ci_findings() == Some(false)),
+                    || (opts.gate.is_none() && crate::gates::findings_gate_disabled()),
             })
         },
         file: crate::path_util::resolve_file_inputs(

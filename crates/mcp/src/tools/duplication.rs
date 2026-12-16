@@ -99,6 +99,7 @@ pub(super) fn duplication_options_from_params(
         params.explain_skipped.unwrap_or(false),
     )
     .map_err(super::validation_error_body)?;
+    params.findings.apply(&mut gates);
     gates.baselines.duplication = super::api_runtime::non_empty_path(params.baseline.as_deref());
     let call = typed_call(
         TypedTool::FindDuplication,

@@ -165,6 +165,7 @@ pub(super) fn dead_code_options_from_params(
     let mut gates =
         fallow_engine::programmatic::GateOptions::report(params.group_by.as_deref(), false)
             .map_err(super::validation_error_body)?;
+    params.findings.apply(&mut gates);
     gates.baselines.dead_code = super::api_runtime::non_empty_path(params.baseline.as_deref());
     gates
         .regression(

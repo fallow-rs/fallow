@@ -39,6 +39,13 @@ for command in health ""; do
   check_health_gate "$command" health-coverage-gaps 1 '{"status":"fail","enforced":true}'
 done
 
+assert_contains "$(cat "$RUNNER_TMP/findings-gate")" "true" "enforce findings by default"
+assert_not_contains "$(cat "$RUNNER_TMP/argv")" "--fail-on-findings" "keep warnings advisory by default"
+check_health_gate health health-min-score 1 '{"status":"fail","enforced":true}' \
+  "${prefix}FINDINGS_GATE=false" "${prefix}MIN_SCORE=95"
+assert_contains "$(cat "$RUNNER_TMP/findings-gate")" "false" "disable only default gates"
+assert_not_contains "$(cat "$RUNNER_TMP/argv")" "--report-only" "keep explicit gates active"
+
 check_health_gate health health-min-severity 1 \
   '{"status":"fail","enforced":true,"observed":1,"threshold_label":"high"}' \
   "${prefix}MIN_SEVERITY=high"

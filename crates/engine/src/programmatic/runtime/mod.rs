@@ -699,6 +699,9 @@ fn assemble_health_programmatic_output(
         telemetry_analysis_run_id,
         request_outcomes,
     } = run;
+    let gate_outcomes = analysis
+        .gate_outcomes
+        .map(|gates| gates::apply_findings_gate(gates, options.analysis.gates.findings_gate));
     let root = analysis.root.clone();
     let next_steps =
         fallow_output::build_health_next_steps(fallow_output::build_health_next_steps_input(
@@ -711,11 +714,11 @@ fn assemble_health_programmatic_output(
         ));
     HealthProgrammaticOutput {
         exit_code: gates::status_with_baseline(
-            analysis.gate_outcomes.as_ref(),
+            gate_outcomes.as_ref(),
             analysis.report.summary.baseline_staleness.as_ref(),
             options.analysis.gates.fail_on_stale_baseline,
         ),
-        gate_outcomes: analysis.gate_outcomes,
+        gate_outcomes,
         type_aware: analysis.type_aware,
         report: analysis.report,
         grouping: analysis.grouping,

@@ -599,7 +599,26 @@ await assert.rejects(audit({ root, onlyRules: ["dead-code"] }), {
   name: "FallowError",
   exitCode: 2,
 });
+for (const kind of ["combined", "dead-code", "architecture", "duplication", "health", "flags"]) {
+  await assert.rejects(
+    analyze({ kind, findingsGate: false, failOnFindings: true }),
+    /findingsGate/,
+  );
+}
+await assert.rejects(audit({ findingsGate: false, failOnFindings: true }), /findingsGate/);
+await assert.rejects(
+  analyze({ kind: "health", findingsGate: false, minSeverity: "high" }),
+  /minSeverity/,
+);
+const clones = await analyze({
+  root: join(napiRoot, "../../tests/fixtures/duplicate-code"),
+  kind: "duplication",
+  failOnFindings: true,
+});
+assert.equal(clones.gate_outcomes["duplication-findings"].enforced, true);
+assert.equal(clones.exit_code, 1);
 const gated = await analyze({
+  findingsGate: false,
   root: join(napiRoot, "../../tests/fixtures/duplicate-code"),
   kind: "duplication",
   threshold: 0,

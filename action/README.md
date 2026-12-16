@@ -71,7 +71,11 @@ finding that has only a v3 thread. Close old threads manually.
 
 Use `results` for the JSON path. Read `findings[].severity` on individual
 findings. A combined run and an audit put the findings in their sections.
-Set `fail-on-findings: false` to disable the default findings gates. Other gates stay active. Set
+Set `findings-gate: false` to keep only explicit gates active. The default
+is `true`, which also checks for clone groups. Set `fail-on-findings: true`
+to pass `--fail-on-findings` and promote warnings. The default is `false`.
+For `command: audit`, use `args: --fail-on-warnings` to fail on warnings.
+Keep `findings-gate: true` with `fail-on-findings: true` or `min-severity`. Set
 `fail-on-empty-analysis: true` to check for a run that analyzed no source
 files. The CLI reports this gate as `empty-analysis`. Use
 `fail-on-stale-baseline: true` to check the selected baseline sections.
@@ -94,7 +98,7 @@ or export. Run `fallow health --coverage-gaps` to find the gaps.
 | `issue-types` | `only-rules`. Use `boundaries` for boundary checks and `policy-violation` for policy. |
 | `only` | `only-analyses` |
 | `skip` | `skip-analyses` |
-| `fail-on-issues` | `fail-on-findings` |
+| `fail-on-issues` | `findings-gate` |
 | `dupes-mode` | `duplication.mode` in `.fallowrc` |
 | `min-tokens` | `duplication.minTokens` in `.fallowrc` |
 | `min-lines` | `duplication.minLines` in `.fallowrc` |

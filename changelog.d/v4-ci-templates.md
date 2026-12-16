@@ -40,7 +40,7 @@ with the same revision, scope and policy options.
 | `issue-types` | `only-rules`. Use `boundaries` for boundary checks and `policy-violation` for policy. |
 | `only` | `only-analyses` |
 | `skip` | `skip-analyses` |
-| `fail-on-issues` | `fail-on-findings` |
+| `fail-on-issues` | `findings-gate` |
 | `dupes-mode` | `duplication.mode` in `.fallowrc` |
 | `min-tokens` | `duplication.minTokens` in `.fallowrc` |
 | `min-lines` | `duplication.minLines` in `.fallowrc` |
@@ -94,7 +94,7 @@ Set `FALLOW_REPORT_ONLY=true` to publish findings without enforcing analysis gat
 | `FALLOW_ISSUE_TYPES` | `FALLOW_ONLY_RULES`. Use `boundaries` for boundary checks and `policy-violation` for policy. |
 | `FALLOW_ONLY` | `FALLOW_ONLY_ANALYSES` |
 | `FALLOW_SKIP` | `FALLOW_SKIP_ANALYSES` |
-| `FALLOW_FAIL_ON_ISSUES` | `FALLOW_FAIL_ON_FINDINGS` |
+| `FALLOW_FAIL_ON_ISSUES` | `FALLOW_FINDINGS_GATE` |
 | `FALLOW_DUPES_MODE` | `duplication.mode` in `.fallowrc` |
 | `FALLOW_MIN_TOKENS` | `duplication.minTokens` in `.fallowrc` |
 | `FALLOW_MIN_LINES` | `duplication.minLines` in `.fallowrc` |

@@ -12,18 +12,20 @@ Use `analyze` with `kind: "dead-code"` and `only_rules: ["unused-deps", "misplac
 
 With `kind: "duplication"`, use `only_rules: ["code-duplication"]` for clones or `only_rules: ["suppressions"]` for both marker rules. To omit one rule, use `skip_rules: ["stale-suppression"]` or `skip_rules: ["invalid-suppression-marker"]`. An empty `only_rules` list selects no findings. An empty `skip_rules` list excludes none. If the config sets a requested marker rule to `off`, check `workspace_diagnostics` for `requested-rule-off`.
 
+Set `findings_gate: false` to keep explicit gates active and report default verdicts without enforcement. The default is `true`. Set `fail_on_findings: true` to promote warnings. The default is `false`. Audit uses `fail_on_warnings` for its verdict. Use `report_only: true` to disable all gate enforcement.
+
 <!-- generated:mcp-tools:start -->
 | Tool | Kind | License | CLI fallback | Key params | Description |
 |---|---|---|---|---|---|
-| `analyze` | analysis | free | `fallow --format json --quiet` | `kind`, `only_rules`, `skip_rules`, `only_analyses`, `skip_analyses`, `changed_since`, `report_only` | Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags. |
-| `audit` | analysis | free | `fallow audit --format json --quiet` | `view`, `base`, `only_analyses`, `skip_analyses`, `report_only` | Review a diff and check gates against a Git base. |
+| `analyze` | analysis | free | `fallow --format json --quiet` | `kind`, `only_rules`, `skip_rules`, `only_analyses`, `skip_analyses`, `changed_since`, `findings_gate`, `fail_on_findings`, `report_only` | Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags. |
+| `audit` | analysis | free | `fallow audit --format json --quiet` | `view`, `base`, `only_analyses`, `skip_analyses`, `findings_gate`, `fail_on_findings`, `report_only` | Review a diff and check gates against a Git base. |
 | `inspect` | trace | free | `fallow inspect --format json --quiet` | `kind`, `target`, `file` | Inspect a file or exported symbol and its consumers. |
 | `trace` | trace | free | `fallow dead-code --type-aware --trace <file:export> --format json --quiet` | `kind`, `file` | Trace type-aware symbols, import paths, dependencies, clones or errors. For syntactic file or export traces, use `inspect`. |
 | `guard` | analysis | free | `fallow guard --format json --quiet` | `files` | Check architecture rules before you edit files. |
 | `fix_preview` | fix | free | `fallow fix --dry-run --format json --quiet` | `root` | Preview safe fixes for unused code without changing files. |
 | `fix_apply` | fix | free | `fallow fix --plan <file> --format json --quiet` | `plan`, `root` | Apply approved fixes to source files. |
 | `explain` | introspection | free | `fallow explain --format json --quiet` | `rule`, `tool` | Look up a rule or read a tool guide. |
-| `security` | analysis | free | `fallow security --format json --quiet` | `candidates`, `report_only` | Find security findings for review. |
+| `security` | analysis | free | `fallow security --format json --quiet` | `candidates`, `findings_gate`, `fail_on_findings`, `report_only` | Find security findings for review. |
 | `mutation` | analysis | free | `fallow mutation --plan --format json --quiet` | `action` | Use `action: "plan"` to list mutants without tests. Use `inspect` with a saved report or plan file. Use `tasks` after a completed run. |
 | `similar_code` | analysis | free | `fallow similar-code --format json --quiet` | `action`, `paths` | Find semantically similar code or inspect one candidate. |
 | `coverage` | runtime-coverage | freemium | `fallow health --runtime-coverage <path> --format json --quiet` | `view` | Check runtime coverage, hot paths, blast radius, importance and cleanup candidates. |

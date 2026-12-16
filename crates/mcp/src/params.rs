@@ -7,6 +7,21 @@ use std::borrow::Cow;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
+#[derive(Default, Deserialize, Serialize)]
+pub struct FindingsParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub findings_gate: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fail_on_findings: Option<bool>,
+}
+
+impl FindingsParams {
+    pub fn apply(&self, gates: &mut fallow_engine::programmatic::GateOptions) {
+        gates.findings_gate = self.findings_gate.unwrap_or(true);
+        gates.fail_on_findings = self.fail_on_findings.unwrap_or(false);
+    }
+}
+
 /// Privacy mode for author emails emitted by `--ownership`.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -65,6 +80,9 @@ impl TypeAwareRequireParam {
 
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
 pub struct AnalyzeParams {
+    #[serde(flatten)]
+    #[schemars(skip)]
+    pub findings: FindingsParams,
     pub changed_since: Option<String>,
     pub only_rules: Option<Vec<String>>,
     pub skip_rules: Option<Vec<String>>,
@@ -151,6 +169,9 @@ pub struct AnalyzeParams {
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct CombinedParams {
+    #[serde(flatten)]
+    #[schemars(skip)]
+    pub findings: FindingsParams,
     pub only_analyses: Option<Vec<String>>,
     pub skip_analyses: Option<Vec<String>>,
     /// Project root; defaults to the working directory.
@@ -263,6 +284,9 @@ pub struct CombinedParams {
 
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
 pub struct ArchitectureParams {
+    #[serde(flatten)]
+    #[schemars(skip)]
+    pub findings: FindingsParams,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 
@@ -315,6 +339,9 @@ pub struct ArchitectureParams {
 /// repos. Raise `FALLOW_TIMEOUT_SECS` in the server environment when needed.
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct SecurityCandidatesParams {
+    #[serde(flatten)]
+    #[schemars(skip)]
+    pub findings: FindingsParams,
     /// Report only these rule codes or groups.
     pub only_rules: Option<Vec<String>>,
     /// Exclude these rule codes or groups.
@@ -457,6 +484,9 @@ pub struct FindDuplicationParams {
     /// Exclude duplication rules or groups. Do not combine with only_rules.
     pub skip_rules: Option<Vec<String>>,
 
+    #[serde(flatten)]
+    #[schemars(skip)]
+    pub findings: FindingsParams,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 
@@ -1468,6 +1498,9 @@ pub struct CloudDeploymentChangesParams {
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct AuditParams {
+    #[serde(flatten)]
+    #[schemars(skip)]
+    pub findings: FindingsParams,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 
@@ -1691,6 +1724,9 @@ pub struct CodeExecuteParams {
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct FeatureFlagsParams {
+    #[serde(flatten)]
+    #[schemars(skip)]
+    pub findings: FindingsParams,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 

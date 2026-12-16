@@ -32,6 +32,10 @@ export interface TypeAwareOptions {
 export interface ReportOptions {
   baseline?: string;
   groupBy?: "directory" | "owner" | "package" | "section";
+  /** Enforce default findings gates. Defaults to true. */
+  findingsGate?: boolean;
+  /** Promote warnings and fail on clone groups. Defaults to false. */
+  failOnFindings?: boolean;
   reportOnly?: boolean;
   explainSkipped?: boolean;
 }
@@ -102,6 +106,10 @@ export interface SimilarCodeOptions extends Omit<AnalysisOptions, "production" |
 }
 
 export interface FeatureFlagsOptions extends AnalysisOptions {
+  /** Enforce default findings gates. Defaults to true. */
+  findingsGate?: boolean;
+  /** Promote warnings and fail on clone groups. Defaults to false. */
+  failOnFindings?: boolean;
   reportOnly?: boolean;
   top?: number;
 }
@@ -156,6 +164,10 @@ export interface ComplexityOptions extends TypeAwareAnalysisOptions, ReportOptio
 
 export type AnalysisName = "dead-code" | "architecture" | "duplication" | "health";
 export interface CombinedOptions extends TypeAwareAnalysisOptions {
+  /** Enforce default findings gates. Defaults to true. */
+  findingsGate?: boolean;
+  /** Promote warnings and fail on clone groups. Defaults to false. */
+  failOnFindings?: boolean;
   reportOnly?: boolean;
   onlyAnalyses?: AnalysisName[];
   skipAnalyses?: AnalysisName[];
@@ -172,6 +184,10 @@ export interface AuditOptions extends TypeAwareAnalysisOptions {
   deadCodeBaseline?: string;
   duplicationBaseline?: string;
   healthBaseline?: string;
+  /** Enforce default findings gates. Defaults to true. */
+  findingsGate?: boolean;
+  /** Defaults to false. Audit uses failOnWarnings to set its verdict. */
+  failOnFindings?: boolean;
   reportOnly?: boolean;
   runtimeCoverage?: string;
   minInvocationsHot?: number;

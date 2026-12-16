@@ -88,20 +88,9 @@ pub fn print_audit_result_with_style(
         super::weakening_gate::print_failure(gate);
     }
 
-    crate::exit_codes::run_exit_code([
-        crate::exit_codes::gate_exit_code(
-            fallow_output::GateName::AuditVerdict,
-            audit_verdict_status(result.verdict),
-        ),
-        crate::exit_codes::gate_failed_exit_code(
-            fallow_output::GateName::ParseError,
-            parse_error_failed,
-        ),
-        crate::exit_codes::gate_failed_exit_code(
-            fallow_output::GateName::GuardrailWeakening,
-            weakening_failed,
-        ),
-    ])
+    ExitCode::from(fallow_engine::programmatic::gates::exit_code(
+        audit_gate_outcomes(result).as_ref(),
+    ))
 }
 
 /// The audit's `parse-error` gate over its dead-code and health sub-passes,

@@ -17,6 +17,29 @@ fn project() -> (tempfile::TempDir, AnalysisOptions) {
 }
 
 #[test]
+fn warning_promotion_changes_the_finding_and_the_gate_together() {
+    let (dir, analysis) = project();
+    fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"rules":{"unused-file":"warn"}}"#,
+    )
+    .expect("config");
+    let mut options = DeadCodeOptions {
+        analysis,
+        ..Default::default()
+    };
+    for (strict, severity) in [(false, "warn"), (true, "error")] {
+        options.analysis.gates.fail_on_findings = strict;
+        let report = crate::programmatic::serialize_dead_code_programmatic_json(
+            crate::programmatic::run_dead_code(&options).expect("analysis"),
+        )
+        .expect("report");
+        assert_eq!(report["findings"][0]["severity"], severity);
+        assert_eq!(report["exit_code"], u8::from(strict));
+    }
+}
+
+#[test]
 fn grouping_and_report_only_preserve_the_regression_verdict() {
     let (dir, mut analysis) = project();
     let baseline = serde_json::json!({
@@ -258,6 +281,8 @@ fn gate_options_round_trip_and_keep_omitted_defaults() {
     });
     let gates: super::GateOptions = serde_json::from_value(json).expect("options");
     assert_eq!(gates.group_by, Some(GroupByMode::Directory));
+    assert!(gates.findings_gate);
+    assert!(!gates.fail_on_findings);
     assert!(!gates.report_only);
     let encoded = serde_json::to_value(&gates).expect("encode");
     assert_eq!(

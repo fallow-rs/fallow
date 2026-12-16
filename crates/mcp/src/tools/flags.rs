@@ -129,13 +129,14 @@ pub(super) fn feature_flags_options_from_params(
     cancellation: Option<Arc<AtomicBool>>,
     env: EnvSnapshot,
 ) -> Result<FeatureFlagsOptions, String> {
-    let call = typed_call(
+    let mut call = typed_call(
         TypedTool::FeatureFlags,
         shared_params!(params),
         ToolProduction::global(params.production),
         env,
         cancellation,
     );
+    params.findings.apply(&mut call.analysis.gates);
     Ok(FeatureFlagsOptions {
         analysis: AnalysisOptions {
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),

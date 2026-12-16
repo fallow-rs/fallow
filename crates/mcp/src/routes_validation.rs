@@ -407,15 +407,28 @@ impl Group {
         args: &Arguments,
         check_required: bool,
     ) -> Result<(), ValidationError> {
-        if let Some(value) = args.get("report_only")
-            && !value.is_boolean()
+        for name in ["report_only", "findings_gate", "fail_on_findings"] {
+            if let Some(value) = args.get(name)
+                && !value.is_boolean()
+            {
+                return Err(ValidationError::new(
+                    format!(
+                        "Parameter '{name}' must be a boolean, got {}.",
+                        json_type_label(value)
+                    ),
+                    name,
+                ));
+            }
+        }
+        if args.get("findings_gate") == Some(&Value::Bool(false))
+            && (args.get("fail_on_findings") == Some(&Value::Bool(true))
+                || args
+                    .get("min_severity")
+                    .is_some_and(|value| !value.is_null()))
         {
             return Err(ValidationError::new(
-                format!(
-                    "Parameter 'report_only' must be a boolean, got {}.",
-                    json_type_label(value)
-                ),
-                "report_only",
+                "Do not combine findings_gate=false with fail_on_findings=true or min_severity.",
+                "findings_gate",
             ));
         }
         if self.name == "fix_apply" && !args.get("plan").is_some_and(Value::is_object) {

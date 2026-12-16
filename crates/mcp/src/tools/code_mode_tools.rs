@@ -189,6 +189,8 @@ impl CodeModeTool {
                         | "show_cascade"
                         | "no_baseline"
                         | "report_only"
+                        | "findings_gate"
+                        | "fail_on_findings"
                 )
             })
         {
@@ -636,6 +638,7 @@ fn combined_options_from_params(
         "combined.coverage_root",
     )
     .map_err(|error| programmatic_error_body(&error))?;
+    params.findings.apply(&mut analysis.gates);
     (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
         fallow_types::mcp_manifest::analysis_selection(
             params.only_analyses.as_deref(),

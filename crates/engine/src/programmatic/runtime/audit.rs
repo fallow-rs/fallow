@@ -98,6 +98,8 @@ fn run_typed_audit(
     let start = Instant::now();
     let resolved_base = resolve_audit_base_ref(options)?;
     let mut analysis = analysis_options_for_audit(options, &resolved_base.git_ref);
+    // Audit uses its own warning policy for the verdict.
+    analysis.gates.fail_on_findings = false;
     let resolved = audit_section_context(&analysis)?;
     // A global worker can start another audit while it waits for a join.
     // Two nested head passes and a base pass exhausted 1 MiB in a debug

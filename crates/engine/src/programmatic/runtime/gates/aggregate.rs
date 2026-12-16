@@ -118,4 +118,5 @@ pub(in crate::programmatic::runtime) fn audit_gates(
         },
         settings.report_only,
     )
+    .map(|gates| super::apply_findings_gate(gates, settings.findings_gate))
 }

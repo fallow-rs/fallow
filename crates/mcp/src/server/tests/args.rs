@@ -100,7 +100,6 @@ fn analyze_args_with_all_options() {
         skip_rules: None,
         root: Some("/my/project".to_string()),
         config: Some("fallow.toml".to_string()),
-        allow_remote_extends: None,
         production: Some(true),
         no_package_baselines: Some(true),
         workspace: Some("@my/pkg".to_string()),
@@ -120,6 +119,7 @@ fn analyze_args_with_all_options() {
         type_aware: None,
         type_aware_projects: None,
         type_aware_require: None,
+        ..Default::default()
     };
     let args = build_analyze_args(&params).unwrap();
     assert_eq!(
@@ -572,7 +572,6 @@ fn find_duplication_args_with_all_options() {
         skip_rules: None,
         root: Some("/repo".to_string()),
         config: Some("fallow.toml".to_string()),
-        allow_remote_extends: None,
         workspace: Some("@my/lib".to_string()),
         no_package_baselines: Some(true),
         mode: Some("semantic".to_string()),
@@ -594,6 +593,7 @@ fn find_duplication_args_with_all_options() {
         group_by: None,
         min_occurrences: None,
         include_fragments: Some(true),
+        ..Default::default()
     };
     let args = build_find_duplication_args(&params).unwrap();
     assert_eq!(
@@ -1424,7 +1424,6 @@ fn health_args_with_all_options() {
         skip_rules: None,
         root: Some("/src".to_string()),
         config: Some("fallow.toml".to_string()),
-        allow_remote_extends: None,
         max_cyclomatic: Some(25),
         max_cognitive: Some(15),
         max_crap: Some(42.0),
@@ -1471,6 +1470,7 @@ fn health_args_with_all_options() {
         group_by: None,
         group: None,
         trend_from: None,
+        ..Default::default()
     };
     let args = build_health_args(&params);
     assert_eq!(
@@ -1822,7 +1822,6 @@ fn audit_args_with_all_options() {
     let args = build_audit_args(&AuditParams {
         root: Some("/project".to_string()),
         config: Some(".fallowrc.json".to_string()),
-        allow_remote_extends: None,
         base: Some("develop".to_string()),
         production: Some(true),
         production_dead_code: None,
@@ -1856,6 +1855,7 @@ fn audit_args_with_all_options() {
         show_cascade: None,
         runtime_coverage: Some(".fallow/runtime.json".to_string()),
         min_invocations_hot: Some(250),
+        ..Default::default()
     })
     .expect("all options are valid");
     assert!(args.contains(&"--root".to_string()));
@@ -2146,7 +2146,6 @@ fn feature_flags_args_with_all_options() {
     let args = build_feature_flags_args(&FeatureFlagsParams {
         root: Some("/project".to_string()),
         config: Some(".fallowrc.json".to_string()),
-        allow_remote_extends: None,
         production: Some(true),
         workspace: Some("@app/core".to_string()),
         top: Some(5),
@@ -2155,6 +2154,7 @@ fn feature_flags_args_with_all_options() {
         retirement: Some(true),
         flag_state: Some("flag-state.json".to_string()),
         flag_age: Some("off".to_string()),
+        ..Default::default()
     });
     assert!(args.contains(&"--retirement".to_string()));
     assert!(args.contains(&"--flag-state".to_string()));
