@@ -16,6 +16,14 @@ async function consume() {
       void reason;
     }
   }
+  const counts = await analyze({ kind: "dead-code", summary: true });
+  const total: number = counts.summary.total_findings;
+  // @ts-expect-error A summary omits the findings array.
+  void counts.findings.length;
+  const flags = await analyze({ kind: "flags", summary: true });
+  const flagCount: number = flags.total_flags;
+  const auditCounts = await audit({ summary: true });
+  void [total, flagCount, auditCounts.verdict];
   const combined: "combined" = (await analyze()).kind;
   const review: "audit" = (await audit({ onlyAnalyses: ["dead-code"] })).kind;
   const brief = await audit({ view: "brief" });

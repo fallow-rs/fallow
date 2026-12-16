@@ -14,8 +14,8 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
 use super::api_runtime::{
-    call_cancellation, json_success, non_empty_path, programmatic_error_body, run_api_blocking,
-    shared_params, workspace_patterns_from_param,
+    call_cancellation, non_empty_path, programmatic_error_body, run_api_blocking, shared_params,
+    typed_tool_result, workspace_patterns_from_param,
 };
 use super::run_inputs::{ToolProduction, TypedTool, typed_call};
 #[cfg(test)]
@@ -35,12 +35,8 @@ pub async fn run_feature_flags(params: FeatureFlagsParams) -> Result<CallToolRes
     let result = run_api_blocking("feature_flags", cancellation, move || {
         run_api_feature_flags(&options).and_then(serialize_feature_flags_programmatic_json)
     })
-    .await?
-    .map_or_else(
-        |err| CallToolResult::error(vec![ContentBlock::text(programmatic_error_body(&err))]),
-        |value| json_success("feature_flags", &value),
-    );
-    Ok(result)
+    .await?;
+    Ok(typed_tool_result("feature_flags", result))
 }
 
 pub fn run_feature_flags_api_value(

@@ -77,7 +77,7 @@ pub fn build_architecture_args(params: &ArchitectureParams) -> Result<Vec<String
     push_baseline(&mut args, params.baseline.as_deref());
     push_no_baseline(&mut args, params.no_baseline);
     push_str_flag(&mut args, "--group-by", params.group_by.as_deref());
-    for file in params.file.as_deref().unwrap_or_default() {
+    for file in params.files.as_deref().unwrap_or_default() {
         if !file.is_empty() {
             args.extend(["--file".to_string(), file.clone()]);
         }
@@ -123,7 +123,7 @@ pub(super) fn architecture_options_from_params(
             ..call.analysis
         },
         files: params
-            .file
+            .files
             .as_deref()
             .unwrap_or_default()
             .iter()
@@ -209,7 +209,7 @@ mod tests {
             changed_since: Some("main".to_string()),
             baseline: Some("baseline.json".to_string()),
             group_by: Some("directory".to_string()),
-            file: Some(vec!["src/a.ts".to_string(), String::new()]),
+            files: Some(vec!["src/a.ts".to_string(), String::new()]),
             ..ArchitectureParams::default()
         })
         .unwrap();

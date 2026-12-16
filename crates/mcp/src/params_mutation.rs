@@ -22,7 +22,7 @@ pub struct MutationPlanParams {
     /// Plan all source files (honors `mutation.include`/`ignore`).
     pub all: Option<bool>,
 
-    /// Plan these root-relative paths (overrides `mutation.include`, honors `ignore`).
+    /// Plan these root-relative files or directories (overrides `mutation.include`, honors `ignore`).
     pub paths: Option<Vec<String>>,
 
     /// Maximum number of mutants to plan; the rest are `pending`. A run fills

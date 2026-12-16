@@ -413,6 +413,53 @@ struct CommandMode {
 }
 
 impl CommandMode {
+    /// The CI wrappers request JSON before appending the extra arguments.
+    fn summary_args(
+        lines: &mut [String],
+        indices: &[usize],
+        [command, args]: [&str; 2],
+        shared: bool,
+        notes: &mut Vec<Note>,
+    ) {
+        let selected = indices.iter().find_map(|&i| {
+            let key = key_line(&lines[i])?;
+            (key.key == command).then(|| key.value.to_owned())
+        });
+        let selected = selected.as_deref();
+        if selected == Some("security") {
+            return;
+        }
+        let unknown = shared
+            || selected.is_some_and(dynamic_value)
+            || (selected.is_none() && args == "FALLOW_ARGS");
+        for &index in indices {
+            let line = &lines[index];
+            let Some(key) = key_line(line).filter(|key| key.key == args) else {
+                continue;
+            };
+            if !key
+                .value
+                .split_whitespace()
+                .take_while(|word| *word != "--")
+                .any(|word| word == "--summary")
+            {
+                continue;
+            }
+            if unknown || dynamic_value(key.value) {
+                notes.push((index + 1, "Check the command and format by hand. Keep `--summary` for security. Remove it for flags, audit and non-human output to keep the 3.59 report".to_owned()));
+                continue;
+            }
+            let value =
+                super::invocations::wrapper_summary_args(selected.unwrap_or_default(), key.value);
+            let value = if value.is_empty() && key.quote.is_empty() {
+                "\"\""
+            } else {
+                &value
+            };
+            lines[index] = render(line, &key, args, value);
+        }
+    }
+
     /// Both CI wrappers supply the format and quiet flags before the extra arguments.
     fn audit_args(
         &mut self,
@@ -478,6 +525,14 @@ impl CommandMode {
 
     fn rewrite(&mut self, command: &str, line: usize) -> super::invocations::Rewrite {
         let mut result = rewrite_command_for_migration(command, self.health_gates.preserve);
+        if self.format_from_env
+            && command.contains("--summary")
+            && !command.contains("--format")
+            && !command.contains("--output")
+            && !command.contains(" -f")
+        {
+            result.notices.push("Check `FALLOW_FORMAT` for this command. Keep `--summary` for security. Remove it for flags, audit and non-human output to keep the 3.59 report.".to_owned());
+        }
         if self.format_from_env
             && command.contains("--ci")
             && result.text.as_ref().is_some_and(|text| {
@@ -988,6 +1043,7 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
     groups.exclude_anchors(&shared);
     command_lines(&mut lines, &["run"], &groups.headers, notes, mode);
     for step in groups.inputs {
+        CommandMode::summary_args(&mut lines, &step, ["command", "args"], false, notes);
         mode.audit_args(&mut lines, &step, ["command", "args"], None, notes);
         rewrite_step(&mut lines, &step, notes, mode.health_gates);
     }
@@ -1183,6 +1239,13 @@ fn gitlab_document(
                 .iter()
                 .find_map(|i| args.get(i).map(|usage| (*i, usage)))
         });
+        CommandMode::summary_args(
+            &mut lines,
+            &indices,
+            ["FALLOW_COMMAND", "FALLOW_ARGS"],
+            shared || usage.is_some(),
+            notes,
+        );
         if let Some((index, gitlab_audit::ArgumentUse::Local(note))) = usage {
             notes.push((index + 1, note.clone()));
         } else {

@@ -27,15 +27,15 @@ pub(super) fn run_impact_closure_report(
     );
     api::inspect::run_focused_trace(
         &opts,
-        &params.path,
+        &params.file,
         api::inspect::FocusedTrace::Closure,
         &fallow_type_aware::InspectCompanion(&opts, None),
     )
 }
 
 fn validate_impact_closure(params: &ImpactClosureParams) -> Result<(), String> {
-    if params.path.trim().is_empty() {
-        return Err(validation_error_body("path must not be empty"));
+    if params.file.trim().is_empty() {
+        return Err(validation_error_body("file must not be empty"));
     }
 
     Ok(())
@@ -61,7 +61,7 @@ pub fn build_impact_closure_args(params: &ImpactClosureParams) -> Result<Vec<Str
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
     push_scope(&mut args, params.production, params.workspace.as_deref());
-    args.extend(["--impact-closure".to_string(), params.path.clone()]);
+    args.extend(["--impact-closure".to_string(), params.file.clone()]);
 
     Ok(args)
 }

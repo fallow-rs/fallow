@@ -486,7 +486,7 @@ fn unsupported_decision_option<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
     let mut args = tokens.iter();
     while let Some(arg) = args.next() {
         let flag = arg.text.split('=').next().unwrap_or_default();
-        if !paths::decision_option(flag) {
+        if flag != "--summary" && !paths::decision_option(flag) {
             return Some(arg.text);
         }
         if takes_value(arg.text) || arg.text == "--max-decisions" {
@@ -526,6 +526,69 @@ fn ci_output_flags(tokens: &[Token<'_>]) -> &'static str {
     }
 }
 
+/// Security honors the option in 3.59. Flags and audit ignore it even in
+/// human output. For other commands an explicit format overrides `--ci`.
+fn remove_summary(tokens: &[Token<'_>]) -> bool {
+    if !tokens.iter().any(|token| token.text == "--summary") {
+        return false;
+    }
+    match first_subcommand(tokens).map(|i| tokens[i].text) {
+        Some("security") => return false,
+        Some("flags" | "audit" | "decision-surface") => return true,
+        _ => {}
+    }
+    let mut format = None;
+    for (index, token) in tokens.iter().enumerate() {
+        let word = token.text;
+        if matches!(word, "--format" | "--output" | "-f") {
+            format = tokens.get(index + 1).map(|token| token.text);
+        } else if let Some(value) = word
+            .strip_prefix("--format=")
+            .or_else(|| word.strip_prefix("--output="))
+            .or_else(|| word.strip_prefix("-f"))
+        {
+            format = Some(value.trim_start_matches('='));
+        }
+    }
+    format.map_or_else(
+        || tokens.iter().any(|token| token.text == "--ci"),
+        |value| value.trim_matches(['\'', '"']) != "human",
+    )
+}
+
+fn summary_changes(line: &str, tokens: &[Token<'_>]) -> Vec<Change> {
+    if !remove_summary(tokens) {
+        return Vec::new();
+    }
+    tokens
+        .iter()
+        .filter(|token| token.text == "--summary")
+        .map(|token| {
+            (
+                line[..token.start].trim_end().len(),
+                token.end,
+                String::new(),
+            )
+        })
+        .collect()
+}
+
+/// Remove only the summary option. The wrapper handles the other options.
+pub(super) fn wrapper_summary_args(command: &str, args: &str) -> String {
+    let prefix = format!("{command} --format json");
+    let line = format!("{prefix} {args}");
+    let mut text = line.clone();
+    if let Some(words) = commands(&line).first() {
+        for (start, end, _) in summary_changes(&line, options_part(words))
+            .into_iter()
+            .rev()
+        {
+            text.replace_range(start..end, "");
+        }
+    }
+    text[prefix.len()..].trim_start().to_owned()
+}
+
 fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change> {
     let audit = is_audit(tokens);
     let policy = explicit_audit_policy(tokens);
@@ -533,7 +596,7 @@ fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change
     // once, even if the command also contains `--fail-on-issues`.
     let drop_issues =
         audit && (preserve || policy.is_some() || tokens.iter().any(|token| token.text == "--ci"));
-    let mut changes = Vec::new();
+    let mut changes = summary_changes(line, tokens);
     for token in tokens {
         let (flag, rest) = token
             .text
@@ -927,9 +990,7 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
         let edits = invocation_changes(line, args, preserve);
         let renames = edits.as_ref().map_or(true, |found| !found.is_empty());
         if variable && (selects(args) || renames) {
-            skipped.push(format!(
-                "`{invocation}` uses a shell or workflow variable. Check its flags by hand"
-            ));
+            skipped.push(variable_notice(invocation, args));
             continue;
         }
         match edits {
@@ -960,6 +1021,16 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
         text: Some(text),
         notices,
         skipped,
+    }
+}
+
+fn variable_notice(invocation: &str, args: &[Token<'_>]) -> String {
+    if remove_summary(options_part(args)) {
+        format!(
+            "Check the format of `{invocation}` by hand. Remove `--summary` for flags, audit and non-human formats except security to keep the 3.59 report"
+        )
+    } else {
+        format!("`{invocation}` uses a shell or workflow variable. Check its flags by hand")
     }
 }
 

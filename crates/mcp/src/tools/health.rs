@@ -282,9 +282,6 @@ impl HealthArgsBuilder<'_> {
             self.params.trend_from.as_deref(),
         );
         push_str_flag(&mut self.args, "--effort", self.params.effort.as_deref());
-        if self.params.summary == Some(true) {
-            self.args.push("--summary".to_string());
-        }
     }
 
     fn push_coverage(&mut self) {

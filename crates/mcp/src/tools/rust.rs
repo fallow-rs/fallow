@@ -227,7 +227,13 @@ const MUTATION_PLAN_PARAMS: &[&str] = &["root", "package", "changed_since", "all
 const MUTATION_INSPECT_PARAMS: &[&str] = &["root", "package", "mutant_id"];
 
 fn check_params(tool: &str, params: &impl Serialize, supported: &[&str]) -> Result<(), String> {
-    let unsupported = unsupported_params(params, supported);
+    let mut unsupported = unsupported_params(params, supported);
+    if super::PRESENTATION
+        .try_with(|options| options.summary)
+        .unwrap_or(false)
+    {
+        unsupported.push("summary".to_owned());
+    }
     if unsupported.is_empty() {
         Ok(())
     } else {

@@ -782,6 +782,7 @@ type ProgrammaticWork =
 #[doc(hidden)]
 pub struct ProgrammaticTask {
     task: Option<ProgrammaticWork>,
+    summary: bool,
     error: Option<fallow_output::ProgrammaticError>,
 }
 
@@ -792,6 +793,7 @@ impl ProgrammaticTask {
     {
         Self {
             task: Some(Box::new(task)),
+            summary: false,
             error: None,
         }
     }
@@ -818,7 +820,12 @@ impl<'task> ScopedTask<'task> for ProgrammaticTask {
         }));
 
         match outcome {
-            Ok(Ok(output)) => Ok(output),
+            Ok(Ok(mut output)) => {
+                if self.summary {
+                    fallow_output::wire::retain_summary(&mut output);
+                }
+                Ok(output)
+            }
             Ok(Err(error)) => {
                 let message = error.message.clone();
                 self.error = Some(error);
@@ -986,94 +993,8 @@ impl AuditInput {
     }
 }
 
-fn validate_selection_input(kind: &Value, args: &Value) -> napi::Result<()> {
-    let accepts_rules = matches!(
-        kind.as_str(),
-        Some("dead-code" | "architecture" | "duplication" | "health")
-    );
-    let (only, skip) = if accepts_rules {
-        ("onlyRules", "skipRules")
-    } else {
-        ("onlyAnalyses", "skipAnalyses")
-    };
-    for (old, new) in [
-        ("only", only),
-        ("skip", skip),
-        ("select", "onlyRules"),
-        ("deselect", "skipRules"),
-    ] {
-        if args.get(old).is_some() {
-            return Err(napi::Error::new(
-                Status::InvalidArg,
-                if kind == "flags" {
-                    format!("Remove '{old}'. The flags analysis does not accept a selection.")
-                } else {
-                    format!("Unknown parameter '{old}'. Use {new}.")
-                },
-            ));
-        }
-    }
-    if kind == "flags" && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some())
-    {
-        return Err(napi::Error::new(
-            Status::InvalidArg,
-            "Use onlyAnalyses or skipAnalyses with kind = combined.",
-        ));
-    }
-    if accepts_rules && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some()) {
-        return Err(napi::Error::new(
-            Status::InvalidArg,
-            "Use onlyRules or skipRules for rules. Use onlyAnalyses or skipAnalyses with kind = combined for analyses.",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
-    validate_selection_input(kind, args)?;
-    if kind == "architecture" {
-        for (old, rule) in [
-            ("cycles", "cycles"),
-            ("boundaries", "boundaries"),
-            ("policy", "policy-violation"),
-        ] {
-            if args.get(old).is_some() {
-                return Err(napi::Error::new(
-                    Status::InvalidArg,
-                    format!("Use onlyRules: [\"{rule}\"] instead of {old}."),
-                ));
-            }
-        }
-    }
-    if matches!(
-        kind.as_str(),
-        Some("dead-code" | "architecture" | "combined")
-    ) && let Some(object) = args.as_object()
-    {
-        for (field, value) in object {
-            if !value.is_boolean() {
-                continue;
-            }
-            let name = field
-                .chars()
-                .flat_map(|ch| {
-                    if ch.is_ascii_uppercase() {
-                        vec!['-', ch.to_ascii_lowercase()]
-                    } else {
-                        vec![ch]
-                    }
-                })
-                .collect::<String>();
-            if let Some(name) = fallow_types::rules::legacy_rule_name(&format!("--{name}")) {
-                return Err(napi::Error::new(
-                    Status::InvalidArg,
-                    format!("Use onlyRules: [\"{name}\"] instead of {field}."),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
+mod analysis_input;
+use analysis_input::{take_summary, validate_analysis_input};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1120,8 +1041,6 @@ struct HealthInput {
     shallow_directories: Option<bool>,
     type_coupling: Option<bool>,
     group: Option<String>,
-    #[serde(rename = "summary")]
-    _summary: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -1332,9 +1251,10 @@ pub fn analyze(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTas
         .as_object_mut()
         .and_then(|object| object.remove("kind"))
         .unwrap_or_else(|| Value::from("combined"));
+    let summary = take_summary(&mut args)?;
     validate_analysis_input(&kind, &args)?;
     let env = EnvSnapshot::capture();
-    let task = match kind.as_str() {
+    let mut task = match kind.as_str() {
         Some("combined") => combined_task(args, env)?,
         Some("dead-code") => dead_code_task(args, env)?,
         Some("architecture") => architecture_task(args, env)?,
@@ -1348,12 +1268,14 @@ pub fn analyze(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTas
             ));
         }
     };
+    task.summary = summary;
     Ok(AsyncTask::new(task))
 }
 
 #[napi(js_name = "audit")]
 pub fn audit(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
-    let args = options.unwrap_or_else(|| serde_json::json!({}));
+    let mut args = options.unwrap_or_else(|| serde_json::json!({}));
+    let summary = take_summary(&mut args)?;
     if args.get("failOnWarnings").is_some() {
         return Err(selection_error(
             "Unknown parameter 'failOnWarnings'. Use failOnFindings.",
@@ -1363,12 +1285,14 @@ pub fn audit(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>
     let input = decode::<AuditInput>(args)?;
     let brief = matches!(input.view, Some(AuditView::Brief));
     let options = input.options(EnvSnapshot::capture())?;
-    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
+    let mut task = ProgrammaticTask::new(move || {
         if brief {
             return api::run_audit_brief(options);
         }
         api::run_audit(&options).and_then(api::serialize_audit_programmatic_json)
-    })))
+    });
+    task.summary = summary;
+    Ok(AsyncTask::new(task))
 }
 
 #[napi(js_name = "similarCode")]

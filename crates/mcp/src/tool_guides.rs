@@ -43,7 +43,7 @@ pub const TOOL_GUIDE_NOTE: &str = "This guide explains parameters and output for
 const OUTPUT_LIMIT_SECTION: ToolGuideSection = ToolGuideSection {
     topic: "narrow",
     summary: "What to do when a response is over the output cap.",
-    detail: "The server refuses a response over its cap (1000000 bytes by default) with `isError: true`, `exit_code: 2` and `code: FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`. The body has `result_bytes`, `limit_bytes` and a short `result_preview`, but no analysis. `narrow` lists the parameters of this tool that make the output smaller, the most effective first. Call again with one or more of them, for example a smaller `only_rules` set, a `file` list, a `workspace`, a `changed_since` ref or a `top` value. `max_output_bytes` only lowers the cap. The server operator sets the cap with `FALLOW_MCP_MAX_OUTPUT_BYTES`, up to 16 MiB.",
+    detail: "The server refuses a response over its cap (1000000 bytes by default) with `isError: true`, `exit_code: 2` and `code: FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`. The body has `result_bytes`, `limit_bytes` and a short `result_preview`, but no analysis. `narrow` lists the parameters of this tool that make the output smaller, the most effective first. Call again with one or more of them, for example a smaller `only_rules` set, a `files` list, a `workspace`, a `changed_since` ref or a `top` value. `max_output_bytes` only lowers the cap. The server operator sets the cap with `FALLOW_MCP_MAX_OUTPUT_BYTES`, up to 16 MiB.",
 };
 
 const CONFIG_BASELINES_SECTION: ToolGuideSection = ToolGuideSection {
@@ -393,11 +393,11 @@ fn guide(tool: &'static str, detail: &'static str, sections: &[&[ToolGuideSectio
 
 pub const TRACE_HINT: &str = r#"For syntactic traces, call inspect with {kind:"export",file,export_name} or {kind:"file",file}. For a syntactic target report, set type_aware to false and omit type_aware_projects and type_aware_require. The trace kinds symbol and symbol-impact need the TypeScript companion. Other trace kinds are import-path, dependency, clone and error."#;
 
-pub const MUTATION_HINT: &str = r#"Use action "plan" with changed_since, paths or all to list mutants without running tests. Stop here for a plan. This action saves no report. Use "inspect" with mutant_id or "tasks" for open tasks after a completed run. Both read the last report by default. Use the same root and config as the run. Set report to a saved report path to select another run. Only "inspect" also accepts a saved plan JSON path in report."#;
+pub const MUTATION_HINT: &str = r#"Use action "plan" with changed_since, paths or all to list mutants without running tests. The paths list accepts files and directories. This action saves no report. Use "inspect" with mutant_id or "tasks" for open tasks after a completed run. Both read the last report by default. Use the same root and config as the run. Set report to a saved report path to select another run. Only "inspect" also accepts a saved plan JSON path in report."#;
 
 const FIX_HINT: &str = "After approval, pass the entire fix_preview report object as plan to fix_apply. Include protocol_version, fixes and the nested plan. Use the same root and scope. The server sets no_cache to true for fix_apply.";
 
-const ANALYZE_HINT: &str = r#"Select one kind. Use only_analyses or skip_analyses for combined (default). Use only_rules or skip_rules for dead-code, architecture, duplication or health. For unused exports, pass {kind:"dead-code",only_rules:["unused-export"]}. To limit dead-code to files, set file to an array of paths. Use top only for health, duplication or flags. The complexity and coverage-gaps groups select health findings. Each exceeded threshold has a separate row."#;
+const ANALYZE_HINT: &str = r#"Select one kind. Set summary to true for counts without individual findings. Use only_analyses or skip_analyses for combined (default). Use only_rules or skip_rules for dead-code, architecture, duplication or health. For unused exports, pass {kind:"dead-code",only_rules:["unused-export"]}. For dead-code or architecture, files accepts a list of files only. Use top only for health, duplication or flags. The complexity and coverage-gaps groups select health findings. Each exceeded threshold has a separate row."#;
 
 pub fn validation_hint(tool: &str) -> &'static str {
     match tool {
@@ -421,12 +421,12 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "audit",
-            "Choose a full report, a brief or the decisions that need review. Use only_analyses or skip_analyses to limit the checks. Values for view are report, brief, decision-surface.",
+            "Choose a full report, a brief or the decisions that need review. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks. Values for view are report, brief, decision-surface.",
             &[AUDIT_SECTIONS],
         ),
         guide(
             "inspect",
-            r#"Trace consumers with {kind:"export",file:"src/lib.ts",export_name:"parse"} or {kind:"file",file:"src/lib.ts"}. For a report use {kind:"target",target:{type:"file",file}} or {kind:"target",target:{type:"symbol",file,export_name}}. Use "impact-closure" for transitive impact."#,
+            r#"Trace consumers with {kind:"export",file:"src/lib.ts",export_name:"parse"} or {kind:"file",file:"src/lib.ts"}. For a report use {kind:"target",target:{type:"file",file:"src/lib.ts"}}. Use {kind:"impact-closure",file:"src/lib.ts"} for transitive impact."#,
             &[
                 INSPECT_TARGET_SECTIONS,
                 TRACE_EXPORT_SECTIONS,
@@ -452,13 +452,13 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "security",
-            "Use only_rules or skip_rules with codes or groups such as security-sinks and server-leaks. Set candidates to true to include unverified matches for enabled rules. Enable hardcoded-secret and secret-to-network individually in rules. Check the evidence before you report a vulnerability.",
+            "Use files to list individual files. Directories do not match. Set summary to true for counts without individual findings. Use only_rules or skip_rules with codes or groups such as security-sinks and server-leaks. Set candidates to true to include unverified matches for enabled rules. Enable hardcoded-secret and secret-to-network individually in rules. Check the evidence before you report a vulnerability.",
             &[],
         ),
         guide("mutation", MUTATION_HINT, &[MUTATION_TASKS_SECTIONS]),
         guide(
             "similar_code",
-            "Scope the search with paths. The local model must be ready. Verify each candidate before you edit code. Values for action are find, inspect.",
+            "Use files to list individual files. Directories do not match. The local model must be ready. Verify each candidate before you edit code. Values for action are find, inspect.",
             &[],
         ),
         guide(
@@ -471,7 +471,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "project",
-            "Select a view. The default returns project information. Values for view are info, boundaries, suppressions.",
+            "For info (default), sections can list entry_points, files, plugins and boundaries. Use files to filter suppressions by individual file. Values for view are info, boundaries, suppressions.",
             &[],
         ),
         guide(

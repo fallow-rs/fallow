@@ -11,16 +11,16 @@
 const NARROW_PARAMS: &[(&str, &[&str])] = &[
     (
         "analyze",
-        &["kind", "file", "workspace", "top", "changed_since"],
+        &["kind", "files", "workspace", "top", "changed_since"],
     ),
     ("audit", &["workspace"]),
     (
         "similar_code",
-        &["top", "changed_since", "paths", "workspace", "min_lines"],
+        &["top", "changed_since", "files", "workspace", "min_lines"],
     ),
     ("coverage", &["top", "workspace", "limit"]),
-    ("project", &["changed_since", "file", "workspace"]),
-    ("security", &["changed_since", "paths", "workspace"]),
+    ("project", &["changed_since", "files", "workspace"]),
+    ("security", &["changed_since", "files", "workspace"]),
     ("trace", &["limit"]),
 ];
 

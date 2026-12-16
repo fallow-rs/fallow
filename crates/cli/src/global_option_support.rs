@@ -204,6 +204,14 @@ const DOCTOR_MESSAGE: &str = "<option> is not valid with `fallow doctor`.";
 const DOCTOR_OUTPUT_FILE_MESSAGE: &str = "--output-file is not valid with `fallow doctor`; doctor is read-only and writes its report to stdout";
 const SIMILAR_CODE_MESSAGE: &str = "<option> is not valid with this `fallow similar-code` command.";
 const PARSE_ERROR_MESSAGE: &str = "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, health, audit or the bare run.";
+const fn summary(command: &'static str) -> CommandSupport {
+    supported_with_formats(
+        command,
+        &[Format::Human, Format::Json],
+        "Use --summary with --format human or --format json. Remove --summary for other formats.",
+    )
+}
+
 const LEAN_MESSAGE: &str =
     "--lean applies to `fallow dead-code`, `fallow health` and bare `fallow`. Remove --lean.";
 const NO_REGRESSION_MESSAGE: &str = "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.";
@@ -535,7 +543,25 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     },
     row("--explain", &[DOCTOR, SECURITY_SUBCOMMANDS]),
     row("--explain-skipped", &[SECURITY, DOCTOR, SIMILAR_CODE]),
-    row("--summary", &[DOCTOR, SIMILAR_CODE, SECURITY_SUBCOMMANDS]),
+    GlobalOptionSupport {
+        option: "--summary",
+        default: Support::Rejected {
+            message: "Use --summary with the combined run, dead-code, architecture, duplication, health, flags, audit or security. Otherwise remove --summary.",
+        },
+        commands: &[
+            SECURITY_SUBCOMMANDS,
+            &[
+                summary(BARE_RUN),
+                summary("dead-code"),
+                summary("architecture"),
+                summary("duplication"),
+                summary("health"),
+                summary("flags"),
+                summary("audit"),
+                summary("security"),
+            ],
+        ],
+    },
     row(
         "--ci",
         &[

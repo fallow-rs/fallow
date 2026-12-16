@@ -279,6 +279,22 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         defs[name]["properties"]["gate_outcomes"] = reference("GateOutcomes");
     }
     headers(defs);
+    for &(name, detail) in super::root_variants::SUMMARY_VARIANTS {
+        let mut summary = defs[name].clone();
+        let properties = summary["properties"]
+            .as_object_mut()
+            .ok_or_else(|| format!("{name} has no properties"))?;
+        properties.retain(|key, _| fallow_output::wire::SUMMARY_FIELDS.contains(&key.as_str()));
+        if let Some(keys) = summary["required"].as_array_mut() {
+            keys.retain(|key| {
+                key.as_str()
+                    .is_some_and(|key| fallow_output::wire::SUMMARY_FIELDS.contains(&key))
+            });
+        }
+        summary["description"] = json!("Counts without individual findings for `--summary`.");
+        summary["not"] = json!({"required":[detail]});
+        defs.insert(format!("{name}Summary"), summary);
+    }
     Ok(())
 }
 

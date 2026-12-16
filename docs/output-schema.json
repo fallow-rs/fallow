@@ -9934,7 +9934,14 @@
           "description": "`fallow audit --format json`. Required `command: \"audit\"` singleton\nplus `verdict` and `summary`.",
           "allOf": [
             {
-              "$ref": "#/definitions/AuditOutput"
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/AuditOutput"
+                },
+                {
+                  "$ref": "#/definitions/AuditOutputSummary"
+                }
+              ]
             },
             {
               "type": "object",
@@ -10182,7 +10189,14 @@
           "description": "`fallow health --format json`.",
           "allOf": [
             {
-              "$ref": "#/definitions/HealthOutput"
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/HealthOutput"
+                },
+                {
+                  "$ref": "#/definitions/HealthOutputSummary"
+                }
+              ]
             },
             {
               "type": "object",
@@ -10207,7 +10221,14 @@
           "description": "`fallow duplication --format json`.",
           "allOf": [
             {
-              "$ref": "#/definitions/DuplicationOutput"
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/DuplicationOutput"
+                },
+                {
+                  "$ref": "#/definitions/DuplicationOutputSummary"
+                }
+              ]
             },
             {
               "type": "object",
@@ -10224,10 +10245,17 @@
           ]
         },
         {
-          "description": "`fallow dead-code --format json --group-by <mode>`. Required `grouped_by`\nplus a `groups` array.",
+          "description": "`fallow dead-code --format json --group-by <mode>`. Full reports include `groups`. A summary omits them.",
           "allOf": [
             {
-              "$ref": "#/definitions/CheckGroupedOutput"
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/CheckGroupedOutput"
+                },
+                {
+                  "$ref": "#/definitions/CheckGroupedOutputSummary"
+                }
+              ]
             },
             {
               "type": "object",
@@ -10252,7 +10280,14 @@
           "description": "`fallow architecture --format json --group-by <mode>`. Each group lists its architecture findings.",
           "allOf": [
             {
-              "$ref": "#/definitions/ArchitectureGroupedOutput"
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/ArchitectureGroupedOutput"
+                },
+                {
+                  "$ref": "#/definitions/ArchitectureGroupedOutputSummary"
+                }
+              ]
             },
             {
               "type": "object",
@@ -10386,7 +10421,14 @@
           "description": "`fallow dead-code --format json`.\nRequired `total_findings` plus `summary: CheckSummary`.",
           "allOf": [
             {
-              "$ref": "#/definitions/CheckOutput"
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/CheckOutput"
+                },
+                {
+                  "$ref": "#/definitions/CheckOutputSummary"
+                }
+              ]
             },
             {
               "type": "object",
@@ -10411,7 +10453,14 @@
           "description": "`fallow architecture --format json`. Reports import cycles, boundary violations and rule pack violations.",
           "allOf": [
             {
-              "$ref": "#/definitions/ArchitectureOutput"
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/ArchitectureOutput"
+                },
+                {
+                  "$ref": "#/definitions/ArchitectureOutputSummary"
+                }
+              ]
             },
             {
               "type": "object",
@@ -10453,10 +10502,17 @@
           ]
         },
         {
-          "description": "`fallow flags --format json`. Required `schema_version`, `version`,\n`elapsed_ms`, `feature_flags`, and `total_flags`.",
+          "description": "`fallow flags --format json`. A summary keeps `total_flags` and omits `feature_flags`.",
           "allOf": [
             {
-              "$ref": "#/definitions/FeatureFlagsOutput"
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/FeatureFlagsOutput"
+                },
+                {
+                  "$ref": "#/definitions/FeatureFlagsOutputSummary"
+                }
+              ]
             },
             {
               "type": "object",
@@ -10473,10 +10529,17 @@
           ]
         },
         {
-          "description": "`fallow audit --brief --format json`. Required\n`schema_version`, `version`, `command: \"audit-brief\"`, audit metadata,\n`triage`, and `graph_facts`, with optional analysis subreports. Independently\nversioned via `ReviewBriefSchemaVersion`; always emitted with exit 0.",
+          "description": "`fallow audit --brief --format json`. Full reports include\n`schema_version`, `version`, `command: \"audit-brief\"`, audit metadata,\n`triage`, and `graph_facts`, with optional analysis subreports. Independently\nversioned via `ReviewBriefSchemaVersion`; always emitted with exit 0.",
           "allOf": [
             {
-              "$ref": "#/definitions/ReviewBriefWireOutput"
+              "oneOf": [
+                {
+                  "$ref": "#/definitions/ReviewBriefWireOutput"
+                },
+                {
+                  "$ref": "#/definitions/ReviewBriefWireOutputSummary"
+                }
+              ]
             },
             {
               "type": "object",
@@ -56287,6 +56350,1062 @@
         "confidence"
       ],
       "description": "Exact-symbol impact and targeted-test recommendation."
+    },
+    "CheckOutputSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "$ref": "#/definitions/CheckSchemaVersion"
+        },
+        "version": {
+          "description": "Fallow CLI version that produced this output.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "elapsed_ms": {
+          "description": "Wall-clock analysis duration in milliseconds.",
+          "$ref": "#/definitions/ElapsedMs"
+        },
+        "total_findings": {
+          "type": "integer",
+          "description": "Total findings across all finding arrays; excludes `next_steps`."
+        },
+        "summary": {
+          "description": "Per-category finding counts.",
+          "$ref": "#/definitions/CheckSummary"
+        },
+        "gate_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
+        },
+        "request_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RequestOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+        },
+        "_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Meta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the docs\nURL and the rule definitions."
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "Non-fatal diagnostics about the project itself, from all three stages\nthat record them (issue #473):\n\n- workspace discovery, at config load: `undeclared-workspace`,\n  `malformed-package-json`, `glob-matched-no-package-json`,\n  `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,\n  `nested-project-root`, `malformed-tsconfig`,\n  `tsconfig-reference-dir-missing`;\n- source discovery, during the file walk: `skipped-large-file`,\n  `skipped-minified-file`, `skipped-source-dotdir`,\n  `excluded-by-default-ignore`, `source-read-failure`,\n  `source-parse-degraded`, `source-nesting-too-deep`;\n- dead-code analysis, from the dependency-catalog and override\n  detectors: `malformed-pnpm-workspace-yaml`,\n  `bun-lockb-override-resolution-skipped`;\n- framework plugins, while they read their own build configs:\n  `plugin-config-unreadable`, `plugin-effect-not-modeled`;\n- the dead-code result, for config patterns that matched nothing:\n  `ignore-dependencies-glob-unmatched`,\n  `ignore-findings-pattern-unmatched`.\n\nAnalysis-stage and plugin-stage kinds therefore reach only the envelopes\nwhose run includes a dead-code analyze pass, never a standalone\n`fallow duplication --format json`. `path` is project-root-relative with\nforward slashes; the array is omitted when empty. The same list is\nrepeated on each top-level command's envelope so single-command\nconsumers see it without having to look at a separate top-level field.\n\nA diagnostic here is advisory and never withholds a finding. Where an\nentry reports a source file this run never fully analyzed\n(`source-parse-degraded`, `source-nesting-too-deep`,\n`source-read-failure`, `skipped-large-file`, `skipped-minified-file`,\n`skipped-source-dotdir`) it can distort a verdict, so the affected\n`unused_files[]`, `unused_exports[]`, and dependency entries\nadditionally carry the caveat themselves in their own\noptional `reachability_caveats[]` array, and a reader who never scrolls\nback up to this list still sees it. `fallow fix` reads the same array\nand withholds the removal while a caveat stands.\n\n`excluded-by-default-ignore` is the one source-discovery kind that\nreports unseen files without raising a caveat. It names a built-in\nignore pattern (`**/dist/**`, `**/build/**`, `**/coverage/**`, or one\nof the four minified-bundle globs) that removed candidate source files\nfrom the walk, which is designed behavior on generated output rather\nthan a degraded run, so it is advisory only and no finding inherits it.\nOne entry per pattern, never per file, so the array stays bounded on a\nproject of any size. Gitignored trees are pruned before the walk sees\nthem and count zero, and `**/node_modules/**` is never reported:\ninstalled dependencies are not the first-party source the kind is\nabout."
+        },
+        "kind": {
+          "type": "string",
+          "const": "dead-code",
+          "description": "Output discriminator. The root envelope always has the value `dead-code`. An envelope nested in another envelope has no `kind`."
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "elapsed_ms",
+        "total_findings",
+        "summary",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "description": "Counts without individual findings for `--summary`.",
+      "title": "fallow dead-code --format json",
+      "not": {
+        "required": [
+          "findings"
+        ]
+      }
+    },
+    "ArchitectureOutputSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "$ref": "#/definitions/ArchitectureSchemaVersion"
+        },
+        "version": {
+          "description": "Fallow CLI version that produced this output.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "elapsed_ms": {
+          "description": "Wall-clock analysis duration in milliseconds.",
+          "$ref": "#/definitions/ElapsedMs"
+        },
+        "total_findings": {
+          "type": "integer",
+          "description": "Total findings across all finding arrays; excludes `next_steps`."
+        },
+        "summary": {
+          "description": "Per-category finding counts.",
+          "$ref": "#/definitions/CheckSummary"
+        },
+        "gate_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
+        },
+        "request_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RequestOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+        },
+        "_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Meta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the docs\nURL and the rule definitions."
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "Non-fatal diagnostics about the project itself, from all three stages\nthat record them (issue #473):\n\n- workspace discovery, at config load: `undeclared-workspace`,\n  `malformed-package-json`, `glob-matched-no-package-json`,\n  `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,\n  `nested-project-root`, `malformed-tsconfig`,\n  `tsconfig-reference-dir-missing`;\n- source discovery, during the file walk: `skipped-large-file`,\n  `skipped-minified-file`, `skipped-source-dotdir`,\n  `excluded-by-default-ignore`, `source-read-failure`,\n  `source-parse-degraded`, `source-nesting-too-deep`;\n- dead-code analysis, from the dependency-catalog and override\n  detectors: `malformed-pnpm-workspace-yaml`,\n  `bun-lockb-override-resolution-skipped`;\n- framework plugins, while they read their own build configs:\n  `plugin-config-unreadable`, `plugin-effect-not-modeled`;\n- the dead-code result, for config patterns that matched nothing:\n  `ignore-dependencies-glob-unmatched`,\n  `ignore-findings-pattern-unmatched`.\n\nAnalysis-stage and plugin-stage kinds therefore reach only the envelopes\nwhose run includes a dead-code analyze pass, never a standalone\n`fallow duplication --format json`. `path` is project-root-relative with\nforward slashes; the array is omitted when empty. The same list is\nrepeated on each top-level command's envelope so single-command\nconsumers see it without having to look at a separate top-level field.\n\nA diagnostic here is advisory and never withholds a finding. Where an\nentry reports a source file this run never fully analyzed\n(`source-parse-degraded`, `source-nesting-too-deep`,\n`source-read-failure`, `skipped-large-file`, `skipped-minified-file`,\n`skipped-source-dotdir`) it can distort a verdict, so the affected\n`unused_files[]`, `unused_exports[]`, and dependency entries\nadditionally carry the caveat themselves in their own\noptional `reachability_caveats[]` array, and a reader who never scrolls\nback up to this list still sees it. `fallow fix` reads the same array\nand withholds the removal while a caveat stands.\n\n`excluded-by-default-ignore` is the one source-discovery kind that\nreports unseen files without raising a caveat. It names a built-in\nignore pattern (`**/dist/**`, `**/build/**`, `**/coverage/**`, or one\nof the four minified-bundle globs) that removed candidate source files\nfrom the walk, which is designed behavior on generated output rather\nthan a degraded run, so it is advisory only and no finding inherits it.\nOne entry per pattern, never per file, so the array stays bounded on a\nproject of any size. Gitignored trees are pruned before the walk sees\nthem and count zero, and `**/node_modules/**` is never reported:\ninstalled dependencies are not the first-party source the kind is\nabout."
+        },
+        "kind": {
+          "type": "string",
+          "const": "architecture",
+          "description": "Output discriminator. The root envelope always has the value `architecture`. An envelope nested in another envelope has no `kind`."
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "elapsed_ms",
+        "total_findings",
+        "summary",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "description": "Counts without individual findings for `--summary`.",
+      "title": "fallow architecture --format json",
+      "not": {
+        "required": [
+          "findings"
+        ]
+      }
+    },
+    "CheckGroupedOutputSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "$ref": "#/definitions/CheckSchemaVersion"
+        },
+        "version": {
+          "description": "Fallow CLI version that produced this output.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "elapsed_ms": {
+          "description": "Wall-clock analysis duration in milliseconds.",
+          "$ref": "#/definitions/ElapsedMs"
+        },
+        "grouped_by": {
+          "description": "Resolver the findings were grouped by.",
+          "$ref": "#/definitions/GroupByMode"
+        },
+        "total_findings": {
+          "type": "integer",
+          "description": "Total findings across all groups."
+        },
+        "gate_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
+        },
+        "request_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RequestOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+        },
+        "_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Meta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the docs\nURL and the rule definitions."
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "Diagnostics collected for the full analysis before finding grouping.\nSee [`CheckOutput::workspace_diagnostics`] for the contract."
+        },
+        "kind": {
+          "type": "string",
+          "const": "dead-code-grouped",
+          "description": "Output discriminator. The root envelope always has the value `dead-code-grouped`. An envelope nested in another envelope has no `kind`."
+        },
+        "summary": {
+          "$ref": "#/definitions/RuleSummary"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "elapsed_ms",
+        "grouped_by",
+        "total_findings",
+        "summary",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "title": "fallow dead-code --group-by <owner|directory|package|section> --format json",
+      "description": "Counts without individual findings for `--summary`.",
+      "not": {
+        "required": [
+          "groups"
+        ]
+      }
+    },
+    "ArchitectureGroupedOutputSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "$ref": "#/definitions/ArchitectureSchemaVersion"
+        },
+        "version": {
+          "description": "Fallow CLI version that produced this output.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "elapsed_ms": {
+          "description": "Wall-clock analysis duration in milliseconds.",
+          "$ref": "#/definitions/ElapsedMs"
+        },
+        "grouped_by": {
+          "description": "Resolver the findings were grouped by.",
+          "$ref": "#/definitions/GroupByMode"
+        },
+        "total_findings": {
+          "type": "integer",
+          "description": "Total findings across all groups."
+        },
+        "gate_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
+        },
+        "request_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RequestOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+        },
+        "_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Meta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the docs\nURL and the rule definitions."
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "Diagnostics collected for the full analysis before finding grouping.\nSee [`CheckOutput::workspace_diagnostics`] for the contract."
+        },
+        "kind": {
+          "type": "string",
+          "const": "architecture-grouped",
+          "description": "Output discriminator. The root envelope always has the value `architecture-grouped`. An envelope nested in another envelope has no `kind`."
+        },
+        "summary": {
+          "$ref": "#/definitions/RuleSummary"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "elapsed_ms",
+        "grouped_by",
+        "total_findings",
+        "summary",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "title": "fallow architecture --group-by <owner|directory|package|section> --format json",
+      "description": "Counts without individual findings for `--summary`.",
+      "not": {
+        "required": [
+          "groups"
+        ]
+      }
+    },
+    "DuplicationOutputSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "$ref": "#/definitions/DuplicationSchemaVersion"
+        },
+        "version": {
+          "description": "Fallow CLI version that produced this output.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "elapsed_ms": {
+          "description": "Wall-clock analysis duration in milliseconds.",
+          "$ref": "#/definitions/ElapsedMs"
+        },
+        "stats": {
+          "description": "Aggregate duplication statistics.",
+          "$ref": "#/definitions/DuplicationStats"
+        },
+        "clone_groups_shown": {
+          "type": "integer",
+          "description": "Number of clone groups carried in `clone_groups[]`."
+        },
+        "clone_groups_omitted": {
+          "type": "integer",
+          "description": "Number of scoped-corpus clone groups withheld from `clone_groups[]` by\na presentation cap such as `--top`. `0` on an untruncated run, so\n`clone_groups_shown + clone_groups_omitted == stats.clone_groups`\nalways holds and `stats` keeps describing the whole measured corpus."
+        },
+        "clone_families_shown": {
+          "type": "integer",
+          "description": "Number of clone families carried in `clone_families[]`."
+        },
+        "clone_families_omitted": {
+          "type": "integer",
+          "description": "Number of scoped-corpus clone families withheld from `clone_families[]`\nby a presentation cap such as `--top`, which rebuilds the families from\nthe groups that survived the cap. `0` on an untruncated run, so\n`clone_families_shown + clone_families_omitted == stats.clone_families`\nalways holds and `stats` keeps describing the whole measured corpus."
+        },
+        "grouped_by": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GroupByMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Grouping mode when `--group-by` was passed."
+        },
+        "total_findings": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Total finding count across all groups; present only in grouped output."
+        },
+        "gate_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verdict of every gate this run armed, keyed by name, absent when\nit armed none. `duplication` has no default exit rule: a run with no armed\ngate always exits 0, so an absent object means that the run passed.\n`--fail-on-findings` and `--ci` arm `duplication-findings`, which fails\non any clone group. A gate fails the build when `status` is `fail` and\n`enforced` is true. See [`crate::GateOutcomes`]."
+        },
+        "request_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RequestOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+        },
+        "_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Meta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain` (and in each MCP\nresponse), it also holds the metric and rule definitions."
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "Workspace-discovery and source-discovery diagnostics for the run\n(issue #473). See `CheckOutput::workspace_diagnostics` for the full\ncontract; the same list is repeated on each top-level command's\nenvelope so single-command consumers see it without having to look at\na separate top-level field. A standalone `fallow duplication` run has no\ndead-code analyze pass, so the two analysis-stage kinds never appear\nhere."
+        },
+        "kind": {
+          "type": "string",
+          "const": "duplication",
+          "description": "Output discriminator. The root envelope always has the value `duplication`. An envelope nested in another envelope has no `kind`."
+        },
+        "summary": {
+          "$ref": "#/definitions/RuleSummary"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "elapsed_ms",
+        "stats",
+        "clone_groups_shown",
+        "clone_groups_omitted",
+        "clone_families_shown",
+        "clone_families_omitted",
+        "summary",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "description": "Counts without individual findings for `--summary`.",
+      "title": "fallow duplication --format json",
+      "not": {
+        "required": [
+          "findings"
+        ]
+      }
+    },
+    "HealthOutputSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "$ref": "#/definitions/HealthSchemaVersion"
+        },
+        "version": {
+          "description": "Fallow CLI version that produced this output.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "elapsed_ms": {
+          "description": "Wall-clock analysis duration in milliseconds.",
+          "$ref": "#/definitions/ElapsedMs"
+        },
+        "summary": {
+          "description": "Summary statistics.",
+          "$ref": "#/definitions/HealthSummary"
+        },
+        "grouped_by": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GroupByMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Grouping mode when `--group-by` was passed."
+        },
+        "gate_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
+        },
+        "request_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RequestOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+        },
+        "_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Meta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the metric\ndefinitions."
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "Workspace-discovery, source-discovery, and analysis-stage diagnostics\nfor the run. See `CheckOutput::workspace_diagnostics` for the full\ncontract: the kinds each stage records, project-root-relative paths,\nomitted when empty."
+        },
+        "kind": {
+          "type": "string",
+          "const": "health",
+          "description": "Output discriminator. The root envelope always has the value `health`. An envelope nested in another envelope has no `kind`."
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "elapsed_ms",
+        "summary",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "description": "Counts without individual findings for `--summary`.",
+      "title": "fallow health --format json",
+      "not": {
+        "required": [
+          "findings"
+        ]
+      }
+    },
+    "FeatureFlagsOutputSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "$ref": "#/definitions/FeatureFlagsSchemaVersion"
+        },
+        "version": {
+          "description": "Fallow CLI version that produced this output.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "elapsed_ms": {
+          "description": "Wall-clock analysis duration in milliseconds.",
+          "$ref": "#/definitions/ElapsedMs"
+        },
+        "request_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RequestOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the run was asked to narrow and whether it did. See\n[`crate::RequestOutcomes`] for the full contract.\n\n`fallow flags` accepts `--changed-since`, and an unresolvable ref widens\nthe scan to the whole project rather than failing the run. Until this\nmember existed the only account of that was a stderr line, which `--quiet`\nremoves, so a flag inventory read as scoped to the change could silently\nbe the whole project's (issue #2734).\n\nThe command applies no diff filter, so the object carries the\n`changed-since` entry only. Omitted when the run was asked for nothing,\nwhich keeps a scan that passed no narrowing flag byte-identical and moves\nno `schema_version`."
+        },
+        "total_flags": {
+          "type": "integer",
+          "description": "Number of entries in `feature_flags`."
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "Workspace-discovery and source-discovery diagnostics for the run. See\n`CheckOutput::workspace_diagnostics` for the full contract.\n\nA flags run walks and parses the project like every other analysis, so\nit records the same discovery kinds: a `skipped-large-file`,\n`skipped-minified-file`, or `source-read-failure` file was never\nscanned for flags, a `source-parse-degraded` file was scanned from a\npartial module, and a `source-nesting-too-deep` file was not scanned. Each is a reason a flag can be missing from\n`feature_flags[]`, which is exactly what a consumer reading a\nzero-result run needs to know. The analysis-stage kinds appear here\ntoo: the scan correlates flags with dead exports, so it runs the\ndead-code analyze pass that records them.\n\nOmitted when empty, so a project with no discovery noise sees no\nchange."
+        },
+        "_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FeatureFlagsMeta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`_meta` block; see [`FeatureFlagsMeta`]."
+        },
+        "kind": {
+          "type": "string",
+          "const": "feature-flags",
+          "description": "Output discriminator. The root envelope always has the value `feature-flags`. An envelope nested in another envelope has no `kind`."
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "elapsed_ms",
+        "total_flags",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "title": "fallow flags --format json",
+      "description": "Counts without individual findings for `--summary`.",
+      "not": {
+        "required": [
+          "feature_flags"
+        ]
+      }
+    },
+    "AuditOutputSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "$ref": "#/definitions/AuditSchemaVersion"
+        },
+        "version": {
+          "description": "Fallow CLI version that produced this output.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "command": {
+          "description": "Command discriminator singleton: always `audit`.",
+          "$ref": "#/definitions/AuditCommand"
+        },
+        "verdict": {
+          "description": "Gate verdict for the audited change.",
+          "$ref": "#/definitions/AuditVerdict"
+        },
+        "changed_files_count": {
+          "type": "integer",
+          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis, the verdict is `pass`, and the output omits `dead_code`,\n`duplication` and `complexity`. An absent section with a count above 0\nmeans that the matching `summary.*_skipped` field is true."
+        },
+        "base_ref": {
+          "type": "string",
+          "description": "Git ref the change was diffed against."
+        },
+        "head_sha": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Commit SHA of the audited head tree, when resolvable."
+        },
+        "elapsed_ms": {
+          "description": "Wall-clock analysis duration in milliseconds.",
+          "$ref": "#/definitions/ElapsedMs"
+        },
+        "summary": {
+          "description": "Aggregate finding counts for the audited change.",
+          "$ref": "#/definitions/AuditSummary"
+        },
+        "gate_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verdict of every gate this run evaluated, keyed by name. The CLI\nalways emits it, with the command's default exit rule in it also when\nno flag armed a gate, so a CI integration reads the verdict instead of\nguessing from a process status it usually cannot see. A gate fails the\nbuild when `status` is `fail` and `enforced` is true. The typed\nprogrammatic API runs no CLI gate and leaves it absent. See\n[`crate::GateOutcomes`]."
+        },
+        "_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Meta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`_meta` block. A `--format json` run of the CLI always sets\n`telemetry.analysis_run_id`. With `--explain`, it also holds the metric\nand rule definitions."
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "The run notices of the audit, such as a flag without effect or an\nenvironment variable whose value the run ignores. The sub-analysis\nsections carry the other workspace diagnostics. Absent when the run\nhas no notice."
+        },
+        "kind": {
+          "type": "string",
+          "const": "audit",
+          "description": "Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`."
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "command",
+        "verdict",
+        "changed_files_count",
+        "base_ref",
+        "elapsed_ms",
+        "summary",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "title": "fallow audit --format json",
+      "description": "Counts without individual findings for `--summary`.",
+      "not": {
+        "required": [
+          "attribution"
+        ]
+      }
+    },
+    "ReviewBriefWireOutputSummary": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "$ref": "#/definitions/ReviewBriefSchemaVersion"
+        },
+        "version": {
+          "description": "Fallow CLI version that produced this output.",
+          "$ref": "#/definitions/ToolVersion"
+        },
+        "command": {
+          "type": "string",
+          "description": "Command discriminator singleton: always `\"audit-brief\"`."
+        },
+        "verdict": {
+          "description": "Audit verdict, informational only on the brief path.",
+          "$ref": "#/definitions/AuditVerdict"
+        },
+        "changed_files_count": {
+          "type": "integer",
+          "description": "Number of changed files in the audit scope. When it is 0, the audit\nruns no analysis and the output omits `dead_code`,\n`duplication` and `complexity`."
+        },
+        "base_ref": {
+          "type": "string",
+          "description": "Base ref used to determine the changeset."
+        },
+        "head_sha": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Head commit SHA, when available."
+        },
+        "elapsed_ms": {
+          "description": "Analysis duration in milliseconds.",
+          "$ref": "#/definitions/ElapsedMs"
+        },
+        "summary": {
+          "description": "Per-category audit summary.",
+          "$ref": "#/definitions/AuditSummary"
+        },
+        "_meta": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Meta"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional metric definitions and local telemetry correlation metadata."
+        },
+        "kind": {
+          "type": "string",
+          "const": "audit-brief",
+          "description": "Output discriminator. The root envelope always has the value `audit-brief`. An envelope nested in another envelope has no `kind`."
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "command",
+        "verdict",
+        "changed_files_count",
+        "base_ref",
+        "elapsed_ms",
+        "summary",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "title": "fallow audit --brief --format json",
+      "description": "Counts without individual findings for `--summary`.",
+      "not": {
+        "required": [
+          "triage"
+        ]
+      }
     }
   }
 }

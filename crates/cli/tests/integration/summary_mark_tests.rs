@@ -325,6 +325,34 @@ fn audit_project() -> tempfile::TempDir {
 }
 
 #[test]
+fn human_summaries_omit_flags_and_audit_details() {
+    let dir = audit_project();
+    let root = dir.path();
+    write(
+        root,
+        "src/flags.ts",
+        "if (process.env.FEATURE_ALPHA) { console.log(1); }\n",
+    );
+    let flags = run_human(Some("flags"), root, &["--summary"]);
+    assert_exit(&flags, 0);
+    let text = format!("{}{}", flags.stdout, flags.stderr);
+    assert!(text.contains("Feature flags: 1"), "{text}");
+    assert!(!text.contains("FEATURE_ALPHA"), "{text}");
+    let audit = run_human(
+        Some("audit"),
+        root,
+        &["--base", "main", "--fail-on-findings", "--summary"],
+    );
+    assert_exit(&audit, 1);
+    let text = format!("{}{}", audit.stdout, audit.stderr);
+    assert!(
+        text.contains("Audit fail") && text.contains("dead code") && text.contains("complexity"),
+        "{text}"
+    );
+    assert!(!text.contains("src/lib.ts"), "{text}");
+}
+
+#[test]
 fn audit_warn_verdict_shows_warning_mark() {
     let dir = audit_project();
     let output = run_human(Some("audit"), dir.path(), &["--base", "main"]);

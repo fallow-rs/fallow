@@ -167,11 +167,15 @@ fn parameters_must_apply_to_the_selected_operation() {
         group.requested_kind(serde_json::json!({"kind":42}).as_object().unwrap()),
         ""
     );
-    for (name, count) in [("trace", 6), ("inspect", 2)] {
+    for name in ["trace", "inspect"] {
         let group = crate::routes::group(name).unwrap();
         let schema = group.schema();
         let examples = schema["examples"].as_array().unwrap();
-        assert_eq!(examples.len(), count);
+        let kinds = schema["properties"]["kind"]["enum"].as_array().unwrap();
+        assert_eq!(examples.len(), kinds.len());
+        for kind in kinds {
+            assert!(examples.iter().any(|example| example["kind"] == *kind));
+        }
         for example in examples {
             assert_eq!(
                 group

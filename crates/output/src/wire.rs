@@ -505,6 +505,69 @@ pub fn into_report(mut value: Value) -> Value {
     value
 }
 
+/// Fields of a counts-only report. Keep the decision and the scope of the
+/// analysis. A new detail table must opt in before a summary can expose it.
+pub const SUMMARY_FIELDS: &[&str] = &[
+    "kind",
+    "protocol_version",
+    "schema_version",
+    "version",
+    "elapsed_ms",
+    "type_aware",
+    "exit_code",
+    "gate_outcomes",
+    "request_outcomes",
+    "workspace_diagnostics",
+    "command",
+    "verdict",
+    "changed_files_count",
+    "base_ref",
+    "head_sha",
+    "grouped_by",
+    "total_findings",
+    "total_flags",
+    "summary",
+    "stats",
+    "clone_groups_shown",
+    "clone_groups_omitted",
+    "clone_families_shown",
+    "clone_families_omitted",
+    "_meta",
+];
+
+/// Reduce a finished wire report after the gates and counts have been computed.
+/// Security has its own typed summary with severity and reachability counts.
+pub fn retain_summary(report: &mut Value) {
+    if report.get("error").is_some()
+        || !matches!(
+            report["kind"].as_str(),
+            Some(
+                "combined"
+                    | "dead-code"
+                    | "architecture"
+                    | "dead-code-grouped"
+                    | "architecture-grouped"
+                    | "duplication"
+                    | "health"
+                    | "feature-flags"
+                    | "audit"
+                    | "audit-brief"
+            )
+        )
+    {
+        return;
+    }
+    if let Some(fields) = report.as_object_mut() {
+        fields.retain(|name, _| SUMMARY_FIELDS.contains(&name.as_str()));
+        if let Some(meta) = fields.get_mut("_meta").and_then(Value::as_object_mut) {
+            meta.retain(|key, _| key == "telemetry");
+            if meta.is_empty() {
+                fields.remove("_meta");
+            }
+        }
+    }
+}
+
 /// The last schema versions that used the render model directly.
 #[must_use]
 pub fn render_version(kind: &str) -> u32 {

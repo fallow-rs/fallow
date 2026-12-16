@@ -48,3 +48,17 @@ pub(super) fn print_audit_verdict_line(result: &AuditResult, files_str: &str, el
         }
     }
 }
+
+/// Show the verdict even when the caller suppresses progress messages.
+pub fn print_audit_summary(result: &AuditResult) {
+    let verdict = match result.verdict {
+        AuditVerdict::Pass => "pass",
+        AuditVerdict::Warn => "warn",
+        AuditVerdict::Fail => "fail",
+    };
+    let mut counts = super::build_vital_sign_parts(&result.summary);
+    if !result.diff_risk.is_empty() {
+        counts.push(format!("diff risk {}", result.diff_risk.findings.len()));
+    }
+    crate::report::sink::outln!("Audit {verdict}: {}", counts.join(", "));
+}

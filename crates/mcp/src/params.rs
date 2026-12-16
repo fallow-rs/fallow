@@ -137,7 +137,7 @@ pub struct AnalyzeParams {
     pub group_by: Option<String>,
 
     /// Scope analysis to these project-relative files instead of the whole project.
-    pub file: Option<Vec<String>>,
+    pub files: Option<Vec<String>>,
 
     /// Report only these `finding_id` values. The response adds
     /// `finding_id_query`; a missing id is resolved only when `conclusive` is true.
@@ -324,7 +324,7 @@ pub struct ArchitectureParams {
     pub group_by: Option<String>,
 
     /// Project-relative files to scope the report to.
-    pub file: Option<Vec<String>>,
+    pub files: Option<Vec<String>>,
 
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
@@ -347,6 +347,8 @@ pub struct SecurityCandidatesParams {
     /// Exclude these rule codes or groups.
     pub skip_rules: Option<Vec<String>>,
     pub candidates: Option<bool>,
+    /// Return counts without individual findings, as with CLI `--summary`.
+    pub summary: Option<bool>,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 
@@ -366,7 +368,7 @@ pub struct SecurityCandidatesParams {
     /// Scope candidates to just-edited files for the agent edit loop. Each path
     /// is passed to `fallow security --file` and matches finding anchors or
     /// trace hops.
-    pub paths: Option<Vec<String>>,
+    pub files: Option<Vec<String>>,
 
     /// Scope candidates to workspaces touched since this git ref. Mutually
     /// exclusive with `workspace`.
@@ -418,7 +420,7 @@ pub struct FindSimilarCodeParams {
     pub changed_workspaces: Option<String>,
 
     /// Report candidate pairs touching one of these project-relative files.
-    pub paths: Option<Vec<String>>,
+    pub files: Option<Vec<String>>,
 
     /// Minimum cosine similarity from zero through one. This is not a
     /// probability or verification verdict.
@@ -656,6 +658,15 @@ pub struct FixParams {
     pub max_output_bytes: Option<usize>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectSection {
+    EntryPoints,
+    Files,
+    Plugins,
+    Boundaries,
+}
+
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct ProjectInfoParams {
     /// Project root; defaults to the working directory.
@@ -671,8 +682,9 @@ pub struct ProjectInfoParams {
     /// Include entry-point patterns in the response.
     pub entry_points: Option<bool>,
 
-    /// Include discovered source files in the response.
-    pub files: Option<bool>,
+    /// Include these sections in addition to the selected switches.
+    #[serde(default)]
+    pub sections: Vec<ProjectSection>,
 
     /// Include active framework plugins in the response.
     pub plugins: Option<bool>,
@@ -1125,7 +1137,7 @@ pub struct TraceErrorParams {
 pub struct ImpactClosureParams {
     /// Project-relative path to the file whose impact closure to trace.
     #[schemars(length(min = 1))]
-    pub path: String,
+    pub file: String,
 
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
@@ -1786,7 +1798,7 @@ pub struct ListSuppressionsParams {
 
     /// Only list suppressions in these files. Relative paths resolve against the
     /// project root; forwarded as a repeated `--file` flag.
-    pub file: Option<Vec<String>>,
+    pub files: Option<Vec<String>>,
 
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,

@@ -43,6 +43,7 @@ mod complexity_notes;
 mod inherited_count;
 #[path = "audit_verdict_line.rs"]
 mod verdict_line;
+pub use verdict_line::print_audit_summary;
 use verdict_line::{fail_on_findings_reason, print_audit_verdict_line};
 #[path = "audit_quiet.rs"]
 mod quiet;
@@ -203,6 +204,12 @@ fn print_audit_format(
     }
     match result.output {
         OutputFormat::Json => print_audit_json(result, json_style),
+        OutputFormat::Human
+            if matches!(json_style, crate::json_style::JsonStyle::Summary { .. }) =>
+        {
+            print_audit_summary(result);
+            ExitCode::SUCCESS
+        }
         OutputFormat::Human | OutputFormat::Compact | OutputFormat::Markdown => {
             print_audit_human(result, quiet, explain, result.output);
             ExitCode::SUCCESS

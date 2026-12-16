@@ -113,7 +113,6 @@ fn health_args_with_all_options_including_targets() {
         shallow_directories: None,
         trend: Some(true),
         effort: Some("high".to_string()),
-        summary: Some(true),
         coverage: Some("coverage/coverage-final.json".to_string()),
         coverage_root: Some("/home/runner/work/myapp".to_string()),
         runtime_coverage: Some("./coverage".to_string()),
@@ -145,7 +144,6 @@ fn health_args_with_all_options_including_targets() {
     assert!(args.contains(&"--production".to_string()));
     assert!(args.contains(&"--effort".to_string()));
     assert!(args.contains(&"high".to_string()));
-    assert!(args.contains(&"--summary".to_string()));
     assert!(args.contains(&"--no-cache".to_string()));
     assert!(args.contains(&"--trend".to_string()));
     assert!(args.contains(&"--coverage".to_string()));

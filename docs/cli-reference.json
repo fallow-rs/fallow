@@ -1702,19 +1702,10 @@
       "negated_by": null,
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "Use --summary with the combined run, dead-code, architecture, duplication, health, flags, audit or security. Otherwise remove --summary."
         },
         "commands": [
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow doctor`.",
-            "command": "doctor"
-          },
-          {
-            "status": "rejected",
-            "message": "<option> is not valid with this `fallow similar-code` command.",
-            "command": "similar-code"
-          },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow <command>`.",
@@ -1724,6 +1715,78 @@
             "status": "rejected",
             "message": "<option> is not valid with `fallow <command>`.",
             "command": "security blind-spots"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "Use --summary with --format human or --format json. Remove --summary for other formats.",
+            "command": "fallow"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "Use --summary with --format human or --format json. Remove --summary for other formats.",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "Use --summary with --format human or --format json. Remove --summary for other formats.",
+            "command": "architecture"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "Use --summary with --format human or --format json. Remove --summary for other formats.",
+            "command": "duplication"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "Use --summary with --format human or --format json. Remove --summary for other formats.",
+            "command": "health"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "Use --summary with --format human or --format json. Remove --summary for other formats.",
+            "command": "flags"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "Use --summary with --format human or --format json. Remove --summary for other formats.",
+            "command": "audit"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "Use --summary with --format human or --format json. Remove --summary for other formats.",
+            "command": "security"
           }
         ]
       }
@@ -27303,7 +27366,9 @@
         "health": "fallow health --format json --quiet"
       },
       "key_params": [
+        "summary",
         "kind",
+        "files",
         "only_rules",
         "skip_rules",
         "only_analyses",
@@ -27330,6 +27395,7 @@
         "report": "fallow audit --format json --quiet"
       },
       "key_params": [
+        "summary",
         "view",
         "base",
         "only_analyses",
@@ -27459,6 +27525,8 @@
       "cli_commands": {},
       "key_params": [
         "candidates",
+        "files",
+        "summary",
         "findings_gate",
         "fail_on_findings",
         "report_only"
@@ -27499,7 +27567,7 @@
       },
       "key_params": [
         "action",
-        "paths"
+        "files"
       ],
       "license": "free",
       "license_note": null,
@@ -27542,7 +27610,9 @@
         "suppressions": "fallow project suppressions --format json --quiet"
       },
       "key_params": [
-        "view"
+        "view",
+        "sections",
+        "files"
       ],
       "license": "free",
       "license_note": null,

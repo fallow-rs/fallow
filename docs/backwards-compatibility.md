@@ -461,6 +461,52 @@ an incompatible `protocol_version`, check the path in
 use `mcp_tools.tools[].cli_commands` to find the CLI command for each
 `kind`, `view` or `action`. The `cli_command` field gives one example.
 
+### Counts without individual findings
+
+The CLI accepts `--summary` with `--format human` and `--format json` for
+the combined run, `dead-code`, `architecture`, `duplication`, `health`,
+`flags`, `audit` and `security`. For other formats, remove `--summary`
+or choose one of these two formats. An unsupported combination exits 2.
+
+JSON keeps the report kind, counts and gate outcomes. Summary reports
+omit the individual findings and detail tables. A missing list does not
+mean that the report is clean. Read `summary.total_findings`,
+`total_flags` for flags or `summary.security_findings` for security.
+The gates and exit code use the full report.
+
+In MCP and Code Mode, set `summary: true` on any `analyze` kind, on
+`audit` with view `report` or `brief`, or on `security`. The Node
+`analyze` and `audit` functions accept the same option. For example,
+`analyze({kind: "health", summary: true})` returns the counts without
+the list of functions. Omit the option to get the full report.
+
+To keep the 3.59 output, both modes of `fallow migrate v4` remove
+`--summary` from JSON and other machine output commands that ignored
+it. They also remove it from `flags` and `audit` for human output.
+They keep it for security and for the other human reports. Check the
+migration notes if a variable selects the format.
+
+### MCP file arguments
+
+Use `file` for one file and `files` for an array of files. Code Mode uses
+the same arguments for the calls it exposes. The server rejects the old
+names and gives the replacement.
+
+| Tool and operation | Previous argument | V4 argument |
+| --- | --- | --- |
+| `inspect` with `kind: "impact-closure"` | `path` | `file` |
+| `analyze` with `kind: "dead-code"` or `kind: "architecture"` | `file` | `files` |
+| `project` with `view: "suppressions"` | `file` | `files` |
+| `security` | `paths` | `files` |
+| `similar_code` with `action: "find"` | `paths` | `files` |
+| `project` with `view: "info"` | `files: true` | `sections: ["files"]` |
+
+For project information, `sections` can include `entry_points`, `files`,
+`plugins` and `boundaries`. You can still select entry points, plugins
+and boundaries with the corresponding switches. Omit all selectors to
+get the default report. Mutation plans accept files and directories in
+`paths`.
+
 ### MCP calls
 
 | V3 tool | V4 call |

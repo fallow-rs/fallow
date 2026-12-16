@@ -1,6 +1,6 @@
 //! Exercise the real discovery and inspect paths without a model download.
 //! The companion returns a fixed unit vector for the fixture's one distinct
-//! function body. Only the two copies of that function can form a pair.
+//! function body. Only pairs that touch the selected file belong in the report.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -65,6 +65,7 @@ esac
 fn similar_code() {
     let run = fixture();
     let root = &run.root;
+    fs::copy(root.join("src/a.ts"), root.join("src/c.ts")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("fallow");
     let cli = crate::fallow_binary();
@@ -72,19 +73,24 @@ fn similar_code() {
         fs::copy(&cli, &binary).unwrap();
     }
     provider(dir.path());
-    let reference = cli_with_binary(root, &["similar-code", "--no-cache"], &binary);
+    let reference = cli_with_binary(
+        root,
+        &["similar-code", "--no-cache", "--file", "src/a.ts"],
+        &binary,
+    );
     let response = mcp_with_binary(
         root,
         "similar_code",
-        json!({"action":"find","no_cache":true}),
+        json!({"action":"find","no_cache":true,"files":["src/a.ts"]}),
         &binary,
     );
     assert_eq!(reference, normalize::report(response));
     if let Some(addon) = surfaces::node_addon() {
-        let options = json!({"root":root,"noCache":true,"adapterProviderPath":dir.path().join("fallow-similar-code")});
+        let options = json!({"root":root,"noCache":true,"files":["src/a.ts"],"adapterProviderPath":dir.path().join("fallow-similar-code")});
         let result = surfaces::node(&addon, "similarCode", &options, root, env());
         normalize::equal_js("similarCode", &reference, &normalize::report(result));
     }
+    assert_eq!(reference["candidates"].as_array().unwrap().len(), 2);
     let candidate = &reference["candidates"][0];
     let id = candidate["candidate_id"]
         .as_str()

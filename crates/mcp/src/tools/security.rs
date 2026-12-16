@@ -56,10 +56,16 @@ pub(super) fn run_security_candidates_report(
                 SecurityGateMode::NewlyReachable
             }
         }),
-        file: params.paths.iter().flatten().map(Into::into).collect(),
+        file: params.files.iter().flatten().map(Into::into).collect(),
         ..Default::default()
     };
-    api::serialize_security_programmatic_json(api::security::run_security(&opts)?, None)
+    let run = api::security::run_security(&opts)?;
+    if params.summary == Some(true) {
+        return fallow_output::serialize_security_summary_json_output(&run.output, None)
+            .map(fallow_output::wire::into_report)
+            .map_err(serialization);
+    }
+    api::serialize_security_programmatic_json(run, None)
 }
 
 fn validate_security_candidates(params: &SecurityCandidatesParams) -> Result<(), String> {
@@ -83,12 +89,12 @@ fn validate_security_candidates(params: &SecurityCandidatesParams) -> Result<(),
     }
 
     if params
-        .paths
+        .files
         .iter()
         .flatten()
         .any(|path| path.trim().is_empty())
     {
-        return Err(validation_error_body("paths entries must not be empty"));
+        return Err(validation_error_body("Entries in files must not be empty"));
     }
     Ok(())
 }
@@ -112,6 +118,9 @@ pub fn build_security_candidates_args(
         params.skip_rules.as_deref(),
         fallow_types::rules::RuleSurface::Security,
     )?;
+    if params.summary == Some(true) {
+        args.push("--summary".into());
+    }
     if params.candidates == Some(true) {
         args.insert(1, "--candidates".into());
     }
@@ -129,8 +138,8 @@ pub fn build_security_candidates_args(
         "--changed-since",
         params.changed_since.as_deref(),
     );
-    if let Some(paths) = params.paths.as_ref() {
-        for path in paths {
+    if let Some(files) = params.files.as_ref() {
+        for path in files {
             args.extend(["--file".to_string(), path.clone()]);
         }
     }

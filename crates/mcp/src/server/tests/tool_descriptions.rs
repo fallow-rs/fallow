@@ -6,12 +6,12 @@ fn tools_list_fits_the_discovery_budget() {
     for tool in &tools {
         let description = tool.description.as_deref().unwrap();
         assert!(
-            !description.is_empty() && description.len() <= 2000,
+            !description.is_empty() && description.len() < 2000,
             "{}",
             tool.name
         );
     }
     let response = serde_json::json!({"jsonrpc":"2.0","id":1,"result":{"tools":tools}});
     let bytes = serde_json::to_vec(&response).unwrap().len();
-    assert!(bytes <= 40_000, "tools/list uses {bytes} bytes");
+    assert!(bytes < 40_000, "tools/list uses {bytes} bytes");
 }

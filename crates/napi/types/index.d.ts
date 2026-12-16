@@ -30,6 +30,8 @@ export interface TypeAwareOptions {
 }
 
 export interface ReportOptions {
+  /** Return counts without individual findings, as with CLI --summary. */
+  summary?: boolean;
   baseline?: string;
   groupBy?: "directory" | "owner" | "package" | "section";
   /** Enforce default findings gates. Defaults to true. */
@@ -52,6 +54,7 @@ export interface DeadCodeOptions extends TypeAwareAnalysisOptions, ReportOptions
   onlyRules?: string[];
   /** Exclude rule codes or groups from the default report. Do not combine with onlyRules. */
   skipRules?: string[];
+  /** Limit results to these files. Directories do not match. */
   files?: string[];
   includeEntryExports?: boolean;
   showCascade?: boolean;
@@ -66,6 +69,7 @@ export interface ArchitectureOptions extends AnalysisOptions, ReportOptions {
   /** Use report codes or groups such as cycles and boundaries. */
   onlyRules?: string[];
   skipRules?: string[];
+  /** Limit results to these files. Directories do not match. */
   files?: string[];
 }
 
@@ -102,10 +106,13 @@ export interface SimilarCodeOptions extends Omit<AnalysisOptions, "production" |
   threshold?: number;
   minLines?: number;
   top?: number;
+  /** Limit results to these files. Directories do not match. */
   files?: string[];
 }
 
 export interface FeatureFlagsOptions extends AnalysisOptions {
+  /** Return counts without individual findings, as with CLI --summary. */
+  summary?: boolean;
   /** Enforce default findings gates. Defaults to true. */
   findingsGate?: boolean;
   /** Promote warnings and fail on clone groups. Defaults to false. */
@@ -133,7 +140,6 @@ export interface ComplexityOptions extends TypeAwareAnalysisOptions, ReportOptio
   shallowDirectories?: boolean;
   typeCoupling?: boolean;
   group?: string;
-  summary?: boolean;
   runtimeCoverage?: string;
   minInvocationsHot?: number;
   minObservationVolume?: number;
@@ -164,6 +170,8 @@ export interface ComplexityOptions extends TypeAwareAnalysisOptions, ReportOptio
 
 export type AnalysisName = "dead-code" | "architecture" | "duplication" | "health";
 export interface CombinedOptions extends TypeAwareAnalysisOptions {
+  /** Return counts without individual findings, as with CLI --summary. */
+  summary?: boolean;
   /** Enforce default findings gates. Defaults to true. */
   findingsGate?: boolean;
   /** Promote warnings and fail on clone groups. Defaults to false. */
@@ -178,6 +186,8 @@ export interface CombinedOptions extends TypeAwareAnalysisOptions {
 }
 
 export interface AuditOptions extends TypeAwareAnalysisOptions {
+  /** Return counts without individual findings, as with CLI --summary. */
+  summary?: boolean;
   view?: "report" | "brief";
   groupBy?: ReportOptions["groupBy"];
   explainSkipped?: boolean;
@@ -223,15 +233,18 @@ export type AnalyzeOptions =
   | (DuplicationOptions & { kind: "duplication" })
   | (ComplexityOptions & { kind: "health" })
   | (FeatureFlagsOptions & { kind: "flags" });
+type DetailFields = { findings: unknown } | { feature_flags: unknown } | { attribution: unknown } | { triage: unknown };
+type AnalysisReport<K extends FallowOutput["kind"], S extends boolean> =
+  S extends true ? Exclude<Report<K>, DetailFields> : Extract<Report<K>, DetailFields>;
 export function analyze(options?: CombinedOptions & { kind?: "combined" }): Promise<Report<"combined">>;
-export function analyze(options: DeadCodeOptions & { kind: "dead-code" }): Promise<Report<"dead-code">>;
-export function analyze(options: ArchitectureOptions & { kind: "architecture" }): Promise<Report<"architecture">>;
-export function analyze(options: DuplicationOptions & { kind: "duplication" }): Promise<Report<"duplication">>;
-export function analyze(options: ComplexityOptions & { kind: "health" }): Promise<Report<"health">>;
-export function analyze(options: FeatureFlagsOptions & { kind: "flags" }): Promise<Report<"feature-flags">>;
+export function analyze<S extends boolean = false>(options: DeadCodeOptions & { kind: "dead-code"; summary?: S }): Promise<AnalysisReport<"dead-code", S>>;
+export function analyze<S extends boolean = false>(options: ArchitectureOptions & { kind: "architecture"; summary?: S }): Promise<AnalysisReport<"architecture", S>>;
+export function analyze<S extends boolean = false>(options: DuplicationOptions & { kind: "duplication"; summary?: S }): Promise<AnalysisReport<"duplication", S>>;
+export function analyze<S extends boolean = false>(options: ComplexityOptions & { kind: "health"; summary?: S }): Promise<AnalysisReport<"health", S>>;
+export function analyze<S extends boolean = false>(options: FeatureFlagsOptions & { kind: "flags"; summary?: S }): Promise<AnalysisReport<"feature-flags", S>>;
 export function analyze(options: AnalyzeOptions): Promise<Report<"combined"|"dead-code"|"architecture"|"duplication"|"health"|"feature-flags">>;
-export function audit(options: AuditOptions & { view: "brief" }): Promise<Report<"audit-brief">>;
-export function audit(options?: AuditOptions & { view?: "report" }): Promise<Report<"audit">>;
+export function audit<S extends boolean = false>(options: AuditOptions & { view: "brief"; summary?: S }): Promise<AnalysisReport<"audit-brief", S>>;
+export function audit<S extends boolean = false>(options?: AuditOptions & { view?: "report"; summary?: S }): Promise<AnalysisReport<"audit", S>>;
 export function audit(options: AuditOptions): Promise<Report<"audit" | "audit-brief">>;
 
 export interface GuardOptions extends AnalysisOptions {

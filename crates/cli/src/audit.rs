@@ -1832,6 +1832,12 @@ fn print_audit_command_result(
         return crate::audit_brief::print_walkthrough_file_result(result, path, json_style);
     }
     if opts.flags.contains(AuditFlags::BRIEF) {
+        if matches!(json_style, crate::json_style::JsonStyle::Summary { .. })
+            && matches!(result.output, fallow_config::OutputFormat::Human)
+        {
+            output::print_audit_summary(result);
+            return ExitCode::SUCCESS;
+        }
         return crate::audit_brief::print_brief_result(
             result,
             result.diff_index.as_ref(),

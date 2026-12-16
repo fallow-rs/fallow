@@ -30,6 +30,48 @@ fn assert_validation_cases(cases: &[(&str, Value, &[&str], &str)]) {
 }
 
 #[test]
+fn file_parameter_hints_follow_the_selected_operation() {
+    for (tool, args, old, new) in [
+        (
+            "inspect",
+            json!({"kind":"impact-closure","path":"a.ts"}),
+            "path",
+            "file",
+        ),
+        (
+            "analyze",
+            json!({"kind":"dead-code","file":["a.ts"]}),
+            "file",
+            "files",
+        ),
+        (
+            "analyze",
+            json!({"kind":"architecture","file":["a.ts"]}),
+            "file",
+            "files",
+        ),
+        (
+            "project",
+            json!({"view":"suppressions","file":["a.ts"]}),
+            "file",
+            "files",
+        ),
+        ("project", json!({"files":true}), "files", "sections"),
+        ("security", json!({"paths":["a.ts"]}), "paths", "files"),
+        (
+            "similar_code",
+            json!({"action":"find","paths":["a.ts"]}),
+            "paths",
+            "files",
+        ),
+    ] {
+        let (message, field) = validate_err(tool, &args);
+        assert_eq!(field, old);
+        assert_eq!(message, format!("Unknown parameter '{old}'. Use '{new}'."));
+    }
+}
+
+#[test]
 fn selector_and_legacy_hints_cover_common_misuse() {
     assert_validation_cases(&[
         // 1. Kind-aware legacy hints (no ping-pong between only_analyses and only_rules)

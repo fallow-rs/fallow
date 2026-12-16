@@ -46,7 +46,7 @@ export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput)
  */
 export type FallowOutput = ((FixJsonOutput & {
 kind: "fix"
-}) | (AuditOutput & {
+}) | ((AuditOutput | AuditOutputSummary) & {
 kind: "audit"
 }) | (ExplainOutput & {
 kind: "explain"
@@ -68,13 +68,13 @@ kind: "coverage-analyze"
 kind: "list-boundaries"
 }) | (WorkspacesOutput & {
 kind: "list-workspaces"
-}) | (HealthOutput & {
+}) | ((HealthOutput | HealthOutputSummary) & {
 kind: "health"
-}) | (DuplicationOutput & {
+}) | ((DuplicationOutput | DuplicationOutputSummary) & {
 kind: "duplication"
-}) | (CheckGroupedOutput & {
+}) | ((CheckGroupedOutput | CheckGroupedOutputSummary) & {
 kind: "dead-code-grouped"
-}) | (ArchitectureGroupedOutput & {
+}) | ((ArchitectureGroupedOutput | ArchitectureGroupedOutputSummary) & {
 kind: "architecture-grouped"
 }) | ((ImpactReport | SemanticSymbolImpact) & {
 kind: "impact"
@@ -86,15 +86,15 @@ kind: "security"
 kind: "security-survivors"
 }) | (SecurityBlindSpotsOutput & {
 kind: "security-blind-spots"
-}) | (CheckOutput & {
+}) | ((CheckOutput | CheckOutputSummary) & {
 kind: "dead-code"
-}) | (ArchitectureOutput & {
+}) | ((ArchitectureOutput | ArchitectureOutputSummary) & {
 kind: "architecture"
 }) | (CombinedOutput & {
 kind: "combined"
-}) | (FeatureFlagsOutput & {
+}) | ((FeatureFlagsOutput | FeatureFlagsOutputSummary) & {
 kind: "feature-flags"
-}) | (ReviewBriefWireOutput & {
+}) | ((ReviewBriefWireOutput | ReviewBriefWireOutputSummary) & {
 kind: "audit-brief"
 }) | (DecisionSurfaceOutput & {
 kind: "decision-surface"
@@ -15188,6 +15188,65 @@ line: number
 col: number
 }
 /**
+ * Counts without individual findings for `--summary`.
+ */
+export interface AuditOutputSummary {
+schema_version: AuditSchemaVersion
+version: ToolVersion
+command: AuditCommand
+verdict: AuditVerdict
+/**
+ * Number of changed files in the audit scope. When it is 0, the audit
+ * runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
+ * `duplication` and `complexity`. An absent section with a count above 0
+ * means that the matching `summary.*_skipped` field is true.
+ */
+changed_files_count: number
+/**
+ * Git ref the change was diffed against.
+ */
+base_ref: string
+/**
+ * Commit SHA of the audited head tree, when resolvable.
+ */
+head_sha?: (string | null)
+elapsed_ms: ElapsedMs
+summary: AuditSummary
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the metric
+ * and rule definitions.
+ */
+_meta?: (Meta | null)
+/**
+ * The run notices of the audit, such as a flag without effect or an
+ * environment variable whose value the run ignores. The sub-analysis
+ * sections carry the other workspace diagnostics. Absent when the run
+ * has no notice.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Output discriminator. The root envelope always has the value `audit`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "audit"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
  * Envelope emitted by `fallow explain <rule> --format json`.
  *
  * Standalone rule explanation. This command does not run project analysis
@@ -18061,6 +18120,62 @@ actions_meta?: (HealthActionsMeta | null)
 findings: HealthReportFinding[]
 }
 /**
+ * Counts without individual findings for `--summary`.
+ */
+export interface HealthOutputSummary {
+schema_version: HealthSchemaVersion
+version: ToolVersion
+elapsed_ms: ElapsedMs
+summary: HealthSummary
+/**
+ * Grouping mode when `--group-by` was passed.
+ */
+grouped_by?: (GroupByMode | null)
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the metric
+ * definitions.
+ */
+_meta?: (Meta | null)
+/**
+ * Workspace-discovery, source-discovery, and analysis-stage diagnostics
+ * for the run. See `CheckOutput::workspace_diagnostics` for the full
+ * contract: the kinds each stage records, project-root-relative paths,
+ * omitted when empty.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Output discriminator. The root envelope always has the value `health`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "health"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
  * Envelope emitted by `fallow duplication --format json`.
  *
  * `Report` and `Group` are generic so the envelope can live in
@@ -18324,6 +18439,92 @@ added?: (boolean | null)
 owner: string
 }
 /**
+ * Counts without individual findings for `--summary`.
+ */
+export interface DuplicationOutputSummary {
+schema_version: DuplicationSchemaVersion
+version: ToolVersion
+elapsed_ms: ElapsedMs
+stats: DuplicationStats
+/**
+ * Number of clone groups carried in `clone_groups[]`.
+ */
+clone_groups_shown: number
+/**
+ * Number of scoped-corpus clone groups withheld from `clone_groups[]` by
+ * a presentation cap such as `--top`. `0` on an untruncated run, so
+ * `clone_groups_shown + clone_groups_omitted == stats.clone_groups`
+ * always holds and `stats` keeps describing the whole measured corpus.
+ */
+clone_groups_omitted: number
+/**
+ * Number of clone families carried in `clone_families[]`.
+ */
+clone_families_shown: number
+/**
+ * Number of scoped-corpus clone families withheld from `clone_families[]`
+ * by a presentation cap such as `--top`, which rebuilds the families from
+ * the groups that survived the cap. `0` on an untruncated run, so
+ * `clone_families_shown + clone_families_omitted == stats.clone_families`
+ * always holds and `stats` keeps describing the whole measured corpus.
+ */
+clone_families_omitted: number
+/**
+ * Grouping mode when `--group-by` was passed.
+ */
+grouped_by?: (GroupByMode | null)
+/**
+ * Total finding count across all groups; present only in grouped output.
+ */
+total_findings?: (number | null)
+/**
+ * The verdict of every gate this run armed, keyed by name, absent when
+ * it armed none. `duplication` has no default exit rule: a run with no armed
+ * gate always exits 0, so an absent object means that the run passed.
+ * `--fail-on-findings` and `--ci` arm `duplication-findings`, which fails
+ * on any clone group. A gate fails the build when `status` is `fail` and
+ * `enforced` is true. See [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain` (and in each MCP
+ * response), it also holds the metric and rule definitions.
+ */
+_meta?: (Meta | null)
+/**
+ * Workspace-discovery and source-discovery diagnostics for the run
+ * (issue #473). See `CheckOutput::workspace_diagnostics` for the full
+ * contract; the same list is repeated on each top-level command's
+ * envelope so single-command consumers see it without having to look at
+ * a separate top-level field. A standalone `fallow duplication` run has no
+ * dead-code analyze pass, so the two analysis-stage kinds never appear
+ * here.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Output discriminator. The root envelope always has the value `duplication`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "duplication"
+summary: RuleSummary
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
  * Envelope emitted by `fallow dead-code --group-by ... --format json`.
  *
  * Findings are partitioned into resolver buckets (CODEOWNERS team, directory
@@ -18466,6 +18667,61 @@ misplaced_dependencies_hidden?: (number | null)
 findings: CheckFinding[]
 }
 /**
+ * Counts without individual findings for `--summary`.
+ */
+export interface CheckGroupedOutputSummary {
+schema_version: CheckSchemaVersion
+version: ToolVersion
+elapsed_ms: ElapsedMs
+grouped_by: GroupByMode
+/**
+ * Total findings across all groups.
+ */
+total_findings: number
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
+/**
+ * Diagnostics collected for the full analysis before finding grouping.
+ * See [`CheckOutput::workspace_diagnostics`] for the contract.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Output discriminator. The root envelope always has the value `dead-code-grouped`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "dead-code-grouped"
+summary: RuleSummary
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
  * Envelope emitted by `fallow architecture --group-by ... --format json`.
  *
  * Each group has a `key`, a `total_findings` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections.
@@ -18551,6 +18807,61 @@ workspace_diagnostics?: WorkspaceDiagnostic[]
  * See [`CheckOutput::next_steps`] for the contract.
  */
 next_steps?: NextStep[]
+/**
+ * Output discriminator. The root envelope always has the value `architecture-grouped`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "architecture-grouped"
+summary: RuleSummary
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * Counts without individual findings for `--summary`.
+ */
+export interface ArchitectureGroupedOutputSummary {
+schema_version: ArchitectureSchemaVersion
+version: ToolVersion
+elapsed_ms: ElapsedMs
+grouped_by: GroupByMode
+/**
+ * Total findings across all groups.
+ */
+total_findings: number
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
+/**
+ * Diagnostics collected for the full analysis before finding grouping.
+ * See [`CheckOutput::workspace_diagnostics`] for the contract.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
  * Output discriminator. The root envelope always has the value `architecture-grouped`. An envelope nested in another envelope has no `kind`.
  */
@@ -20640,6 +20951,108 @@ by_rule: {
 }
 }
 /**
+ * Counts without individual findings for `--summary`.
+ */
+export interface CheckOutputSummary {
+schema_version: CheckSchemaVersion
+version: ToolVersion
+elapsed_ms: ElapsedMs
+/**
+ * Total findings across all finding arrays; excludes `next_steps`.
+ */
+total_findings: number
+summary: CheckSummary
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
+/**
+ * Non-fatal diagnostics about the project itself, from all three stages
+ * that record them (issue #473):
+ *
+ * - workspace discovery, at config load: `undeclared-workspace`,
+ *   `malformed-package-json`, `glob-matched-no-package-json`,
+ *   `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,
+ *   `nested-project-root`, `malformed-tsconfig`,
+ *   `tsconfig-reference-dir-missing`;
+ * - source discovery, during the file walk: `skipped-large-file`,
+ *   `skipped-minified-file`, `skipped-source-dotdir`,
+ *   `excluded-by-default-ignore`, `source-read-failure`,
+ *   `source-parse-degraded`, `source-nesting-too-deep`;
+ * - dead-code analysis, from the dependency-catalog and override
+ *   detectors: `malformed-pnpm-workspace-yaml`,
+ *   `bun-lockb-override-resolution-skipped`;
+ * - framework plugins, while they read their own build configs:
+ *   `plugin-config-unreadable`, `plugin-effect-not-modeled`;
+ * - the dead-code result, for config patterns that matched nothing:
+ *   `ignore-dependencies-glob-unmatched`,
+ *   `ignore-findings-pattern-unmatched`.
+ *
+ * Analysis-stage and plugin-stage kinds therefore reach only the envelopes
+ * whose run includes a dead-code analyze pass, never a standalone
+ * `fallow duplication --format json`. `path` is project-root-relative with
+ * forward slashes; the array is omitted when empty. The same list is
+ * repeated on each top-level command's envelope so single-command
+ * consumers see it without having to look at a separate top-level field.
+ *
+ * A diagnostic here is advisory and never withholds a finding. Where an
+ * entry reports a source file this run never fully analyzed
+ * (`source-parse-degraded`, `source-nesting-too-deep`,
+ * `source-read-failure`, `skipped-large-file`, `skipped-minified-file`,
+ * `skipped-source-dotdir`) it can distort a verdict, so the affected
+ * `unused_files[]`, `unused_exports[]`, and dependency entries
+ * additionally carry the caveat themselves in their own
+ * optional `reachability_caveats[]` array, and a reader who never scrolls
+ * back up to this list still sees it. `fallow fix` reads the same array
+ * and withholds the removal while a caveat stands.
+ *
+ * `excluded-by-default-ignore` is the one source-discovery kind that
+ * reports unseen files without raising a caveat. It names a built-in
+ * ignore pattern (`** /dist/**`, `** /build/**`, `** /coverage/**`, or one
+ * of the four minified-bundle globs) that removed candidate source files
+ * from the walk, which is designed behavior on generated output rather
+ * than a degraded run, so it is advisory only and no finding inherits it.
+ * One entry per pattern, never per file, so the array stays bounded on a
+ * project of any size. Gitignored trees are pruned before the walk sees
+ * them and count zero, and `** /node_modules/**` is never reported:
+ * installed dependencies are not the first-party source the kind is
+ * about.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Output discriminator. The root envelope always has the value `dead-code`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "dead-code"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
  * Envelope emitted by `fallow architecture --format json`.
  *
  * The `findings` array contains cycles, boundary violations and rule pack violations. Combined and audit reports list these findings in `architecture`.
@@ -20805,6 +21218,108 @@ next_steps?: NextStep[]
  */
 kind?: "architecture"
 findings: CheckFinding[]
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * Counts without individual findings for `--summary`.
+ */
+export interface ArchitectureOutputSummary {
+schema_version: ArchitectureSchemaVersion
+version: ToolVersion
+elapsed_ms: ElapsedMs
+/**
+ * Total findings across all finding arrays; excludes `next_steps`.
+ */
+total_findings: number
+summary: CheckSummary
+/**
+ * The verdict of every gate this run evaluated, keyed by name. The CLI
+ * always emits it, with the command's default exit rule in it also when
+ * no flag armed a gate, so a CI integration reads the verdict instead of
+ * guessing from a process status it usually cannot see. A gate fails the
+ * build when `status` is `fail` and `enforced` is true. The typed
+ * programmatic API runs no CLI gate and leaves it absent. See
+ * [`crate::GateOutcomes`].
+ */
+gate_outcomes?: (GateOutcomes | null)
+/**
+ * Every narrowing or shaping request this run received, keyed by name,
+ * absent when it was asked for nothing. An entry whose `status` is not
+ * `applied` means the run could not do what it was asked and reported
+ * something wider instead, so what follows is a valid report of a scope
+ * nobody requested. Honoured requests are published too, with
+ * `status: "applied"`, so an absent object means "nothing was asked for",
+ * never "nothing failed". See [`crate::RequestOutcomes`].
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * `_meta` block. A `--format json` run of the CLI always sets
+ * `telemetry.analysis_run_id`. With `--explain`, it also holds the docs
+ * URL and the rule definitions.
+ */
+_meta?: (Meta | null)
+/**
+ * Non-fatal diagnostics about the project itself, from all three stages
+ * that record them (issue #473):
+ *
+ * - workspace discovery, at config load: `undeclared-workspace`,
+ *   `malformed-package-json`, `glob-matched-no-package-json`,
+ *   `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,
+ *   `nested-project-root`, `malformed-tsconfig`,
+ *   `tsconfig-reference-dir-missing`;
+ * - source discovery, during the file walk: `skipped-large-file`,
+ *   `skipped-minified-file`, `skipped-source-dotdir`,
+ *   `excluded-by-default-ignore`, `source-read-failure`,
+ *   `source-parse-degraded`, `source-nesting-too-deep`;
+ * - dead-code analysis, from the dependency-catalog and override
+ *   detectors: `malformed-pnpm-workspace-yaml`,
+ *   `bun-lockb-override-resolution-skipped`;
+ * - framework plugins, while they read their own build configs:
+ *   `plugin-config-unreadable`, `plugin-effect-not-modeled`;
+ * - the dead-code result, for config patterns that matched nothing:
+ *   `ignore-dependencies-glob-unmatched`,
+ *   `ignore-findings-pattern-unmatched`.
+ *
+ * Analysis-stage and plugin-stage kinds therefore reach only the envelopes
+ * whose run includes a dead-code analyze pass, never a standalone
+ * `fallow duplication --format json`. `path` is project-root-relative with
+ * forward slashes; the array is omitted when empty. The same list is
+ * repeated on each top-level command's envelope so single-command
+ * consumers see it without having to look at a separate top-level field.
+ *
+ * A diagnostic here is advisory and never withholds a finding. Where an
+ * entry reports a source file this run never fully analyzed
+ * (`source-parse-degraded`, `source-nesting-too-deep`,
+ * `source-read-failure`, `skipped-large-file`, `skipped-minified-file`,
+ * `skipped-source-dotdir`) it can distort a verdict, so the affected
+ * `unused_files[]`, `unused_exports[]`, and dependency entries
+ * additionally carry the caveat themselves in their own
+ * optional `reachability_caveats[]` array, and a reader who never scrolls
+ * back up to this list still sees it. `fallow fix` reads the same array
+ * and withholds the removal while a caveat stands.
+ *
+ * `excluded-by-default-ignore` is the one source-discovery kind that
+ * reports unseen files without raising a caveat. It names a built-in
+ * ignore pattern (`** /dist/**`, `** /build/**`, `** /coverage/**`, or one
+ * of the four minified-bundle globs) that removed candidate source files
+ * from the walk, which is designed behavior on generated output rather
+ * than a degraded run, so it is advisory only and no finding inherits it.
+ * One entry per pattern, never per file, so the array stays bounded on a
+ * project of any size. Gitignored trees are pruned before the walk sees
+ * them and count zero, and `** /node_modules/**` is never reported:
+ * installed dependencies are not the first-party source the kind is
+ * about.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Output discriminator. The root envelope always has the value `architecture`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "architecture"
 protocol_version: 1
 type_aware: {
 enabled: boolean
@@ -21491,6 +22006,66 @@ medium: string
  * Explanation of the `low` confidence level.
  */
 low: string
+}
+/**
+ * Counts without individual findings for `--summary`.
+ */
+export interface FeatureFlagsOutputSummary {
+schema_version: FeatureFlagsSchemaVersion
+version: ToolVersion
+elapsed_ms: ElapsedMs
+/**
+ * What the run was asked to narrow and whether it did. See
+ * [`crate::RequestOutcomes`] for the full contract.
+ *
+ * `fallow flags` accepts `--changed-since`, and an unresolvable ref widens
+ * the scan to the whole project rather than failing the run. Until this
+ * member existed the only account of that was a stderr line, which `--quiet`
+ * removes, so a flag inventory read as scoped to the change could silently
+ * be the whole project's (issue #2734).
+ *
+ * The command applies no diff filter, so the object carries the
+ * `changed-since` entry only. Omitted when the run was asked for nothing,
+ * which keeps a scan that passed no narrowing flag byte-identical and moves
+ * no `schema_version`.
+ */
+request_outcomes?: (RequestOutcomes | null)
+/**
+ * Number of entries in `feature_flags`.
+ */
+total_flags: number
+/**
+ * Workspace-discovery and source-discovery diagnostics for the run. See
+ * `CheckOutput::workspace_diagnostics` for the full contract.
+ *
+ * A flags run walks and parses the project like every other analysis, so
+ * it records the same discovery kinds: a `skipped-large-file`,
+ * `skipped-minified-file`, or `source-read-failure` file was never
+ * scanned for flags, a `source-parse-degraded` file was scanned from a
+ * partial module, and a `source-nesting-too-deep` file was not scanned. Each is a reason a flag can be missing from
+ * `feature_flags[]`, which is exactly what a consumer reading a
+ * zero-result run needs to know. The analysis-stage kinds appear here
+ * too: the scan correlates flags with dead exports, so it runs the
+ * dead-code analyze pass that records them.
+ *
+ * Omitted when empty, so a project with no discovery noise sees no
+ * change.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * `_meta` block; see [`FeatureFlagsMeta`].
+ */
+_meta?: (FeatureFlagsMeta | null)
+/**
+ * Output discriminator. The root envelope always has the value `feature-flags`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "feature-flags"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
 }
 /**
  * Complete `fallow audit --brief --format json` wire envelope.
@@ -23032,6 +23607,48 @@ css_analytics?: (CssAnalyticsReport | null)
  */
 styling_health?: (StylingHealth | null)
 findings: HealthReportFinding[]
+}
+/**
+ * Counts without individual findings for `--summary`.
+ */
+export interface ReviewBriefWireOutputSummary {
+schema_version: ReviewBriefSchemaVersion
+version: ToolVersion
+/**
+ * Command discriminator singleton: always `"audit-brief"`.
+ */
+command: string
+verdict: AuditVerdict
+/**
+ * Number of changed files in the audit scope. When it is 0, the audit
+ * runs no analysis and the output omits `dead_code`,
+ * `duplication` and `complexity`.
+ */
+changed_files_count: number
+/**
+ * Base ref used to determine the changeset.
+ */
+base_ref: string
+/**
+ * Head commit SHA, when available.
+ */
+head_sha?: (string | null)
+elapsed_ms: ElapsedMs
+summary: AuditSummary
+/**
+ * Optional metric definitions and local telemetry correlation metadata.
+ */
+_meta?: (Meta | null)
+/**
+ * Output discriminator. The root envelope always has the value `audit-brief`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "audit-brief"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
 }
 /**
  * The separable `decision-surface` envelope: the single call that puts taste-

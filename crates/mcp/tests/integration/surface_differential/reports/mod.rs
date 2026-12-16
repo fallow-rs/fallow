@@ -130,6 +130,8 @@ exec "$REPORT_CLI" "$@"
 fn compare(checkout: &Checkout, args: &[&str], tool: &str, params: Value) -> Value {
     let root = &checkout.root;
     let reference = cli(root, args);
+    // Security, project info and inspect impact-closure have no Node export
+    // (#6806). These rows still compare the CLI and MCP reports.
     let has_export = matches!(tool, "analyze" | "audit" | "guard")
         || (tool == "inspect" && params["kind"] == "target");
     if has_export && let Some(addon) = surfaces::node_addon() {
