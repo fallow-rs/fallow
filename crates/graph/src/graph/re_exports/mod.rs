@@ -124,7 +124,7 @@ impl ReExportTuple {
 struct ReExportContext<'a> {
     open_star_barrels: &'a FxHashSet<FileId>,
     edges_by_target: &'a FxHashMap<FileId, Vec<usize>>,
-    binding_usage: &'a ImportBindingUsageIndex,
+    binding_usage: &'a ImportBindingUsageIndex<'a>,
     effective_exports: &'a super::effective_exports::EffectiveExportIndex,
     existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
     synthetic_stubs: &'a mut FxHashSet<(FileId, String, bool)>,

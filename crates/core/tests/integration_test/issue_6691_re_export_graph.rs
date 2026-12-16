@@ -195,7 +195,12 @@ fn import_then_export_credits_the_source_like_export_from() {
     let (temp, results) = analyze(&[
         (
             "src/index.ts",
-            "import { pub, consumed } from './split';\nimport { direct } from './direct';\nconsole.log(pub, consumed, direct);\n",
+            concat!(
+                "import { pub, consumed } from './split';\n",
+                "import { direct } from './direct';\n",
+                "import { starConsumed } from './star-split';\n",
+                "console.log(pub, consumed, direct, starConsumed);\n",
+            ),
         ),
         (
             "src/leaf.ts",
@@ -224,11 +229,24 @@ fn import_then_export_credits_the_source_like_export_from() {
             "src/direct.ts",
             "export { forwarded, direct } from './direct-leaf';\n",
         ),
+        (
+            "src/star-leaf.ts",
+            "export const starForwarded = 1;\nexport const starConsumed = 2;\n",
+        ),
+        ("src/star-barrel.ts", "export * from './star-leaf';\n"),
+        (
+            "src/star-split.ts",
+            concat!(
+                "import { starForwarded, starConsumed } from './star-barrel';\n",
+                "export { starForwarded, starConsumed };\n",
+            ),
+        ),
     ]);
 
     // `consumed` reaches a consumer through the re-export, and `local` is
     // read inside `split.ts`, so `leaf.ts` keeps both. `direct.ts` shows the
-    // findings of the `export { x } from` spelling.
+    // findings of the `export { x } from` spelling. `star-split.ts` imports
+    // through an `export *` barrel, which must not change the result.
     assert_eq!(
         unused_exports(temp.path(), &results),
         [
@@ -241,6 +259,8 @@ fn import_then_export_credits_the_source_like_export_from() {
             "src/split.ts:fallback",
             "src/split.ts:forwarded",
             "src/split.ts:local",
+            "src/star-leaf.ts:starForwarded",
+            "src/star-split.ts:starForwarded",
         ]
     );
 }

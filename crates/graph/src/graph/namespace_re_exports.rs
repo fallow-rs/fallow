@@ -57,6 +57,7 @@ use super::namespace_indexes::ConsumerImport;
 use crate::resolve::ResolvedModule;
 
 use super::namespace_escapes::{NamespaceEscape, NamespaceEscapeReason};
+use super::namespace_object_sources::exposed_star_sources;
 
 /// Either credit a specific member on the target, or credit every export
 /// (whole-object use, or entry-point exposure where the external accesses
@@ -299,50 +300,6 @@ fn credit_named_exports(
             credit(idx, CreditKind::Member(name.clone()));
         }
     }
-}
-
-/// The modules whose exports `module` exposes, with whether each one is
-/// exposed as a whole namespace object. A plain `export *` exposes only named
-/// exports. An `export * as` line exposes the whole object of its source, and
-/// so does a named re-export that forwards such a namespace from another
-/// module (`export { deep } from './m'`, where `./m` has
-/// `export * as deep from './target'`). A name `default` reaches nobody when
-/// `module` itself is only behind a plain `export *`.
-fn exposed_star_sources<'a>(
-    graph: &'a ModuleGraph,
-    module: &'a super::types::ModuleNode,
-    whole_object: bool,
-) -> impl Iterator<Item = (FileId, bool)> + 'a {
-    module.re_exports.iter().filter_map(move |re| {
-        if re.exported_name == "*" {
-            return (re.imported_name == "*").then_some((re.source_file, false));
-        }
-        if !whole_object && re.exported_name == "default" {
-            return None;
-        }
-        if re.imported_name == "*" {
-            return Some((re.source_file, true));
-        }
-        forwarded_namespace_source(graph, module.file_id, &re.exported_name)
-            .map(|source| (source, true))
-    })
-}
-
-/// The target module of the namespace object that `file_id` exports as
-/// `exported_name`, when that export resolves to an `export * as` line.
-fn forwarded_namespace_source(
-    graph: &ModuleGraph,
-    file_id: FileId,
-    exported_name: &str,
-) -> Option<FileId> {
-    [ExportNamespace::Value, ExportNamespace::Type]
-        .into_iter()
-        .find_map(
-            |namespace| match graph.resolve_export(file_id, exported_name, namespace) {
-                EffectiveExportResolution::Unique(binding) => binding.namespace_source(),
-                _ => None,
-            },
-        )
 }
 
 /// Whether `re` forwards the default of a CSS Module. That default is the

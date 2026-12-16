@@ -80,7 +80,7 @@ pub(in crate::graph) struct StarReExportPropagation<'a> {
     pub(in crate::graph) modules: &'a mut [ModuleNode],
     pub(in crate::graph) edges: &'a EdgeTable,
     pub(in crate::graph) edges_by_target: &'a FxHashMap<FileId, Vec<usize>>,
-    pub(in crate::graph) binding_usage: &'a ImportBindingUsageIndex,
+    pub(in crate::graph) binding_usage: &'a ImportBindingUsageIndex<'a>,
     pub(in crate::graph) effective_exports: &'a EffectiveExportIndex,
     pub(in crate::graph) barrel_id: FileId,
     pub(in crate::graph) barrel_idx: usize,
@@ -338,7 +338,7 @@ fn star_refs_for_source(
 fn named_star_refs_for_barrel<'a>(
     edges: &'a EdgeTable,
     edges_by_target: &FxHashMap<FileId, Vec<usize>>,
-    binding_usage: &ImportBindingUsageIndex,
+    binding_usage: &ImportBindingUsageIndex<'_>,
     effective_exports: &EffectiveExportIndex,
     barrel_file_id: FileId,
     reference_paths: &mut ReferencePathInterner,
@@ -363,7 +363,7 @@ fn named_star_refs_for_barrel<'a>(
 
 fn named_refs_for_edge<'a>(
     edge: &EdgeRef<'a>,
-    binding_usage: &ImportBindingUsageIndex,
+    binding_usage: &ImportBindingUsageIndex<'_>,
     effective_exports: &EffectiveExportIndex,
     reference_paths: &mut ReferencePathInterner,
 ) -> Vec<(&'a str, RoutedReference)> {
@@ -373,6 +373,13 @@ fn named_refs_for_edge<'a>(
             continue;
         };
         if name == "default" {
+            continue;
+        }
+        // The re-export edge of the importing module carries this credit.
+        if binding_usage
+            .forward_only
+            .contains(edge.source, symbol.local_name)
+        {
             continue;
         }
 
@@ -1031,8 +1038,9 @@ const fn type_attach_targets(targets: StarExportTargets) -> (bool, bool) {
 /// Reading the `Vec<String>` fields directly made that a linear string scan per
 /// symbol per visit (issue #1843 shape), so the sets are built once per run.
 #[derive(Default)]
-pub(in crate::graph) struct ImportBindingUsageIndex {
+pub(in crate::graph) struct ImportBindingUsageIndex<'a> {
     by_module: FxHashMap<FileId, ModuleBindingUsage>,
+    forward_only: crate::graph::narrowing::ForwardOnlyImportBindings<'a>,
 }
 
 #[derive(Default)]
@@ -1041,8 +1049,8 @@ struct ModuleBindingUsage {
     value: FxHashSet<Box<str>>,
 }
 
-impl ImportBindingUsageIndex {
-    pub(in crate::graph) fn build(module_by_id: &FxHashMap<FileId, &ResolvedModule>) -> Self {
+impl<'a> ImportBindingUsageIndex<'a> {
+    pub(in crate::graph) fn build(module_by_id: &FxHashMap<FileId, &'a ResolvedModule>) -> Self {
         let by_module = module_by_id
             .iter()
             .filter(|(_, module)| {
@@ -1065,7 +1073,10 @@ impl ImportBindingUsageIndex {
                 (*file_id, usage)
             })
             .collect();
-        Self { by_module }
+        Self {
+            by_module,
+            forward_only: crate::graph::narrowing::ForwardOnlyImportBindings::build(module_by_id),
+        }
     }
 
     fn has_type_usage(&self, file_id: FileId, local_name: &str) -> bool {
@@ -1250,7 +1261,6 @@ pub(in crate::graph) struct EffectiveDeclarationRouteCache {
     routes: FxHashMap<(FileId, ExportNamespace), FxHashMap<Box<str>, Option<CachedRoute>>>,
 }
 
-#[derive(Clone)]
 struct CachedRoute {
     binding: EffectiveExportBinding,
     routes: InternedEffectiveDeclarationRoutes,
@@ -1269,38 +1279,30 @@ struct EffectiveOriginPropagation<'a> {
     reference_paths: &'a mut ReferencePathInterner,
 }
 
-fn cached_declaration_route(
-    cache: &mut EffectiveDeclarationRouteCache,
+fn cached_declaration_route<'c>(
+    cache: &'c mut EffectiveDeclarationRouteCache,
     modules: &[ModuleNode],
     effective_exports: &EffectiveExportIndex,
     key: (FileId, &str, ExportNamespace),
     reference_paths: &mut ReferencePathInterner,
-) -> Option<CachedRoute> {
+) -> Option<&'c CachedRoute> {
     let (file_id, name, namespace) = key;
-    if let Some(cached) = cache
-        .routes
-        .get(&(file_id, namespace))
-        .and_then(|by_name| by_name.get(name))
-    {
-        return cached.clone();
+    let by_name = cache.routes.entry((file_id, namespace)).or_default();
+    if !by_name.contains_key(name) {
+        let route = super::super::effective_re_exports::effective_declaration_route(
+            modules,
+            effective_exports,
+            file_id,
+            name,
+            namespace,
+        )
+        .map(|route| CachedRoute {
+            binding: route.binding,
+            routes: route.intern(reference_paths),
+        });
+        by_name.insert(Box::from(name), route);
     }
-    let cached = super::super::effective_re_exports::effective_declaration_route(
-        modules,
-        effective_exports,
-        file_id,
-        name,
-        namespace,
-    )
-    .map(|route| CachedRoute {
-        binding: route.binding,
-        routes: route.intern(reference_paths),
-    });
-    cache
-        .routes
-        .entry((file_id, namespace))
-        .or_default()
-        .insert(Box::from(name), cached.clone());
-    cached
+    by_name.get(name).and_then(Option::as_ref)
 }
 
 /// Route the references of a name that `source_id` only forwards through
@@ -1334,7 +1336,7 @@ fn propagate_to_effective_origin(input: EffectiveOriginPropagation<'_>) -> bool 
     };
     let mut changed = false;
     let mut indices = Vec::new();
-    for forwarder in cached.routes.forwarders.iter() {
+    for forwarder in &cached.routes.forwarders {
         let Some(module) = modules.get_mut(forwarder.file.0 as usize) else {
             continue;
         };

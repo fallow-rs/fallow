@@ -205,7 +205,7 @@ pub struct DecoratorMetadataReferenceFact {
 
 /// An import binding that the module only forwards: every reference to it is
 /// a local `export { x }` or `export { x as y }` specifier, and the module
-/// records each of those as a re-export.
+/// records a re-export of the same import.
 ///
 /// The import itself must not credit the source export. The re-export does
 /// that when something uses the re-exported name. Without this fact

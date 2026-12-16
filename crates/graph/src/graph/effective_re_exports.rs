@@ -154,11 +154,10 @@ pub(in crate::graph) struct ForwarderRoute {
     pub(in crate::graph) route: InternedEffectiveDeclarationRoute,
 }
 
-#[derive(Clone)]
 pub(in crate::graph) struct InternedEffectiveDeclarationRoutes {
     /// The route to the origin declaration, when `export *` hops alone reach it.
     pub(in crate::graph) origin: Option<InternedEffectiveDeclarationRoute>,
-    pub(in crate::graph) forwarders: std::rc::Rc<[ForwarderRoute]>,
+    pub(in crate::graph) forwarders: Vec<ForwarderRoute>,
 }
 
 #[derive(Clone, Copy)]
