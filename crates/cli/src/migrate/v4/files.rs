@@ -5,14 +5,14 @@ use std::path::{Path, PathBuf};
 use fallow_io::path_guard::{is_protected_link_target, outside_link};
 use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_inside};
 
-pub(super) struct Edit {
+pub(in crate::migrate) struct Edit {
     pub path: PathBuf,
     pub before: String,
     pub after: String,
 }
 
 impl Edit {
-    pub(super) fn read(root: &Path, path: &Path) -> Result<Self, String> {
+    pub(in crate::migrate) fn read(root: &Path, path: &Path) -> Result<Self, String> {
         if outside_link(root, path).is_some() {
             return Err(format!("Unsafe migration path: {}", path.display()));
         }
@@ -57,7 +57,7 @@ pub(super) struct Change {
     pub diff: String,
 }
 
-pub(super) struct Plan {
+pub(in crate::migrate) struct Plan {
     pub root: PathBuf,
     pub notes: Vec<String>,
     edits: Vec<Edit>,
@@ -88,7 +88,7 @@ impl Plan {
         self.edits.iter().any(|e| e.path == path)
     }
 
-    pub(super) fn add(&mut self, edit: Edit) -> Result<(), String> {
+    pub(in crate::migrate) fn add(&mut self, edit: Edit) -> Result<(), String> {
         if let Some(existing) = self.edits.iter().find(|e| e.path == edit.path) {
             // Several analyses can use one baseline file.
             if existing.before == edit.before && existing.after == edit.after {
@@ -105,7 +105,7 @@ impl Plan {
             .iter()
             .map(|edit| {
                 let path = edit.path.to_string_lossy().replace('\\', "/");
-                let diff = fallow_output::text_diff::unified_diff(
+                let diff = super::support::unified_diff(
                     &edit.before,
                     &edit.after,
                     &format!("v3/{path}"),

@@ -213,6 +213,11 @@ pub fn run(opts: &SecurityOptions<'_>) -> ExitCode {
     };
     crate::run_facts::observe(|facts| facts.note_result_count(output.security_findings.len()));
 
+    crate::report::config_pattern_text::print_section_stderr_notes(
+        &output.workspace_diagnostics,
+        opts.output,
+        opts.flags.contains(SecurityFlags::QUIET),
+    );
     if let Err(code) = maybe_write_security_sarif(opts, &output) {
         return code;
     }

@@ -86,8 +86,13 @@ where
         styling_artifacts,
         pre_computed_duplication,
         workspaces,
-        workspace_diagnostics,
+        mut workspace_diagnostics,
     } = input;
+    workspace_diagnostics.extend(crate::requested_rule_off::requested_rule_off_diagnostics(
+        &config,
+        opts.selection.explicit(),
+        true,
+    ));
     apply_selection(opts, &mut config);
     let modules = modules.as_ref();
     let timings = HealthPipelineTimings {
@@ -189,7 +194,7 @@ fn apply_selection(options: &HealthOptions<'_>, config: &mut fallow_config::Reso
         (Rule::UntestedExport, config.rules.untested_export),
     ] {
         let requested = flag || options.selection.explicit().contains(rule);
-        config.rules.disabled_coverage.insert_if(
+        config.rules.explicitly_disabled.insert_if(
             rule,
             !selected.contains(rule) || (level == Severity::Off && !requested),
         );

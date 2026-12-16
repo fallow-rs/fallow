@@ -1,9 +1,10 @@
 //! Follow local GitLab includes from the repository root. Remote templates
 //! and project includes belong to other repositories.
 
+use super::support;
 use std::path::{Component, Path, PathBuf};
 
-use fallow_config::yaml::{YamlNode, parse_with_locations};
+use support::yaml::{YamlNode, parse_with_locations};
 
 use super::invocation_files::Note;
 

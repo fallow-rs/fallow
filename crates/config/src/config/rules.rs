@@ -87,9 +87,9 @@ impl std::str::FromStr for Severity {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 #[cfg_attr(feature="schema",schemars(transform=add_group_properties))]
 pub struct RulesConfig {
-    /// Coverage rules explicitly disabled, including through a group or selector.
+    /// Rules disabled by a written setting or excluded by a coverage selector.
     #[serde(skip)]
-    pub disabled_coverage: fallow_types::rules::RuleSet,
+    pub explicitly_disabled: fallow_types::rules::RuleSet,
     /// Files not reachable from any entry point. Defaults to `error`.
     #[serde(default, rename = "unused-file")]
     pub unused_files: Severity,
@@ -680,23 +680,24 @@ pub(super) fn deserialize_override_rules<'de, D: serde::Deserializer<'de>>(
     Ok(partial)
 }
 
-/// Record explicit class member settings before serde supplies the default.
+/// Record written settings after inheritance and before serde supplies defaults.
 pub(super) fn deserialize_project_rules<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<RulesConfig, D::Error> {
     let mut value = serde_json::Value::deserialize(deserializer)?;
     expand_groups(&mut value);
-    let disabled_coverage = fallow_types::rules::rule_group("coverage-gaps")
-        .unwrap_or_default()
-        .iter()
-        .filter(|rule| value[rule.descriptor().code] == "off")
-        .fold(
-            fallow_types::rules::RuleSet::empty(),
-            fallow_types::rules::RuleSet::with,
-        );
+    let explicitly_disabled = value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, level)| *level == "off")
+        .filter_map(|(code, _)| Rule::from_code(code))
+        .fold(RuleSet::empty(), RuleSet::with);
+    let private_type_leaks_configured = value.get("private-type-leak").is_some();
     let configured = value.get("unused-class-member").is_some();
     let mut rules = RulesConfig::deserialize(value).map_err(serde::de::Error::custom)?;
-    rules.disabled_coverage = disabled_coverage;
+    rules.explicitly_disabled = explicitly_disabled;
+    rules.private_type_leaks_configured = private_type_leaks_configured;
     rules.unused_class_members_configured = configured;
     Ok(rules)
 }
@@ -762,7 +763,7 @@ impl Default for RulesConfig {
             boundary_violation: Severity::Warn,
             boundary_coverage: Severity::Warn,
             boundary_call_violation: Severity::Warn,
-            disabled_coverage: fallow_types::rules::RuleSet::empty(),
+            explicitly_disabled: fallow_types::rules::RuleSet::empty(),
             untested_file: Severity::Off,
             untested_export: Severity::Off,
             feature_flags: Severity::Off,
@@ -930,13 +931,10 @@ impl RulesConfig {
 
     /// Raise explicitly requested opt-in rules without lowering configured errors.
     pub fn activate_explicit_opt_ins(&mut self, selected: RuleSet) {
-        for rule in selected.iter() {
-            if let Some(level @ Severity::Off) = self.severity_mut(rule)
-                && (rule
-                    .descriptor()
-                    .selector
-                    .is_some_and(|s| s.descriptor().opt_in)
-                    || is_opt_in_kind(rule))
+        for rule in selected.difference(self.explicitly_disabled).iter() {
+            if selected.names_code(rule)
+                && let Some(level @ Severity::Off) = self.severity_mut(rule)
+                && is_opt_in_kind(rule)
             {
                 *level = Severity::Warn;
             }

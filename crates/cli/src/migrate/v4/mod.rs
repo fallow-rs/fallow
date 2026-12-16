@@ -1,11 +1,15 @@
 mod action_outputs;
 mod config;
 mod config_names;
-mod coverage;
-mod files;
+pub(super) mod files;
 mod gitlab_includes;
 mod invocation_files;
 mod invocations;
+#[cfg(test)]
+mod parity_cases;
+#[cfg(test)]
+mod parity_tests;
+mod promoted;
 mod rule_codes;
 mod security;
 mod suppression_tokens;
@@ -15,11 +19,9 @@ mod yaml_commands;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use fallow_config::{ConfigFormat, FallowConfig, OutputFormat, render_config_edits};
-use fallow_engine::baseline::{
-    BaselineConfigKeys, BaselineFile, BaselineKind, CloneKeys, configured_baseline,
-};
+use super::v4_support as support;
 use serde_json::{Value, json};
+use support::{ConfigFormat, FallowConfig, OutputFormat, render_config_edits};
 
 use crate::DispatchContext;
 use files::{Edit, Plan};
@@ -70,11 +72,13 @@ pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
     }
 }
 
+fn json_plan(plan: &Plan, write: bool) -> Value {
+    json!({"kind":"migrate-v4","dry_run":!write,"changes":plan.changes(),"notes":plan.notes})
+}
+
 fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<(), String> {
-    let changes = plan.changes();
     if matches!(dispatch.output, OutputFormat::Json) {
-        let output =
-            json!({"kind":"migrate-v4","dry_run":!write,"changes":changes,"notes":plan.notes});
+        let output = json_plan(plan, write);
         println!(
             "{}",
             dispatch
@@ -83,6 +87,7 @@ fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<()
                 .map_err(|e| e.to_string())?
         );
     } else {
+        let changes = plan.changes();
         for note in &plan.notes {
             println!("Note: {note}");
         }
@@ -105,12 +110,10 @@ fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<()
 fn parse(source: &str, format: ConfigFormat) -> Result<Value, String> {
     let source = source.trim_start_matches('\u{feff}');
     match format {
-        ConfigFormat::Json => {
-            fallow_config::jsonc::parse_to_value(source).map_err(|e| e.to_string())
-        }
+        ConfigFormat::Json => support::jsonc::parse_to_value(source).map_err(|e| e.to_string()),
         ConfigFormat::Toml => {
             let value: toml::Value =
-                fallow_config::toml_input::from_str(source).map_err(|e| e.to_string())?;
+                support::toml_input::from_str(source).map_err(|e| e.to_string())?;
             serde_json::to_value(value).map_err(|e| e.to_string())
         }
     }
@@ -121,7 +124,7 @@ fn effective_config(plan: &mut Plan, path: &Path, before: &Value) -> Result<Valu
         return Ok(before.clone());
     }
     let (merged, packages) =
-        FallowConfig::migration_input(&plan.root, path).map_err(|e| e.to_string())?;
+        support::effective_migration_input(&plan.root, path, &promoted::check_inherited)?;
     for package in packages {
         let shown = package.strip_prefix(&plan.root).unwrap_or(&package);
         plan.notes.push(format!(
@@ -141,11 +144,12 @@ fn plan_without_config(
     security::upgrade_security(&mut defaults, &Value::Null, preserve, &mut plan.notes)?;
     if preserve {
         rule_codes::pin_severities(&mut defaults, &Value::Null)?;
+        plan.notes.push(promoted::DEPRECATED_NOTE.into());
         let content = serde_json::to_string_pretty(&defaults).map_err(|e| e.to_string())?;
         plan.create(PathBuf::from(".fallowrc.json"), format!("{content}\n"))?;
     }
     add_regressions(&mut plan, regression)?;
-    invocation_files::add(&mut plan, &[])?;
+    invocation_files::add(&mut plan, &[], false)?;
     suppressions::add_edits(&mut plan, &FallowConfig::default())?;
     Ok(plan)
 }
@@ -160,7 +164,7 @@ fn plan(
     let mut plan = Plan::new(&root);
     let Some(path) = explicit
         .map(|path| root.join(path))
-        .or_else(|| fallow_engine::project_config::find_config_file(&root))
+        .or_else(|| support::find_config_file(&root))
     else {
         return plan_without_config(plan, regression, preserve);
     };
@@ -207,19 +211,18 @@ fn plan(
         .as_object_mut()
         .ok_or("Expected a config object")?
         .remove("extends");
-    let mut settings: FallowConfig =
-        serde_json::from_value(merged).map_err(|e| format!("Invalid Fallow config: {e}"))?;
-    let mut clones = CloneKeys::new(&root);
+    let private_leak_off = promoted::private_leak_off(&merged);
+    let mut settings = support::load_upgraded_settings(merged)?;
+    let mut clones = support::CloneKeys::new(&root);
     if let Some(keys) = ignored {
-        let full = clones.ignored(&keys, &settings)?;
+        let full = support::recover_ignored(&mut clones, &mut settings, &keys)?;
         if full != keys {
             plan.notes
                 .push("Check the recovered clone keys against the original revision.".into());
         }
         after["duplication"]["ignoredClones"] = json!(full);
-        settings.duplication.ignored_clones = full;
     }
-    let saved_symlinks = add_baselines(&mut plan, &settings, &mut clones)?;
+    let saved_symlinks = support::add_baselines(&mut plan, &settings, &mut clones)?;
     // A v4 container records the symlink policy. Keep it when the config
     // leaves the policy implicit and the upgrade would pin the v3 default.
     if let Some(ignore) = saved_symlinks
@@ -237,8 +240,8 @@ fn plan(
             after.as_object().ok_or("Expected a config object")?,
             &|key| {
                 config_names::v4_name(key)
-                    .or_else(|| fallow_config::replacement_rule_code(key))
-                    .or_else(|| fallow_config::closest_known_rule_name(key))
+                    .or_else(|| support::replacement_rule_code(key))
+                    .or_else(|| support::closest_rule_name(key))
                     .map(str::to_owned)
             },
         )
@@ -252,7 +255,7 @@ fn plan(
         .workspaces
         .as_ref()
         .map_or(&[][..], |ws| ws.patterns.as_slice());
-    invocation_files::add(&mut plan, patterns)?;
+    invocation_files::add(&mut plan, patterns, private_leak_off)?;
     suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
 }
@@ -306,64 +309,4 @@ fn take_ignored_clones(value: &mut Value) -> Result<Option<Vec<String>>, String>
     serde_json::from_value(std::mem::replace(keys, json!([])))
         .map(Some)
         .map_err(|e| format!("Invalid duplication.ignoredClones: {e}"))
-}
-
-fn add_baselines(
-    plan: &mut Plan,
-    config: &FallowConfig,
-    clones: &mut CloneKeys<'_>,
-) -> Result<Option<bool>, String> {
-    let mut saved_symlinks = None;
-    let keys = BaselineConfigKeys {
-        baselines: &config.baselines,
-    };
-    for kind in [
-        BaselineKind::DeadCode,
-        BaselineKind::Health,
-        BaselineKind::Duplication,
-    ] {
-        let Some(path) = configured_baseline(&plan.root, kind, keys) else {
-            continue;
-        };
-        let mut edit = Edit::read(&plan.root, &path)?;
-        let mut source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
-        let upgrade = if source.get("version").is_some() {
-            if matches!(kind, BaselineKind::Duplication) {
-                let section = source
-                    .get("duplication")
-                    .unwrap_or_else(|| &source["dupes"]);
-                saved_symlinks = section
-                    .pointer("/settings/thresholds/ignore_symlinks")
-                    .or_else(|| section.pointer("/settings/thresholds/ignoreSymlinks"))
-                    .and_then(Value::as_bool);
-            }
-            BaselineFile::migrate_keys(source)?
-        } else {
-            if matches!(kind, BaselineKind::Duplication) && source.is_object() {
-                let keys = clones.baseline(&source, config)?;
-                if !keys.is_empty() {
-                    source["normalized_clone_fingerprints"] = json!(keys);
-                }
-            }
-            Some(super::baseline::convert(source, config)?)
-        };
-        let file = BaselineFile::parse(upgrade.as_deref().unwrap_or(&edit.before))?;
-        let present = match kind {
-            BaselineKind::DeadCode => file.dead_code.is_some(),
-            BaselineKind::Health => file.health.is_some(),
-            BaselineKind::Duplication => file.duplication.is_some(),
-        };
-        if !present {
-            return Err(format!(
-                "Expected a {} baseline in {}",
-                kind.as_str(),
-                path.display()
-            ));
-        }
-        if let Some(content) = upgrade {
-            edit.after = content;
-            plan.add(edit)?;
-        }
-    }
-    Ok(saved_symlinks)
 }

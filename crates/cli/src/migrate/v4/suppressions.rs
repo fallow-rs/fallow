@@ -4,10 +4,11 @@
 //! and the rest of the file stay. Each token that the rewrite cannot change
 //! safely becomes a note with its file and line.
 
+use super::support;
 use std::ops::Range;
 use std::path::Path;
 
-use fallow_config::{FallowConfig, OutputFormat};
+use support::{FallowConfig, OutputFormat};
 
 use super::files::{Edit, Plan};
 use super::rule_codes::BOUNDARY_CODES;
@@ -47,7 +48,7 @@ pub(super) fn add_edits(plan: &mut Plan, settings: &FallowConfig) -> Result<(), 
         true,
         None,
     );
-    let files = fallow_engine::source::suppression_files(&resolved);
+    let files = support::source::suppression_files(&resolved);
     let mut sources = files.sources;
     sources.sort();
     let mut boundary_comments = 0;
@@ -102,7 +103,7 @@ fn add_rewrite(plan: &mut Plan, mut edit: Edit, rewrite: Rewrite) -> Result<usiz
 /// Rewrite the suppression comments of one source file.
 fn rewrite_source(path: &Path, source: &str) -> Rewrite {
     let mut rewrite = Rewrite::default();
-    for marker in fallow_engine::source::suppression_markers(path, source) {
+    for marker in support::source::suppression_markers(path, source) {
         if let Some(targets) = marker.targets {
             rewrite.marker(source, targets, marker.line);
             continue;
@@ -139,7 +140,7 @@ struct YamlMarker {
 /// same without the comment text of that line.
 fn rewrite_workspace(source: &str) -> Rewrite {
     let mut rewrite = Rewrite::default();
-    let Ok(original) = fallow_config::yaml::parse(source) else {
+    let Ok(original) = support::yaml::parse(source) else {
         return rewrite;
     };
     let candidates = yaml_markers(source);
@@ -148,7 +149,7 @@ fn rewrite_workspace(source: &str) -> Rewrite {
         for marker in markers {
             text.replace_range(marker.comment.clone(), &" ".repeat(marker.comment.len()));
         }
-        fallow_config::yaml::parse(&text).as_ref() == Ok(&original)
+        support::yaml::parse(&text).as_ref() == Ok(&original)
     };
     // One parse confirms every comment in the common case.
     let all: Vec<&YamlMarker> = candidates.iter().collect();
@@ -261,7 +262,7 @@ impl Rewrite {
 }
 
 fn unknown_note(line: u32, token: &str) -> String {
-    let hint = fallow_types::suppress::closest_known_kind_name(token)
+    let hint = support::closest_known_kind_name(token)
         .map(|name| match suppression_token(name) {
             TokenRewrite::Replace(code) | TokenRewrite::Boundary(code) => code,
             TokenRewrite::Keep | TokenRewrite::Unknown => name.to_owned(),

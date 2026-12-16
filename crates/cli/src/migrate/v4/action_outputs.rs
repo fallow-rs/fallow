@@ -1,6 +1,7 @@
 //! Only a reference to a Fallow step in the same job can change. Read scalar
 //! spans from the YAML parser to leave comments and unrelated jobs intact.
-use fallow_config::yaml::YamlNode;
+use super::support;
+use support::yaml::YamlNode;
 
 pub(super) fn old_pin(reference: &str) -> bool {
     if reference.len() >= 7 && reference.chars().all(|ch| ch.is_ascii_hexdigit()) {

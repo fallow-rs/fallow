@@ -173,9 +173,9 @@ fn programmatic_dead_code_reports_a_requested_rule_that_is_off_like_the_cli() {
         entries(Selection::Only(Selector::StaleSuppressions.rules()), false,),
         requested("stale-suppression", "--only-rules suppressions")
     );
-    assert!(
-        entries(Selection::Only(Selector::PrivateTypeLeaks.rules()), false,).is_empty(),
-        "the filter turns the rule on"
+    assert_eq!(
+        entries(Selection::Only(Selector::PrivateTypeLeaks.rules()), false,),
+        requested("private-type-leak", "--only-rules private-type-leak")
     );
 }
 

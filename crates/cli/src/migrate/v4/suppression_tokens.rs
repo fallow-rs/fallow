@@ -4,7 +4,7 @@
 //! name of a rule. v4 renames two report codes.
 
 use super::rule_codes::BOUNDARY_CODES;
-use fallow_types::rules::Rule;
+use super::support;
 
 /// Only the migration reads the v3 spellings. Config keys and selection
 /// groups that were never suppression tokens must stay unknown.
@@ -107,14 +107,13 @@ pub(super) enum TokenRewrite {
 pub(super) fn suppression_token(token: &str) -> TokenRewrite {
     if let Some(identity) = token.strip_prefix(POLICY_SCOPE_ALIAS) {
         let corrected = format!("{POLICY_SCOPE}{identity}");
-        return if fallow_types::suppress::parse_policy_rule_suppression_token(&corrected).is_some()
-        {
+        return if support::parse_policy_rule_suppression_token(&corrected).is_some() {
             TokenRewrite::Replace(corrected)
         } else {
             TokenRewrite::Unknown
         };
     }
-    if fallow_types::suppress::parse_policy_rule_suppression_token(token).is_some() {
+    if support::parse_policy_rule_suppression_token(token).is_some() {
         return TokenRewrite::Keep;
     }
     let code = V3_TOKENS
@@ -125,9 +124,7 @@ pub(super) fn suppression_token(token: &str) -> TokenRewrite {
         TokenRewrite::Boundary(code.to_owned())
     } else if code != token {
         TokenRewrite::Replace(code.to_owned())
-    } else if Rule::from_code(code).is_some()
-        || fallow_types::suppress::RuleGroup::parse(code).is_some()
-    {
+    } else if support::is_v4_suppression_code(code) || support::is_v4_suppression_group(code) {
         TokenRewrite::Keep
     } else {
         TokenRewrite::Unknown
@@ -147,8 +144,7 @@ mod tests {
             };
             assert_eq!(new, code);
             assert!(
-                Rule::from_code(code).is_some()
-                    || fallow_types::suppress::RuleGroup::parse(code).is_some(),
+                support::is_v4_suppression_code(code) || support::is_v4_suppression_group(code),
                 "{token} -> {new}"
             );
             assert!(matches!(

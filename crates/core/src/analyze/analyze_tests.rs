@@ -217,7 +217,7 @@ mod orchestration {
         boundary_violation: Severity::Off,
         boundary_coverage: Severity::Off,
         boundary_call_violation: Severity::Off,
-        disabled_coverage: fallow_types::rules::RuleSet::empty(),
+        explicitly_disabled: fallow_types::rules::RuleSet::empty(),
         untested_file: Severity::Off,
         untested_export: Severity::Off,
         feature_flags: Severity::Off,

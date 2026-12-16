@@ -663,7 +663,7 @@ fn mixed_severity_rules() -> RulesConfig {
         boundary_violation: fallow_config::Severity::Warn,
         boundary_coverage: fallow_config::Severity::Warn,
         boundary_call_violation: fallow_config::Severity::Warn,
-        disabled_coverage: fallow_types::rules::RuleSet::empty(),
+        explicitly_disabled: fallow_types::rules::RuleSet::empty(),
         untested_file: fallow_config::Severity::Warn,
         untested_export: fallow_config::Severity::Warn,
         feature_flags: fallow_config::Severity::Off,

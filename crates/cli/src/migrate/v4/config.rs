@@ -1,12 +1,10 @@
 use super::rule_codes::{correct_rules, pin_severities};
-use fallow_config::DuplicationConfig;
+use super::support;
 use serde_json::{Map, Value, json};
 
 type Object = Map<String, Value>;
 
-pub(super) fn embedded_baseline(
-    mut value: Value,
-) -> Result<fallow_config::RegressionBaseline, String> {
+pub(super) fn embedded_baseline(mut value: Value) -> Result<support::RegressionBaseline, String> {
     if let Some(counts) = value.as_object_mut()
         && let Some(total) = counts.remove("totalIssues")
         && counts.insert("totalFindings".into(), total).is_some()
@@ -24,8 +22,8 @@ pub(super) fn upgrade(
 ) -> Result<(), String> {
     if let Some(rules) = config.get_mut("rules") {
         super::security::remove_top_level_security_off(rules, notes);
-        super::coverage::remove_top_level_coverage_off(rules, notes);
     }
+    super::promoted::upgrade(config, effective, preserve, notes)?;
     super::security::upgrade_security(config, effective, preserve, notes)?;
     if let Some(rules) = config.get_mut("rules") {
         correct_rules(rules, &effective["rules"], "rules", notes)?;
@@ -144,12 +142,7 @@ fn upgrade_duplication(config: &mut Value, effective: &Value) -> Result<(), Stri
     {
         section.remove("threshold");
     }
-    let duplication: DuplicationConfig = config
-        .get("duplication")
-        .map(|value| serde_json::from_value(value.clone()))
-        .transpose()
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
+    let duplication = support::duplication_settings(config.get("duplication"))?;
     let pin = effective
         .get("duplication")
         .unwrap_or_else(|| &effective["duplicates"])["threshold"]
@@ -157,33 +150,29 @@ fn upgrade_duplication(config: &mut Value, effective: &Value) -> Result<(), Stri
         .is_some_and(|v| v > 0.0)
         || config.pointer("/baselines/duplication").is_some()
         || config["duplication"].get("ignoredClones").is_some()
-        || !duplication.ignored_clones.is_empty()
-        || duplication.threshold.is_some();
-    let identifiers = duplication
-        .normalization
-        .ignore_identifiers
-        .unwrap_or(false);
-    if implicit && !pin && !identifiers {
+        || duplication.pin;
+    if implicit && !pin && !duplication.identifiers {
         return Ok(());
     }
-    let old = duplication.mode;
-    let new = match old {
-        fallow_config::DetectionMode::Loose => "loose",
-        _ => "exact",
+    let new = if duplication.mode == "loose" {
+        "loose"
+    } else {
+        "exact"
     };
+    let pin_strings = matches!(duplication.mode, "weak" | "loose");
     let section = section(config, "duplication")?;
     section.insert("mode".into(), new.into());
     if pin {
         section.entry("ignoreSymlinks").or_insert(false.into());
     }
-    let resolved = fallow_config::ResolvedNormalization::resolve(old, &duplication.normalization);
-    if old == fallow_config::DetectionMode::Weak || new == "loose" || resolved.ignore_identifiers {
+    let resolved = duplication.resolved;
+    if pin_strings || resolved.ignore_identifiers {
         let flags = section
             .entry("normalization")
             .or_insert_with(|| json!({}))
             .as_object_mut()
             .ok_or("Expected normalization settings")?;
-        if old == fallow_config::DetectionMode::Weak || new == "loose" {
+        if pin_strings {
             flags.insert(
                 "ignoreStringValues".into(),
                 resolved.ignore_string_values.into(),
@@ -198,11 +187,7 @@ fn upgrade_duplication(config: &mut Value, effective: &Value) -> Result<(), Stri
         if resolved.ignore_identifiers {
             flags.insert(
                 "consistentIdentifiers".into(),
-                duplication
-                    .normalization
-                    .consistent_identifiers
-                    .unwrap_or(false)
-                    .into(),
+                duplication.consistent_identifiers.into(),
             );
         }
     }

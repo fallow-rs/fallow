@@ -393,6 +393,11 @@ fn analyze(opts: &PreparedSecurity<'_>, started: Instant) -> ProgrammaticResult<
         .workspace_diagnostics
         .into_iter()
         .map(|diagnostic| diagnostic.into_root_relative(&config.root))
+        .chain(crate::requested_rule_off::requested_rule_off_diagnostics(
+            &config,
+            opts.options.selection.explicit(),
+            true,
+        ))
         .collect();
 
     let mut output = build_security_output(SecurityOutputInput {
