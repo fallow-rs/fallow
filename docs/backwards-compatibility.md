@@ -1100,7 +1100,27 @@ separate fields.
 
 Run `fallow migrate v4` to preview the edits. Review the diff and the notes,
 then run `fallow migrate v4 --write`. To keep v3 rule defaults, add
-`--preserve-v3-defaults` to both commands.
+`--preserve-v3-defaults` to both commands. On 3.59,
+`fallow migrate v4 --format json` uses the v3 report envelope.
+
+In v4 a written `off` wins even when `--only-rules` names the rule. The
+report lists a disabled rule in `workspace_diagnostics` when you name its
+code or select a group that would run it if its severity were unset.
+The migration removes top-level `off` settings that v3 treated like an
+unset value and keeps path overrides. If an extended config disables
+`coverage-gaps`, the migration names the file and stops when a scanned
+script uses `--coverage-gaps`. Remove the inherited setting to keep using
+the flag.
+
+The migration keeps `private-type-leak: off` because that setting
+also disables the check under `--type-aware`. If a script selects it, remove
+either the selection or the setting before migrating.
+
+One default changes even with `--preserve-v3-defaults`.
+`deprecated-export-in-use` was off unless selected in v3 and defaults to
+`warn` in v4. Pinning it to `off` would silence explicit selections, so the
+migration leaves it unset. If you never select this rule, you can set it to
+`off` to keep the previous behavior.
 
 Use the code from `findings[].rule` in `rules`, `overrides[].rules`,
 `--only-rules`, `--skip-rules`, suppression comments and `fallow explain`.

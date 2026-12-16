@@ -368,6 +368,54 @@ fn options_part<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
     &tokens[..end]
 }
 
+fn requests(script: &str, selected: impl Fn(&[Token<'_>]) -> bool) -> bool {
+    let script = script.replace("\\\r\n", "").replace("\\\n", "");
+    script.lines().any(|line| {
+        commands(line).into_iter().any(|tokens| {
+            let Some(start) = tokens.iter().position(|token| is_fallow(token.text)) else {
+                return false;
+            };
+            if !command_position(&tokens[..start]) {
+                return false;
+            }
+            selected(options_part(&tokens[start + 1..]))
+        })
+    })
+}
+
+pub(super) fn selects_coverage(script: &str) -> bool {
+    script.contains("--coverage-gaps")
+        && requests(script, |args| {
+            args.iter().any(|token| token.text == "--coverage-gaps")
+        })
+}
+
+/// Recognize a literal selection, including a script already using v4 flags.
+pub(super) fn selects_private_leak(script: &str) -> bool {
+    script.contains("private-type-leak")
+        && requests(script, |args| {
+            args.iter().enumerate().any(|(i, token)| {
+                let item = token.text;
+                if item == "--private-type-leaks" {
+                    return true;
+                }
+                let value = if item == "--only-rules" {
+                    args.get(i + 1).map(|next| next.text)
+                } else {
+                    item.strip_prefix("--only-rules=")
+                };
+                value.is_some_and(private_leak_list)
+            })
+        })
+}
+
+pub(super) fn private_leak_list(value: &str) -> bool {
+    value
+        .trim_matches(['\'', '"'])
+        .split(',')
+        .any(|name| matches!(name.trim(), "private-type-leak" | "private-type-leaks"))
+}
+
 /// The changes for one Fallow invocation in `tokens` after the launcher.
 fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
     let tokens = options_part(tokens);

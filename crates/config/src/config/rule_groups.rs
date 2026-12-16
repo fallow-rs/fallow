@@ -43,35 +43,6 @@ pub(super) fn prepare(value: &mut Value, migrating: bool) -> miette::Result<()> 
     Ok(())
 }
 
-/// Dropping a promoted v3 off must not expose a parent severity.
-pub(super) fn check_legacy_off(local: &Value, value: &Value) -> miette::Result<()> {
-    for (legacy, group) in [
-        ("coverage-gap", "coverage-gaps"),
-        ("coverage-gaps", "coverage-gaps"),
-        ("security-sink", "security-sinks"),
-        ("security-client-server-leak", "server-leaks"),
-    ] {
-        if local["rules"][legacy] == "off"
-            && value["rules"].as_object().is_some_and(|rules| {
-                rules.keys().any(|key| {
-                    key == legacy
-                        || key == group
-                        || (group == "coverage-gaps" && key == "coverage-gap")
-                        || fallow_types::rules::Rule::from_code(key).is_some_and(|rule| {
-                            fallow_types::rules::rule_group(group)
-                                .is_some_and(|set| set.contains(rule))
-                        })
-                })
-            })
-        {
-            return Err(miette::miette!(
-                "Removing rules.{legacy} would expose an inherited value. Resolve the inherited rule settings before migration."
-            ));
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{ConfigOverride, FallowConfig, Severity};

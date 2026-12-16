@@ -1,0 +1,19 @@
+{
+  "files": {
+    ".fallowrc.json": "{\"regression\":{\"baseline\":{\"totalIssues\":3,\"totalFindings\":4}}}\n"
+  },
+  "default": {
+    "exit": 2,
+    "output": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
+      "error": true,
+      "message": "Conflicting totalIssues and totalFindings regression counts",
+      "exit_code": 2
+    }
+  }
+}

@@ -1,19 +1,24 @@
 //! Apply the invocation rewrite to the project files that run Fallow:
 //! `package.json` scripts, GitHub workflows and `.gitlab-ci.yml`.
 
+use super::support;
 use rustc_hash::FxHashSet;
 
 use super::files::{Edit, Plan};
-use super::invocations::{Command, analysis_list, rewrite_command, rule_list};
+use super::invocations::{
+    Command, analysis_list, private_leak_list, rewrite_command, rule_list, selects_coverage,
+    selects_private_leak,
+};
 use super::yaml_commands::{Found, command_spans};
 
-/// Add the rewrites of the project files to the plan.
-pub(super) fn add(plan: &mut Plan, patterns: &[String]) -> Result<(), String> {
-    let root = plan.root.clone();
+fn invocation_targets(
+    root: &std::path::Path,
+    patterns: &[String],
+) -> Vec<(std::path::PathBuf, Kind)> {
     let mut targets: Vec<(std::path::PathBuf, Kind)> = Vec::new();
     targets.push((root.join("package.json"), Kind::PackageJson));
     let mut workspaces =
-        fallow_engine::discover::discover_workspace_packages_with_patterns(&root, patterns);
+        support::discover::discover_workspace_packages_with_patterns(root, patterns);
     workspaces.sort_by(|a, b| a.root.cmp(&b.root));
     targets.extend(
         workspaces
@@ -33,6 +38,13 @@ pub(super) fn add(plan: &mut Plan, patterns: &[String]) -> Result<(), String> {
         workflows.sort();
         targets.extend(workflows.into_iter().map(|path| (path, Kind::Workflow)));
     }
+    targets
+}
+
+/// Add the rewrites of the project files to the plan.
+pub(super) fn add(plan: &mut Plan, patterns: &[String], disabled: &Disabled) -> Result<(), String> {
+    let root = plan.root.clone();
+    let targets = invocation_targets(&root, patterns);
     let mut changed = false;
     let candidates = command_files(&root);
     let mut pending = std::collections::VecDeque::from(targets);
@@ -59,6 +71,9 @@ pub(super) fn add(plan: &mut Plan, patterns: &[String]) -> Result<(), String> {
             continue;
         }
         let mut edit = Edit::read(&root, &path)?;
+        if disabled.needs_check() {
+            disabled.check(&edit.path, selections(&edit.before, kind))?;
+        }
         let mut notes = Vec::new();
         let after = match kind {
             Kind::PackageJson => package_json(&edit.before, &mut notes),
@@ -92,7 +107,7 @@ pub(super) fn add(plan: &mut Plan, patterns: &[String]) -> Result<(), String> {
             changed = true;
         }
     }
-    for (path, line, suggestion) in other_files(&root, candidates, &handled) {
+    for (path, line, suggestion) in other_files(&root, candidates, &handled, disabled)? {
         plan.notes.push(format!(
             "{}:{line}: left unchanged. {suggestion}",
             path.strip_prefix(&root)
@@ -115,6 +130,95 @@ enum Kind {
     PackageJson,
     Workflow,
     GitLab,
+}
+
+#[derive(Default)]
+pub(super) struct Disabled {
+    pub private_leak_off: bool,
+    pub coverage_parent: Option<String>,
+}
+
+impl Disabled {
+    fn needs_check(&self) -> bool {
+        self.private_leak_off || self.coverage_parent.is_some()
+    }
+
+    fn check(&self, path: &std::path::Path, requests: Requests) -> Result<(), String> {
+        let path = path.to_string_lossy().replace('\\', "/");
+        if self.private_leak_off && requests.private_leak {
+            return Err(format!(
+                "{path} selects private-type-leak but rules.private-type-leak is off. Remove the selection or remove the off setting before migration."
+            ));
+        }
+        if requests.coverage
+            && let Some(parent) = &self.coverage_parent
+        {
+            return Err(format!(
+                "{path} uses --coverage-gaps but rules.coverage-gaps is off in {parent}. Remove the flag or remove the inherited off setting before migration."
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Requests {
+    private_leak: bool,
+    coverage: bool,
+}
+
+impl Requests {
+    fn script(&mut self, script: &str) {
+        self.private_leak |= selects_private_leak(script);
+        self.coverage |= selects_coverage(script);
+    }
+
+    fn scripts(&mut self, parent: support::yaml::YamlNode<'_>, keys: &[&str]) {
+        for key in keys {
+            if let Some(script) = parent.get(key) {
+                self.yaml(script);
+            }
+        }
+    }
+
+    fn yaml(&mut self, node: support::yaml::YamlNode<'_>) {
+        if let Some(script) = node.as_str() {
+            self.script(script);
+        } else if let Some(items) = node.as_sequence() {
+            for item in items {
+                self.yaml(item);
+            }
+        }
+    }
+}
+
+fn selections(source: &str, kind: Kind) -> Requests {
+    let mut requests = Requests::default();
+    if matches!(kind, Kind::PackageJson) {
+        for (start, end) in script_values(source) {
+            if let Ok(script) = serde_json::from_str::<String>(&source[start..end]) {
+                requests.script(&script);
+            }
+        }
+        return requests;
+    }
+    let Ok(document) = support::yaml::parse_with_locations(source) else {
+        return requests;
+    };
+    match kind {
+        Kind::Workflow => {
+            action_inputs(
+                source,
+                document.root(),
+                &FxHashSet::default(),
+                &mut Vec::new(),
+            )
+            .0
+            .requests
+        }
+        Kind::GitLab => gitlab_variables(source, document.root()).requests,
+        Kind::PackageJson => requests,
+    }
 }
 
 /// A note on one line of a file. Line 0 means the whole file.
@@ -387,7 +491,7 @@ fn command_lines(
 
 /// Lines of YAML mapping keys in one block. Parse the keys before editing
 /// the text so a script or multi-line string cannot supply an input.
-fn mapping_lines(source: &str, node: fallow_config::yaml::YamlNode<'_>) -> Vec<usize> {
+fn mapping_lines(source: &str, node: support::yaml::YamlNode<'_>) -> Vec<usize> {
     node.as_mapping()
         .into_iter()
         .flat_map(|map| map.iter())
@@ -430,6 +534,7 @@ fn anchored_lines(lines: &[String], notes: &mut Vec<Note>) -> FxHashSet<usize> {
 
 #[derive(Default)]
 struct CiLines {
+    requests: Requests,
     headers: FxHashSet<usize>,
     inputs: Vec<Vec<usize>>,
 }
@@ -443,9 +548,18 @@ impl CiLines {
     }
 }
 
+fn selects_private_leak_in_inputs(inputs: support::yaml::YamlNode<'_>, keys: [&str; 2]) -> bool {
+    keys.into_iter().any(|key| {
+        inputs
+            .get(key)
+            .and_then(|value| value.as_str())
+            .is_some_and(private_leak_list)
+    })
+}
+
 fn action_inputs(
     source: &str,
-    root: fallow_config::yaml::YamlNode<'_>,
+    root: support::yaml::YamlNode<'_>,
     shared: &FxHashSet<usize>,
     notes: &mut Vec<Note>,
 ) -> (CiLines, String) {
@@ -465,6 +579,7 @@ fn action_inputs(
             .flatten()
         {
             groups.headers.extend(mapping_lines(source, step));
+            groups.requests.scripts(step, &["run"]);
             let Some(uses) = step.get("uses") else {
                 continue;
             };
@@ -480,6 +595,9 @@ fn action_inputs(
             if shared.contains(&(line - 1)) {
                 continue;
             }
+            groups.requests.private_leak |= step.get("with").is_some_and(|inputs| {
+                selects_private_leak_in_inputs(inputs, ["issue-types", "only-rules"])
+            });
             if super::action_outputs::old_pin(pin) {
                 notes.push((line,format!("The Action is pinned to `{pin}`. Use `fallow-rs/fallow@v3` or version 3.59 or newer, then repeat the migration")));
                 continue;
@@ -504,20 +622,27 @@ fn action_inputs(
     (groups, after)
 }
 
-fn gitlab_variables(source: &str, root: fallow_config::yaml::YamlNode<'_>) -> CiLines {
+fn gitlab_variables(source: &str, root: support::yaml::YamlNode<'_>) -> CiLines {
     let mut groups = CiLines::default();
     let jobs = root.as_mapping().into_iter().flat_map(|map| map.values());
     for parent in std::iter::once(root).chain(jobs) {
         groups.headers.extend(mapping_lines(source, parent));
+        groups
+            .requests
+            .scripts(parent, &["script", "before_script", "after_script"]);
         if let Some(variables) = parent.get("variables") {
+            groups.requests.private_leak |= selects_private_leak_in_inputs(
+                variables,
+                ["FALLOW_ONLY_RULES", "FALLOW_ISSUE_TYPES"],
+            );
             groups.inputs.push(mapping_lines(source, variables));
         }
     }
     groups
 }
 
-fn yaml_document(source: &str, notes: &mut Vec<Note>) -> Option<fallow_config::yaml::YamlDocument> {
-    match fallow_config::yaml::parse_with_locations(source) {
+fn yaml_document(source: &str, notes: &mut Vec<Note>) -> Option<support::yaml::YamlDocument> {
+    match support::yaml::parse_with_locations(source) {
         Ok(document) => Some(document),
         Err(_) => {
             for (index, line) in source.lines().enumerate() {
@@ -794,17 +919,30 @@ fn other_files(
     root: &std::path::Path,
     candidates: Vec<std::path::PathBuf>,
     handled: &rustc_hash::FxHashSet<std::path::PathBuf>,
-) -> Vec<(std::path::PathBuf, usize, String)> {
+    disabled: &Disabled,
+) -> Result<Vec<(std::path::PathBuf, usize, String)>, String> {
     let mut found = Vec::new();
     for path in candidates {
         if !handled.contains(&path) {
-            for (line, suggestion) in old_selection_lines(root, &path) {
+            let Ok(source) = fallow_io::read_guard::read_to_string_inside(root, &path, 1024 * 1024)
+            else {
+                continue;
+            };
+            if !source.contains("fallow") || source.contains('\0') {
+                continue;
+            }
+            if disabled.needs_check() {
+                let mut requests = Requests::default();
+                requests.script(&source);
+                disabled.check(path.strip_prefix(root).unwrap_or(&path), requests)?;
+            }
+            for (line, suggestion) in old_selection_lines(&source) {
                 found.push((path.clone(), line, suggestion));
             }
         }
     }
     found.sort();
-    found
+    Ok(found)
 }
 
 /// Project files can run Fallow from scripts with any name or extension.
@@ -827,14 +965,7 @@ fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 /// The 1-based lines of a file that run Fallow with a v3 selection flag.
-fn old_selection_lines(root: &std::path::Path, path: &std::path::Path) -> Vec<(usize, String)> {
-    const MAX_BYTES: u64 = 1024 * 1024;
-    let Ok(source) = fallow_io::read_guard::read_to_string_inside(root, path, MAX_BYTES) else {
-        return Vec::new();
-    };
-    if !source.contains("fallow") || source.contains('\0') {
-        return Vec::new();
-    }
+fn old_selection_lines(source: &str) -> Vec<(usize, String)> {
     source
         .lines()
         .enumerate()
@@ -865,6 +996,38 @@ fn old_selection_lines(root: &std::path::Path, path: &std::path::Path) -> Vec<(u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_leak_conflicts_require_a_selection_in_an_invocation() {
+        for (source, kind) in [
+            (
+                r#"{"scripts":{"check":"npx fallow dead-code --only-rules=unused-file,private-type-leak"}}"#,
+                Kind::PackageJson,
+            ),
+            (
+                "jobs:\n  lint:\n    steps:\n      - run: fallow dead-code --private-type-leaks\n",
+                Kind::Workflow,
+            ),
+            (
+                "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          only-rules: |\n            private-type-leak\n",
+                Kind::Workflow,
+            ),
+            (
+                "variables:\n  FALLOW_ISSUE_TYPES: private-type-leaks\n",
+                Kind::GitLab,
+            ),
+        ] {
+            assert!(selections(source, kind).private_leak, "{source}");
+        }
+        for script in [
+            "fallow dead-code --skip-rules private-type-leak",
+            "fallow dead-code -- --private-type-leaks",
+            "echo fallow dead-code --private-type-leaks",
+            "fallow dead-code # --private-type-leaks",
+        ] {
+            assert!(!selects_private_leak(script), "{script}");
+        }
+    }
 
     #[test]
     fn package_json_scripts_keep_their_formatting() {
@@ -1097,7 +1260,7 @@ variables:
         .unwrap();
         std::fs::write(root.join("verify"), "fallow dupes --fail-on-issues\n").unwrap();
         let handled = FxHashSet::from_iter([root.join("package.json")]);
-        let found = other_files(root, command_files(root), &handled);
+        let found = other_files(root, command_files(root), &handled, &Disabled::default()).unwrap();
         assert_eq!(
             found,
             vec![

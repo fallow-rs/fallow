@@ -30,7 +30,7 @@ pub(super) fn coverage_gap_severity(
     } else {
         Rule::UntestedFile
     };
-    if config.rules.disabled_coverage.contains(rule) {
+    if config.rules.explicitly_disabled.contains(rule) {
         return Severity::Off;
     }
     let overridden = if config.overrides.is_empty() {
@@ -95,7 +95,7 @@ pub(super) fn prepare_health_coverage_settings(
         .selection
         .selected()
         .intersection(coverage)
-        .difference(config.rules.disabled_coverage);
+        .difference(config.rules.explicitly_disabled);
     let config_coverage_enabled = config.rules.untested_file != Severity::Off
         || config.rules.untested_export != Severity::Off;
     let report_coverage_gaps = !selected.is_empty()

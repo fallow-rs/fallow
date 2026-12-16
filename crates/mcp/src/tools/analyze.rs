@@ -494,7 +494,7 @@ mod tests {
         std::fs::write(
             project.path().join(".fallowrc.json"),
             r#"{"rules":{"unused-dependency":"off","circular-dependency":"off",
-                "boundary-violation":"off"}}"#,
+                "boundary-violation":"off","test-only-export":"off","missing-suppression-reason":"off"}}"#,
         )
         .expect("write config");
         project
@@ -506,7 +506,11 @@ mod tests {
         let project = requested_rule_off_project();
         let result = run_analyze(AnalyzeParams {
             root: Some(project.path().display().to_string()),
-            only_rules: Some(vec!["unused-deps".to_string()]),
+            only_rules: Some(vec![
+                "unused-deps".to_string(),
+                "test-only-export".to_string(),
+                "suppressions".to_string(),
+            ]),
             no_cache: Some(true),
             ..AnalyzeParams::default()
         })
@@ -523,9 +527,19 @@ mod tests {
             .iter()
             .filter(|entry| entry["kind"] == "requested-rule-off")
             .collect();
-        assert_eq!(entries.len(), 1, "{json}");
-        assert_eq!(entries[0]["rule"], "unused-dependency");
-        assert_eq!(entries[0]["flag"], "--only-rules unused-deps");
+        assert_eq!(entries.len(), 2, "{json}");
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry["rule"] == "test-only-export"
+                    && entry["flag"] == "--only-rules test-only-export")
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry["rule"] == "unused-dependency"
+                    && entry["flag"] == "--only-rules unused-deps")
+        );
     }
 
     #[tokio::test]

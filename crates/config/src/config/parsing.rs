@@ -1305,6 +1305,11 @@ impl FallowConfig {
     pub fn migration_input(
         root: &Path,
         path: &Path,
+        mut check_inherited: impl FnMut(
+            &serde_json::Value,
+            &serde_json::Value,
+            &Path,
+        ) -> Result<(), String>,
     ) -> Result<(serde_json::Value, Vec<PathBuf>), miette::Report> {
         let mut packages = Vec::new();
         let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(false));
@@ -1334,7 +1339,8 @@ impl FallowConfig {
             }
             let value = &source.value;
             if let Some(local) = resolver.local_values.first() {
-                super::rule_groups::check_legacy_off(&local.value, value)?;
+                check_inherited(&local.value, value, &source.path)
+                    .map_err(|message| miette::miette!("{message}"))?;
             }
             let threshold = value["duplication"]["threshold"].as_f64();
             if threshold == Some(0.0)
@@ -1455,10 +1461,6 @@ impl FallowConfig {
         }
         validate_rule_names(path, &merged, local_values)?;
 
-        let private_type_leaks_configured = merged
-            .get("rules")
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|rules| rules.contains_key("private-type-leak"));
         let mut config: Self = serde_json::from_value(merged).map_err(|e| {
             if super::outside_root::has_outside(local_values) {
                 return super::outside_root::merged_error(path, local_values);
@@ -1467,7 +1469,6 @@ impl FallowConfig {
             let hint = unknown_field_hint(path, &reason);
             miette::miette!("{reason} in {}{hint}", path.display())
         })?;
-        config.rules.private_type_leaks_configured = private_type_leaks_configured;
         config.outside_keys = outside_keys;
         warn_on_unknown_workspace_keys(path, config.workspaces.as_ref(), &config.outside_keys);
         config.check_merged_values()?;

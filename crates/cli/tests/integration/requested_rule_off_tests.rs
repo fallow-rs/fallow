@@ -378,7 +378,8 @@ fn stale_suppressions_fires_only_for_its_own_rule() {
         ["missing-suppression-reason"]
     );
     let both = ["missing-suppression-reason", "stale-suppression"];
-    assert_eq!(selected("suppressions"), both);
+    assert_eq!(selected("suppressions"), ["stale-suppression"]);
+    assert_eq!(selected("suppressions,missing-suppression-reason"), both);
     assert_eq!(
         selected("stale-suppression,missing-suppression-reason"),
         both
@@ -396,6 +397,21 @@ fn stale_suppressions_fires_only_for_its_own_rule() {
         vec![entry("stale-suppression", "--only-rules suppressions")],
     );
 
+    set_config(
+        root,
+        &json!({ "rules": { "missing-suppression-reason": "off" } }),
+    );
+    assert!(entries(&json_run(root, &flag)).is_empty());
+    assert_eq!(
+        entries(&json_run(
+            root,
+            &["dead-code", "--only-rules", "missing-suppression-reason"]
+        )),
+        vec![entry(
+            "missing-suppression-reason",
+            "--only-rules missing-suppression-reason"
+        )]
+    );
     set_config(root, &json!({ "rules": { "stale-suppression": "off" } }));
     let human = run(root, &flag);
     assert_eq!(human.code, 0, "{}", human.stderr);
@@ -409,36 +425,68 @@ fn stale_suppressions_fires_only_for_its_own_rule() {
 }
 
 #[test]
-fn a_flag_that_activates_its_rule_reports_no_entry() {
+fn health_and_security_report_explicitly_disabled_requests() {
     let dir = issue_project();
     let root = dir.path();
-    set_config(
-        root,
-        &json!({ "rules": {
-            "private-type-leak": "off",
-            "absent-component-prop": "off",
-            "deprecated-export-in-use": "off",
-            "unused-export": "off",
-        }}),
-    );
-    for flag in [
-        "--only-rules=private-type-leak",
-        "--only-rules=absent-component-prop",
-        "--only-rules=deprecated-export-in-use",
+    for (command, code, group) in [
+        ("health", "high-cyclomatic-complexity", "complexity"),
+        ("health", "untested-export", "coverage-gaps"),
+        ("security", "sql-injection", "security-sinks"),
+        ("security", "hardcoded-secret", "security-sinks"),
     ] {
-        assert!(
-            entries(&json_run(root, &["dead-code", flag])).is_empty(),
-            "{flag}"
-        );
+        set_config(root, &json!({"rules":{code:"off"}}));
+        for name in [code, group] {
+            let args = [command, "--only-rules", name];
+            let json = crate::common::parse_json(&run(
+                root,
+                &[command, "--only-rules", name, "--format", "json", "--quiet"],
+            ));
+            let expected = if name == group && code == "hardcoded-secret" {
+                vec![]
+            } else {
+                vec![entry(code, &format!("--only-rules {name}"))]
+            };
+            assert_eq!(entries(&json), expected, "{args:?}");
+            let human = run(root, &args);
+            assert_eq!(human.code, 0, "{}", human.stderr);
+            assert_eq!(
+                human.stderr.matches("did not check").count(),
+                expected.len(),
+                "{args:?} {}",
+                human.stderr
+            );
+        }
     }
-    assert_eq!(
-        entries(&json_run(
+}
+
+#[test]
+fn only_unset_opt_ins_can_be_activated_by_name() {
+    let dir = issue_project();
+    let root = dir.path();
+    for code in [
+        "private-type-leak",
+        "absent-component-prop",
+        "deprecated-export-in-use",
+        "test-only-export",
+    ] {
+        let args = ["dead-code", "--only-rules", code];
+        set_config(root, &json!({}));
+        assert!(entries(&json_run(root, &args)).is_empty(), "{code}");
+        write(
             root,
-            &["dead-code", "--only-rules", "unused-export"]
-        )),
-        vec![entry("unused-export", "--only-rules unused-export")],
-        "positive control"
-    );
+            "base.json",
+            &json!({"rules":{code:"off"}}).to_string(),
+        );
+        set_config(root, &json!({"extends":"./base.json"}));
+        let report = json_run(root, &args);
+        assert_eq!(
+            entries(&report),
+            vec![entry(code, &format!("--only-rules {code}"))]
+        );
+        let human = run(root, &args);
+        assert_eq!(human.code, 0);
+        assert_eq!(human.stderr.matches("did not check").count(), 1);
+    }
 }
 
 /// A top-level `off` stops the detector, also when an override raises the rule

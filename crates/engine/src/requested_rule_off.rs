@@ -2,7 +2,7 @@
 //! `workspace_diagnostics[]` entries (issue #4067).
 
 use fallow_config::{ResolvedConfig, Severity, WorkspaceDiagnostic, WorkspaceDiagnosticKind};
-use fallow_types::rules::{Rule, RuleSet, Selector};
+use fallow_types::rules::{Rule, RuleSet, RuleSurface, Selector};
 
 /// The run can force a rule off even when the config enables it.
 fn rule_applies(rule: Rule, production: bool) -> bool {
@@ -13,6 +13,16 @@ fn rule_applies(rule: Rule, production: bool) -> bool {
         }
         _ => true,
     }
+}
+
+/// A selection asks for a code it names or a group member that would run if unset.
+fn requested_check(requested: RuleSet, rule: Rule) -> bool {
+    requested.names_code(rule)
+        || match rule.descriptor().surface() {
+            Some(RuleSurface::Security) => !rule.requires_explicit_enable(),
+            Some(RuleSurface::Health) => true,
+            _ => !fallow_config::is_opt_in_kind(rule),
+        }
 }
 
 /// Report each explicit request that config disabled once per rule.
@@ -27,6 +37,11 @@ pub fn requested_rule_off_diagnostics(
     for rule in requested.iter() {
         let row = rule.descriptor();
         if config.rules.severity_for_kind(rule) != Severity::Off
+            || (matches!(
+                row.surface(),
+                Some(RuleSurface::Health | RuleSurface::Security)
+            ) && !config.rules.explicitly_disabled.contains(rule))
+            || !requested_check(requested, rule)
             || !rule_applies(rule, config.production())
             || (!reports_dependencies
                 && matches!(
@@ -55,7 +70,7 @@ pub fn requested_rule_off_diagnostics(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_types::rules::{RULES, RuleSurface};
+    use fallow_types::rules::RULES;
 
     fn all_off(production: bool) -> ResolvedConfig {
         let mut config = fallow_config::FallowConfig::default().resolve(
@@ -76,8 +91,9 @@ mod tests {
                 .map(|row| row.code)
                 .map(|key| (key.to_owned(), serde_json::json!("off"))),
         );
-        config.rules =
-            serde_json::from_value(serde_json::Value::Object(off)).expect("rules deserialize");
+        let project: fallow_config::FallowConfig =
+            serde_json::from_value(serde_json::json!({"rules":off})).expect("rules deserialize");
+        config.rules = project.rules;
         config
     }
 
@@ -111,7 +127,11 @@ mod tests {
         assert_eq!(
             rules_of(&requested_rule_off_diagnostics(
                 &config,
-                RuleSurface::Architecture.rules(),
+                fallow_types::rules::resolve_rule_names(
+                    ["cycles", "boundaries", "policy-violation"],
+                    RuleSurface::Architecture
+                )
+                .unwrap(),
                 true
             )),
             [
@@ -140,10 +160,7 @@ mod tests {
                 Selector::StaleSuppressions.rules(),
                 true
             )),
-            [
-                ("stale-suppression", "--only-rules suppressions"),
-                ("missing-suppression-reason", "--only-rules suppressions")
-            ]
+            [("stale-suppression", "--only-rules suppressions")]
         );
     }
 }

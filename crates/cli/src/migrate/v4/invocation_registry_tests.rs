@@ -1,23 +1,18 @@
+use super::super::support;
 use super::*;
-use fallow_types::rules::{RuleSurface, legacy_rule_name, resolve_rule_names};
 
 #[test]
 fn each_v3_flag_migrates_to_the_matching_v4_rules() {
     for entry in DEAD_CODE_FLAGS.iter().chain(ARCHITECTURE_FLAGS) {
         let flag = format!("--{}", entry.flag);
-        let replacement = legacy_rule_name(&flag).expect("a retired CLI option");
-        let surface = if entry.architecture {
-            RuleSurface::Architecture
-        } else {
-            RuleSurface::DeadCode
-        };
+        let replacement = support::legacy_rule_name(&flag).expect("a retired CLI option");
         // The v3 unused-deps flag also reported dependency placement.
         let mut names = vec![replacement];
         if entry.flag == "unused-deps" {
             names.push("misplaced-deps");
         }
         assert_eq!(entry.names, names, "{flag}");
-        resolve_rule_names(entry.names.iter().copied(), surface).expect(&flag);
+        support::validate_selection(entry.names, entry.architecture).expect(&flag);
     }
 }
 

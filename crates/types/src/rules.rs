@@ -319,7 +319,14 @@ impl Selector {
             }
             sets
         };
-        MEMBERS[self as usize]
+        let rules = MEMBERS[self as usize];
+        match self {
+            Self::UnusedDeps
+            | Self::MisplacedDeps
+            | Self::BoundaryViolations
+            | Self::StaleSuppressions => rules.as_group(),
+            _ => rules,
+        }
     }
 }
 
@@ -976,10 +983,10 @@ impl Rule {
 }
 
 macro_rules! bitset {
-    ($set:ident, $item:ident, $words:literal) => {
+    ($vis:vis $set:ident, $item:ident, $words:literal) => {
         /// A set of dense registry indices in declaration order.
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-        pub struct $set([u64; $words]);
+        $vis struct $set([u64; $words]);
 
         const _: () = assert!($item::COUNT <= 64 * $words);
 
@@ -1051,19 +1058,24 @@ macro_rules! bitset {
     };
 }
 
-bitset!(RuleSet, Rule, 4);
-bitset!(SelectorSet, Selector, 2);
+bitset!(RuleBits, Rule, 4);
+bitset!(pub SelectorSet, Selector, 2);
 
 impl SelectorSet {
     /// Expand each selected group into its member rules.
     pub fn rules(self) -> RuleSet {
         self.iter().fold(RuleSet::empty(), |set, selector| {
-            set.union(selector.rules())
+            let members = selector.rules();
+            if selector.architecture_flag() == Some("--cycles") {
+                set.union(members.as_group())
+            } else {
+                set.union(members)
+            }
         })
     }
 }
 
-impl RuleSet {
+impl RuleBits {
     /// Rules common to both sets.
     #[must_use]
     pub const fn intersection(self, other: Self) -> Self {
@@ -1086,6 +1098,98 @@ impl RuleSet {
             i += 1;
         }
         result
+    }
+}
+
+/// Selected members and the subset named directly. A group can select
+/// findings without activating a detector that is off by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RuleSet {
+    members: RuleBits,
+    direct: RuleBits,
+}
+
+impl RuleSet {
+    /// An empty set.
+    pub const fn empty() -> Self {
+        Self {
+            members: RuleBits::empty(),
+            direct: RuleBits::empty(),
+        }
+    }
+
+    /// Whether the selection contains no rules.
+    pub const fn is_empty(self) -> bool {
+        self.members.is_empty()
+    }
+
+    const fn as_group(self) -> Self {
+        Self {
+            members: self.members,
+            direct: RuleBits::empty(),
+        }
+    }
+
+    /// Check membership regardless of the spelling used.
+    pub const fn contains(self, rule: Rule) -> bool {
+        self.members.contains(rule)
+    }
+
+    /// Whether a rule was selected by code.
+    pub const fn names_code(self, rule: Rule) -> bool {
+        self.direct.contains(rule)
+    }
+
+    /// Add a code.
+    pub const fn insert(&mut self, rule: Rule) {
+        self.insert_if(rule, true);
+    }
+
+    /// Add a code when the condition holds.
+    pub const fn insert_if(&mut self, rule: Rule, enabled: bool) {
+        self.members.insert_if(rule, enabled);
+        self.direct.insert_if(rule, enabled);
+    }
+
+    /// Return the set with one more code.
+    #[must_use]
+    pub const fn with(self, rule: Rule) -> Self {
+        Self {
+            members: self.members.with(rule),
+            direct: self.direct.with(rule),
+        }
+    }
+
+    /// A code in either input takes precedence over a group.
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self {
+            members: self.members.union(other.members),
+            direct: self.direct.union(other.direct),
+        }
+    }
+
+    /// Restrict this selection to the members of another set.
+    #[must_use]
+    pub const fn intersection(self, other: Self) -> Self {
+        Self {
+            members: self.members.intersection(other.members),
+            direct: self.direct.intersection(other.members),
+        }
+    }
+
+    /// Remove excluded rules.
+    #[must_use]
+    pub const fn difference(self, excluded: Self) -> Self {
+        Self {
+            members: self.members.difference(excluded.members),
+            direct: self.direct.difference(excluded.members),
+        }
+    }
+
+    /// Visit each rule once in registry order.
+    pub fn iter(self) -> impl Iterator<Item = Rule> {
+        self.members.iter()
     }
 }
 
@@ -1291,7 +1395,9 @@ impl RuleSurface {
             .iter()
             .filter(move |row| row.surface() == Some(self))
             .map(|row| (row.code, RuleSet::empty().with(row.rule)));
-        groups.chain(codes)
+        groups
+            .map(|(name, set)| (name, set.as_group()))
+            .chain(codes)
     }
 
     /// The rules reported by this command, without inventory data.
@@ -1377,21 +1483,27 @@ impl RuleSet {
         RULE_GROUPS
             .iter()
             .copied()
-            .find(|(_, set)| set.contains(rule) && set.difference(self).is_empty())
+            .find(|(_, set)| {
+                set.contains(rule) && set.difference(self).is_empty() && !self.names_code(rule)
+            })
             .unwrap_or_else(|| (row.code, Self::empty().with(rule)))
     }
 
-    /// Use a group name only if all of its rules were requested.
+    /// Keep a separately named code alongside its group when replaying a request.
     pub fn selection_names(self) -> Vec<&'static str> {
         let mut remaining = self;
         let mut names = Vec::new();
         for rule in self.iter() {
-            if !remaining.contains(rule) || rule == Rule::SharedState {
+            if rule == Rule::SharedState {
                 continue;
             }
-            let (name, members) = remaining.selection_for(rule);
-            names.push(name);
-            remaining = remaining.difference(members);
+            if self.names_code(rule) {
+                names.push(rule.descriptor().code);
+            } else if remaining.contains(rule) {
+                let (name, members) = self.selection_for(rule);
+                names.push(name);
+                remaining = remaining.difference(members);
+            }
         }
         names
     }
