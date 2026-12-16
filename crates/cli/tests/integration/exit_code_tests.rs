@@ -1097,19 +1097,13 @@ fn subcommands_without_a_baseline_reject_global_baseline_flags() {
             );
             let doc = parse_json(&output);
             let message = doc["message"].as_str().unwrap_or_default();
+            let path = if matches!(command[0], "project" | "config" | "audit") {
+                command.join(" ")
+            } else {
+                command[0].to_owned()
+            };
             assert!(
-                if command[0] == "audit" {
-                    message.contains("audit uses per-analysis baselines")
-                } else {
-                    message.contains(&format!(
-                        "`fallow {}`",
-                        if matches!(command[0], "project" | "config") {
-                            command.join(" ")
-                        } else {
-                            command[0].to_owned()
-                        }
-                    )) && message.contains(flag)
-                },
+                message.contains(&format!("`fallow {path}`")) && message.contains(flag),
                 "{command:?} {flag}: {message}"
             );
             assert!(!target.exists(), "{command:?} {flag}");
