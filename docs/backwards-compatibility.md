@@ -1272,6 +1272,13 @@ enabled security rules. The default migration adopts the v4 evidence filter.
 `--preserve-v3-defaults` retains the v3 detection scope and creates
 `.fallowrc.json` if needed.
 
+Of the two `server-leaks` rules, v4 reports only `client-server-leak` by
+default. The [pinned corpus](rule-precision.md#default-security-categories)
+had no `server-only-import` findings to measure. To include this rule,
+set `"security": { "candidates": ["server-only-import"] }` or run
+`fallow security --candidates` for all enabled rules. An explicit `off`
+still disables the rule.
+
 The migration updates config keys, baselines, suppression comments and
 commands in workspace `package.json` scripts. It also checks GitHub workflows,
 Fallow Action inputs, `.gitlab-ci.yml` and local GitLab includes. In a workflow

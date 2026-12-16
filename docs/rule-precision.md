@@ -16,8 +16,25 @@ exact (Clopper-Pearson) interval of each project at the Bonferroni level
 describes the rule on code in general, so even a rule whose findings were all
 reviewed keeps a range. When a project has findings but no real or noise
 verdict, the summary shows `n/a` and names the project. A high precision means that a user can act on a finding
-without a second look. The ledger does not measure recall: a rule that reports
-nothing has no row.
+without a second look. The ledger does not measure recall. If a rule reports
+no findings, its precision is unknown.
+
+## Default security categories
+
+To report a category by default without source evidence, `fallow security`
+requires a weighted precision estimate of at least 90%. The test in
+[`scripts/rule-precision.test.mjs`](../scripts/rule-precision.test.mjs)
+checks the estimate for the command without flags. Each project with
+findings needs at least one `real` or `noise` verdict.
+
+For [#6673](https://github.com/fallow-rs/fallow/issues/6673), the v4 run
+used `security --candidates` so the default filter could not hide
+`server-only-import`. All eight pinned projects reported zero matches.
+The same run reproduced the 242 `client-server-leak` findings on Dub.
+The ledger records the eight counts and one review of the empty sample.
+There were no verdicts, so the summary shows `n/a`. Without an estimate,
+`server-only-import` stays opt-in. Use `--candidates` or list
+`server-only-import` in `security.candidates`.
 
 ## Default errors
 
@@ -181,15 +198,15 @@ These `health` outputs have no row:
 `health` coverage gaps, shallow directories and styling findings. Each
 `fallow security` category has its own row, with `--command security`.
 
-These rules have no row, and the summary does not list them:
+The sampler skips rules with no findings. For example, `boundary-violation`,
+`boundary-call-violation`, `boundary-coverage` and `policy-violation` need a
+`boundaries` or `rulePacks` config. No corpus project has one. Most framework
+rules also report nothing on the framework projects.
 
-- `boundary-violation`, `boundary-call-violation`, `boundary-coverage` and
-  `policy-violation` report only against the `boundaries` or `rulePacks`
-  config of the project. No corpus project has one. With a preset, a
-  reference app that follows the preset gives no finding.
-- a rule that reports no finding on the corpus projects. The framework
-  projects (`"default": false`) give findings for some framework rules, but
-  most framework rules report nothing on them.
+The `server-only-import` row records an explicit check for default visibility.
+To repeat it, run `fallow security --candidates --format json --quiet --no-cache`
+with the local binary in each pinned checkout and count findings with
+`rule` equal to `server-only-import`.
 
 ## Freshness
 
