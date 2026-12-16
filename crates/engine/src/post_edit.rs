@@ -348,7 +348,7 @@ impl SourceFacts {
     /// # Errors
     ///
     /// The first violation that the check finds.
-    pub(crate) fn check_edits_keeping_module(
+    pub fn check_edits_keeping_module(
         &self,
         path: &Path,
         source: &str,
