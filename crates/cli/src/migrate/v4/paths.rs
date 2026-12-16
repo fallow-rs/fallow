@@ -147,3 +147,81 @@ impl Row {
         format!("Use {target}. {}", self.note).trim_end().to_owned()
     }
 }
+
+/// Return the number of v4 words to replace and the equivalent v3 words.
+/// Prefer the longest match. For equal paths, table order makes
+/// `list --workspaces` the canonical v3 form of `project workspaces`.
+#[allow(
+    dead_code,
+    reason = "The v3.59 parser uses this side of the shared table"
+)]
+pub(crate) fn reverse(words: &[&str]) -> Option<(usize, Vec<&'static str>)> {
+    let mut best = None;
+    for row in ROWS {
+        let count = row.new.split_ascii_whitespace().count();
+        if words
+            .get(..count)
+            .is_none_or(|prefix| !prefix.iter().copied().eq(row.new.split_ascii_whitespace()))
+        {
+            continue;
+        }
+        let mut old: Vec<_> = row.old.split_ascii_whitespace().collect();
+        let mut consumed = count;
+        if let Some(&next) = words.get(count)
+            && let Some(&(child, _)) = row.children.iter().find(|(_, new)| *new == next)
+        {
+            old.push(child);
+            consumed += 1;
+        }
+        if best.as_ref().is_none_or(|(length, _)| consumed > *length) {
+            best = Some((consumed, old));
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v3_paths_round_trip_through_the_shared_table() {
+        for row in ROWS {
+            let old = if row.old == "workspaces" {
+                "list --workspaces"
+            } else {
+                row.old
+            };
+            check_path(old, row.new, None);
+            for &child in row.children {
+                check_path(old, row.new, Some(child));
+            }
+        }
+        assert!(reverse(&["rule-pack-schema"]).is_none());
+        assert!(reverse(&["project", "workspaces-extra"]).is_none());
+        assert!(reverse(&["hooks", "gate-runtime", "probe"]).is_none());
+    }
+
+    fn check_path(old: &str, new: &str, child: Option<(&str, &str)>) {
+        let mut words: Vec<_> = new.split_ascii_whitespace().collect();
+        let mut expected: Vec<_> = old.split_ascii_whitespace().collect();
+        if let Some((before, after)) = child {
+            words.push(after);
+            expected.push(before);
+        }
+        let count = words.len();
+        words.extend(["--root", "list"]);
+        let (consumed, actual) = reverse(&words).unwrap();
+        assert_eq!(consumed, count, "{words:?}");
+        assert_eq!(actual, expected, "{words:?}");
+
+        let path = actual[..actual.len() - usize::from(child.is_some())].join(" ");
+        let forward = lookup(&path).unwrap();
+        let mut result: Vec<_> = forward.new.split_ascii_whitespace().collect();
+        if child.is_some() {
+            result.push(forward.child(actual.last().unwrap()).unwrap());
+        }
+        result.extend_from_slice(&words[consumed..]);
+        assert_eq!(result, words);
+    }
+}
