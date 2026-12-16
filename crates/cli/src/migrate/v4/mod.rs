@@ -3,6 +3,8 @@ mod config_names;
 mod files;
 mod invocation_files;
 pub mod invocations;
+#[allow(dead_code, reason = "The v4 parser uses the forward side of the table")]
+pub(crate) mod paths;
 mod rule_codes;
 mod security;
 mod suppression_tokens;

@@ -1,4 +1,4 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::OnceLock;
@@ -350,8 +350,45 @@ where
     None
 }
 
+fn command_token(args: impl IntoIterator<Item = String>) -> Option<(String, bool)> {
+    let mut skip_next = false;
+    let mut args = args.into_iter().skip(1);
+    while let Some(arg) = args.next() {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg == "--" {
+            break;
+        }
+        if arg.starts_with('-') {
+            skip_next = global_flag_consumes_next(&arg);
+            continue;
+        }
+        return if arg == "help" {
+            args.next().map(|name| (name, true))
+        } else {
+            Some((arg, false))
+        };
+    }
+    None
+}
+
 fn global_flag_consumes_next(arg: &str) -> bool {
-    !arg.contains('=') && global_value_options().iter().any(|name| name == arg)
+    if arg.starts_with("--") {
+        return !arg.contains('=') && global_value_options().iter().any(|name| name == arg);
+    }
+    // A value can follow a short flag in the same token, as in `-qrpath`.
+    let mut shorts = arg.chars().skip(1);
+    while let Some(short) = shorts.next() {
+        if global_value_options()
+            .iter()
+            .any(|name| name.strip_prefix('-').is_some_and(|s| s.starts_with(short)))
+        {
+            return shorts.next().is_none();
+        }
+    }
+    false
 }
 
 /// Every spelling (long, short, and aliases) of a top-level `Cli` option that
@@ -422,8 +459,38 @@ fn warn_legacy_check_alias_if_needed(used_legacy_check_alias: bool, quiet: bool)
     }
 }
 
+/// Accept v4 command paths on v3.59 without changing argument bytes outside
+/// the command. Keep native v3 spellings that already have the same meaning.
+fn accept_v4_path(argv: &mut Vec<OsString>) -> bool {
+    let mut tokens = argv.iter().map(|arg| arg.to_string_lossy().into_owned());
+    let Some((name, help)) = command_token(&mut tokens) else {
+        return false;
+    };
+    let start = argv.len() - tokens.len() - 1;
+    let words: Vec<_> = argv[start..]
+        .iter()
+        .map_while(|word| word.to_str())
+        .take_while(|word| *word != "--")
+        .collect();
+    if name == "hooks" || words.starts_with(&["setup", "hooks", "gate-runtime"]) {
+        return false;
+    }
+    let Some((count, old)) = crate::migrate::v4::paths::reverse(&words) else {
+        return false;
+    };
+    if matches!(old.first(), Some(&("review" | "check" | "dupes"))) {
+        return false;
+    }
+    let replacement = old
+        .into_iter()
+        .take_while(|word| !help || !word.starts_with('-'));
+    argv.splice(start..start + count, replacement.map(OsString::from));
+    true
+}
+
 /// A parsed command line.
 struct ParsedCommandLine {
+    bridged: bool,
     cli: Cli,
     /// The deprecated options that the command line sets.
     deprecated: Vec<&'static crate::schema::deprecations::Deprecation>,
@@ -438,12 +505,15 @@ struct ParsedCommandLine {
 fn parse_command_line() -> Result<ParsedCommandLine, clap::Error> {
     use clap::{CommandFactory, FromArgMatches};
     let root = Cli::command();
-    let mut matches = root.clone().try_get_matches()?;
+    let mut argv: Vec<_> = std::env::args_os().collect();
+    let bridged = accept_v4_path(&mut argv);
+    let mut matches = root.clone().try_get_matches_from(argv)?;
     let deprecated = crate::schema::deprecations::options_on_command_line(&root, &matches);
     let checked = matches.clone();
     let cli =
         Cli::from_arg_matches_mut(&mut matches).map_err(|err| err.format(&mut root.clone()))?;
     Ok(ParsedCommandLine {
+        bridged,
         cli,
         deprecated,
         root,
@@ -470,13 +540,14 @@ fn warn_deprecated_options(entries: &[&crate::schema::deprecations::Deprecation]
 pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode> {
     let used_legacy_check_alias = raw_args_use_legacy_check_alias();
     let ParsedCommandLine {
+        bridged,
         mut cli,
         deprecated: deprecated_options,
         root,
         matches,
     } = parse_command_line().map_err(|err| handle_cli_parse_error(&err))?;
     warn_legacy_check_alias_if_needed(used_legacy_check_alias, cli.quiet);
-    warn_deprecated_options(&deprecated_options, cli.quiet);
+    warn_deprecated_options(&deprecated_options, cli.quiet || bridged);
     apply_review_alias(
         &mut cli,
         std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
@@ -489,7 +560,7 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
     }
 
     let fmt = resolve_format(&cli);
-    if !fmt.quiet {
+    if !bridged && !fmt.quiet {
         v4_warnings::warn(&root, &matches);
     }
     let rejected_option =
@@ -1133,6 +1204,74 @@ mod tests {
             "--file".to_string(),
             "check".to_string(),
         ]));
+    }
+
+    #[test]
+    fn v4_paths_keep_global_values_help_and_the_argument_tail() {
+        for (before, after) in [
+            (
+                "--root list --format json project workspaces",
+                "--root list --format json list --workspaces",
+            ),
+            (
+                "--config=hooks setup hooks status -- list",
+                "--config=hooks hooks status -- list",
+            ),
+            (
+                "-qr list config cache clear --root remove",
+                "-qr list audit-cache remove --root remove",
+            ),
+            ("help project boundaries", "help list"),
+            ("project info --help", "list --help"),
+            (
+                "audit --decisions --max-decisions 5",
+                "decision-surface --max-decisions 5",
+            ),
+            ("trace error error.txt", "trace-error error.txt"),
+            ("config show --path", "config --path"),
+            ("setup agent install --dry-run", "agent install --dry-run"),
+        ] {
+            let args = |line: &str| {
+                std::iter::once("fallow")
+                    .chain(line.split_ascii_whitespace())
+                    .map(OsString::from)
+                    .collect::<Vec<_>>()
+            };
+            let mut input = args(before);
+            assert!(accept_v4_path(&mut input), "{before}");
+            assert_eq!(input, args(after));
+        }
+        for line in [
+            "hooks gate-runtime probe",
+            "hooks gate-runtime",
+            "-- project workspaces",
+            "audit --brief",
+            "setup hooks gate-runtime probe",
+        ] {
+            let mut input: Vec<_> = std::iter::once("fallow")
+                .chain(line.split_ascii_whitespace())
+                .map(OsString::from)
+                .collect();
+            let original = input.clone();
+            assert!(!accept_v4_path(&mut input));
+            assert_eq!(input, original);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn v4_paths_keep_non_utf8_arguments() {
+        use std::os::unix::ffi::OsStringExt as _;
+        let path = OsString::from_vec(vec![0xff]);
+        let mut input = vec![
+            "fallow".into(),
+            "project".into(),
+            "info".into(),
+            "--".into(),
+            path.clone(),
+        ];
+        assert!(accept_v4_path(&mut input));
+        assert_eq!(input.last(), Some(&path));
     }
 
     fn argv(args: &[&str]) -> Vec<String> {
