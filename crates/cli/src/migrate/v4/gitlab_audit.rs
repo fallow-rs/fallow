@@ -41,13 +41,14 @@ impl Variables {
         };
         let setting = |key, test: fn(&str) -> bool| {
             let value = vars.get(key)?;
+            let scalar = value.get("value").unwrap_or(value);
             Some(Setting {
                 job: name.map(str::to_owned),
                 path: path.to_owned(),
                 line: value
                     .byte_range()
                     .map_or(1, |span| line_of(source, span.start)),
-                enabled: value.as_str().is_some_and(test),
+                enabled: scalar.as_str().is_some_and(test),
             })
         };
         // The root file is scanned first and overrides included variables, even with an empty value.
@@ -78,7 +79,12 @@ fn inherit(selection: YamlNode<'_>) -> [bool; 2] {
     })
 }
 
-pub(super) type SharedArgs = FxHashMap<usize, &'static str>;
+pub(super) enum ArgumentUse {
+    Shared(&'static str),
+    Local(String),
+}
+
+pub(super) type SharedArgs = FxHashMap<usize, ArgumentUse>;
 
 #[derive(Default)]
 pub(super) struct AuditJobs {
@@ -97,7 +103,7 @@ impl AuditJobs {
         {
             self.shared.entry(path.to_owned()).or_default().insert(
                 line_of(source, span.start) - 1,
-                "This pipeline uses `include`. Check the audit jobs in the root file and its included files. ",
+                ArgumentUse::Shared("This pipeline uses `include`. Check the audit jobs in the root file and its included files. "),
             );
         }
         let Some(mapping) = root.as_mapping() else {
@@ -150,7 +156,7 @@ impl AuditJobs {
     }
 
     /// The last parent wins. Apply global defaults only after all parent jobs.
-    fn resolve(&self, name: &str) -> Option<(&Setting, &Setting)> {
+    fn resolve(&self, name: &str) -> Option<(Option<&Setting>, &Setting)> {
         let mut pending = vec![name];
         let mut seen = FxHashSet::default();
         let (mut command, mut args, mut selection) = (None, None, None);
@@ -173,46 +179,58 @@ impl AuditJobs {
         }
         let [use_command, use_args] = selection.unwrap_or([true; 2]);
         Some((
-            command.or_else(|| self.globals.command.as_ref().filter(|_| use_command))?,
+            command.or_else(|| self.globals.command.as_ref().filter(|_| use_command)),
             args.or_else(|| self.globals.args.as_ref().filter(|_| use_args))?,
         ))
     }
 
     pub(super) fn resolve_jobs(mut self, notes: &mut Vec<String>) -> FxHashMap<String, SharedArgs> {
         let mut shared = std::mem::take(&mut self.shared);
+        let parents: FxHashSet<_> = self
+            .jobs
+            .values()
+            .filter_map(|job| job.parents.as_ref())
+            .flatten()
+            .collect();
         for name in &self.order {
             let Some((command, args)) = self.resolve(name) else {
                 continue;
             };
-            if !args.enabled || command.job == args.job {
+            if !args.enabled || command.is_some_and(|cmd| cmd.job == args.job) {
                 continue;
             }
-            if args.job.as_ref() != Some(name) {
-                shared
-                    .entry(args.path.clone())
-                    .or_default()
-                    .entry(args.line - 1)
-                    .or_insert("Another job inherits these arguments. ");
+            // Even a job that inherits only the arguments needs the shared line intact.
+            let local = args.job.as_ref() == Some(name);
+            let uses = shared.entry(args.path.clone()).or_default();
+            if !local {
+                uses.entry(args.line - 1).or_insert(ArgumentUse::Shared(
+                    "Another job inherits these arguments. ",
+                ));
             }
-            if command.enabled {
+            let Some(command) = command.filter(|cmd| cmd.enabled) else {
+                continue;
+            };
+            if name.starts_with('.') && parents.contains(name) {
+                continue;
+            }
+            if local {
+                uses.insert(args.line - 1, ArgumentUse::Local(format!(
+                    "Check job `{name}` with `FALLOW_COMMAND: audit` from {}. Change the local `FALLOW_ARGS`. {GUIDANCE}",
+                    command.origin()
+                )));
+            } else {
                 let location = &self.jobs[name].location;
-                let origin = if args.job.as_ref() == Some(name) {
-                    format!(
-                        "local `FALLOW_ARGS` with `FALLOW_COMMAND: audit` from {}",
-                        command.origin()
-                    )
-                } else {
-                    format!("inherited `FALLOW_ARGS` from {}", args.origin())
-                };
                 notes.push(format!(
-                    "{location}: left unchanged. Check job `{name}` for {origin}. Override `FALLOW_ARGS` in this job only. \
-                     On audit, `--ci` alone fails on counted warnings only from v4. For the v3 verdict, remove `--ci` and `--fail-on-issues`. \
-                     Use `FALLOW_ARGS: \"\"` if no other arguments remain. The template sets the format and quiet mode. \
-                     To fail on counted warnings on both 3.59 and v4, use `--fail-on-findings` instead. \
-                     Replace `--fail-on-warnings` with `--fail-on-findings` and `--no-fail-on-warnings` with `--no-fail-on-findings`."
+                    "{location}: left unchanged. Check job `{name}` for inherited `FALLOW_ARGS` from {}. Override `FALLOW_ARGS` in this job only. {GUIDANCE}",
+                    args.origin()
                 ));
             }
         }
         shared
     }
 }
+
+const GUIDANCE: &str = "On audit, `--ci` alone fails on counted warnings only from v4. For the v3 verdict, remove `--ci` and `--fail-on-issues`. \
+    Use `FALLOW_ARGS: \"\"` if no other arguments remain. The template sets the format and quiet mode. \
+    To fail on counted warnings on both 3.59 and v4, use `--fail-on-findings` instead. \
+    Replace `--fail-on-warnings` with `--fail-on-findings` and `--no-fail-on-warnings` with `--no-fail-on-findings`.";

@@ -83,6 +83,7 @@ struct Invocation {
     kind: Kind,
     notes: Vec<Note>,
     yaml: Option<support::yaml::YamlDocument>,
+    includes: Vec<std::path::PathBuf>,
 }
 
 impl Invocation {
@@ -97,6 +98,7 @@ impl Invocation {
             kind,
             mut notes,
             yaml,
+            ..
         } = self;
         let display = edit.path.to_string_lossy().replace('\\', "/");
         let mut mode = CommandMode {
@@ -131,6 +133,30 @@ impl Invocation {
     }
 }
 
+/// GitLab merges nested includes before their parent and later entries override
+/// earlier ones. Walk in reverse precedence without changing the order of the plan.
+fn collect_audit_jobs(root: &std::path::Path, files: &[Invocation]) -> gitlab_audit::AuditJobs {
+    let mut jobs = gitlab_audit::AuditJobs::default();
+    let mut documents: rustc_hash::FxHashMap<_, _> = files
+        .iter()
+        .filter_map(|file| Some((root.join(&file.edit.path), (file, file.yaml.as_ref()?))))
+        .collect();
+    let main = root.join(".gitlab-ci.yml");
+    let mut pending = vec![&main];
+    while let Some(path) = pending.pop() {
+        let Some((file, document)) = documents.remove(path) else {
+            continue;
+        };
+        jobs.collect(
+            &file.edit.before,
+            &display_path(root, path),
+            document.root(),
+        );
+        pending.extend(&file.includes);
+    }
+    jobs
+}
+
 /// Add the rewrites of the project files to the plan.
 pub(super) fn add(
     plan: &mut Plan,
@@ -143,7 +169,6 @@ pub(super) fn add(
     let mut changed = false;
     let candidates = command_files(&root);
     let mut ci_files = Vec::new();
-    let mut audit_jobs = gitlab_audit::AuditJobs::default();
     let mut pending = std::collections::VecDeque::from(targets);
     let mut handled = rustc_hash::FxHashSet::default();
     while let Some((path, kind)) = pending.pop_front() {
@@ -175,6 +200,7 @@ pub(super) fn add(
             kind,
             notes,
             yaml: None,
+            includes: Vec::new(),
         };
         if matches!(kind, Kind::PackageJson) {
             changed |= file.rewrite(plan, health_gates, &rustc_hash::FxHashMap::default())?;
@@ -184,23 +210,24 @@ pub(super) fn add(
             let source = &file.edit.before;
             file.yaml = yaml_document(source, &mut file.notes);
             if let Some(document) = &file.yaml {
-                let display = display_path(&root, &path);
-                audit_jobs.collect(source, &display, document.root());
-                let includes = super::gitlab_includes::local_files(
+                file.includes = super::gitlab_includes::local_files(
                     source,
                     document.root(),
                     &root,
                     &candidates,
                     &mut file.notes,
                 );
-                pending.extend(includes.into_iter().map(|path| (path, Kind::GitLab)));
+                let mut paths = file.includes.clone();
+                paths.sort();
+                paths.dedup();
+                pending.extend(paths.into_iter().map(|path| (path, Kind::GitLab)));
             }
         }
         ci_files.push(file);
     }
     // A parent job can appear in a later include. Keep the original file order for the plan.
     let mut job_notes = Vec::new();
-    let shared = audit_jobs.resolve_jobs(&mut job_notes);
+    let shared = collect_audit_jobs(&root, &ci_files).resolve_jobs(&mut job_notes);
     for file in ci_files {
         changed |= file.rewrite(plan, health_gates, &shared)?;
     }
@@ -1151,15 +1178,26 @@ fn gitlab_document(
     );
     let shared = referenced(source, "FALLOW_ARGS");
     for indices in groups.inputs {
-        mode.audit_args(
-            &mut lines,
-            &indices,
-            ["FALLOW_COMMAND", "FALLOW_ARGS"],
-            shared_args
-                .and_then(|args| indices.iter().find_map(|i| args.get(i).copied()))
-                .or_else(|| shared.then_some("")),
-            notes,
-        );
+        let usage = shared_args.and_then(|args| {
+            indices
+                .iter()
+                .find_map(|i| args.get(i).map(|usage| (*i, usage)))
+        });
+        if let Some((index, gitlab_audit::ArgumentUse::Local(note))) = usage {
+            notes.push((index + 1, note.clone()));
+        } else {
+            let reason = match usage {
+                Some((_, gitlab_audit::ArgumentUse::Shared(reason))) => Some(*reason),
+                _ => shared.then_some(""),
+            };
+            mode.audit_args(
+                &mut lines,
+                &indices,
+                ["FALLOW_COMMAND", "FALLOW_ARGS"],
+                reason,
+                notes,
+            );
+        }
         rewrite_variables(
             source,
             &mut lines,
@@ -1514,11 +1552,19 @@ mod tests {
                 gitlab(source, &mut notes, &mut CommandMode::default()),
                 source
             );
-            assert!(
-                notes
-                    .iter()
-                    .any(|(_, note)| explains_shared_audit_args(note))
-            );
+            if source.starts_with("variables:\n  FALLOW_COMMAND") {
+                assert_eq!(notes.len(), 1);
+                assert_eq!(notes[0].0, 5);
+                assert!(notes[0].1.contains(
+                    "Check job `lint` with `FALLOW_COMMAND: audit` from global variables"
+                ));
+            } else {
+                assert!(
+                    notes
+                        .iter()
+                        .any(|(_, note)| explains_shared_audit_args(note))
+                );
+            }
         }
     }
 

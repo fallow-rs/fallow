@@ -54,6 +54,7 @@ pub(super) fn local_files(
                         })
                         .cloned(),
                 );
+                paths[before..].sort();
             }
         } else if safe && root.join(path).is_file() {
             paths.push(root.join(path));
@@ -67,7 +68,6 @@ pub(super) fn local_files(
     } else {
         collect(include);
     }
-    paths.sort();
-    paths.dedup();
+    // Keep directive order. A later include overrides an earlier one.
     paths
 }
