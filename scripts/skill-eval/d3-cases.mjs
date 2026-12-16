@@ -212,6 +212,12 @@ const matchesReport = (entry, matches) => {
   return report != null && typeof report === "object" && !report.error && matches(report);
 };
 
+export const d3Operation = (args = {}) => ({
+  ...(args.kind !== undefined ? { kind: args.kind } : {}),
+  ...(args.view !== undefined ? { view: args.view } : {}),
+  ...(args.target?.type !== undefined ? { targetType: args.target.type } : {}),
+});
+
 export const d3Cases = (version) =>
   tasks.map(({ title, request, fixture, matches, ...references }) => {
     const [tool, args] = references[version];
@@ -223,6 +229,7 @@ export const d3Cases = (version) =>
       prompt: `Use the Fallow MCP server in this repository. ${request} Give a concise answer based on the tool result. Do not modify any files or use the CLI.`,
       mcp: {
         expectedTool: tool,
+        expectedOperation: d3Operation(args),
         referenceRun: ({ runMcp, workspaceDir }) => {
           runMcp(
             tool,

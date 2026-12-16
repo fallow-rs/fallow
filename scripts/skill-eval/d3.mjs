@@ -1,15 +1,51 @@
-import { d3Cases } from "./d3-cases.mjs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { closeSync, openSync, readSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+
+import { d3Cases, d3Operation } from "./d3-cases.mjs";
 
 const versions = ["v3", "v4"];
 const runners = ["claude", "codex"];
 
-export const d3Observation = (trace, graded, expectedTool) => {
+// Different revisions can report the same release version before a version bump.
+const identifyBinary = (path) => {
+  const version = execFileSync(path, ["--version"], {
+    encoding: "utf8",
+    timeout: 10000,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, DO_NOT_TRACK: "1" },
+  }).trim();
+  if (!version) throw new Error(`No version reported by ${path}`);
+  const hash = createHash("sha256");
+  const buffer = Buffer.alloc(1024 * 1024);
+  const fd = openSync(path, "r");
+  try {
+    let count;
+    while ((count = readSync(fd, buffer)) > 0) hash.update(buffer.subarray(0, count));
+  } finally {
+    closeSync(fd);
+  }
+  return { path, version, sha256: hash.digest("hex") };
+};
+
+export const identifyD3Binaries = ({ fallowBin, mcpBin }) => ({
+  fallow: identifyBinary(fallowBin),
+  mcp: identifyBinary(mcpBin),
+});
+
+export const d3Observation = (trace, graded, { expectedTool, expectedOperation }) => {
   const requests = trace.filter((entry) => entry.type === "tool_request");
   const firstTool = requests[0]?.tool ?? null;
+  const firstOperation = d3Operation(requests[0]?.args);
   return {
     firstTool,
     expectedTool,
-    rightToolFirst: firstTool === expectedTool,
+    firstOperation,
+    expectedOperation,
+    rightToolFirst:
+      firstTool === expectedTool &&
+      Object.entries(expectedOperation).every(([key, value]) => firstOperation[key] === value),
     reportObtained: graded.checks.some((check) => check.id === "task-report" && check.passed),
     requestCount: requests.length,
   };
@@ -18,10 +54,10 @@ export const d3Observation = (trace, graded, expectedTool) => {
 const summarize = (rows) => {
   const calls = rows.reduce((sum, row) => sum + row.mcpMetrics.toolCalls, 0);
   const errors = rows.reduce((sum, row) => sum + row.mcpMetrics.errorCalls, 0);
-  const rightToolFirst = rows.filter((row) => row.rightToolFirst).length;
+  const rightToolFirst = rows.filter((row) => row.requestCount > 0 && row.rightToolFirst).length;
   return {
     trials: rows.length,
-    reportsObtained: rows.filter((row) => row.reportObtained).length,
+    reportsObtained: rows.filter((row) => row.requestCount > 0 && row.reportObtained).length,
     calls,
     errors,
     errorRate: calls ? errors / calls : null,
@@ -57,7 +93,6 @@ export const compareD3 = (results) => {
       if (!requestCount && !mcpMetrics.toolsListBytes) reasons.push("no tool discovery");
       if (reasons.length) {
         invalidTrials.push({ version, id, trial, reasons });
-        excluded.add(trialKey(row));
       } else if (requestCount === 0) {
         refusals[version].push({ id, trial });
         excluded.add(trialKey(row));
@@ -65,35 +100,46 @@ export const compareD3 = (results) => {
     }
   }
 
-  // Drop both observations of a pair, including all retries on the other version.
-  const paired = (version) =>
-    summarize(results[version].filter((row) => !excluded.has(trialKey(row))));
-  const v3 = paired("v3");
-  const v4 = paired("v4");
+  // A refusal removes the full pair, including retries on the other version.
+  const paired = (rows) => summarize(rows.filter((row) => !excluded.has(trialKey(row))));
+  const v3 = paired(results.v3);
+  const v4 = paired(results.v4);
+  const maxExcludedPairs = Math.floor((4 * results.v3.length) / 100);
   const checks = {
     validTrials: invalidTrials.length === 0 && v4.trials > 0,
+    refusalBalance: refusals.v4.length <= refusals.v3.length,
+    excludedPairs: excluded.size <= maxExcludedPairs,
+    sameModels: isDeepStrictEqual(new Set(modelIds.v3), new Set(modelIds.v4)),
     reportsObtained: v4.trials > 0 && v4.reportsObtained >= v3.reportsObtained,
     errorRate: v3.calls > 0 && v4.calls > 0 && v4.errors * v3.calls <= v3.errors * v4.calls,
     rightToolFirst: v4.trials > 0 && 100 * v4.rightToolFirst >= 95 * v4.trials,
   };
   return {
+    valid: checks.validTrials && checks.sameModels,
     passed: Object.values(checks).every(Boolean),
     checks,
     modelIds,
     refusals,
-    invalidTrials,
     excludedPairs: excluded.size,
+    maxExcludedPairs,
+    invalidTrials,
     v3,
     v4,
   };
 };
 
-export const runD3 = ({ runner, trials, binaries, model, timeoutMs }, execute) => {
+export const runD3 = (
+  { runner, trials, binaries, model, timeoutMs },
+  execute,
+  identify = identifyD3Binaries,
+) => {
+  const builds = {};
   const selected = runner === "both" ? runners : [runner];
   const results = Object.fromEntries(selected.map((name) => [name, { v3: [], v4: [] }]));
 
   // The synchronous runner must finish every trial on v3 before v4 starts.
   for (const version of versions) {
+    builds[version] = identify(binaries[version]);
     const cases = d3Cases(version);
     for (const name of selected) {
       for (let trial = 1; trial <= trials; trial += 1) {
@@ -121,7 +167,7 @@ export const runD3 = ({ runner, trials, binaries, model, timeoutMs }, execute) =
     mode: "baseline",
     runner,
     trials,
-    binaries,
+    builds,
     gatePassed: runner === "both" && trials === 3 ? passed : null,
     passed,
     comparisons,
@@ -135,10 +181,14 @@ export const formatD3Report = (report) => {
   const lines = [
     `D3 MCP (${report.trials} ${unit} per task): ${verdict}${report.gatePassed === null ? " (diagnostic only)" : ""}`,
   ];
+  for (const version of versions) {
+    const { fallow, mcp } = report.builds[version];
+    lines.push(`- ${version} binaries: ${fallow.version}, ${mcp.version}`);
+  }
   for (const [runner, comparison] of Object.entries(report.comparisons)) {
+    lines.push("", `## ${runner} ${comparison.passed ? "PASS" : "FAIL"}`);
     lines.push(
-      "",
-      `## ${runner} ${comparison.passed ? "PASS" : "FAIL"} (${comparison.excludedPairs} excluded pairs)`,
+      `- Excluded pairs: ${comparison.excludedPairs} (limit ${comparison.maxExcludedPairs})`,
     );
     for (const version of versions) {
       const m = comparison[version];
