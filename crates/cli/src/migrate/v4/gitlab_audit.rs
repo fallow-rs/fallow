@@ -196,13 +196,23 @@ impl AuditJobs {
             let Some((command, args)) = self.resolve(name) else {
                 continue;
             };
-            if !args.enabled || command.is_some_and(|cmd| cmd.job == args.job) {
+            if !args.enabled {
+                continue;
+            }
+            // GitLab merges a job's variables across files. Only a command in the
+            // same mapping can tell the line rewriter how to change the arguments.
+            let same_job = command.is_some_and(|cmd| cmd.job == args.job);
+            if same_job && command.is_some_and(|cmd| cmd.path == args.path) {
                 continue;
             }
             // Even a job that inherits only the arguments needs the shared line intact.
             let local = args.job.as_ref() == Some(name);
             let uses = shared.entry(args.path.clone()).or_default();
-            if !local {
+            if local && same_job {
+                uses.entry(args.line - 1).or_insert(ArgumentUse::Shared(
+                    "This job sets `FALLOW_COMMAND` in another file. ",
+                ));
+            } else if !local {
                 uses.entry(args.line - 1).or_insert(ArgumentUse::Shared(
                     "Another job inherits these arguments. ",
                 ));
@@ -214,9 +224,13 @@ impl AuditJobs {
                 continue;
             }
             if local {
-                uses.insert(args.line - 1, ArgumentUse::Local(format!(
-                    "Check job `{name}` with `FALLOW_COMMAND: audit` from {}. Change the local `FALLOW_ARGS`. {GUIDANCE}",
+                let origin = if same_job {
+                    format!("`{}`", command.path)
+                } else {
                     command.origin()
+                };
+                uses.insert(args.line - 1, ArgumentUse::Local(format!(
+                    "Check job `{name}` with `FALLOW_COMMAND: audit` from {origin}. Change the local `FALLOW_ARGS`. {GUIDANCE}"
                 )));
             } else {
                 let location = &self.jobs[name].location;
