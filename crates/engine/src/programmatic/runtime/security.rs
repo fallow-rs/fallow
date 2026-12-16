@@ -730,7 +730,7 @@ fn apply_security_gate(
     Ok(Some(mode))
 }
 
-const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u8 = 2;
+const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4000;
 
 #[derive(Debug, Clone, Default)]
 struct SecurityKeySnapshot {

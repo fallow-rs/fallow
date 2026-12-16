@@ -36,6 +36,7 @@ use crate::http::{api_url, try_api_agent_with_timeout};
 
 /// Cache schema version. Bump on a breaking shape change so an old reader
 /// discards a future file instead of misparsing it.
+/// Shared with 3.x. Its u8 reader must decode the file to preserve the opt-out.
 const CACHE_SCHEMA_VERSION: u8 = 1;
 
 /// How long a cached latest-version answer stays fresh before the background

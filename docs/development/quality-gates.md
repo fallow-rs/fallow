@@ -801,6 +801,11 @@ already in that commit. The CI step is the authoritative check for amends.
 
 ## Version bumps
 
+Fallow 3.x uses disk cache versions below 4000. Fallow 4 starts at 4000.
+When a sync from `main` into `v4` brings a conflicting cache version bump,
+keep the `v4` number and add one. Apply the same rule to the Impact store.
+Keep the shared update check format compatible with both readers.
+
 The `Version bumps against the base` step of the CI `JS Lint and Format` job
 checks each `*CACHE_VERSION` and `*SCHEMA_VERSION` constant in the Rust
 sources. The step reads the net change that the non-merge commits of the

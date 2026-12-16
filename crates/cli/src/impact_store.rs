@@ -234,14 +234,14 @@ struct NewerStore {
     best_effort: Option<Box<ImpactStore>>,
 }
 
-/// Import historical counts only from private stores through version 8.
+/// Import historical counts from private Fallow 3.x stores.
 /// A worktree or frontier path can also be named `total_issues`.
 fn decode_store<T: serde::de::DeserializeOwned>(content: &str) -> Result<T, String> {
     if !content.contains("total_issues") {
         return serde_json::from_str(content).map_err(|e| e.to_string());
     }
     let mut store: serde_json::Value = serde_json::from_str(content).map_err(|e| e.to_string())?;
-    if store["schema_version"].as_u64().unwrap_or_default() <= 8 {
+    if store["schema_version"].as_u64().unwrap_or_default() < 4000 {
         for (key, field) in [
             ("records", "counts"),
             ("project_records", "counts"),

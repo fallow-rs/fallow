@@ -162,7 +162,7 @@ pub struct AuditTypeAwareFingerprint {
 )]
 pub struct AuditCacheKeyPayload {
     /// Audit base snapshot cache schema version.
-    pub cache_version: u8,
+    pub cache_version: u32,
     /// Fallow CLI version that produced the key.
     pub cli_version: String,
     /// Resolved git SHA for the base ref.
@@ -238,7 +238,7 @@ impl AuditCacheKeyBuilder {
     /// Start a cache-key payload with the invariant identity fields.
     #[must_use]
     pub fn new(
-        cache_version: u8,
+        cache_version: u32,
         cli_version: impl Into<String>,
         base_sha: impl Into<String>,
         config_file: AuditConfigFingerprint,

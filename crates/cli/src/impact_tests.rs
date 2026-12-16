@@ -1163,29 +1163,8 @@ fn human_report_names_where_gate_runs_come_from() {
     );
 }
 
-#[test]
-fn v1_store_loads_and_upgrades_to_v2() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    let v1 = r#"{"schema_version":1,"enabled":true,"first_recorded":"t0","records":[{"timestamp":"t0","version":"2.0.0","verdict":"warn","gate":false,"counts":{"total_issues":1,"dead_code":1,"complexity":0,"duplication":0}}],"containment":[]}"#;
-    seed_store_raw(root, v1.as_bytes());
-    let store = load(root);
-    assert_eq!(store.schema_version, 1);
-    assert!(store.frontier.is_empty());
-    assert_eq!(store.resolved_total, 0);
-    let a = touch(root, "src/a.ts");
-    run(
-        root,
-        &[&a],
-        vec![fi(&a, "unused-export", "foo")],
-        vec![],
-        &[],
-        "t1",
-    );
-    let store = load(root);
-    assert_eq!(store.schema_version, STORE_SCHEMA_VERSION);
-    assert!(frontier_paths(&store).contains("src/a.ts"));
-}
+#[path = "impact_store_upgrade_tests.rs"]
+mod store_upgrade;
 
 #[test]
 fn recent_resolved_is_bounded() {

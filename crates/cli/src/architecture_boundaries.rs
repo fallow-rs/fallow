@@ -6,6 +6,8 @@ use toml::{Table, Value};
 mod analysis_stage;
 #[path = "architecture_boundaries_audit_routes.rs"]
 mod audit_routes;
+#[path = "architecture_boundaries_cache_versions.rs"]
+mod cache_versions;
 #[path = "architecture_boundaries_next_steps.rs"]
 mod next_steps;
 #[path = "architecture_boundaries_sarif.rs"]

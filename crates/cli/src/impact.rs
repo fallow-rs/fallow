@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::audit::{AuditSummary, AuditVerdict};
 use crate::report::format_display_path;
 
-/// Version 9 writes total_findings in run and containment counts.
-const STORE_SCHEMA_VERSION: u32 = 9;
+/// Fallow 4 stores total_findings in run and containment counts.
+const STORE_SCHEMA_VERSION: u32 = 4000;
 
 const MAX_RECORDS: usize = 200;
 

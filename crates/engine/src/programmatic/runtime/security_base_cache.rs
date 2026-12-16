@@ -17,7 +17,7 @@ const MAX_SECURITY_BASE_SNAPSHOT_CACHE_SIZE: u64 = 8 * 1024 * 1024;
 
 #[derive(bitcode::Encode, bitcode::Decode)]
 struct CachedSecurityKeySnapshot {
-    version: u8,
+    version: u32,
     cli_version: String,
     key_hash: u64,
     base_sha: String,
@@ -116,6 +116,44 @@ pub fn save_cached_security_base_snapshot(
 #[cfg(all(test, unix, not(miri)))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_v3_snapshot_is_a_miss_then_the_rebuilt_cache_hits() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = fallow_config::FallowConfig::default().resolve(
+            dir.path().to_owned(),
+            fallow_config::OutputFormat::Human,
+            1,
+            false,
+            true,
+            None,
+        );
+        let key = SecurityBaseSnapshotCacheKey {
+            hash: 1,
+            base_sha: "abc".to_owned(),
+        };
+        let file = security_base_snapshot_cache_file(&config, &key);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let old = (
+            2u8,
+            env!("CARGO_PKG_VERSION"),
+            key.hash,
+            key.base_sha.as_str(),
+            vec!["old.ts"],
+        );
+        std::fs::write(file, bitcode::encode(&old)).unwrap();
+        assert!(load_cached_security_base_snapshot(&config, &key).is_none());
+        let snapshot = SecurityKeySnapshot {
+            reachable: std::iter::once("new.ts".to_owned()).collect(),
+        };
+        save_cached_security_base_snapshot(&config, &key, &snapshot);
+        assert_eq!(
+            load_cached_security_base_snapshot(&config, &key)
+                .unwrap()
+                .reachable,
+            snapshot.reachable
+        );
+    }
 
     #[test]
     fn a_linked_cache_dir_gets_no_snapshot() {

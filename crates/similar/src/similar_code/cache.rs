@@ -15,7 +15,8 @@ use super::protocol::{
     MODEL_MAX_TOKENS, MODEL_NORMALIZATION, MODEL_REVISION, WIRE_PROTOCOL_VERSION,
 };
 
-const MAGIC: &[u8; 8] = b"FSCVEC03";
+const MAGIC: &[u8; 4] = b"FSCV";
+const VECTOR_CACHE_VERSION: u32 = 4000;
 const TOKEN_TRUNCATED_FLAG: u8 = 1;
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const HEADER_BYTES: usize = 8 + 4 + 4 + 4 + 4 + 32 + 4;
@@ -607,6 +608,7 @@ fn read_cache(path: &Path) -> CacheRead {
         return CacheRead::Corrupt;
     }
     match std::fs::read(path) {
+        Ok(bytes) if bytes.starts_with(b"FSCVEC03") => CacheRead::Missing,
         Ok(bytes) if bytes.len() <= MAX_CACHE_BYTES => {
             decode_cache(&bytes).map_or(CacheRead::Corrupt, CacheRead::Hit)
         }
@@ -777,6 +779,7 @@ fn encode_cache(
 fn encode_ordered(entries: &[(SimilarCodeSourceDigest, CachedVector)]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(HEADER_BYTES + entries.len() * record_bytes());
     bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&VECTOR_CACHE_VERSION.to_le_bytes());
     bytes.extend_from_slice(&WIRE_PROTOCOL_VERSION.to_le_bytes());
     bytes.extend_from_slice(&EXTRACTION_SEMANTICS_VERSION.to_le_bytes());
     bytes.extend_from_slice(&EMBEDDING_SEMANTICS_VERSION.to_le_bytes());
@@ -794,10 +797,13 @@ fn encode_ordered(entries: &[(SimilarCodeSourceDigest, CachedVector)]) -> Vec<u8
 }
 
 fn decode_cache(bytes: &[u8]) -> Option<FxHashMap<SimilarCodeSourceDigest, CachedVector>> {
-    if bytes.len() < HEADER_BYTES || bytes.get(..8)? != MAGIC {
+    if bytes.len() < HEADER_BYTES || bytes.get(..MAGIC.len())? != MAGIC {
         return None;
     }
-    let mut cursor = 8usize;
+    let mut cursor = MAGIC.len();
+    if take_u32(bytes, &mut cursor)? != VECTOR_CACHE_VERSION {
+        return None;
+    }
     let protocol = take_u32(bytes, &mut cursor)?;
     let extraction = take_u32(bytes, &mut cursor)?;
     let embedding = take_u32(bytes, &mut cursor)?;
@@ -1116,6 +1122,24 @@ mod tests {
         assert!(outcome.problem.unwrap().contains("contended"));
         drop(held);
         assert_eq!(cache.save().durable_writes, 1);
+    }
+
+    #[test]
+    fn v3_vectors_are_a_miss_then_the_rebuilt_cache_hits() {
+        let fixture = Fixture::new();
+        let location = fixture.location();
+        ensure_secure_parent(&location).unwrap();
+        let mut old = encode_cache(&entries(&[(7, 0.25)]), &FxHashSet::default());
+        old[..8].copy_from_slice(b"FSCVEC03");
+        std::fs::write(&location.path, old).unwrap();
+
+        let digest = SimilarCodeSourceDigest::new([7; 32]);
+        let mut cache = fixture.load(false);
+        assert_eq!(cache.load_state, CacheLoadState::Missing);
+        assert!(cache.get(&digest).is_none());
+        assert!(cache.insert(digest, vector(0.5), false));
+        assert_eq!(cache.save().durable_writes, 1);
+        assert_eq!(fixture.load(false).get(&digest), Some(&entry(0.5, false)));
     }
 
     #[test]

@@ -1369,6 +1369,10 @@ A comment with only unknown tokens suppresses nothing.
 
 ## Migration to v4
 
+Fallow 4 rebuilds project caches on first use. It keeps your Impact opt-in,
+records and first recorded date. The next write upgrades the Impact store.
+Fallow 3.59 can no longer write that store after Fallow 4 writes it.
+
 Rust integrations that construct analysis options must use the
 [named flags for v4](fallow-core-migration.md#analysis-options-in-v4).
 The CLI, JSON reports, configuration files and cache payloads keep their

@@ -549,7 +549,7 @@ const MAX_CHURN_CACHE_SIZE: u64 = 64 * 1024 * 1024;
 /// that the entry covers, so an entry of another root or of a later cutoff is
 /// rejected.
 /// Version 11 stores mailmap-resolved author emails and a hash of the mailmap file.
-const CHURN_CACHE_VERSION: u8 = 11;
+const CHURN_CACHE_VERSION: u32 = 4000;
 
 /// Serializable per-commit event for the disk cache.
 #[derive(Clone, bitcode::Encode, bitcode::Decode)]
@@ -578,7 +578,7 @@ struct CachedFileChurn {
 #[derive(Clone, bitcode::Encode, bitcode::Decode)]
 struct ChurnCache {
     /// Schema version; must equal [`CHURN_CACHE_VERSION`] to be accepted.
-    version: u8,
+    version: u32,
     last_indexed_sha: String,
     /// [`ChurnWindow::cache_token`] of the window this entry was built for.
     window_token: String,
@@ -1594,50 +1594,36 @@ mod tests {
     }
 
     #[test]
-    fn churn_cache_rejects_pre_lossless_path_encoding_version() {
-        let cache_dir = tempfile::tempdir().expect("cache directory");
-        let cache = ChurnCache {
-            version: 4,
-            last_indexed_sha: "abc123".to_string(),
-            window_token: "1y".to_string(),
-            files: vec![CachedFileChurn {
-                path: br#"/project/\"src/line\\nbreak.ts\""#.to_vec(),
-                events: Vec::new(),
-            }],
-            shallow_clone: false,
-            shallow_boundary: 0,
-            root_key: 0,
-            earliest_cutoff_secs: None,
-            mailmap: 0,
-            author_pool: Vec::new(),
-            commit_pool: Vec::new(),
+    fn churn_cache_rejects_old_versions_and_reuses_the_rebuild() {
+        let dir = tempfile::tempdir().expect("cache directory");
+        let target = CacheTarget::inside(dir.path());
+        let path = dir.path().join("churn.bin");
+        // Bitcode encodes struct fields in order. The 3.x version occupied one byte.
+        for version in [4u8, 7, 11] {
+            let old = (
+                version,
+                "abc123",
+                "1y",
+                Vec::<CachedFileChurn>::new(),
+                false,
+                0u64,
+                0u64,
+                None::<u64>,
+                0u64,
+                Vec::<String>::new(),
+                Vec::<String>::new(),
+            );
+            std::fs::write(&path, bitcode::encode(&old)).expect("cache fixture");
+            assert!(load_churn_cache(dir.path(), "1y").is_none());
+        }
+        let state = parse_git_log_events_z(&[], dir.path(), 0);
+        let coverage = ChurnCoverage {
+            head_sha: "abc123".to_owned(),
+            ..ChurnCoverage::default()
         };
-        std::fs::write(cache_dir.path().join("churn.bin"), bitcode::encode(&cache))
-            .expect("cache fixture");
-
-        assert!(load_churn_cache(cache_dir.path(), "1y").is_none());
-    }
-
-    #[test]
-    fn churn_cache_rejects_entries_without_commit_ids() {
-        let cache_dir = tempfile::tempdir().expect("cache directory");
-        let cache = ChurnCache {
-            version: 7,
-            last_indexed_sha: "abc123".to_string(),
-            window_token: "1y".to_string(),
-            files: Vec::new(),
-            shallow_clone: false,
-            shallow_boundary: 0,
-            root_key: 0,
-            earliest_cutoff_secs: None,
-            mailmap: 0,
-            author_pool: Vec::new(),
-            commit_pool: Vec::new(),
-        };
-        std::fs::write(cache_dir.path().join("churn.bin"), bitcode::encode(&cache))
-            .expect("cache fixture");
-
-        assert!(load_churn_cache(cache_dir.path(), "1y").is_none());
+        save_churn_cache(target, "1y", &state, &coverage);
+        let warm = load_churn_cache(dir.path(), "1y").expect("warm cache");
+        assert_eq!(warm.last_indexed_sha, coverage.head_sha);
     }
 
     #[test]
