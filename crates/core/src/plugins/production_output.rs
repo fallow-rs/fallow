@@ -46,6 +46,7 @@ pub enum ProductionOutputBundling {
 /// `vite` stands down instead of classifying the package as a pure client SPA.
 const VITE_SUPERSEDING_FRAMEWORK_PLUGINS: &[&str] = &[
     "adonis",
+    "analog",
     "angular",
     "astro",
     "browser-extension",

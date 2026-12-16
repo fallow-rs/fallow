@@ -1,0 +1,3 @@
+### Added
+
+- **Built-in AnalogJS plugin.** Detects `@analogjs/platform` and `@analogjs/router` projects, marks file-based page routes (`src/app/pages/**/*.page.{ts,ag,md}`, `*.server.ts`) and Nitro server routes/middleware (`src/server/routes/**/*.{ts,js}`, `src/server/middleware/**/*.{ts,js}`) as entry points with their conventional exports (`default`, `routeMeta`, `load`, `action`), and reads `additionalPagesDirs`, `additionalAPIDirs`, `nitro.srcDir` / `nitro.rootDir`, and `ssrEntryFile` from `@analogjs/platform` calls in `vite.config.*`. (Closes [#6753](https://github.com/fallow-rs/fallow/issues/6753))

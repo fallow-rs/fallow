@@ -1796,6 +1796,7 @@ mod adonis;
 mod ag_ui;
 mod alchemy;
 mod alias_replacement;
+mod analog;
 mod angular;
 mod astro;
 mod ava;
