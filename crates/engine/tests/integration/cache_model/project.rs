@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use fallow_config::{DuplicationConfig, FallowConfig, OutputFormat, ResolvedConfig};
+use fallow_engine::session::{AnalysisSession, SessionParseCounts};
 
 /// The first modification time that the clock gives. It is far in the past,
 /// so every timestamp looks settled to the caches. That is the hard case: a
@@ -158,22 +159,21 @@ impl Project {
 
     /// Run each cached analysis with the persisted caches.
     pub fn observe_warm(&self) -> Observation {
-        self.observe(false)
+        self.observe(false).0
     }
 
     /// Run each analysis without a cache. This is the model of the warm run.
     pub fn observe_cold(&self) -> Observation {
-        self.observe(true)
+        self.observe(true).0
     }
 
-    fn observe(&self, no_cache: bool) -> Observation {
+    pub fn observe(&self, no_cache: bool) -> (Observation, SessionParseCounts) {
         let config = self.config(no_cache);
-        let analysis =
-            fallow_engine::session::AnalysisSession::from_resolved_config(config.clone())
-                .unwrap()
-                .analyze_dead_code()
-                .expect("analysis succeeds")
-                .results;
+        let session = AnalysisSession::from_resolved_config(config.clone()).unwrap();
+        let analysis = session
+            .analyze_dead_code()
+            .expect("analysis succeeds")
+            .results;
         let files = fallow_core::discover::discover_files(&config);
         let cache_dir = (!no_cache).then_some(config.cache_dir.as_path());
         let duplication = fallow_engine::duplication::find_duplication_with_defaults(
@@ -182,10 +182,11 @@ impl Project {
             &config.duplication,
             cache_dir,
         );
-        Observation {
+        let observation = Observation {
             analysis: serde_json::to_value(&analysis).expect("serialize analysis"),
             duplication: serde_json::to_value(&duplication.report).expect("serialize duplication"),
-        }
+        };
+        (observation, session.parse_counts())
     }
 
     /// The bytes of the persisted graph cache, if a run wrote one.

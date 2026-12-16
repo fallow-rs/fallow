@@ -205,8 +205,13 @@ struct Outcome {
 /// difference.
 fn run_sequence(label: &str, template: &Template, steps: &[Step]) -> Outcome {
     let mut project = Project::new(template.files);
-    let mut previous = project.observe_cold();
-    let first_warm = project.observe_warm();
+    let (mut previous, cold_counts) = project.observe(true);
+    let (first_warm, initial) = project.observe(false);
+    assert_eq!(initial.disk_cache_hits, 0, "{label}: empty extract cache");
+    assert_eq!(
+        initial.modules_parsed, cold_counts.modules_parsed,
+        "{label}: initial misses"
+    );
     assert_observations_equal(label, template, &[], &first_warm, &previous);
     assert_caches_persisted(label, &project);
 
@@ -214,11 +219,34 @@ fn run_sequence(label: &str, template: &Template, steps: &[Step]) -> Outcome {
     for (index, step) in steps.iter().enumerate() {
         apply(&mut project, *step);
         let before = project.graph_cache_bytes();
-        let warm = project.observe_warm();
+        let (warm, counts) = project.observe(false);
         if before.is_some() && before == project.graph_cache_bytes() {
             outcome.graph_hits += 1;
         }
-        let cold = project.observe_cold();
+        let (cold, cold_counts) = project.observe(true);
+        assert_eq!(
+            counts.disk_cache_hits + counts.modules_parsed,
+            cold_counts.modules_parsed,
+            "{label}: extract cache accounting after {step:?}"
+        );
+        if matches!(
+            step,
+            Step::SwapUtilUse { .. }
+                | Step::SwapBodyUse
+                | Step::EditClone { .. }
+                | Step::TouchSource
+        ) {
+            let misses = usize::from(*step != Step::TouchSource);
+            assert_eq!(
+                counts.modules_parsed, misses,
+                "{label}: extract misses after {step:?}"
+            );
+            assert_eq!(
+                counts.disk_cache_hits,
+                cold_counts.modules_parsed - misses,
+                "{label}: extract hits after {step:?}"
+            );
+        }
         assert_observations_equal(label, template, &steps[..=index], &warm, &cold);
         if cold != previous {
             outcome.changed += 1;
