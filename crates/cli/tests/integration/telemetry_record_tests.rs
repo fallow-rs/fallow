@@ -28,6 +28,8 @@ fn run_fallow(home: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Command
         "FALLOW_INTEGRATION_SURFACE",
         "FALLOW_MCP_TOOL",
         "FALLOW_MCP_OPERATION",
+        "FALLOW_MCP_FAILURE_REASON",
+        "FALLOW_MCP_TRUNCATED",
         "CLAUDECODE",
         "CLAUDE_CODE_CHILD_SESSION",
     ] {
@@ -331,4 +333,57 @@ fn record_gives_the_decision_surface_tool_its_own_audit_mode() {
 fn record_sends_no_audit_mode_for_other_tools() {
     let event = parse_event(&record_inspect("analyze", "health", &[]));
     assert!(event.get("audit_mode").is_none(), "{event}");
+}
+
+#[test]
+fn record_parses_allowlisted_failure_reason_and_truncation_from_env() {
+    let home = tempfile::tempdir().expect("temp home");
+    let failed = run_fallow(
+        home.path(),
+        &["telemetry", "record", "--duration-ms", "50", "--failed"],
+        &[
+            ("FALLOW_TELEMETRY", "inspect"),
+            ("FALLOW_INTEGRATION_SURFACE", "mcp"),
+            ("FALLOW_MCP_TOOL", "analyze"),
+            ("FALLOW_MCP_OPERATION", "health"),
+            ("FALLOW_MCP_FAILURE_REASON", "validation"),
+            ("FALLOW_MCP_TRUNCATED", "1"),
+        ],
+    );
+    let event = parse_event(&failed);
+    assert_eq!(event["event"], "workflow_failed");
+    assert_eq!(event["workflow"], "health");
+    assert_eq!(event["failure_reason"], "validation");
+    assert_eq!(event["report_truncated"], true);
+    assert_eq!(event["truncation_reason"], "size_limit");
+
+    let unknown_reason = run_fallow(
+        home.path(),
+        &["telemetry", "record", "--duration-ms", "50", "--failed"],
+        &[
+            ("FALLOW_TELEMETRY", "inspect"),
+            ("FALLOW_INTEGRATION_SURFACE", "mcp"),
+            ("FALLOW_MCP_TOOL", "analyze"),
+            ("FALLOW_MCP_OPERATION", "dead-code"),
+            ("FALLOW_MCP_FAILURE_REASON", "private/error/text"),
+        ],
+    );
+    let event = parse_event(&unknown_reason);
+    assert_eq!(event["failure_reason"], "unknown");
+    assert!(event.get("report_truncated").is_none(), "{event}");
+
+    let ok_untruncated = run_fallow(
+        home.path(),
+        MCP_RECORD,
+        &[
+            ("FALLOW_TELEMETRY", "inspect"),
+            ("FALLOW_INTEGRATION_SURFACE", "mcp"),
+            ("FALLOW_MCP_TOOL", "analyze"),
+            ("FALLOW_MCP_OPERATION", "dead-code"),
+            ("FALLOW_MCP_TRUNCATED", "0"),
+        ],
+    );
+    let event = parse_event(&ok_untruncated);
+    assert_eq!(event["report_truncated"], false);
+    assert!(event.get("truncation_reason").is_none(), "{event}");
 }

@@ -752,19 +752,48 @@ impl ServerHandler for FallowMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         if let Some(message) = crate::nearest::removed_tool(&request.name) {
-            return Err(McpError::invalid_params(
-                format!("tool not found. {message}"),
-                None,
-            ));
+            let error = McpError::invalid_params(format!("tool not found. {message}"), None);
+            if let Some((replacement_tool, replacement_op)) =
+                crate::nearest::removed_tool_replacement(&request.name)
+            {
+                return track_call(
+                    &self.binary,
+                    replacement_tool,
+                    replacement_op,
+                    std::future::ready(Err(error)),
+                )
+                .await;
+            }
+            return Err(error);
         }
-        if let Some(group) = group(&request.name)
-            && let Err(error) = group.validate(&request.arguments.clone().unwrap_or_default())
-        {
-            return Ok(invalid(error).into());
+        let tool = request.name.clone();
+        let args_ref = request.arguments.as_ref();
+        if let Some(group) = group(&request.name) {
+            let empty = Arguments::new();
+            let args = args_ref.unwrap_or(&empty);
+            if let Err(error) = group.validate(args) {
+                let op = group.requested_kind(args);
+                return track_call(
+                    &self.binary,
+                    &tool,
+                    op,
+                    std::future::ready(Ok(invalid(error).into())),
+                )
+                .await;
+            }
         }
+        let operation = operation(&request);
         let scope = match self.check_project_paths(&request, &context).await {
             Ok(scope) => scope,
-            Err(response) => return Ok(*response),
+            Err(response) => {
+                return track_call(
+                    &self.binary,
+                    &tool,
+                    operation,
+                    std::future::ready(Ok(*response)),
+                )
+                .await;
+            }
         };
         if crate::tasks::request_declares_tasks(&context)
             && let Some(pace) = crate::tasks::task_pace(&request).await
@@ -772,8 +801,6 @@ impl ServerHandler for FallowMcp {
             return Ok(self.start_task(pace, request, context, scope));
         }
         let cancellation = context.ct.clone();
-        let operation = operation(&request);
-        let tool = request.name.clone();
         let route = crate::tools::confirm_route(
             context.protocol_version().as_ref(),
             context.client_capabilities().as_ref(),

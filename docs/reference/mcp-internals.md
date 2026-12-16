@@ -791,8 +791,17 @@ The server does this work on a detached task after the answer. It reads
 failed read), and never when a kill switch holds an opt-out value. Calls
 that end together share one status read. At most two `record` processes run
 at once, each under a time limit. A `record` process inherits stderr only in
-inspect mode. `code_execute` is not recorded: its CLI host calls run outside
-the call scope and record their own events.
+inspect mode. Every completed MCP tool call (in-process, signed extension, or
+`code_execute` snippet) is recorded by `track_call` because signed extensions
+(`fallow-coverage` and `fallow-connect feedback`) emit no workflow events of
+their own. Failed calls pass their allowlisted `failure_reason` in
+`FALLOW_MCP_FAILURE_REASON` and cap refusals (including caught Code Mode host
+`output_limit` refusals) pass `FALLOW_MCP_TRUNCATED=1` (other successful calls
+pass `0`); validation refusals, root-scope refusals, and retired v3 tool names
+(mapped to their static v4 replacement) record through `track_call` as
+`validation`. `code_execute` records one snippet event (`workflow: unknown`)
+for its own outcome and truncation state; host calls inside a snippet emit no
+separate events.
 
 ## Verification
 

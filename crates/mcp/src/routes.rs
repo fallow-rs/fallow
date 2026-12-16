@@ -244,6 +244,31 @@ impl Group {
         Ok(())
     }
 
+    /// Best-effort static operation variant requested by `args`, used to tag
+    /// telemetry even when validation rejects another parameter.
+    #[must_use]
+    pub fn requested_kind(&self, args: &Arguments) -> &'static str {
+        if self.key.is_empty() {
+            return "";
+        }
+        if let Some(value) = args.get(self.key) {
+            return value
+                .as_str()
+                .and_then(|name| {
+                    self.variants
+                        .iter()
+                        .map(|(variant, _)| *variant)
+                        .find(|variant| *variant == name)
+                })
+                .unwrap_or("");
+        }
+        if self.needs_choice() {
+            ""
+        } else {
+            self.variants[0].0
+        }
+    }
+
     pub fn validate(&self, args: &Arguments) -> Result<&'static str, String> {
         let requested = if self.key.is_empty() {
             Some("")

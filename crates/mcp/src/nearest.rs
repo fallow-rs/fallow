@@ -230,6 +230,30 @@ pub fn removed_tool(name: &str) -> Option<String> {
         .map(|(_, replacement)| format!("Tool '{name}' was removed in v4. Use {replacement}."))
 }
 
+/// Static v4 `(tool, operation)` replacement for a retired v3 MCP tool name.
+/// Returns `None` for CLI-only replacements and unknown names so telemetry
+/// records only manifest-allowlisted static identifiers.
+#[must_use]
+pub fn removed_tool_replacement(name: &str) -> Option<(&'static str, &'static str)> {
+    let (_, replacement) = REMOVED.iter().find(|(old, _)| *old == name)?;
+    let tool_candidate = replacement.split_whitespace().next()?;
+    let tool_entry = fallow_types::mcp_manifest::MCP_TOOLS
+        .iter()
+        .find(|entry| entry.name == tool_candidate)?;
+    let operation = replacement
+        .split_once(" = ")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .and_then(|candidate| {
+            tool_entry
+                .cli_commands
+                .iter()
+                .map(|(key, _)| *key)
+                .find(|key| *key == candidate)
+        })
+        .unwrap_or("");
+    Some((tool_entry.name, operation))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

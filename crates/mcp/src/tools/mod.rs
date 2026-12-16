@@ -551,7 +551,6 @@ async fn run_child(
         .env("FALLOW_MCP_TOOL", tool)
         .env("FALLOW_MCP_OPERATION", operation);
     configure_tokio_command(&mut command);
-    call_telemetry::note_child_started();
 
     let mut child = spawn_tokio_retrying_busy_executable(&mut command)
         .await
