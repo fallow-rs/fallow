@@ -72,7 +72,7 @@ mod tests {
             "keys are kebab-case"
         );
         assert!(is_rule_severity_key("untested-file"));
-        assert!(!is_rule_severity_key("code-duplication"));
+        assert_eq!(defaults["code-duplication"], "warn");
     }
 }
 

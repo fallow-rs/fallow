@@ -710,6 +710,7 @@ fn run_combined_with_project_artifacts(
     let duplication = run_project_artifact_duplication(
         &run,
         super::duplication::DuplicationRunReport {
+            command: fallow_config::CommandKind::Combined,
             report: project.duplication,
             ignored_clone_groups: project.ignored_clone_groups,
             default_ignore_skips: project.default_ignore_skips,

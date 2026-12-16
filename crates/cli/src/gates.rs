@@ -9,9 +9,8 @@
 //! flag armed a gate: `error-severity-findings` on `dead-code`, `check` and the
 //! combined run, `health-findings` on `health`, `security-advisory` on
 //! `security` and `audit-verdict` on `audit`. A JSON reader then sees a failing
-//! run without the exit code. `duplication` has no default rule, so a `duplication` run
-//! that armed nothing publishes no object and always exits 0. On `duplication`,
-//! `--fail-on-findings` arms [`GateName::DuplicationFindings`].
+//! run without the exit code. The duplication section reports the number of
+//! clone groups at error severity in [`GateName::DuplicationFindings`].
 //!
 //! `--report-only` keeps each verdict and disables enforcement for all formats.
 
@@ -170,11 +169,6 @@ pub fn check_gate_outcomes(input: &CheckGateInputs<'_>) -> Option<GateOutcomes> 
         report_only(),
     )
     .map(apply_findings_policy)
-}
-
-/// A CI run can count clone groups without promoting warnings to errors.
-pub fn duplication_findings_enabled(fail_on_findings: bool) -> bool {
-    fail_on_findings || crate::exit_codes::ci_findings() == Some(true)
 }
 
 pub fn duplication_gate_outcomes(input: &DuplicationGateInputs<'_>) -> Option<GateOutcomes> {
@@ -563,13 +557,15 @@ mod tests {
             fail_on_stale_baseline: false,
             type_aware_failed: None,
             type_aware_sidecar_missing: false,
-            duplication: Some((1.0, 40.0)),
-            clone_groups: Some(3),
+            duplication: Some(fallow_engine::duplication::CloneMeasurement::Checked {
+                errors: if fail_on_findings { 3 } else { 1 },
+                percentage: 40.0,
+                threshold: Some(1.0),
+            }),
             error_findings: Some(1),
             health_blocking_findings: Some(1),
             health_coverage_gaps: Some(true),
             parse_error: None,
-            fail_on_findings,
         }
     }
 
@@ -585,11 +581,6 @@ mod tests {
                 GateName::DuplicationThreshold,
                 GateName::DuplicationFindings,
             ] {
-                // Only `--fail-on-findings` arms the clone-group gate.
-                if name == GateName::DuplicationFindings && !fail_on_findings {
-                    assert!(gates.get(&name).is_none());
-                    continue;
-                }
                 let entry = gates.get(&name).expect("every entry is armed here");
                 assert_eq!(entry.status, GateStatus::Fail, "{name:?}");
                 assert!(entry.enforced, "{name:?}");

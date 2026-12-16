@@ -64,6 +64,7 @@ export const SECURITY_CODES = [
 ] as const;
 
 export const RULE_DEFAULTS = {
+  "code-duplication": true,
   "unused-file": true,
   "unused-export": true,
   "unused-type": true,

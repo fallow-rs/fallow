@@ -66,7 +66,7 @@ impl NearCloneGroup {
             token_count: self.token_count,
             line_count: self.line_count,
             similarity: Some(self.similarity),
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }
     }
 }
@@ -1116,7 +1116,7 @@ mod tests {
             token_count: 0,
             line_count: 0,
             similarity: Some(MIN_SIMILARITY),
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         };
 
         refresh_near_group_metrics(&mut group);
@@ -1147,7 +1147,7 @@ mod tests {
                 token_count: 0,
                 line_count: 0,
                 similarity: Some(MIN_SIMILARITY),
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             };
 
             refresh_near_group_metrics(&mut group);
@@ -1180,14 +1180,14 @@ mod tests {
             token_count: 20,
             line_count: 6,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         };
         let covering = CloneGroup {
             instances: vec![instance("a.ts", 1, 9), instance("b.ts", 11, 19)],
             token_count: 40,
             line_count: 9,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         };
 
         let mut groups = vec![near];

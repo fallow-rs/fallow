@@ -21,7 +21,7 @@ fn capped_report(shown: usize, corpus_groups: usize, corpus_families: usize) -> 
         token_count: 8,
         line_count: 4,
         similarity: None,
-        location: fallow_types::duplication::CloneLocation::Source,
+        ..Default::default()
     };
     let family = |n: usize| CloneFamily {
         files: vec![PathBuf::from(format!("/project/src/a{n}.ts"))],

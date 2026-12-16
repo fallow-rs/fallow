@@ -368,6 +368,47 @@ pub fn apply_component_shape_severities(results: &mut AnalysisResults, config: &
     retain_component_findings(&mut results.duplicate_prop_shapes, &source);
 }
 
+/// A single enabled copy keeps the whole group. Apply the same path rule
+/// to the duplication and audit verdicts.
+pub fn clone_group_severity(
+    config: &ResolvedConfig,
+    group: &crate::duplication::CloneGroup,
+    level: fn(&RulesConfig) -> Severity,
+) -> Severity {
+    let source = SeveritySource::from_config(config);
+    source.uniform(level).unwrap_or_else(|| {
+        group
+            .instances
+            .iter()
+            .map(|instance| source.for_path(&instance.file, level))
+            .max_by_key(|severity| severity_rank(*severity))
+            .unwrap_or_else(|| level(&config.rules))
+    })
+}
+
+/// Filter a copy of the detection output for a surface that reports
+/// `code-duplication`. Audit judges all groups with `introduced-clone-group`.
+pub fn apply_clone_severities(
+    report: &mut crate::duplication::DuplicationReport,
+    config: &ResolvedConfig,
+    command: fallow_config::CommandKind,
+) {
+    if command == fallow_config::CommandKind::Audit {
+        return;
+    }
+    let before = report.clone_groups.len();
+    let resolve = |group: &mut crate::duplication::CloneGroup| {
+        let severity = clone_group_severity(config, group, |rules| rules.code_duplication);
+        group.effective_severity = gate(severity);
+        severity != Severity::Off
+    };
+    report.clone_groups.retain_mut(resolve);
+    report.near_clone_groups.retain_mut(resolve);
+    if before != report.clone_groups.len() {
+        crate::duplication::refresh_scoped_report(report, &config.root);
+    }
+}
+
 /// Resolve marker severities for each file and remove disabled findings.
 ///
 /// `promote_warns` raises `warn` to `error`, for `--fail-on-findings`.
@@ -931,6 +972,7 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.untested_file,
         &mut rules.untested_export,
         &mut rules.stale_suppressions,
+        &mut rules.code_duplication,
         &mut rules.invalid_suppression_marker,
         &mut rules.invalid_threshold_override,
         &mut rules.require_suppression_reason,

@@ -40,7 +40,7 @@ fn group(instances: usize) -> CloneGroup {
         token_count: 100,
         line_count: 20,
         similarity: None,
-        location: fallow_types::duplication::CloneLocation::Source,
+        ..Default::default()
     }
 }
 
@@ -357,6 +357,7 @@ fn attributed_clone_group_finding_actions_match_clone_group_shape() {
         line_count: 20,
         similarity: None,
         location: CloneLocation::Source,
+        effective_severity: None,
         instances: vec![
             AttributedInstance {
                 instance: instance("/root/src/a.ts"),
@@ -407,7 +408,7 @@ fn clone_group_finding_surfaces_dominant_identifier() {
         token_count: 100,
         line_count: 3,
         similarity: None,
-        location: fallow_types::duplication::CloneLocation::Source,
+        ..Default::default()
     };
     let finding =
         CloneGroupFinding::<EngineCloneMetadata>::with_fingerprint(g, TEST_FINGERPRINT.to_string());
@@ -536,7 +537,7 @@ fn family_reuse_distinguishes_raw_path_spellings() {
         token_count: 50,
         line_count: 10,
         similarity: None,
-        location: CloneLocation::Source,
+        ..Default::default()
     };
     let canonical = make_group("src/a.ts");
     let dotted = make_group("src/./a.ts");
@@ -594,7 +595,7 @@ fn duplication_codeclimate_uses_relative_normalized_paths() {
             token_count: 42,
             line_count: 5,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }],
         near_clone_groups: Vec::new(),
         clone_families: Vec::new(),

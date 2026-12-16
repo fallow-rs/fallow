@@ -111,8 +111,10 @@ fn warn_severity_reports_and_fails_only_with_fail_on_findings() {
     assert_eq!(stale_markers(&json), finding_repro_markers());
     assert_eq!(json["stale_suppressions"][0]["effective_severity"], "warn");
     assert!(
-        json.get("gate_outcomes").is_none(),
-        "a warn marker arms no gate: {json}"
+        json["gate_outcomes"]
+            .get("error-severity-findings")
+            .is_none(),
+        "a warn marker does not trigger the marker gate: {json}"
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 

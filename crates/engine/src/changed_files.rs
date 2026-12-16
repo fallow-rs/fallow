@@ -1776,7 +1776,7 @@ mod tests {
                     token_count: 20,
                     line_count: 5,
                     similarity: None,
-                    location: fallow_types::duplication::CloneLocation::Source,
+                    ..Default::default()
                 },
                 CloneGroup {
                     instances: vec![
@@ -1804,7 +1804,7 @@ mod tests {
                     token_count: 20,
                     line_count: 5,
                     similarity: None,
-                    location: fallow_types::duplication::CloneLocation::Source,
+                    ..Default::default()
                 },
             ],
             near_clone_groups: Vec::new(),
@@ -1862,7 +1862,7 @@ mod tests {
             token_count: line_count * 10,
             line_count,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         };
         let mut report = DuplicationReport {
             clone_groups: vec![

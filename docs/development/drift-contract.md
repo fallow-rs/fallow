@@ -256,11 +256,7 @@ tests are in `crates/engine/src/changed_files.rs`,
     `--changed-since`, and every surface hides it (I8). The generator writes no
     config file, so only this project reaches per-file severity.
 - **Designed exceptions**:
-  - `duplication` has no default exit rule. Its envelope carries `gate_outcomes`
-    only when a gate armed, and an absent object means that the run passed.
-    `--fail-on-findings` and `--ci` arm `duplication-findings`.
-  - `fallow_engine::programmatic` and the MCP typed path run no CLI gate and publish no
-    `gate_outcomes`, so the harness compares verdicts only across the CLI and
+  - The verdict harness compares the CLI with
     the MCP tools that return the CLI envelope.
   - A stale-baseline verdict that `--fail-on-stale-baseline` did not arm has
     `status: "fail"` and does not fail the human run. The generated cases run

@@ -832,6 +832,8 @@ pub enum WorkspaceDiagnosticKind {
         /// Why the rule has no effect, as a kebab-case token.
         reason: String,
     },
+    /// The project sets a threshold but disables clone groups.
+    DuplicationThresholdSkipped,
     /// An explicit rule selection asked for a rule that the config sets
     /// to `off`, so that check did not run (issue #4067). One entry per rule.
     /// The opt-in flags that turn their rule on and a run with no selection
@@ -1505,6 +1507,7 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
         | WorkspaceDiagnosticKind::OverrideFilesUnmatched { .. }
         | WorkspaceDiagnosticKind::CircularDependenciesAllowUnmatched { .. }
         | WorkspaceDiagnosticKind::OverrideRuleIneffective { .. }
+        | WorkspaceDiagnosticKind::DuplicationThresholdSkipped
         | WorkspaceDiagnosticKind::RequestedRuleOff { .. } => {
             config_entry::config_entry_message(kind)
         }

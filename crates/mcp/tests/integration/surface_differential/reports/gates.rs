@@ -123,11 +123,18 @@ fn duplication_rule_selection() {
             .collect();
         assert_eq!(rules, expected, "{flag}");
         let gates = &report["gate_outcomes"];
-        assert_eq!(
-            gates["duplication-threshold"]["status"] == "fail",
-            expected.contains(&CLONE),
-            "{flag}"
-        );
+        if expected.contains(&CLONE) {
+            assert_eq!(gates["duplication-threshold"]["status"], "fail", "{flag}");
+            assert_eq!(gates["duplication-findings"]["status"], "pass", "{flag}");
+        } else {
+            for gate in ["duplication-findings", "duplication-threshold"] {
+                assert_eq!(
+                    gates[gate],
+                    json!({"status":"skipped","enforced":false}),
+                    "{flag}"
+                );
+            }
+        }
         assert_eq!(
             gates["error-severity-findings"]["status"] == "fail",
             expected.contains(&INVALID),
@@ -145,7 +152,7 @@ fn duplication_rule_selection() {
     check("skip", &[], &[CLONE, INVALID, STALE]);
 
     fs::write(
-        config,
+        &config,
         r#"{"rules":{"invalid-suppression-marker":"off","stale-suppression":"off"}}"#,
     )
     .unwrap();
@@ -157,6 +164,53 @@ fn duplication_rule_selection() {
             && note["rule"] == rule
             && note["flag"] == format!("--only-rules {name}")));
     }
+    fs::write(
+        &config,
+        r#"{"rules":{"code-duplication":"off"},"overrides":[{"files":["src/b.ts"],"rules":{"code-duplication":"warn"}}]}"#,
+    ).unwrap();
+    let enabled = check("only", &[CLONE], &[CLONE]);
+    assert!(
+        enabled["workspace_diagnostics"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+    fs::write(config, r#"{"rules":{"code-duplication":"off"}}"#).unwrap();
+    let off = check("only", &[CLONE], &[]);
+    let notes = off["workspace_diagnostics"].as_array().unwrap();
+    assert_eq!(notes.len(), 2);
+    assert!(
+        notes
+            .iter()
+            .any(|note| note["kind"] == "requested-rule-off" && note["rule"] == CLONE)
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note["kind"] == "duplication-threshold-skipped")
+    );
+}
+
+#[test]
+fn disabled_duplication_without_a_threshold_has_only_the_findings_gate() {
+    let run = fixture();
+    fs::write(
+        run.root.join(".fallowrc.json"),
+        r#"{"rules":{"code-duplication":"off"}}"#,
+    )
+    .unwrap();
+    let report = compare(
+        &run,
+        &["duplication", "--explain", "--only-rules=code-duplication"],
+        "analyze",
+        json!({"kind":"duplication","only_rules":["code-duplication"],"include_fragments":true}),
+    );
+    let gates = &report["gate_outcomes"];
+    assert_eq!(
+        gates["duplication-findings"],
+        json!({"status":"skipped","enforced":false})
+    );
+    assert!(gates.get("duplication-threshold").is_none());
+    assert_eq!(report["workspace_diagnostics"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -583,5 +637,78 @@ fn advisory_findings_keep_the_failed_verdict_across_surfaces() {
             .output()
             .unwrap();
         assert_eq!(human.status.code(), Some(0), "{args:?}: {human:?}");
+    }
+}
+
+#[test]
+fn duplication_severity_and_gate_policy() {
+    let run = fixture();
+    for (base, path_level, expected) in [
+        ("warn", None, "warn"),
+        ("error", None, "error"),
+        ("off", None, "off"),
+        ("warn", Some("error"), "error"),
+        ("error", Some("off"), "error"),
+        ("off", Some("warn"), "warn"),
+    ] {
+        let mut config = json!({"rules":{"code-duplication":base},"duplication":{"threshold":100}});
+        if let Some(level) = path_level {
+            config["overrides"] =
+                json!([{"files":["src/b.ts"],"rules":{"code-duplication":level}}]);
+        }
+        fs::write(run.root.join(".fallowrc.json"), config.to_string()).unwrap();
+        for (flag, options) in [
+            ("", json!({})),
+            ("--fail-on-findings", json!({"fail_on_findings":true})),
+            ("--no-findings-gate", json!({"findings_gate":false})),
+            ("--report-only", json!({"report_only":true})),
+        ] {
+            let mut args = vec!["duplication", "--explain"];
+            if !flag.is_empty() {
+                args.push(flag);
+            }
+            let mut params = json!({"kind":"duplication","include_fragments":true});
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(options.as_object().unwrap().clone());
+            let report = compare(&run, &args, "analyze", params);
+            let gates = &report["gate_outcomes"];
+            let findings = report["findings"].as_array().unwrap();
+            let notes = report["workspace_diagnostics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|note| note["kind"] == "duplication-threshold-skipped")
+                .count();
+            assert_eq!(notes, usize::from(expected == "off"));
+            if expected == "off" {
+                assert!(findings.is_empty());
+                for gate in ["duplication-findings", "duplication-threshold"] {
+                    assert_eq!(gates[gate], json!({"status":"skipped","enforced":false}));
+                }
+                continue;
+            }
+            let error = expected == "error" || flag == "--fail-on-findings";
+            let enforced = !matches!(flag, "--report-only" | "--no-findings-gate");
+            assert_eq!(findings.len(), 1);
+            assert_eq!(
+                findings[0]["severity"],
+                if error { "error" } else { "warn" }
+            );
+            assert_eq!(
+                gates["duplication-findings"],
+                json!({
+                    "status": if error {"fail"} else {"pass"},
+                    "observed": if error {1.0} else {0.0},
+                    "threshold": 0.0, "threshold_label":"error", "enforced":enforced
+                })
+            );
+            assert_eq!(
+                gates["duplication-threshold"]["enforced"],
+                flag != "--report-only"
+            );
+            assert_eq!(report["exit_code"], u8::from(error && enforced));
+        }
     }
 }

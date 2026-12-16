@@ -505,7 +505,7 @@ fn make_clone_group_with_fragment(
         token_count: 50,
         line_count: 10,
         similarity: None,
-        location: fallow_types::duplication::CloneLocation::Source,
+        ..Default::default()
     }
 }
 

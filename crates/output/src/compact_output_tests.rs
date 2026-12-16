@@ -290,7 +290,7 @@ fn duplication_compact_lines_include_stable_group_context() {
             token_count: 12,
             line_count: 5,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }],
         near_clone_groups: Vec::new(),
         clone_families: Vec::new(),
@@ -330,7 +330,7 @@ fn duplication_compact_lines_mark_symlinked_instances() {
             token_count: 12,
             line_count: 5,
             similarity: None,
-            location: fallow_types::duplication::CloneLocation::Source,
+            ..Default::default()
         }],
         near_clone_groups: Vec::new(),
         clone_families: Vec::new(),

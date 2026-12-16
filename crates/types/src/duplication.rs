@@ -56,6 +56,10 @@ pub struct CloneInstance {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CloneGroup {
+    /// The highest severity of the instance files. The finding wrapper writes
+    /// this field to JSON so audit can supply its own verdict severity.
+    #[serde(default, skip_serializing)]
+    pub effective_severity: Option<crate::output_dead_code::EffectiveSeverity>,
     /// All instances where this duplicated code appears.
     pub instances: Vec<CloneInstance>,
     /// Number of tokens in the duplicated block.
@@ -857,7 +861,7 @@ mod tests {
             token_count,
             line_count,
             similarity: None,
-            location: CloneLocation::Source,
+            ..Default::default()
         }
     }
 

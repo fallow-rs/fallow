@@ -300,6 +300,7 @@
         "fallow.rules": {
           "type": "object",
           "default": {
+            "code-duplication": true,
             "unused-file": true,
             "unused-export": true,
             "unused-type": true,
@@ -411,6 +412,9 @@
           },
           "description": "Toggle individual rules on or off. Uses kebab-case names matching fallow's rules config.",
           "properties": {
+            "code-duplication": {
+              "type": "boolean"
+            },
             "unused-file": {
               "type": "boolean"
             },

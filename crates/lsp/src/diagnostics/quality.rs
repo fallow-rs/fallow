@@ -233,7 +233,15 @@ fn push_duplication_instance_diagnostic(
                 character: u32::MAX,
             },
         },
-        severity: Some(DiagnosticSeverity::INFORMATION),
+        severity: Some(
+            if group.effective_severity
+                == Some(fallow_types::output_dead_code::EffectiveSeverity::Error)
+            {
+                DiagnosticSeverity::ERROR
+            } else {
+                DiagnosticSeverity::WARNING
+            },
+        ),
         source: Some("fallow".to_string()),
         code: Some(NumberOrString::String("code-duplication".to_string())),
         code_description: super::doc_link_for_rule("fallow/code-duplication"),
@@ -469,7 +477,7 @@ mod tests {
                 token_count: 50,
                 line_count: 6,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             near_clone_groups: Vec::new(),
             clone_families: vec![],
@@ -501,7 +509,7 @@ mod tests {
         assert_eq!(diags_a.len(), 1);
 
         let d = &diags_a[0];
-        assert_eq!(d.severity, Some(DiagnosticSeverity::INFORMATION));
+        assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
         assert_eq!(
             d.code,
             Some(NumberOrString::String("code-duplication".to_string()))
@@ -544,7 +552,7 @@ mod tests {
                 token_count: 20,
                 line_count: 5,
                 similarity: None,
-                location: fallow_types::duplication::CloneLocation::Source,
+                ..Default::default()
             }],
             near_clone_groups: Vec::new(),
             clone_families: vec![],

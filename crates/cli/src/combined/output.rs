@@ -87,7 +87,6 @@ pub(super) fn print_combined_report(
         health_result,
         CombinedGateFlags {
             fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
-            fail_on_findings: opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),
         },
     ))
 }
@@ -638,7 +637,7 @@ pub(super) fn handle_regression_and_summary(
 /// The analyses of a bare run with a gate that fails the run.
 ///
 /// A section with findings does not always fail the run: clone groups fail it
-/// only above the duplication threshold or with `--fail-on-findings`, and a
+/// at error severity or above the duplication threshold, and a
 /// health baseline can accept every complexity finding. The `Failed:` line
 /// names only the analyses that this function marks.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -660,7 +659,6 @@ fn failed_analyses(
         health_result,
         CombinedGateFlags {
             fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
-            fail_on_findings: opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),
         },
     );
     gates
@@ -895,7 +893,6 @@ fn combined_json_input<'a>(
         config_fixable: crate::fix::is_config_fixable(opts.root, opts.config_path.as_ref()),
         gate_flags: CombinedGateFlags {
             fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
-            fail_on_findings: opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),
         },
     }
 }
@@ -906,8 +903,6 @@ fn combined_json_input<'a>(
 struct CombinedGateFlags {
     /// `--fail-on-stale-baseline`.
     fail_on_stale_baseline: bool,
-    /// `--fail-on-findings` or `--ci`.
-    fail_on_findings: bool,
 }
 
 fn print_combined_json(
@@ -1133,11 +1128,9 @@ fn combined_identity_incomplete(
 /// three and the `.check.regression` versus `.regression` split stops mattering
 /// for the verdict.
 ///
-/// Always present when any analysis ran. It carries the default exit rule of
-/// each section that ran: `error-severity-findings` for dead code and
-/// `health-findings` for health. Duplication has no default rule. With these rules
-/// in it, the `status` members say whether the human run of the same flags
-/// fails.
+/// Each section supplies its default gate. Dead code uses
+/// `error-severity-findings`, duplication uses `duplication-findings`,
+/// and health uses `health-findings`.
 ///
 /// Combined mode accepts none of the health gate flags (`--min-score`,
 /// `--min-severity`, `--threshold`), so the health sub-analysis arms only its
@@ -1168,13 +1161,7 @@ fn combined_gate_outcomes(
                 .runtime
                 .contains(fallow_config::ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED)
         }),
-        duplication: duplication_result.and_then(|result| {
-            Some((
-                result.threshold?,
-                result.report.stats.duplication_percentage,
-            ))
-        }),
-        clone_groups: duplication_result.map(|result| result.report.stats.clone_groups),
+        duplication: duplication_result.map(|result| result.clones),
         error_findings: combined_error_findings(check_result, duplication_result),
         health_blocking_findings: health_result
             .map(|r| fallow_engine::programmatic::gates::health::blocking_findings_count(r)),
@@ -1184,7 +1171,6 @@ fn combined_gate_outcomes(
                 .then_some(result.coverage_gaps_has_error_findings)
         }),
         parse_error: combined_parse_error_outcome(check_result, health_result),
-        fail_on_findings: crate::gates::duplication_findings_enabled(flags.fail_on_findings),
     })
 }
 
@@ -1544,7 +1530,6 @@ mod tests {
             Some(&health),
             super::CombinedGateFlags {
                 fail_on_stale_baseline: false,
-                fail_on_findings: false,
             },
         );
         let entry = gates

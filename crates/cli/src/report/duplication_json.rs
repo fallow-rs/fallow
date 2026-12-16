@@ -170,7 +170,7 @@ pub(super) fn api_grouped_duplication_json_document(
 #[cfg(test)]
 mod tests {
     use fallow_types::duplication::{
-        CloneFamily, CloneGroup, CloneInstance, CloneLocation, DuplicationReport, DuplicationStats,
+        CloneFamily, CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
     };
 
     use super::*;
@@ -204,7 +204,7 @@ mod tests {
             token_count: 52,
             line_count: 6,
             similarity: None,
-            location: CloneLocation::Source,
+            ..Default::default()
         };
         DuplicationReport {
             clone_groups: vec![group.clone()],

@@ -222,6 +222,7 @@ mod orchestration {
         untested_export: Severity::Off,
         feature_flags: Severity::Off,
         stale_suppressions: Severity::Off,
+        code_duplication: Severity::Off,
         invalid_suppression_marker: Severity::Off,
         invalid_threshold_override: Severity::Off,
         require_suppression_reason: Severity::Off,
