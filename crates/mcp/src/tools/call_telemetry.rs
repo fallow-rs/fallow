@@ -145,7 +145,7 @@ where
     if fallow_types::telemetry_opt_out::telemetry_opted_out() {
         return result;
     }
-    let Some(signal) = extract_call_signal(tool, &result) else {
+    let Some(signal) = extract_call_signal(tool, &result, telemetry_known_off()) else {
         return result;
     };
     let binary = binary.to_owned();
@@ -178,14 +178,16 @@ fn telemetry_known_off() -> bool {
 
 /// Extract the minimal payload needed by the detached telemetry task. Returns
 /// `None` for a call that waits for client input (its completing request
-/// records the call).
+/// records the call). `known_off` is the cached telemetry reading: when it is
+/// true, the result text is not copied because no event will be recorded.
 fn extract_call_signal(
     tool: &str,
     result: &Result<CallToolResponse, McpError>,
+    known_off: bool,
 ) -> Option<CallSignal> {
     match result {
         Ok(CallToolResponse::Complete(result)) if result.is_error == Some(true) => {
-            let error_text = if telemetry_known_off() {
+            let error_text = if known_off {
                 None
             } else {
                 result
@@ -198,7 +200,7 @@ fn extract_call_signal(
         }
         Ok(CallToolResponse::Complete(result)) => {
             let needs_text = call_counts::has_count(tool) || tool == "code_execute";
-            let text = if needs_text && !telemetry_known_off() {
+            let text = if needs_text && !known_off {
                 result
                     .content
                     .first()
@@ -587,7 +589,7 @@ mod tests {
     }
 
     fn outcome_for(result: &Result<CallToolResponse, McpError>) -> Option<Outcome> {
-        extract_call_signal("project", result)
+        extract_call_signal("project", result, false)
             .map(|signal| build_outcome("project", "info", signal))
     }
 
@@ -740,7 +742,7 @@ mod tests {
         .expect("snippet that catches host output_limit must succeed");
         let caught_result =
             Ok(CallToolResult::success(vec![ContentBlock::text(caught_host_limit_ok)]).into());
-        let signal = extract_call_signal("code_execute", &caught_result).expect("signal");
+        let signal = extract_call_signal("code_execute", &caught_result, false).expect("signal");
         assert_eq!(
             build_outcome("code_execute", "", signal),
             Outcome {
