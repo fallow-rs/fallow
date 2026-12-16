@@ -198,6 +198,11 @@ fn plan_without_config(
     Ok(plan)
 }
 
+fn ancestor_config_dir(root: &Path, path: &Path) -> Option<PathBuf> {
+    let dir = dunce::canonicalize(path.parent()?).ok()?;
+    (dir != root && root.starts_with(&dir)).then_some(dir)
+}
+
 fn plan_below_config(
     mut plan: Plan,
     dir: &Path,
@@ -238,10 +243,7 @@ fn plan(
     else {
         return plan_without_config(plan, regression, preserve);
     };
-    if let Some(dir) = path.parent().and_then(|dir| dunce::canonicalize(dir).ok())
-        && dir != root
-        && root.starts_with(&dir)
-    {
+    if let Some(dir) = ancestor_config_dir(&root, &path) {
         return plan_below_config(plan, &dir, &path, preserve);
     }
     let mut file = Edit::read(&root, &path)?;
