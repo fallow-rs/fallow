@@ -135,6 +135,7 @@ fn build_audit_health_options<'a>(
     coverage_relocated: bool,
 ) -> HealthOptions<'a> {
     HealthOptions {
+        selection: fallow_types::finding_filter_set::Selection::default(),
         root: opts.root,
         config_path: opts.config_path,
         output: opts.output,

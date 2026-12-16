@@ -749,6 +749,7 @@ fn create_css_deep_color_candidate_fixture() -> CssDeepEngineFixture {
 
 fn warm_health_options(fixture: &WarmEngineFixture) -> HealthExecutionOptions<'_> {
     HealthExecutionOptions {
+        selection: fallow_types::finding_filter_set::Selection::default(),
         root: &fixture.fixture.root,
         config_path: &fixture.config_path,
         output: OutputFormat::Human,

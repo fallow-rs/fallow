@@ -80,11 +80,13 @@ pub(super) fn collect_component_template_units(
             if fc.name.as_str() != "<template>" {
                 continue;
             }
-            if crate::suppress::is_suppressed(
-                &module.suppressions,
-                fc.line,
-                crate::suppress::Rule::Complexity,
-            ) {
+            if [
+                crate::suppress::Rule::HighCyclomaticComplexity,
+                crate::suppress::Rule::HighCognitiveComplexity,
+            ]
+            .into_iter()
+            .all(|rule| crate::suppress::is_suppressed(&module.suppressions, fc.line, rule))
+            {
                 continue;
             }
             by_owner

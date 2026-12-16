@@ -1738,17 +1738,15 @@ fn migrated_suppression_keys_keep_the_reason_state_and_still_match() {
         }
     };
     for (old, new) in [
-        ("coverage-gaps", "coverage-gap"),
+        ("security-sink", "security-sinks"),
+        ("security-client-server-leak", "server-leaks"),
         ("weakened-tests", "weakened-test"),
     ] {
         let original = BaselineData::from_results(&results(old), root);
-        assert_eq!(
-            original.stale_suppressions,
-            vec![
-                format!("missing-suppression-reason:src/flags.ts:comment:{old}:line"),
-                format!("stale-suppression:src/flags.ts:comment:{old}:line"),
-            ]
-        );
+        let suffix = format!("src/flags.ts:comment:{old}:line");
+        let missing = format!("missing-suppression-reason:{suffix}");
+        let stale = format!("stale-suppression:{suffix}");
+        assert_eq!(original.stale_suppressions, [missing, stale]);
         let mut saved = serde_json::to_value(original).unwrap();
         assert!(BaselineFile::migrate_suppression_targets(&mut saved));
         let baseline = serde_json::from_value(saved).unwrap();

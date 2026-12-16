@@ -32,9 +32,9 @@ fn write_project(root: &Path, config: &str, source: &str) {
     .unwrap();
     let mut config: serde_json::Value = serde_json::from_str(config).unwrap();
     config["rules"] = serde_json::json!({
-        "complexity-cyclomatic": "error",
-        "complexity-cognitive": "error",
-        "complexity-crap": "error"
+        "high-cyclomatic-complexity": "error",
+        "high-cognitive-complexity": "error",
+        "high-crap-score": "error"
     });
     std::fs::write(root.join(".fallowrc.json"), config.to_string()).unwrap();
     std::fs::write(root.join("src/index.ts"), source).unwrap();
@@ -98,7 +98,7 @@ fn comment_raises_the_ceilings_of_the_next_function() {
     assert_eq!(code, 1, "plainParse still fails: {stdout}");
     assert_eq!(
         finding_names(&json),
-        vec!["plainParse".to_string()],
+        vec!["plainParse".to_string(); 2],
         "{stdout}"
     );
     let rows = inline_rows(&json);
@@ -134,7 +134,7 @@ fn comment_below_the_current_score_is_insufficient() {
 
     let (code, json, stdout) = health(dir.path(), &[]);
     assert_eq!(code, 1, "{stdout}");
-    assert_eq!(finding_names(&json), vec!["grows".to_string()]);
+    assert_eq!(finding_names(&json), vec!["grows".to_string(); 2]);
     let finding = &json["findings"][0];
     assert_eq!(finding["threshold_source"], "override", "{stdout}");
     assert_eq!(finding["effective_thresholds"]["max_cognitive"], 5);
@@ -181,7 +181,7 @@ fn comment_with_a_problem_has_no_effect() {
 
     let (code, json, stdout) = health(dir.path(), &[]);
     assert_eq!(code, 1, "{stdout}");
-    assert_eq!(finding_names(&json), vec!["noReason".to_string()]);
+    assert_eq!(finding_names(&json), vec!["noReason".to_string(); 2]);
     assert!(inline_rows(&json).is_empty(), "{stdout}");
     let problems = json["inline_threshold_override_problems"]
         .as_array()
@@ -208,7 +208,7 @@ fn config_switch_turns_the_comment_form_off() {
 
     let (code, json, stdout) = health(dir.path(), &[]);
     assert_eq!(code, 1, "{stdout}");
-    assert_eq!(finding_names(&json), vec!["legacyParse".to_string()]);
+    assert_eq!(finding_names(&json), vec!["legacyParse".to_string(); 2]);
     assert!(inline_rows(&json).is_empty(), "{stdout}");
     let problems = json["inline_threshold_override_problems"]
         .as_array()

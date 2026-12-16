@@ -316,14 +316,14 @@ fn override_severity_for_path_tells_an_off_override_from_a_top_level_off() {
             ConfigOverride {
                 files: vec!["src/**".to_string()],
                 rules: PartialRulesConfig {
-                    coverage_gaps: Some(Severity::Error),
+                    untested_file: Some(Severity::Error),
                     ..Default::default()
                 },
             },
             ConfigOverride {
                 files: vec!["src/gen/**".to_string()],
                 rules: PartialRulesConfig {
-                    coverage_gaps: Some(Severity::Off),
+                    untested_file: Some(Severity::Off),
                     unused_files: Some(Severity::Warn),
                     ..Default::default()
                 },
@@ -340,10 +340,10 @@ fn override_severity_for_path_tells_an_off_override_from_a_top_level_off() {
         None,
     );
     let rule = |path: &str| {
-        resolved.override_severity_for_path(Path::new(path), |rules| rules.coverage_gaps)
+        resolved.override_severity_for_path(Path::new(path), |rules| rules.untested_file)
     };
 
-    assert_eq!(resolved.rules.coverage_gaps, Severity::Off);
+    assert_eq!(resolved.rules.untested_file, Severity::Off);
     assert_eq!(rule("/project/src/a.ts"), Some(Severity::Error));
     assert_eq!(rule("/project/src/gen/a.ts"), Some(Severity::Off));
     assert_eq!(rule("/project/lib/a.ts"), None);

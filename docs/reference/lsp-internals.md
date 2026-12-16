@@ -65,11 +65,11 @@ lifecycle behavior.
 - `health.inlineComplexity` is opt-in and supplies threshold-exceeding function
   complexity to Code Lens. It is not a project Health report or an editor-owned
   Health view. A lens applies `health.thresholdOverrides`, and the
-  `complexity-cyclomatic` and `complexity-cognitive` rules with
+  `high-cyclomatic-complexity` and `high-cognitive-complexity` rules with
   `overrides[].rules` for the file. A function whose cyclomatic and cognitive
   kinds are all `off` has no lens. A lens covers only these two kinds: it has
   no CRAP score, so a function that the health report flags only through
-  CRAP (or through `complexity-crap` while the other two rules are `off`) has
+  CRAP (or through `high-crap-score` while the other two rules are `off`) has
   a health finding but no lens.
 - `run_inputs.rs` is the one translator of the initialization options to
   `RunInputs`: `configPath`, `allowRemoteExtends`, `production`,
@@ -115,9 +115,10 @@ lifecycle behavior.
   the root in a subdirectory for the root, so two editor roots do not write
   the same cache files.
 - Security candidate diagnostics remain opt-in through the project config.
-  `security-sink` and `security-client-server-leak` default to `off`, retain
-  those exact diagnostic codes, and publish at information severity because
-  candidates are not verified vulnerabilities.
+  Enable individual codes or set the `security-sinks` and `server-leaks`
+  groups. The LSP publishes each match at information severity using the
+  individual rule code. Only the dedicated command and visualization give
+  unset security rules a default severity of `warn`.
 - Component health rules default to `off`. Prop-drilling, thin-wrapper and
   duplicate-prop-shape diagnostics retain hint severity for editor refactoring
   guidance. This editor policy is separate from CI severity: explicitly

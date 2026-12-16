@@ -57,6 +57,9 @@ Enum-like option values use lowercase CLI-style strings such as `"mild"`, `"cycl
 
 Pass `onlyRules: ["unused-file", "unused-deps"]` with `kind: "dead-code"` to select
 checks. Use `skipRules: ["unused-file"]` to omit a check from the default report.
+With `kind: "health"`, use `onlyRules: ["complexity", "untested-file"]` to
+select the four complexity rules and file coverage gaps. To omit both
+coverage rules from a report, use `skipRules: ["coverage-gaps"]`.
 Use one list per call. An empty `onlyRules` list selects no findings.
 
 Shared options mirror analysis-affecting CLI globals, including `root`, `configPath`, `noCache`, `threads`, `diffFile`, `production`, `changedSince`, `workspace`, `changedWorkspaces`, and `explain`. Object-shaped JSON roots have a top-level `kind` discriminator. Branch on `kind` when reading a report. `diffFile` accepts a path to a unified diff file. Reading diffs from stdin is CLI-only.

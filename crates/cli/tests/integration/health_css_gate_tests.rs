@@ -338,7 +338,7 @@ fn mixed_complexity_and_error_css_sum_in_health_findings_observed() {
     let dir = css_repro_project(
         &json!({
             "entry": ["index.ts"],
-            "rules": { "css-broken-reference": "error", "complexity-cyclomatic": "error" },
+            "rules": { "css-broken-reference": "error", "high-cyclomatic-complexity": "error" },
         }),
         BROKEN_CSS,
     );
@@ -370,7 +370,7 @@ fn mixed_complexity_and_error_css_sum_in_health_findings_observed() {
     let json = parse_json(&output);
     assert_eq!(output.code, 1, "{json}");
     assert_eq!(json["findings"].as_array().map(Vec::len), Some(2), "{json}");
-    assert_eq!(json["summary"]["by_rule"]["complexity"], 1);
+    assert_eq!(json["summary"]["by_rule"]["high-cyclomatic-complexity"], 1);
     assert_eq!(json["summary"]["by_rule"]["css-broken-reference"], 1);
     assert_eq!(
         json["gate_outcomes"]["health-findings"],

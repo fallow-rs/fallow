@@ -99,6 +99,7 @@ fn local_health_options<'a>(
     runtime_coverage: fallow_engine::health::RuntimeCoverageOptions,
 ) -> HealthOptions<'a> {
     HealthOptions {
+        selection: fallow_types::finding_filter_set::Selection::default(),
         root: ctx.root,
         config_path: ctx.config_path,
         output: ctx.output,

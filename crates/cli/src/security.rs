@@ -10,11 +10,11 @@ use crate::report::plural;
 use crate::report::sink::outln;
 use engine::{
     PreparedSecurity, SecurityCheckout, SecurityGate, SecurityHost, SecurityOutput,
-    SecurityOutputConfig, SecurityOutputRulesConfig, SecurityRuleSeverityConfig, SecurityRun,
-    build_blind_spots_output, run_security, security_kind_key, unresolved_callee_diagnostics,
-    unresolved_callee_expression_label, unresolved_callee_reason_label,
+    SecurityOutputConfig, SecurityRun, build_blind_spots_output, run_security, security_kind_key,
+    unresolved_callee_diagnostics, unresolved_callee_expression_label,
+    unresolved_callee_reason_label,
 };
-use fallow_config::{OutputFormat, Severity};
+use fallow_config::OutputFormat;
 use fallow_engine::dead_code::{
     security_catalogue_title, security_rule_id as canonical_security_rule_id,
 };
@@ -103,6 +103,8 @@ fallow_types::flag_set! {
 
 /// Options for `fallow security`, mirroring the global CLI flags it honors.
 pub struct SecurityOptions<'a> {
+    /// Rule codes selected before baselines and gates.
+    pub selection: fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>,
     /// Project root.
     pub root: &'a Path,
     /// The run of the command line: the config file and the settings.
@@ -241,6 +243,7 @@ pub fn benchmark_security_json(root: &Path, threads: usize) -> Result<(usize, us
         crate::cli_production::benchmark_run(root, fallow_config::CommandKind::Security, threads)?;
     let files: &[PathBuf] = &[];
     let opts = SecurityOptions {
+        selection: fallow_types::finding_filter_set::Selection::default(),
         root,
         run: &run,
         output: OutputFormat::Json,
@@ -287,6 +290,7 @@ pub fn create_security_survivors_benchmark_corpus(
         crate::cli_production::benchmark_run(root, fallow_config::CommandKind::Security, threads)?;
     let files: &[PathBuf] = &[];
     let opts = SecurityOptions {
+        selection: fallow_types::finding_filter_set::Selection::default(),
         root,
         run: &run,
         output: OutputFormat::Json,
@@ -412,18 +416,8 @@ pub fn benchmark_security_blind_spots_json(
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
         elapsed_ms: ElapsedMs(0),
         config: SecurityOutputConfig {
-            rules: SecurityOutputRulesConfig {
-                security_client_server_leak: SecurityRuleSeverityConfig {
-                    configured: Severity::Off,
-                    effective: Severity::Warn,
-                },
-                security_sink: SecurityRuleSeverityConfig {
-                    configured: Severity::Off,
-                    effective: Severity::Warn,
-                },
-            },
-            categories_include: None,
-            categories_exclude: None,
+            rules: std::collections::BTreeMap::new(),
+            candidates: Vec::new(),
         },
         meta: None,
         gate: None,
@@ -867,6 +861,7 @@ impl SecurityHost for SecurityOptions<'_> {
 fn build_security_command_output(opts: &SecurityOptions<'_>) -> Result<SecurityRun, ExitCode> {
     validate_security_output(opts.output)?;
     let options = engine::SecurityOptions {
+        selection: opts.selection,
         analysis: AnalysisOptions {
             threads: Some(opts.threads),
             no_cache: opts.flags.contains(SecurityFlags::NO_CACHE),

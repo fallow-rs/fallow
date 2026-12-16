@@ -717,6 +717,11 @@ fn collect_health_suppress_line_anchors(
     anchors: &mut BTreeMap<SuppressAnchor, Vec<String>>,
 ) {
     for finding in &report.findings {
+        // Sibling thresholds have separate suppress actions. Only combine
+        // them with other families already anchored at this location.
+        if !anchors.contains_key(&suppress_anchor(&finding.path, finding.line)) {
+            continue;
+        }
         collect_health_action_kinds(
             &finding.violation.path,
             finding.violation.line,

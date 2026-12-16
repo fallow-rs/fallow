@@ -449,6 +449,7 @@ fn dispatch_security_command(
     dispatch: &DispatchContext<'_>,
 ) -> ExitCode {
     let crate::cli_args::SecurityArgs {
+        selectors,
         subcommand,
         runtime_coverage,
         min_invocations_hot,
@@ -485,6 +486,7 @@ fn dispatch_security_command(
     run_security_blind_spots_or_default(
         dispatch,
         &SecurityRunInputs {
+            selection: selectors.0,
             scoped_files: &scoped_files,
             subcommand: &subcommand,
             runtime_coverage: runtime_coverage.as_deref(),
@@ -500,6 +502,7 @@ fn dispatch_security_command(
 /// Inputs threaded from the security dispatcher into the run step. Borrows the
 /// scoped file list and subcommand so they outlive the `SecurityOptions`.
 struct SecurityRunInputs<'a> {
+    selection: fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>,
     scoped_files: &'a [PathBuf],
     subcommand: &'a Option<SecuritySubcommand>,
     runtime_coverage: Option<&'a Path>,
@@ -533,6 +536,7 @@ fn run_security_blind_spots_or_default(
     }
     dispatch.run_resolved(|run| {
         let opts = security::SecurityOptions {
+            selection: inputs.selection,
             root: dispatch.root,
             run,
             output: dispatch.output,
@@ -811,6 +815,7 @@ fn dispatch_health_command(
     dispatch: &DispatchContext<'_>,
 ) -> ExitCode {
     let crate::cli_args::HealthArgs {
+        selectors,
         max_cyclomatic,
         max_cognitive,
         max_crap,
@@ -861,6 +866,7 @@ fn dispatch_health_command(
     let ownership = ownership || ownership_emails.is_some();
     let hotspots = hotspots || ownership;
     let args = HealthDispatchArgs {
+        selection: selectors.0,
         max_cyclomatic,
         max_cognitive,
         max_crap,
@@ -1475,6 +1481,7 @@ fallow_types::flag_set! {
 }
 
 struct HealthDispatchArgs<'a> {
+    selection: fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>,
     max_cyclomatic: Option<u16>,
     max_cognitive: Option<u16>,
     max_crap: Option<f64>,
@@ -1661,6 +1668,7 @@ fn run_health_dispatch(
     resolved_run: &ResolvedRun,
     baseline: Option<&Path>,
 ) -> ExitCode {
+    use fallow_engine::health::DerivedHealthSections as Sections;
     let cli = dispatch.cli;
     let (output, quiet, fail_on_findings) =
         (dispatch.output, dispatch.quiet, dispatch.fail_on_findings);
@@ -1681,6 +1689,7 @@ fn run_health_dispatch(
     let production = *health.production().value();
     health::run_health(
         &HealthOptions {
+            selection: args.selection,
             root: dispatch.root,
             config_path: &cli.config,
             output,
@@ -1691,27 +1700,20 @@ fn run_health_dispatch(
                 ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
                 USE_SHARED_DIFF_INDEX: true,
                 BASELINE_MODE_EXPLICIT: cli.baseline_mode.is_some(),
-                COMPLEXITY: sections
-                    .contains(fallow_engine::health::DerivedHealthSections::COMPLEXITY),
-                FILE_SCORES: sections
-                    .contains(fallow_engine::health::DerivedHealthSections::FILE_SCORES),
-                COVERAGE_GAPS: sections
-                    .contains(fallow_engine::health::DerivedHealthSections::COVERAGE_GAPS),
-                SHALLOW_DIRECTORIES: sections
-                    .contains(fallow_engine::health::DerivedHealthSections::SHALLOW_DIRECTORIES,),
-                CONFIG_ACTIVATES_COVERAGE_GAPS: !sections
-                    .contains(fallow_engine::health::DerivedHealthSections::ANY_SECTION),
-                HOTSPOTS: sections.contains(fallow_engine::health::DerivedHealthSections::HOTSPOTS),
+                COMPLEXITY: sections.contains(Sections::COMPLEXITY),
+                FILE_SCORES: sections.contains(Sections::FILE_SCORES),
+                COVERAGE_GAPS: sections.contains(Sections::COVERAGE_GAPS),
+                SHALLOW_DIRECTORIES: sections.contains(Sections::SHALLOW_DIRECTORIES,),
+                CONFIG_ACTIVATES_COVERAGE_GAPS: !sections.contains(Sections::ANY_SECTION),
+                HOTSPOTS: sections.contains(Sections::HOTSPOTS),
                 OWNERSHIP: run.ownership,
-                TARGETS: sections.contains(fallow_engine::health::DerivedHealthSections::TARGETS),
-                CSS: sections.contains(fallow_engine::health::DerivedHealthSections::CSS),
-                CSS_DEEP: sections.contains(fallow_engine::health::DerivedHealthSections::CSS),
-                FORCE_FULL: sections
-                    .contains(fallow_engine::health::DerivedHealthSections::FORCE_FULL),
-                SCORE_ONLY_OUTPUT: sections
-                    .contains(fallow_engine::health::DerivedHealthSections::SCORE_ONLY_OUTPUT),
+                TARGETS: sections.contains(Sections::TARGETS),
+                CSS: sections.contains(Sections::CSS),
+                CSS_DEEP: sections.contains(Sections::CSS),
+                FORCE_FULL: sections.contains(Sections::FORCE_FULL),
+                SCORE_ONLY_OUTPUT: sections.contains(Sections::SCORE_ONLY_OUTPUT),
                 ENFORCE_COVERAGE_GAP_GATE: true,
-                SCORE: sections.contains(fallow_engine::health::DerivedHealthSections::SCORE),
+                SCORE: sections.contains(Sections::SCORE),
                 EXPLAIN: cli.explain,
                 SUMMARY: cli.summary,
                 TREND: args.flags.contains(HealthDispatchArgsFlags::TREND),

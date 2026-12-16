@@ -11,7 +11,7 @@
 //! declares. Each other format must report the findings of the rule one to
 //! one: each finding in the same file and on the same line, and no finding
 //! that SARIF does not have. A compact tag that more than one rule writes
-//! (for example `high-complexity:`) is the one exception: a compact line of
+//! (for example `stale-suppression:`) is the one exception: a compact line of
 //! another rule can have that tag, so the test allows extra lines there. The LSP is not part of this test: the CLI test crate does not
 //! depend on `fallow-lsp`.
 
@@ -111,10 +111,6 @@ const COMPACT_TAGS: &[(&str, &str, usize)] = &[
     ("dev-dependency-in-production", "dev-dep-in-prod", 0),
     ("feature-flag", "feature-flag-env", 0),
     ("flag-retirement-candidate", "flag-retire", 1),
-    ("high-cognitive-complexity", "high-complexity", 0),
-    ("high-crap-score", "high-complexity", 0),
-    ("high-cyclomatic-complexity", "high-complexity", 0),
-    ("long-file", "high-complexity", 0),
     ("missing-suppression-reason", "stale-suppression", 0),
     ("test-only-dependency", "test-only-dep", 0),
     ("type-only-dependency", "type-only-dep", 0),
@@ -295,7 +291,6 @@ const JSON_ROWS: &[(&str, &str)] = &[
     ("feature-flag", "/feature_flags"),
     ("flag-retirement-candidate", "/retirement/flags"),
     ("high-cognitive-complexity", "/findings"),
-    ("high-complexity", "/findings"),
     ("high-crap-score", "/findings"),
     ("high-cyclomatic-complexity", "/findings"),
     ("long-file", "/findings"),

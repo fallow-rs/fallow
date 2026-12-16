@@ -73,7 +73,6 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
 
     match result {
         Ok(Some((config, path))) => {
-            crate::runtime_support::warn_unknown_security_categories(&config.security);
             if let Err(errors) = config.validate_resolved_boundaries(input.root) {
                 let joined = errors
                     .iter()

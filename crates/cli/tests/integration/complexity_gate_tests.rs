@@ -6,7 +6,7 @@
 //! The `complexity-*` rules decide if a complexity finding blocks.
 //!
 //! The health thresholds decide if a finding exists. The rules
-//! `complexity-cyclomatic`, `complexity-cognitive` and `complexity-crap`
+//! `high-cyclomatic-complexity`, `high-cognitive-complexity` and `high-crap-score`
 //! decide if it fails the run. The most severe rule of the kinds that
 //! contributed wins, and `off` on all contributing kinds drops the finding.
 //! The gate severity sets the level in github-annotations, SARIF and
@@ -54,24 +54,24 @@ const DEFAULT_RULES: &str = r#"{
 
 const CRAP_WARN: &str = r#"{
   "entry": ["src/**/*.ts"],
-  "rules": { "complexity-crap": "warn" },
+  "rules": { "high-crap-score": "warn" },
   "health": { "maxCyclomatic": 50, "maxCognitive": 50, "maxCrap": 10 }
 }
 "#;
 
 const LEGACY_WARN: &str = r#"{
-  "rules": { "complexity-cyclomatic": "error" },
+  "rules": { "high-cyclomatic-complexity": "error" },
   "entry": ["src/**/*.ts"],
   "health": { "maxCyclomatic": 5, "maxCognitive": 50, "maxCrap": 1000 },
   "overrides": [
-    { "files": ["src/legacy/**"], "rules": { "complexity-cyclomatic": "warn" } }
+    { "files": ["src/legacy/**"], "rules": { "high-cyclomatic-complexity": "warn" } }
   ]
 }
 "#;
 
 const MIXED: &str = r#"{
   "entry": ["src/**/*.ts"],
-  "rules": { "complexity-cyclomatic": "warn", "complexity-crap": "error" },
+  "rules": { "high-cyclomatic-complexity": "warn", "high-crap-score": "error" },
   "health": { "maxCyclomatic": 5, "maxCognitive": 50, "maxCrap": 10 }
 }
 "#;
@@ -79,9 +79,9 @@ const MIXED: &str = r#"{
 const ALL_OFF: &str = r#"{
   "entry": ["src/**/*.ts"],
   "rules": {
-    "complexity-cyclomatic": "off",
-    "complexity-cognitive": "off",
-    "complexity-crap": "off"
+    "high-cyclomatic-complexity": "off",
+    "high-cognitive-complexity": "off",
+    "high-crap-score": "off"
   },
   "health": { "maxCyclomatic": 5, "maxCognitive": 5, "maxCrap": 10 }
 }
@@ -320,14 +320,19 @@ fn an_override_lowers_one_directory_while_another_stays_error() {
 }
 
 #[test]
-fn the_most_severe_contributing_rule_wins() {
+fn each_exceeded_rule_keeps_its_severity() {
     let dir = project(MIXED, &[(CORE, RISKY)]);
     let health = run("health", dir.path(), "json", &[]);
     let envelope = crate::common::parse_analysis(&health);
-    let finding = health_finding(&envelope["findings"], CORE);
-
-    assert_eq!(finding["exceeded"], "cyclomatic_crap");
-    assert_eq!(finding["effective_severity"], "error");
+    let findings = envelope["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    for (metric, level) in [("cyclomatic", "warn"), ("crap", "error")] {
+        let row = findings
+            .iter()
+            .find(|row| row["exceeded"] == metric)
+            .unwrap();
+        assert_eq!(row["effective_severity"], level);
+    }
     assert_eq!(health.code, 1);
 }
 
@@ -409,9 +414,9 @@ fn an_off_rule_keeps_the_outstanding_dimensions_of_a_threshold_override() {
     let config = r#"{
   "entry": ["src/**/*.ts"],
   "rules": {
-    "complexity-cyclomatic": "off",
-    "complexity-cognitive": "off",
-    "complexity-crap": "off"
+    "high-cyclomatic-complexity": "off",
+    "high-cognitive-complexity": "off",
+    "high-crap-score": "off"
   },
   "health": {
     "maxCyclomatic": 5,

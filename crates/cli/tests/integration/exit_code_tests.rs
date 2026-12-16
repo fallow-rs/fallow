@@ -169,7 +169,7 @@ fn human_explain_adds_inline_descriptions_for_analysis_commands() {
     assert!(
         health
             .stdout
-            .contains("Description: A function exceeds both the cyclomatic and cognitive"),
+            .contains("Description: McCabe cyclomatic complexity exceeds the configured threshold"),
         "health --explain should describe health sections, stdout:\n{}",
         health.stdout
     );
@@ -293,7 +293,7 @@ fn health_json_reports_not_checked_framework_detectors() {
 }
 
 /// Run bare `fallow` on the `coverage-gaps` fixture with the given
-/// `coverage-gap` severity. The dead-code rules are off, so only the health
+/// `coverage-gaps` severity. The dead-code rules are off, so only the health
 /// section can decide the exit code.
 fn run_combined_with_coverage_gaps_rule(severity: &str, args: &[&str]) -> CommandOutput {
     let dir = tempfile::tempdir().expect("create temp dir");
@@ -303,7 +303,7 @@ fn run_combined_with_coverage_gaps_rule(severity: &str, args: &[&str]) -> Comman
         format!(
             r#"{{
   "rules": {{
-    "coverage-gap": "{severity}",
+    "coverage-gaps": "{severity}",
     "unused-file": "off",
     "unused-dependency": "off",
     "unused-export": "off",
@@ -332,11 +332,11 @@ fn combined_mode_reports_coverage_gaps_at_warn_without_failing() {
     let json = parse_json(&output);
     assert!(
         json["health"].get("coverage_gaps").is_some(),
-        "an enabled coverage-gap rule must reach the health section of bare fallow"
+        "an enabled coverage-gaps rule must reach the health section of bare fallow"
     );
     assert!(
         json["gate_outcomes"].get("health-coverage-gaps").is_none(),
-        "a warn rule arms no coverage-gap gate"
+        "a warn rule arms no coverage-gaps gate"
     );
 }
 
@@ -345,7 +345,7 @@ fn combined_mode_fails_on_coverage_gaps_at_error() {
     let human = run_combined_with_coverage_gaps_rule("error", &["--quiet"]);
     assert_eq!(
         human.code, 1,
-        "bare fallow must fail like `fallow health` when coverage-gap is error, stderr:\n{}",
+        "bare fallow must fail like `fallow health` when coverage-gaps is error, stderr:\n{}",
         human.stderr
     );
 
@@ -362,7 +362,7 @@ fn combined_mode_fails_on_coverage_gaps_at_error() {
     );
     assert_eq!(
         enforced.code, 1,
-        "--fail-on-findings must fail the combined machine run on the coverage-gap gate"
+        "--fail-on-findings must fail the combined machine run on the coverage-gaps gate"
     );
     assert_eq!(
         parse_json(&enforced)["gate_outcomes"]["health-coverage-gaps"]["enforced"],

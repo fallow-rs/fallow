@@ -158,6 +158,8 @@ struct FeatureFlagsOptions {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ComplexityOptions {
+    only_rules: Option<Vec<String>>,
+    skip_rules: Option<Vec<String>>,
     runtime_coverage: Option<String>,
     min_invocations_hot: Option<u64>,
     min_observation_volume: Option<u32>,
@@ -668,6 +670,12 @@ impl ToApiOptions for ComplexityOptions {
     fn to_api(self, env: EnvSnapshot) -> napi::Result<api::ComplexityOptions> {
         let value = self;
         Ok(api::ComplexityOptions {
+            selection: fallow_types::mcp_manifest::rule_selection(
+                value.only_rules.as_deref(),
+                value.skip_rules.as_deref(),
+                fallow_types::rules::RuleSurface::Health,
+            )
+            .map_err(|error| selection_error(&error))?,
             runtime_coverage: value.runtime_coverage.map(Into::into).map(|path| {
                 fallow_engine::health::RuntimeCoverageOptions {
                     path,

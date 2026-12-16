@@ -73,7 +73,7 @@ where
 {
     let start = Instant::now();
     let HealthPipelineRunInputs {
-        config,
+        mut config,
         files,
         modules,
         config_ms,
@@ -88,6 +88,7 @@ where
         workspaces,
         workspace_diagnostics,
     } = input;
+    apply_selection(opts, &mut config);
     let modules = modules.as_ref();
     let timings = HealthPipelineTimings {
         config: config_ms,
@@ -175,3 +176,43 @@ where
 #[cfg(test)]
 #[path = "execute_tests.rs"]
 mod execute_tests;
+
+fn apply_selection(options: &HealthOptions<'_>, config: &mut fallow_config::ResolvedConfig) {
+    use fallow_config::Severity;
+    use fallow_types::rules::Rule;
+    let selected = options.selection.selected();
+    let flag = options
+        .flags
+        .contains(super::HealthExecutionFlags::COVERAGE_GAPS);
+    for (rule, level) in [
+        (Rule::UntestedFile, config.rules.untested_file),
+        (Rule::UntestedExport, config.rules.untested_export),
+    ] {
+        let requested = flag || options.selection.explicit().contains(rule);
+        config.rules.disabled_coverage.insert_if(
+            rule,
+            !selected.contains(rule) || (level == Severity::Off && !requested),
+        );
+    }
+    macro_rules! select {
+        ($($rule:ident => $field:ident,)*) => {$(
+            if !selected.contains(Rule::$rule) {
+                config.rules.$field=Severity::Off;
+                for entry in &mut config.overrides {entry.rules.$field=Some(Severity::Off);}
+            }
+        )*};
+    }
+    select! {
+        HighCyclomaticComplexity=>complexity_cyclomatic,
+        HighCognitiveComplexity=>complexity_cognitive,
+        HighCrapScore=>complexity_crap,
+        LongFile=>complexity_file_lines,
+        UntestedFile=>untested_file,
+        UntestedExport=>untested_export,
+        CssTokenDrift=>css_token_drift,
+        CssSelectorComplexity=>css_selector_complexity,
+        CssDuplicateBlock=>css_duplicate_block,
+        CssBrokenReference=>css_broken_reference,
+        CssDeadSurface=>css_dead_surface,
+    }
+}

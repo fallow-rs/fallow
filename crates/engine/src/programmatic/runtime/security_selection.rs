@@ -14,7 +14,11 @@ pub(super) fn select_findings(
     config: &ResolvedConfig,
     findings: &mut Vec<SecurityFinding>,
 ) -> super::ProgrammaticResult<()> {
-    let categories = config.security.categories.as_ref();
+    let categories = fallow_types::rules::resolve_rule_names(
+        config.security.candidates.iter().map(String::as_str),
+        fallow_types::rules::RuleSurface::Security,
+    )
+    .map_err(input_error)?;
     let fail_on_any = opts.gate.is_some() || opts.flags.contains(SecurityFlags::FAIL_ON_FINDINGS);
     let check_severity = !fail_on_any && fallow_security::security_rules_can_error(config);
     let mut removed_failure = false;
@@ -38,7 +42,7 @@ pub(super) fn select_findings(
     });
     if removed_failure && !retained_failure {
         return Err(input_error(
-            "The v4 security defaults would omit all findings that fail this gate. Use --candidates to keep the v3 scan or set security.categories.include to select categories.",
+            "The v4 security defaults would omit all findings that fail this gate. Use --candidates to keep the v3 scan or set security.candidates to select categories.",
         ));
     }
     Ok(())

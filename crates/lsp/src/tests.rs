@@ -606,69 +606,9 @@ fn diagnostic_rules_keep_user_order_and_labels() {
     // change to the editor contract, so update it on purpose only.
     assert_eq!(
         codes,
-        [
-            "code-duplication",
-            "unused-file",
-            "unused-export",
-            "unused-type",
-            "private-type-leak",
-            "unused-dependency",
-            "unused-dev-dependency",
-            "unused-optional-dependency",
-            "unused-enum-member",
-            "unused-class-member",
-            "unused-protected-class-member",
-            "namespace-escape",
-            "test-only-export",
-            "low-signal-test",
-            "unused-namespace-member",
-            "unused-store-member",
-            "unresolved-import",
-            "unlisted-dependency",
-            "unlisted-binary",
-            "duplicate-export",
-            "duplicate-export-alias",
-            "type-only-dependency",
-            "test-only-dependency",
-            "dev-dependency-in-production",
-            "circular-dependency",
-            "re-export-cycle",
-            "package-cycle",
-            "boundary-violation",
-            "boundary-coverage",
-            "boundary-call-violation",
-            "policy-violation",
-            "invalid-client-export",
-            "mixed-client-server-barrel",
-            "misplaced-directive",
-            "unprovided-inject",
-            "unrendered-component",
-            "unused-component-prop",
-            "absent-component-prop",
-            "constant-parameter",
-            "unused-component-emit",
-            "unused-component-input",
-            "unused-component-output",
-            "unused-svelte-event",
-            "unused-server-action",
-            "unused-load-data-key",
-            "unused-effect-layer",
-            "unused-tagged-error",
-            "unproduced-catch-tag",
-            "route-collision",
-            "dynamic-segment-name-conflict",
-            "stale-suppression",
-            "unused-catalog-entry",
-            "empty-catalog-group",
-            "unresolved-catalog-reference",
-            "unused-dependency-override",
-            "misconfigured-dependency-override",
-            "security-sink",
-            "security-client-server-leak",
-            "prop-drilling",
-            "thin-wrapper",
-            "duplicate-prop-shape",
-        ]
+        include_str!("diagnostic_codes.txt")
+            .lines()
+            .collect::<Vec<_>>()
     );
     assert_eq!(
         rules
@@ -1854,7 +1794,7 @@ fn analyze_project_root_drops_inline_complexity_when_the_rules_are_off() {
     write_inline_complexity_fixture(root);
     std::fs::write(
         root.join(".fallowrc.jsonc"),
-        r#"{"health":{"maxCyclomatic":2,"maxCognitive":2},"rules":{"complexity-cyclomatic":"off","complexity-cognitive":"off"}}"#,
+        r#"{"health":{"maxCyclomatic":2,"maxCognitive":2},"rules":{"high-cyclomatic-complexity":"off","high-cognitive-complexity":"off"}}"#,
     )
     .expect("write config");
 
@@ -1886,7 +1826,7 @@ fn analyze_project_root_applies_rule_overrides_to_inline_complexity() {
     .expect("write index");
     std::fs::write(
         root.join(".fallowrc.jsonc"),
-        r#"{"health":{"maxCyclomatic":2,"maxCognitive":2},"overrides":[{"files":["src/legacy/**"],"rules":{"complexity-cyclomatic":"off","complexity-cognitive":"off"}}]}"#,
+        r#"{"health":{"maxCyclomatic":2,"maxCognitive":2},"overrides":[{"files":["src/legacy/**"],"rules":{"high-cyclomatic-complexity":"off","high-cognitive-complexity":"off"}}]}"#,
     )
     .expect("write config");
 
@@ -1966,12 +1906,12 @@ fn make_diagnostic() -> Diagnostic {
     }
 }
 
-/// Whether a `publishDiagnostics` params payload carries a `security-sink`
+/// Whether a `publishDiagnostics` params payload carries a `dangerous-html`
 /// coded diagnostic. Extracted to keep the delivery test's loop flat.
 fn pushed_diagnostics_have_security_sink(params: &serde_json::Value) -> bool {
     params["diagnostics"]
         .as_array()
-        .is_some_and(|items| items.iter().any(|d| d["code"] == json!("security-sink")))
+        .is_some_and(|items| items.iter().any(|d| d["code"] == json!("dangerous-html")))
 }
 
 #[test]
@@ -2570,8 +2510,17 @@ fn attach_changed_since_data_leaves_non_object_data_intact() {
 fn rule_mapping_codes_are_singular() {
     for rule in fallow_types::finding_meta::diagnostic_finding_metas() {
         assert!(
-            // `alias` is a singular word that ends in `s`.
-            !rule.code.ends_with('s') || rule.code.ends_with("ss") || rule.code.ends_with("alias"),
+            // Some names refer to a setting or a list of options.
+            !rule.code.ends_with('s')
+                || rule.code.ends_with("ss")
+                || matches!(
+                    rule.code,
+                    "duplicate-export-alias"
+                        | "electron-unsafe-webpreferences"
+                        | "mysql-multiple-statements"
+                        | "permissive-cors"
+                        | "jwt-verify-missing-algorithms"
+                ),
             "Diagnostic code '{}' should be singular",
             rule.code
         );
@@ -2957,7 +2906,7 @@ async fn security_diagnostics_push_when_client_never_pulls() {
     // advertises pull-diagnostics `refreshSupport` but never findings a
     // `textDocument/diagnostic` (fallow's own VS Code extension does
     // exactly this). Delivery keys on the OBSERVED pull, so the new
-    // `security-sink` code rides the push path like any other. This locks
+    // `dangerous-html` code rides the push path like any other. This locks
     // the exact path that silently blanked once (issue #891 / rec 4).
     let (mut service, socket) = LspService::build(FallowLspServer::new).finish();
     let initialize = Request::build("initialize")
@@ -5611,7 +5560,7 @@ fn component_health_hints_carry_the_json_finding_id() {
 
 /// The security id that `fallow security --format json` reports for the
 /// `eval` candidate below: the FNV-1a 64 digest of
-/// `security/code-injection:src/index.ts:2:9`.
+/// `fallow/code-injection:src/index.ts:2:9`.
 const CLI_SECURITY_FINDING_ID: &str = "0cf02d65349bc7dc";
 
 #[test]
@@ -5626,7 +5575,7 @@ fn analyzed_security_diagnostics_carry_the_cli_finding_id() {
     .expect("write package.json");
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"rules":{"security-sink":"warn"}}"#,
+        r#"{"rules":{"code-injection":"warn"}}"#,
     )
     .expect("write config");
     std::fs::write(
@@ -5667,7 +5616,7 @@ fn analyzed_security_diagnostics_carry_the_cli_finding_id() {
         .find(|d| {
             d.code
                 == Some(ls_types::NumberOrString::String(
-                    "security-sink".to_string(),
+                    "code-injection".to_string(),
                 ))
         })
         .expect("the security diagnostic is published");

@@ -477,7 +477,6 @@ fn resolve_with(
     let notices = super::notices::run_notices(&super::notices::NoticeInput {
         root: root.value(),
         env: &env,
-        file: &file,
         config_file: &config_file,
         fallback: fallback.as_ref(),
         audit_base_given: inputs.audit_base.is_some(),

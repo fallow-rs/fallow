@@ -883,8 +883,8 @@ mod tests {
         );
         assert_eq!(suppressions[1].line, 2);
         assert_eq!(
-            suppressions[1].finding_kind_target(),
-            Some(Rule::Complexity)
+            suppressions[1].target_token().as_deref(),
+            Some("complexity")
         );
     }
 
@@ -900,8 +900,8 @@ mod tests {
         );
         assert_eq!(suppressions[1].line, 2);
         assert_eq!(
-            suppressions[1].finding_kind_target(),
-            Some(Rule::Complexity)
+            suppressions[1].target_token().as_deref(),
+            Some("complexity")
         );
     }
 
@@ -1084,8 +1084,8 @@ mod tests {
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 0);
         assert_eq!(
-            suppressions[0].finding_kind_target(),
-            Some(Rule::Complexity)
+            suppressions[0].target_token().as_deref(),
+            Some("complexity")
         );
     }
 
@@ -1108,8 +1108,8 @@ mod tests {
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 2);
         assert_eq!(
-            suppressions[0].finding_kind_target(),
-            Some(Rule::Complexity)
+            suppressions[0].target_token().as_deref(),
+            Some("complexity")
         );
     }
 

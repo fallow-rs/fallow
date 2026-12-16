@@ -1,6 +1,6 @@
 //! Integration coverage for opt-in hardcoded-secret candidates.
 
-use fallow_config::{SecurityCategories, SecurityConfig, Severity};
+use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFindingKind};
 
 use super::common::{create_config_with_rules, fixture_path};
@@ -11,15 +11,9 @@ const CATEGORY: &str = "hardcoded-secret";
 fn analyze_with_category(include: bool, exclude: bool) -> AnalysisResults {
     let root = fixture_path(FIXTURE);
     let mut config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
-    config.security = SecurityConfig {
-        categories: Some(SecurityCategories {
-            include: include.then(|| vec![CATEGORY.to_string()]),
-            exclude: exclude.then(|| vec![CATEGORY.to_string()]),
-        }),
-        request_receivers: Vec::new(),
-    };
+    config.rules.security.hardcoded_secret = (include && !exclude).then_some(Severity::Warn);
     crate::run(&config).expect("analysis should succeed")
 }
 

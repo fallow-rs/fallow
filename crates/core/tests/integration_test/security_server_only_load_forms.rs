@@ -5,7 +5,6 @@
 //! React Router route per form. Each route reaches `node:fs` or
 //! `next/headers` through one module of `app/utils/`, or loads it itself.
 
-use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFinding};
 
 use super::common::{create_config_with_rules, fixture_path};
@@ -15,7 +14,7 @@ const SERVER_ONLY: &str = "server-only-import";
 fn analyze_fixture() -> AnalysisResults {
     let root = fixture_path("security-react-router-server-only-forms");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_client_server_leak = Severity::Warn;
+        super::common::enable_security_group(rules, "server-leaks");
     });
     crate::run(&config).expect("analysis should succeed")
 }

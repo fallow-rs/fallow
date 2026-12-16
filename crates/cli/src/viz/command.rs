@@ -318,6 +318,7 @@ fn viz_health_options<'a>(
     coverage_root: Option<&'a Path>,
 ) -> HealthExecutionOptions<'a> {
     HealthExecutionOptions {
+        selection: fallow_types::finding_filter_set::Selection::default(),
         root: opts.root,
         config_path: opts.config_path,
         output: OutputFormat::Human,

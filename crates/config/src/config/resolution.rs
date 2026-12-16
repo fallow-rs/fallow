@@ -192,7 +192,7 @@ pub struct ConfigOverride {
     ///
     /// For most other rules, an override cannot turn on detection if the rule
     /// is `off` at the top level.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::rules::deserialize_override_rules")]
     pub rules: PartialRulesConfig,
 }
 
@@ -1541,15 +1541,13 @@ impl ResolvedConfig {
     /// cache records which entries hold them.
     #[must_use]
     pub fn reads_security_facts(&self) -> bool {
-        let on = |severity: crate::Severity| severity != crate::Severity::Off;
         self.runtime
             .contains(ResolvedConfigFlags::SECURITY_FACTS_REQUESTED)
-            || on(self.rules.security_sink)
-            || on(self.rules.security_client_server_leak)
-            || self.overrides.iter().any(|overrides| {
-                overrides.rules.security_sink.is_some_and(on)
-                    || overrides.rules.security_client_server_leak.is_some_and(on)
-            })
+            || self.rules.security.enabled()
+            || self
+                .overrides
+                .iter()
+                .any(|entry| entry.rules.security.enabled())
     }
 
     /// Whether the run reads the component contracts of the modules: the

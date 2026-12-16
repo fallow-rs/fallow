@@ -112,6 +112,14 @@ struct HealthArgsBuilder<'a> {
 impl HealthArgsBuilder<'_> {
     fn build(mut self) -> Vec<String> {
         self.push_global_scope();
+        for (flag, names) in [
+            ("--only-rules", &self.params.only_rules),
+            ("--skip-rules", &self.params.skip_rules),
+        ] {
+            if let Some(names) = names {
+                self.args.push(format!("{flag}={}", names.join(",")));
+            }
+        }
         self.push_thresholds();
         self.push_sort_and_diff();
         self.push_analysis_sections();
@@ -367,6 +375,11 @@ pub(super) fn health_options_from_params(
         cancellation,
     );
     Ok(ComplexityOptions {
+        selection: super::analyze::selection(
+            params.only_rules.as_deref(),
+            params.skip_rules.as_deref(),
+            fallow_types::rules::RuleSurface::Health,
+        )?,
         runtime_coverage: non_empty_path(params.runtime_coverage.as_deref()).map(|path| {
             fallow_engine::health::RuntimeCoverageOptions {
                 path,

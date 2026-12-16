@@ -453,7 +453,7 @@ fn added_suppression_evidence(finding: &DiffRiskFinding) -> String {
         .kinds
         .iter()
         .map(String::as_str)
-        .filter(|kind| kind.starts_with("security-"))
+        .filter(|kind| fallow_types::security_rules::is_v4_security_rule_name(kind))
         .collect();
     format!(
         "{} added ({}, no reason)",

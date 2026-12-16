@@ -89,3 +89,71 @@ fn migrated_scripts_select_the_v3_rules() {
         assert_eq!(run(old), run(new), "{old} => {new}");
     }
 }
+
+#[test]
+fn one_ranked_function_can_have_two_independent_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"example","main":"index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join(".fallowrc.json"), r#"{
+        "health":{"maxCyclomatic":1,"maxCognitive":1},
+        "rules":{"high-cyclomatic-complexity":"error","complexity":"off","high-cognitive-complexity":"warn"}
+    }"#).unwrap();
+    let run = |marker: &str, only: &str| {
+        std::fs::write(root.join("index.ts"), format!("{marker}\nexport function grade(x:number){{ if (x>0){{if(x>3){{return x}}}}return 0 }}")).unwrap();
+        let out = run_fallow_in_root(
+            "health",
+            root,
+            &[
+                "--top",
+                "1",
+                "--format",
+                "json",
+                "--quiet",
+                "--only-rules",
+                only,
+            ],
+        );
+        (out.code, parse_json(&out))
+    };
+    let (code, both) = run("", "complexity");
+    assert_eq!(code, 1, "{both}");
+    assert_eq!(both["summary"]["functions_above_threshold"], 1);
+    assert_eq!(both["summary"]["total_findings"], 2);
+    for (i, (rule, level)) in [
+        ("high-cyclomatic-complexity", "error"),
+        ("high-cognitive-complexity", "warn"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let row = &both["findings"][i];
+        assert_eq!(row["rule"], rule);
+        assert_eq!(row["severity"], level);
+        assert!(
+            row["finding_id"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("f1:{rule}:"))
+        );
+        assert_eq!(both["summary"]["by_rule"][rule], 1);
+    }
+    let (code, one) = run(
+        "// fallow-ignore-next-line high-cyclomatic-complexity",
+        "complexity",
+    );
+    assert_eq!(code, 0, "{one}");
+    assert_eq!(one["summary"]["total_findings"], 1);
+    assert_eq!(one["findings"][0]["rule"], "high-cognitive-complexity");
+    let (_, none) = run("// fallow-ignore-next-line complexity", "complexity");
+    assert_eq!(none["summary"]["total_findings"], 0);
+    let (_, file) = run("", "untested-file");
+    assert_eq!(
+        file["summary"]["by_rule"],
+        serde_json::json!({"untested-file":1})
+    );
+}

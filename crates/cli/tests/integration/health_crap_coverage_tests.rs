@@ -19,7 +19,7 @@ fn project_with_partial_map() -> tempfile::TempDir {
     .expect("write package.json");
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"entry":["src/entry.js"],"rules":{"complexity-crap":"error"}}"#,
+        r#"{"entry":["src/entry.js"],"rules":{"high-crap-score":"error"}}"#,
     )
     .expect("write config");
     std::fs::create_dir(root.join("src")).expect("create src");

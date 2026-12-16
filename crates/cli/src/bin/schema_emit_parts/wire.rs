@@ -87,17 +87,33 @@ fn findings(
     for &(key, rule) in keys {
         let item = defs[targets[0]]["properties"][key]["items"].clone();
         let tag = match rule {
-            "security" => json!({"enum":["security-sink","security-client-server-leak"]}),
+            "security" => {
+                json!({"enum": RULES.iter().filter(|m|m.surface()==Some(fallow_types::rules::RuleSurface::Security)).map(|m|m.code).collect::<Vec<_>>()})
+            }
             "styling" => {
                 json!({"enum": RULES.iter().filter(|m|m.code.starts_with("css-")).map(|m|m.code).collect::<Vec<_>>()})
             }
-            "complexity" => json!({"enum":["complexity","file-lines"]}),
+            "complexity" => {
+                json!({"enum":["high-cyclomatic-complexity","high-cognitive-complexity","high-crap-score","long-file"]})
+            }
             "stale-suppression" => {
                 json!({"enum":["stale-suppression","missing-suppression-reason"]})
             }
             _ => json!({"const":rule}),
         };
         variants.push(variant(defs, &tag, &item, &severity)?);
+    }
+    if name == "HealthReportFinding" {
+        for (key, rule) in [("files", "untested-file"), ("exports", "untested-export")] {
+            let array = remove(&mut defs["CoverageGaps"], key)
+                .ok_or_else(|| format!("missing coverage {key}"))?;
+            variants.push(variant(
+                defs,
+                &json!({"const":rule}),
+                &array["items"],
+                &severity,
+            )?);
+        }
     }
     defs.insert(name.into(), json!({"oneOf":variants}));
     for target in targets {

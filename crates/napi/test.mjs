@@ -530,7 +530,7 @@ function cloneGroupKeys(report) {
 
 function healthKeys(report) {
   return report.findings
-    .map((item) => `${item.location.path}|${item.details.name}|${item.location.line}`)
+    .map((item) => `${item.rule}|${item.location.path}|${item.details.name}|${item.location.line}`)
     .toSorted();
 }
 
@@ -937,7 +937,10 @@ try {
         "unused-export|packages/b/src/complex.ts|unusedInB|",
         "unused-file|packages/a/src/orphan.ts||",
       ],
-      health: ["packages/b/src/complex.ts|classify|"],
+      health: [
+        "high-cognitive-complexity|packages/b/src/complex.ts|classify|",
+        "high-crap-score|packages/b/src/complex.ts|classify|",
+      ],
     },
     "workspace @parity/a": {
       deadCode: [
@@ -953,6 +956,14 @@ try {
     },
   };
   const wholeCloneGroup = ["packages/a/src/sum.ts:1-12 + packages/b/src/sum.ts:1-12"];
+
+  const health = { kind: "health", root: parityRoot, noCache: true };
+  assert.deepEqual(
+    (await analyze({ ...health, onlyRules: ["high-crap-score"] })).findings.map((row) => row.rule),
+    ["high-crap-score"],
+  );
+  assert.deepEqual((await analyze({ ...health, skipRules: ["complexity"] })).findings, []);
+  await assert.rejects(analyze({ ...health, onlyRules: [], skipRules: [] }), /either/);
 
   for (const scope of scopes) {
     const options = { root: parityRoot, noCache: true, ...scope.napi };

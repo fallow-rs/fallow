@@ -206,7 +206,12 @@ pub fn build_health_finding_actions(
     }
 
     if !ctx.opts.omit_suppress_line {
-        actions.push(build_suppress_action(violation, is_template, is_component));
+        let mut action = build_suppress_action(violation, is_template, is_component);
+        let code = violation.exceeded.rule_code().unwrap_or("complexity");
+        if let Some(comment) = &mut action.comment {
+            *comment = comment.replace("complexity", code);
+        }
+        actions.push(action);
     }
 
     actions
@@ -236,8 +241,8 @@ fn build_file_lines_actions(
     }];
     if !ctx.opts.omit_suppress_line {
         actions.push(suppress_file_action(
-            "Suppress with a file-level comment at the top of the file (the comment also hides the function complexity findings of the file)",
-            "// fallow-ignore-file complexity",
+            "Suppress with a file-level comment at the top of the file",
+            "// fallow-ignore-file long-file",
             "top-of-file",
         ));
     }

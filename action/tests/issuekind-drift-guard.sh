@@ -56,56 +56,19 @@ fallow_dead_code_schema_rows() {
     return
   fi
 
-  local repo_root bin rows target_dir
-  repo_root="$(cd "$GUARD_DIR/../.." && pwd)"
-  bin="${FALLOW_BIN:-}"
-  if [ -z "$bin" ]; then
-    # Cargo builds into $CARGO_TARGET_DIR when it is set, and into target/
-    # of the repository when it is not. A relative value is relative to the
-    # repository root, as in scripts/cargo-target.mjs.
-    target_dir="${CARGO_TARGET_DIR:-}"
-    case "$target_dir" in
-      "" | /*) ;;
-      *) target_dir="$repo_root/$target_dir" ;;
-    esac
-    for cand in ${target_dir:+"$target_dir/debug/fallow" "$target_dir/release/fallow"} \
-      "$repo_root/target/debug/fallow" "$repo_root/target/release/fallow"; do
-      if [ -x "$cand" ]; then bin="$cand"; break; fi
-    done
-  fi
-
-  rows=""
-  if [ -n "$bin" ] && [ -x "$bin" ] && command -v jq > /dev/null 2>&1; then
-    rows="$("$bin" schema 2>/dev/null \
-      | jq -r '
-        [.rules[] | select(.command == "dead-code")] as $rows
-        | if (($rows | length) > 0 and all($rows[]; has("result_key") and has("counts_in_total") and has("summary_label") and has("summary_docs_anchor"))) then
-            $rows[] | [
-              .id,
-              (.result_key // ""),
-              (.counts_in_total | tostring),
-              (.summary_label // ""),
-              (.summary_docs_anchor // "")
-            ] | @tsv
-          else
-            empty
-          end
-      ' 2>/dev/null)"
-  fi
-
-  if [ -z "$rows" ]; then
-    rows="$(fallow_dead_code_source_rows 2>/dev/null)"
-  fi
-
+  # This guard checks the extension's legacy collection adapter. Only the
+  # internal result metadata names those fields.
+  local rows
+  rows="$(fallow_dead_code_source_rows)" || return 1
   FALLOW_DEAD_CODE_SCHEMA_ROWS_CACHE="$rows"
   printf '%s\n' "$rows"
   [ -n "$rows" ]
 }
 
 issuekind_schema_field() {
-  local id="$1" field="$2" rows row_id row_key row_counts row_label row_anchor
+  local id="$1" field="$2" rows row_id row_key row_counts
   rows="$(fallow_dead_code_schema_rows)" || return 1
-  while IFS=$'\t' read -r row_id row_key row_counts row_label row_anchor; do
+  while IFS=$'\t' read -r row_id row_key row_counts; do
     [ -z "$row_id" ] && continue
     if [ "$row_id" != "$id" ]; then
       continue
@@ -113,8 +76,6 @@ issuekind_schema_field() {
     case "$field" in
       result_key) printf '%s\n' "$row_key" ;;
       counts_in_total) printf '%s\n' "$row_counts" ;;
-      summary_label) printf '%s\n' "$row_label" ;;
-      summary_docs_anchor) printf '%s\n' "$row_anchor" ;;
       *) return 1 ;;
     esac
     return 0
@@ -155,14 +116,12 @@ issuekind_diagnostic_code() {
   esac
 }
 
-# Resolve the canonical dead-code id list. Prefer `fallow schema` so the set is
-# command-tagged; fall back to the checked-in result metadata table so shell-only
-# guard runs still gate every counted serialized result key.
+# Resolve the canonical dead-code id list from the typed result metadata.
 fallow_dead_code_ids() {
-  local rows row_id _row_key _row_counts _row_label _row_anchor
+  local rows row_id _row_key _row_counts
   if rows="$(fallow_dead_code_schema_rows)" && [ -n "$rows" ]; then
-    echo "__SOURCE__ fallow schema or finding_meta.rs result metadata" >&2
-    while IFS=$'\t' read -r row_id _row_key _row_counts _row_label _row_anchor; do
+    echo "__SOURCE__ finding_meta_results.rs result metadata" >&2
+    while IFS=$'\t' read -r row_id _row_key _row_counts; do
       [ -n "$row_id" ] && printf '%s\n' "$row_id"
     done <<< "$rows"
     return 0
@@ -195,19 +154,8 @@ assert_issuekind_vscode_category_coverage() {
 
   while IFS= read -r id; do
     [ -z "$id" ] && continue
-    # Reuse the json-key map purely to classify dead-code vs non-dead-code: a
-    # successful mapping means a dead-code kind (must be in the catalog); a
-    # failed one is a non-dead-code kind carried by other catalogs.
     if ! key="$(issuekind_json_key "$id")"; then
-      # prop-drilling / thin-wrapper / duplicate-prop-shape are dead-code-tagged
-      # but CLI/JSON-only advisory health signals the LSP does not emit, so they
-      # carry no diagnostic CODE in DIAGNOSTIC_CATEGORIES (same treatment as the
-      # complexity / coverage-gap non-catalog kinds).
-      case "$id" in
-        security-* | code-duplication | complexity | coverage-gap | feature-flag | prop-drilling | thin-wrapper | duplicate-prop-shape)
-          skipped+=("$id") ;;
-        *) unmapped+=("$id") ;;
-      esac
+      unmapped+=("$id")
       continue
     fi
     # deprecated-export-in-use has no editor surface in v1: TypeScript already

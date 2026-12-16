@@ -17,6 +17,8 @@ pub enum SuppressToken {
 pub struct RuleDescriptor {
     /// Dense identity in this build.
     pub rule: Rule,
+    /// Inventory rows have no report finding.
+    pub inventory: bool,
     /// Permanent number. Never renumber a rule or reuse a retired number.
     pub number: u16,
     /// Canonical rule.
@@ -326,11 +328,12 @@ const fn hosts(
     rule: Rule,
     selector: Option<Selector>,
     code: &'static str,
+    category: &str,
     diagnostic: bool,
     shared: bool,
 ) -> HostCapabilities {
     use HostCapability::{Supported, Unavailable};
-    let cli = if rule_surface(rule, selector).is_some() {
+    let cli = if rule_surface(rule, selector, category).is_some() {
         Supported(code)
     } else {
         Unavailable("no-filter")
@@ -405,10 +408,10 @@ macro_rules! rules {
         /// All rule descriptors in schema order.
         pub const RULES: [RuleDescriptor; Rule::COUNT] = [
             $(RuleDescriptor {
-                rule: Rule::$variant, number: $number, code: $code, label: $label,
+                rule: Rule::$variant, inventory: matches!(Rule::$variant, Rule::SharedState | Rule::FeatureFlag), number: $number, code: $code, label: $label,
                 docs_category: $category,
                 selector: $selector, suppress: rules!(@suppress $scope, $code),
-                hosts: hosts(Rule::$variant, $selector, $code, $lsp, $shared),
+                hosts: hosts(Rule::$variant, $selector, $code, $category, $lsp, $shared),
             },)*
         ];
 
@@ -653,23 +656,231 @@ rules! {
         selector: Some(Selector::MisconfiguredDependencyOverrides), shared_mcp: false, lsp: true,
         suppress: None,
     }
-    SecuritySink = 500, "security-sink", "Security Sink Candidates", "security" {
-        selector: None, shared_mcp: false, lsp: true,
-        suppress: Line,
-    }
-    SecurityClientServerLeak = 501, "security-client-server-leak", "Security Client-Server Leaks", "security" {
+    ClientServerLeak = 502, "client-server-leak", "Client code reads a server secret", "security" {
         selector: None, shared_mcp: false, lsp: true,
         suppress: File,
     }
-    CoverageGap = 301, "coverage-gap", "Coverage Gaps", "health" {
+    ServerOnlyImport = 503, "server-only-import", "Client code imports a server-only module", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: File,
+    }
+    AngularTrustedHtml = 504, "angular-trusted-html", "Angular bypassSecurityTrust sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    CleartextTransport = 505, "cleartext-transport", "Cleartext transport URL", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    CodeInjection = 506, "code-injection", "Code injection sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    CommandInjection = 507, "command-injection", "OS command injection sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    DangerousHtml = 508, "dangerous-html", "Dangerous HTML sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    DeprecatedCipher = 509, "deprecated-cipher", "Deprecated cipher constructor", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    DomDocumentWrite = 510, "dom-document-write", "DOM document.write sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    DynamicModuleLoad = 511, "dynamic-module-load", "Dynamic module load sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    DynamicRegex = 512, "dynamic-regex", "Dynamic regular expression sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    ElectronUnsafeWebpreferences = 513, "electron-unsafe-webpreferences", "Unsafe Electron BrowserWindow preferences", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    HardcodedSecret = 514, "hardcoded-secret", "Hardcoded secret candidate", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    HeaderInjection = 515, "header-injection", "HTTP response header injection sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    InsecureCookie = 516, "insecure-cookie", "Insecure cookie options", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    InsecureRandomness = 517, "insecure-randomness", "Insecure randomness sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    InsecureTempFile = 518, "insecure-temp-file", "Predictable temporary file path", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    JqueryHtml = 519, "jquery-html", "jQuery .html() sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    JwtAlgNone = 520, "jwt-alg-none", "JWT alg none", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    JwtVerifyMissingAlgorithms = 521, "jwt-verify-missing-algorithms", "JWT verify missing algorithms allowlist", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    LlmCallInjection = 522, "llm-call-injection", "Untrusted input reaches an LLM call", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    MassAssignment = 523, "mass-assignment", "Mass assignment sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    MysqlMultipleStatements = 524, "mysql-multiple-statements", "MySQL multiple statements enabled", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    NextjsOpenRedirect = 525, "nextjs-open-redirect", "Next.js open redirect sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    NosqlInjection = 526, "nosql-injection", "NoSQL injection sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    OpenRedirect = 527, "open-redirect", "Open redirect sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    PathTraversal = 528, "path-traversal", "Path traversal sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    PermissiveCors = 529, "permissive-cors", "Permissive CORS policy", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    PostmessageWildcardOrigin = 530, "postmessage-wildcard-origin", "Wildcard postMessage target origin", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    PrototypePollution = 531, "prototype-pollution", "Prototype pollution sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    ReactRouterOpenRedirect = 532, "react-router-open-redirect", "React Router open redirect sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    RedosRegex = 533, "redos-regex", "ReDoS regex sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    RemixOpenRedirect = 534, "remix-open-redirect", "Remix open redirect sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    ResourceAmplification = 535, "resource-amplification", "Resource amplification sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    RouteSendFile = 536, "route-send-file", "Route file-send path traversal sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    SecretPiiLog = 537, "secret-pii-log", "Secret or PII logged", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    SecretToNetwork = 538, "secret-to-network", "Secret reaches a network request", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    SqlInjection = 539, "sql-injection", "SQL injection sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    Ssrf = 540, "ssrf", "Server-side request forgery sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    Ssti = 541, "ssti", "Server-side template injection sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    TemplateEscapeBypass = 542, "template-escape-bypass", "Template escape bypass sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    TlsValidationDisabled = 543, "tls-validation-disabled", "TLS validation disabled", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    UnsafeBufferAlloc = 544, "unsafe-buffer-alloc", "Unsafe Buffer allocation sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    UnsafeDeserialization = 545, "unsafe-deserialization", "Unsafe deserialization sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    WeakCrypto = 546, "weak-crypto", "Runtime-selectable crypto algorithm", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    WebviewInjection = 547, "webview-injection", "WebView injected-script sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    WorldWritablePermission = 548, "world-writable-permission", "World-writable chmod mode", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    XpathInjection = 549, "xpath-injection", "XPath injection sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    Xxe = 550, "xxe", "XML external entity (XXE) sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    ZipSlip = 551, "zip-slip", "Archive path-traversal (zip-slip) sink", "security" {
+        selector: None, shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    HighCyclomaticComplexity = 308, "high-cyclomatic-complexity", "High Cyclomatic Complexity", "health" {
+        selector: None, shared_mcp: false, lsp: false,
+        suppress: Line,
+    }
+    HighCognitiveComplexity = 309, "high-cognitive-complexity", "High Cognitive Complexity", "health" {
+        selector: None, shared_mcp: false, lsp: false,
+        suppress: Line,
+    }
+    HighCrapScore = 310, "high-crap-score", "High CRAP Score", "health" {
+        selector: None, shared_mcp: false, lsp: false,
+        suppress: Line,
+    }
+    LongFile = 311, "long-file", "Long File", "health" {
+        selector: None, shared_mcp: false, lsp: false,
+        suppress: File,
+    }
+    UntestedFile = 312, "untested-file", "Untested File", "health" {
+        selector: None, shared_mcp: false, lsp: false,
+        suppress: File,
+    }
+    UntestedExport = 313, "untested-export", "Untested Export", "health" {
         selector: None, shared_mcp: false, lsp: false,
         suppress: File,
     }
     FeatureFlag = 400, "feature-flag", "Feature Flags", "flags" {
-        selector: None, shared_mcp: false, lsp: false,
-        suppress: Line,
-    }
-    Complexity = 302, "complexity", "Complexity", "health" {
         selector: None, shared_mcp: false, lsp: false,
         suppress: Line,
     }
@@ -732,6 +943,11 @@ rules! {
 }
 
 impl Rule {
+    /// Only a positive severity on the individual code can enable these checks.
+    pub const fn requires_explicit_enable(self) -> bool {
+        matches!(self, Self::HardcodedSecret | Self::SecretToNetwork)
+    }
+
     /// The descriptor at this rule's dense index.
     pub const fn descriptor(self) -> &'static RuleDescriptor {
         &RULES[self as usize]
@@ -760,22 +976,29 @@ impl Rule {
 }
 
 macro_rules! bitset {
-    ($set:ident, $item:ident) => {
+    ($set:ident, $item:ident, $words:literal) => {
         /// A set of dense registry indices in declaration order.
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-        pub struct $set([u64; 2]);
+        pub struct $set([u64; $words]);
 
-        const _: () = assert!(size_of::<$set>() == 16 && $item::COUNT <= 128);
+        const _: () = assert!($item::COUNT <= 64 * $words);
 
         impl $set {
             /// Create an empty set.
             pub const fn empty() -> Self {
-                Self([0; 2])
+                Self([0; $words])
             }
 
             /// Return true if the set has no members.
             pub const fn is_empty(self) -> bool {
-                self.0[0] | self.0[1] == 0
+                let mut i = 0;
+                while i < $words {
+                    if self.0[i] != 0 {
+                        return false;
+                    }
+                    i += 1;
+                }
+                true
             }
 
             /// Check one member.
@@ -805,18 +1028,21 @@ macro_rules! bitset {
             /// Return the members of either set.
             #[must_use]
             pub const fn union(self, other: Self) -> Self {
-                Self([self.0[0] | other.0[0], self.0[1] | other.0[1]])
+                let mut result = self;
+                let mut i = 0;
+                while i < $words {
+                    result.0[i] |= other.0[i];
+                    i += 1;
+                }
+                result
             }
 
             /// Visit each member once in bit order.
             pub fn iter(self) -> impl Iterator<Item = $item> {
                 let mut words = self.0;
                 std::iter::from_fn(move || {
-                    let word = usize::from(words[0] == 0);
+                    let word = words.iter().position(|&w| w != 0)?;
                     let bits = words[word];
-                    if bits == 0 {
-                        return None;
-                    }
                     words[word] &= bits - 1;
                     Some($item::ALL[word * 64 + bits.trailing_zeros() as usize])
                 })
@@ -825,8 +1051,8 @@ macro_rules! bitset {
     };
 }
 
-bitset!(RuleSet, Rule);
-bitset!(SelectorSet, Selector);
+bitset!(RuleSet, Rule, 4);
+bitset!(SelectorSet, Selector, 2);
 
 impl SelectorSet {
     /// Expand each selected group into its member rules.
@@ -841,13 +1067,25 @@ impl RuleSet {
     /// Rules common to both sets.
     #[must_use]
     pub const fn intersection(self, other: Self) -> Self {
-        Self([self.0[0] & other.0[0], self.0[1] & other.0[1]])
+        let mut result = self;
+        let mut i = 0;
+        while i < result.0.len() {
+            result.0[i] &= other.0[i];
+            i += 1;
+        }
+        result
     }
 
     /// Remove the excluded rules.
     #[must_use]
     pub const fn difference(self, excluded: Self) -> Self {
-        Self([self.0[0] & !excluded.0[0], self.0[1] & !excluded.0[1]])
+        let mut result = self;
+        let mut i = 0;
+        while i < result.0.len() {
+            result.0[i] &= !excluded.0[i];
+            i += 1;
+        }
+        result
     }
 }
 
@@ -912,10 +1150,86 @@ pub enum RuleSurface {
     DeadCode,
     /// Cycles, boundaries and policy rules.
     Architecture,
+    /// Health thresholds and coverage gaps.
+    Health,
+    /// Security candidates.
+    Security,
 }
 
 /// Rule groups accepted in addition to the individual report codes.
 pub const RULE_GROUPS: &[(&str, RuleSet)] = &[
+    (
+        "complexity",
+        RuleSet::empty()
+            .with(Rule::HighCyclomaticComplexity)
+            .with(Rule::HighCognitiveComplexity)
+            .with(Rule::HighCrapScore)
+            .with(Rule::LongFile),
+    ),
+    (
+        "coverage-gaps",
+        RuleSet::empty()
+            .with(Rule::UntestedFile)
+            .with(Rule::UntestedExport),
+    ),
+    (
+        "security-sinks",
+        RuleSet::empty()
+            .with(Rule::AngularTrustedHtml)
+            .with(Rule::CleartextTransport)
+            .with(Rule::CodeInjection)
+            .with(Rule::CommandInjection)
+            .with(Rule::DangerousHtml)
+            .with(Rule::DeprecatedCipher)
+            .with(Rule::DomDocumentWrite)
+            .with(Rule::DynamicModuleLoad)
+            .with(Rule::DynamicRegex)
+            .with(Rule::ElectronUnsafeWebpreferences)
+            .with(Rule::HardcodedSecret)
+            .with(Rule::HeaderInjection)
+            .with(Rule::InsecureCookie)
+            .with(Rule::InsecureRandomness)
+            .with(Rule::InsecureTempFile)
+            .with(Rule::JqueryHtml)
+            .with(Rule::JwtAlgNone)
+            .with(Rule::JwtVerifyMissingAlgorithms)
+            .with(Rule::LlmCallInjection)
+            .with(Rule::MassAssignment)
+            .with(Rule::MysqlMultipleStatements)
+            .with(Rule::NextjsOpenRedirect)
+            .with(Rule::NosqlInjection)
+            .with(Rule::OpenRedirect)
+            .with(Rule::PathTraversal)
+            .with(Rule::PermissiveCors)
+            .with(Rule::PostmessageWildcardOrigin)
+            .with(Rule::PrototypePollution)
+            .with(Rule::ReactRouterOpenRedirect)
+            .with(Rule::RedosRegex)
+            .with(Rule::RemixOpenRedirect)
+            .with(Rule::ResourceAmplification)
+            .with(Rule::RouteSendFile)
+            .with(Rule::SecretPiiLog)
+            .with(Rule::SecretToNetwork)
+            .with(Rule::SqlInjection)
+            .with(Rule::Ssrf)
+            .with(Rule::Ssti)
+            .with(Rule::TemplateEscapeBypass)
+            .with(Rule::TlsValidationDisabled)
+            .with(Rule::UnsafeBufferAlloc)
+            .with(Rule::UnsafeDeserialization)
+            .with(Rule::WeakCrypto)
+            .with(Rule::WebviewInjection)
+            .with(Rule::WorldWritablePermission)
+            .with(Rule::XpathInjection)
+            .with(Rule::Xxe)
+            .with(Rule::ZipSlip),
+    ),
+    (
+        "server-leaks",
+        RuleSet::empty()
+            .with(Rule::ClientServerLeak)
+            .with(Rule::ServerOnlyImport),
+    ),
     ("unused-deps", Selector::UnusedDeps.rules()),
     ("misplaced-deps", Selector::MisplacedDeps.rules()),
     (
@@ -929,12 +1243,26 @@ pub const RULE_GROUPS: &[(&str, RuleSet)] = &[
     ("suppressions", Selector::StaleSuppressions.rules()),
 ];
 
-const fn rule_surface(rule: Rule, selector: Option<Selector>) -> Option<RuleSurface> {
+/// Resolve a group token without treating it as an individual code.
+pub fn rule_group(name: &str) -> Option<RuleSet> {
+    RULE_GROUPS
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, set)| *set)
+}
+
+const fn rule_surface(
+    rule: Rule,
+    selector: Option<Selector>,
+    category: &str,
+) -> Option<RuleSurface> {
     match selector {
         Some(Selector::SharedState) => None,
         Some(selector) if selector.architecture_flag().is_some() => Some(RuleSurface::Architecture),
         Some(_) => Some(RuleSurface::DeadCode),
         None => match rule {
+            _ if matches!(category.as_bytes(), b"health") => Some(RuleSurface::Health),
+            _ if matches!(category.as_bytes(), b"security") => Some(RuleSurface::Security),
             Rule::PropDrilling | Rule::ThinWrapper | Rule::DuplicatePropShape => {
                 Some(RuleSurface::DeadCode)
             }
@@ -946,7 +1274,7 @@ const fn rule_surface(rule: Rule, selector: Option<Selector>) -> Option<RuleSurf
 impl RuleDescriptor {
     /// The command that accepts this finding code as a rule name.
     pub const fn surface(&self) -> Option<RuleSurface> {
-        rule_surface(self.rule, self.selector)
+        rule_surface(self.rule, self.selector, self.docs_category)
     }
 }
 
@@ -1004,11 +1332,15 @@ pub fn resolve_rule_names<'a>(
                 "'{name}' is an analysis. Use --only-analyses {name} or --skip-analyses {name}."
             ));
         }
-        let (other, command) = match surface {
-            RuleSurface::Architecture => (RuleSurface::DeadCode, "dead-code"),
-            RuleSurface::DeadCode => (RuleSurface::Architecture, "architecture"),
-        };
-        if other.names().any(|(candidate, _)| candidate == name) {
+        if let Some((_, command)) = [
+            (RuleSurface::DeadCode, "dead-code"),
+            (RuleSurface::Architecture, "architecture"),
+            (RuleSurface::Health, "health"),
+            (RuleSurface::Security, "security"),
+        ]
+        .into_iter()
+        .find(|(other, _)| other.names().any(|(candidate, _)| candidate == name))
+        {
             return Err(format!(
                 "'{name}' belongs to {command}. Use fallow {command} --only-rules {name} or --skip-rules {name}."
             ));

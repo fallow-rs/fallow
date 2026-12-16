@@ -41,6 +41,9 @@ pub struct UntestedExport {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UntestedFileFinding {
+    /// Level resolved for this path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_severity: Option<fallow_types::output_dead_code::EffectiveSeverity>,
     /// The underlying coverage-gap entry.
     #[serde(flatten)]
     pub file: UntestedFile,
@@ -67,10 +70,14 @@ impl UntestedFileFinding {
                 auto_fixable: false,
                 description: format!("Suppress coverage gap reporting for `{display_path}`"),
                 note: None,
-                comment: Some("// fallow-ignore-file coverage-gap".to_string()),
+                comment: Some("// fallow-ignore-file untested-file".to_string()),
             },
         ];
-        Self { file, actions }
+        Self {
+            file,
+            actions,
+            effective_severity: None,
+        }
     }
 }
 
@@ -80,6 +87,9 @@ impl UntestedFileFinding {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UntestedExportFinding {
+    /// Level resolved for this path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_severity: Option<fallow_types::output_dead_code::EffectiveSeverity>,
     /// The underlying coverage-gap entry.
     #[serde(flatten)]
     pub export: UntestedExport,
@@ -119,10 +129,14 @@ impl UntestedExportFinding {
                 auto_fixable: false,
                 description: format!("Suppress coverage gap reporting for `{display_path}`"),
                 note: None,
-                comment: Some("// fallow-ignore-file coverage-gap".to_string()),
+                comment: Some("// fallow-ignore-file untested-export".to_string()),
             },
         ];
-        Self { export, actions }
+        Self {
+            export,
+            actions,
+            effective_severity: None,
+        }
     }
 }
 
@@ -184,7 +198,7 @@ impl MockedSeamFinding {
                 auto_fixable: false,
                 description: format!("Suppress coverage gap reporting for `{importer}`"),
                 note: None,
-                comment: Some("// fallow-ignore-file coverage-gap".to_string()),
+                comment: Some("// fallow-ignore-file coverage-gaps".to_string()),
             },
         ];
         Self { seam, actions }

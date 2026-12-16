@@ -10,67 +10,58 @@
  */
 /* eslint-disable */
 
-export const RESULT_KEYS = {
-  "unused-file": "unused_files",
-  "unused-export": "unused_exports",
-  "unused-type": "unused_types",
-  "private-type-leak": "private_type_leaks",
-  "deprecated-export-in-use": "deprecated_exports_in_use",
-  "unused-dependency": "unused_dependencies",
-  "unused-dev-dependency": "unused_dev_dependencies",
-  "unused-optional-dependency": "unused_optional_dependencies",
-  "type-only-dependency": "type_only_dependencies",
-  "test-only-dependency": "test_only_dependencies",
-  "dev-dependency-in-production": "dev_dependencies_in_production",
-  "unused-enum-member": "unused_enum_members",
-  "unused-class-member": "unused_class_members",
-  "unused-store-member": "unused_store_members",
-  "unused-protected-class-member": "unused_protected_class_members",
-  "namespace-escape": "namespace_escapes",
-  "test-only-export": "test_only_exports",
-  "low-signal-test": "low_signal_tests",
-  "unused-namespace-member": "unused_namespace_members",
-  "unresolved-import": "unresolved_imports",
-  "unlisted-dependency": "unlisted_dependencies",
-  "unlisted-binary": "unlisted_binaries",
-  "duplicate-export": "duplicate_exports",
-  "duplicate-export-alias": "duplicate_export_aliases",
-  "circular-dependency": "circular_dependencies",
-  "re-export-cycle": "re_export_cycles",
-  "package-cycle": "package_cycles",
-  "boundary-violation": "boundary_violations",
-  "boundary-coverage": "boundary_coverage_violations",
-  "boundary-call-violation": "boundary_call_violations",
-  "policy-violation": "policy_violations",
-  "stale-suppression": "stale_suppressions",
-  "unused-catalog-entry": "unused_catalog_entries",
-  "empty-catalog-group": "empty_catalog_groups",
-  "unresolved-catalog-reference": "unresolved_catalog_references",
-  "unused-dependency-override": "unused_dependency_overrides",
-  "misconfigured-dependency-override": "misconfigured_dependency_overrides",
-  "invalid-client-export": "invalid_client_exports",
-  "mixed-client-server-barrel": "mixed_client_server_barrels",
-  "misplaced-directive": "misplaced_directives",
-  "unprovided-inject": "unprovided_injects",
-  "unrendered-component": "unrendered_components",
-  "absent-component-prop": "absent_component_props",
-  "constant-parameter": "constant_parameters",
-  "unused-component-prop": "unused_component_props",
-  "unused-component-emit": "unused_component_emits",
-  "unused-component-input": "unused_component_inputs",
-  "unused-component-output": "unused_component_outputs",
-  "unused-svelte-event": "unused_svelte_events",
-  "unused-effect-layer": "unused_effect_layers",
-  "unused-tagged-error": "unused_tagged_errors",
-  "unproduced-catch-tag": "unproduced_catch_tags",
-  "unused-server-action": "unused_server_actions",
-  "unused-load-data-key": "unused_load_data_keys",
-  "prop-drilling": "prop_drilling_chains",
-  "thin-wrapper": "thin_wrappers",
-  "duplicate-prop-shape": "duplicate_prop_shapes",
-  "route-collision": "route_collisions",
-  "dynamic-segment-name-conflict": "dynamic_segment_name_conflicts"
-} as const;
+export const SECURITY_CODES = [
+  "server-only-import",
+  "client-server-leak",
+  "hardcoded-secret",
+  "dangerous-html",
+  "template-escape-bypass",
+  "command-injection",
+  "code-injection",
+  "dynamic-regex",
+  "redos-regex",
+  "resource-amplification",
+  "dynamic-module-load",
+  "sql-injection",
+  "ssrf",
+  "secret-to-network",
+  "path-traversal",
+  "header-injection",
+  "open-redirect",
+  "postmessage-wildcard-origin",
+  "tls-validation-disabled",
+  "cleartext-transport",
+  "electron-unsafe-webpreferences",
+  "world-writable-permission",
+  "insecure-temp-file",
+  "mysql-multiple-statements",
+  "permissive-cors",
+  "insecure-cookie",
+  "mass-assignment",
+  "weak-crypto",
+  "insecure-randomness",
+  "jwt-alg-none",
+  "jwt-verify-missing-algorithms",
+  "deprecated-cipher",
+  "unsafe-buffer-alloc",
+  "unsafe-deserialization",
+  "angular-trusted-html",
+  "nextjs-open-redirect",
+  "react-router-open-redirect",
+  "remix-open-redirect",
+  "dom-document-write",
+  "jquery-html",
+  "route-send-file",
+  "webview-injection",
+  "prototype-pollution",
+  "zip-slip",
+  "nosql-injection",
+  "ssti",
+  "xxe",
+  "secret-pii-log",
+  "xpath-injection",
+  "llm-call-injection"
+] as const;
 
 export const RULE_DEFAULTS = {
   "unused-file": true,
@@ -128,8 +119,56 @@ export const RULE_DEFAULTS = {
   "unresolved-catalog-reference": true,
   "unused-dependency-override": true,
   "misconfigured-dependency-override": true,
-  "security-sink": true,
-  "security-client-server-leak": true,
+  "client-server-leak": true,
+  "server-only-import": true,
+  "angular-trusted-html": true,
+  "cleartext-transport": true,
+  "code-injection": true,
+  "command-injection": true,
+  "dangerous-html": true,
+  "deprecated-cipher": true,
+  "dom-document-write": true,
+  "dynamic-module-load": true,
+  "dynamic-regex": true,
+  "electron-unsafe-webpreferences": true,
+  "hardcoded-secret": true,
+  "header-injection": true,
+  "insecure-cookie": true,
+  "insecure-randomness": true,
+  "insecure-temp-file": true,
+  "jquery-html": true,
+  "jwt-alg-none": true,
+  "jwt-verify-missing-algorithms": true,
+  "llm-call-injection": true,
+  "mass-assignment": true,
+  "mysql-multiple-statements": true,
+  "nextjs-open-redirect": true,
+  "nosql-injection": true,
+  "open-redirect": true,
+  "path-traversal": true,
+  "permissive-cors": true,
+  "postmessage-wildcard-origin": true,
+  "prototype-pollution": true,
+  "react-router-open-redirect": true,
+  "redos-regex": true,
+  "remix-open-redirect": true,
+  "resource-amplification": true,
+  "route-send-file": true,
+  "secret-pii-log": true,
+  "secret-to-network": true,
+  "sql-injection": true,
+  "ssrf": true,
+  "ssti": true,
+  "template-escape-bypass": true,
+  "tls-validation-disabled": true,
+  "unsafe-buffer-alloc": true,
+  "unsafe-deserialization": true,
+  "weak-crypto": true,
+  "webview-injection": true,
+  "world-writable-permission": true,
+  "xpath-injection": true,
+  "xxe": true,
+  "zip-slip": true,
   "prop-drilling": true,
   "thin-wrapper": true,
   "duplicate-prop-shape": true
@@ -370,12 +409,204 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = [
     "label": "Misconfigured Dependency Overrides"
   },
   {
-    "code": "security-sink",
-    "label": "Security Sink Candidates"
+    "code": "client-server-leak",
+    "label": "Client code reads a server secret"
   },
   {
-    "code": "security-client-server-leak",
-    "label": "Security Client-Server Leaks"
+    "code": "server-only-import",
+    "label": "Client code imports a server-only module"
+  },
+  {
+    "code": "angular-trusted-html",
+    "label": "Angular bypassSecurityTrust sink"
+  },
+  {
+    "code": "cleartext-transport",
+    "label": "Cleartext transport URL"
+  },
+  {
+    "code": "code-injection",
+    "label": "Code injection sink"
+  },
+  {
+    "code": "command-injection",
+    "label": "OS command injection sink"
+  },
+  {
+    "code": "dangerous-html",
+    "label": "Dangerous HTML sink"
+  },
+  {
+    "code": "deprecated-cipher",
+    "label": "Deprecated cipher constructor"
+  },
+  {
+    "code": "dom-document-write",
+    "label": "DOM document.write sink"
+  },
+  {
+    "code": "dynamic-module-load",
+    "label": "Dynamic module load sink"
+  },
+  {
+    "code": "dynamic-regex",
+    "label": "Dynamic regular expression sink"
+  },
+  {
+    "code": "electron-unsafe-webpreferences",
+    "label": "Unsafe Electron BrowserWindow preferences"
+  },
+  {
+    "code": "hardcoded-secret",
+    "label": "Hardcoded secret candidate"
+  },
+  {
+    "code": "header-injection",
+    "label": "HTTP response header injection sink"
+  },
+  {
+    "code": "insecure-cookie",
+    "label": "Insecure cookie options"
+  },
+  {
+    "code": "insecure-randomness",
+    "label": "Insecure randomness sink"
+  },
+  {
+    "code": "insecure-temp-file",
+    "label": "Predictable temporary file path"
+  },
+  {
+    "code": "jquery-html",
+    "label": "jQuery .html() sink"
+  },
+  {
+    "code": "jwt-alg-none",
+    "label": "JWT alg none"
+  },
+  {
+    "code": "jwt-verify-missing-algorithms",
+    "label": "JWT verify missing algorithms allowlist"
+  },
+  {
+    "code": "llm-call-injection",
+    "label": "Untrusted input reaches an LLM call"
+  },
+  {
+    "code": "mass-assignment",
+    "label": "Mass assignment sink"
+  },
+  {
+    "code": "mysql-multiple-statements",
+    "label": "MySQL multiple statements enabled"
+  },
+  {
+    "code": "nextjs-open-redirect",
+    "label": "Next.js open redirect sink"
+  },
+  {
+    "code": "nosql-injection",
+    "label": "NoSQL injection sink"
+  },
+  {
+    "code": "open-redirect",
+    "label": "Open redirect sink"
+  },
+  {
+    "code": "path-traversal",
+    "label": "Path traversal sink"
+  },
+  {
+    "code": "permissive-cors",
+    "label": "Permissive CORS policy"
+  },
+  {
+    "code": "postmessage-wildcard-origin",
+    "label": "Wildcard postMessage target origin"
+  },
+  {
+    "code": "prototype-pollution",
+    "label": "Prototype pollution sink"
+  },
+  {
+    "code": "react-router-open-redirect",
+    "label": "React Router open redirect sink"
+  },
+  {
+    "code": "redos-regex",
+    "label": "ReDoS regex sink"
+  },
+  {
+    "code": "remix-open-redirect",
+    "label": "Remix open redirect sink"
+  },
+  {
+    "code": "resource-amplification",
+    "label": "Resource amplification sink"
+  },
+  {
+    "code": "route-send-file",
+    "label": "Route file-send path traversal sink"
+  },
+  {
+    "code": "secret-pii-log",
+    "label": "Secret or PII logged"
+  },
+  {
+    "code": "secret-to-network",
+    "label": "Secret reaches a network request"
+  },
+  {
+    "code": "sql-injection",
+    "label": "SQL injection sink"
+  },
+  {
+    "code": "ssrf",
+    "label": "Server-side request forgery sink"
+  },
+  {
+    "code": "ssti",
+    "label": "Server-side template injection sink"
+  },
+  {
+    "code": "template-escape-bypass",
+    "label": "Template escape bypass sink"
+  },
+  {
+    "code": "tls-validation-disabled",
+    "label": "TLS validation disabled"
+  },
+  {
+    "code": "unsafe-buffer-alloc",
+    "label": "Unsafe Buffer allocation sink"
+  },
+  {
+    "code": "unsafe-deserialization",
+    "label": "Unsafe deserialization sink"
+  },
+  {
+    "code": "weak-crypto",
+    "label": "Runtime-selectable crypto algorithm"
+  },
+  {
+    "code": "webview-injection",
+    "label": "WebView injected-script sink"
+  },
+  {
+    "code": "world-writable-permission",
+    "label": "World-writable chmod mode"
+  },
+  {
+    "code": "xpath-injection",
+    "label": "XPath injection sink"
+  },
+  {
+    "code": "xxe",
+    "label": "XML external entity (XXE) sink"
+  },
+  {
+    "code": "zip-slip",
+    "label": "Archive path-traversal (zip-slip) sink"
   },
   {
     "code": "prop-drilling",

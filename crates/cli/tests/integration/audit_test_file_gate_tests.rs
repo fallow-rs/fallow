@@ -54,7 +54,7 @@ fn fixture_with_audit_config(audit_config: &str) -> TempDir {
     fs::write(
         dir.join(".fallowrc.json"),
         format!(
-            r#"{{"entry": ["src/**/*.js"], "rules": {{"complexity-cyclomatic": "error", "complexity-cognitive": "error"}}, "health": {{"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}, "audit": {audit_config}}}"#
+            r#"{{"entry": ["src/**/*.js"], "rules": {{"high-cyclomatic-complexity": "error", "high-cognitive-complexity": "error"}}, "health": {{"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}, "audit": {audit_config}}}"#
         ),
     )
     .unwrap();
@@ -135,7 +135,7 @@ fn new_test_file_finding_is_reported_but_does_not_gate() {
 
     assert_eq!(code, 0, "{json:#}");
     assert_eq!(json["verdict"], "warn", "{json:#}");
-    assert_eq!(json["attribution"]["complexity_introduced"], 2, "{json:#}");
+    assert_eq!(json["attribution"]["complexity_introduced"], 4, "{json:#}");
     for path in [TEST_FILE, SPEC_FILE] {
         let item = finding(&json, path);
         assert_eq!(item["introduced"], true, "{item:#}");

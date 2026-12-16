@@ -1100,7 +1100,52 @@ separate fields.
 
 Run `fallow migrate v4` to preview the edits. Review the diff and the notes,
 then run `fallow migrate v4 --write`. To keep v3 rule defaults, add
-`--preserve-v3-severities` to both commands.
+`--preserve-v3-defaults` to both commands.
+
+Use the code from `findings[].rule` in `rules`, `overrides[].rules`,
+`--only-rules`, `--skip-rules`, suppression comments and `fallow explain`.
+The manifest uses that code as its `id`. SARIF uses `fallow/<code>`.
+A changed SARIF rule ID can cause GitHub Code Scanning to close an old alert
+and create a new one. Review affected dismissals and reapply them as needed.
+The security identifiers `sec1` and `secg1` keep their hash inputs.
+
+| Previous config key | New code or group |
+| --- | --- |
+| `complexity-cyclomatic` | `high-cyclomatic-complexity` |
+| `complexity-cognitive` | `high-cognitive-complexity` |
+| `complexity-crap` | `high-crap-score` |
+| `complexity-file-lines` | `long-file` |
+| `coverage-gap` | `coverage-gaps` |
+| `security-sink` | `security-sinks` |
+| `security-client-server-leak` | `server-leaks` |
+
+A function over two thresholds produces two findings with separate IDs,
+severity levels and suppressions. Both rows count in `summary.total_findings`
+and `summary.by_rule`. Ranking, `--top`, `functions_above_threshold` and
+saved health baselines count the function once. Use the `complexity` group
+for all thresholds. The combined `high-complexity` code is retired.
+The `coverage-gaps` group contains `untested-file` and `untested-export`.
+The migration removes a top-level v3 coverage setting of `off` so that
+`--coverage-gaps` can still enable both rules. In v4 an explicit `off`
+disables the rule even when the flag is passed. Path overrides stay in effect.
+
+Use groups to configure, select or suppress related rules. In one rules
+object, a code takes precedence over a group regardless of key order.
+The usual inheritance and file override order applies between objects.
+A group suppression has one reason and can produce one stale finding.
+
+The `security-sinks` group covers the sink catalogue. The `server-leaks`
+group covers `client-server-leak` and `server-only-import`. Explicit `off`
+disables a rule on every command. To enable `hardcoded-secret` or
+`secret-to-network`, set the individual code to `warn` or `error`.
+The migration moves `security.categories` into `rules`. Use
+`security.candidates` to list enabled rules or groups that should report
+matches without source evidence. For example, to see hardcoded secrets,
+set `rules.hardcoded-secret` to `warn` and include `hardcoded-secret` in
+`security.candidates`. `--candidates` widens the scope for all
+enabled security rules. The default migration adopts the v4 evidence filter.
+`--preserve-v3-defaults` retains the v3 detection scope and creates
+`.fallowrc.json` if needed.
 
 The migration updates config keys, baselines, suppression comments and
 commands in workspace `package.json` scripts. It also checks GitHub workflows,
@@ -1128,8 +1173,9 @@ fallow migrate v4 --regression-baseline ci/counts.json
 fallow migrate v4 --regression-baseline ci/counts.json --write
 ```
 
-In saved suppression keys, the migration changes the target `coverage-gaps`
-to `coverage-gap` and `weakened-tests` to `weakened-test`. A target contributes
+The migration keeps `coverage-gaps` in saved suppression keys and changes
+`security-sink` to `security-sinks`, `security-client-server-leak` to
+`server-leaks`, and `weakened-tests` to `weakened-test`. A target contributes
 to the hash in `finding_id`. Read the new ID from a fresh report.
 
 Each JSON report has an integer `exit_code`. Dead-code and architecture

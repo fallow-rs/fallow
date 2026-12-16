@@ -1042,12 +1042,9 @@ fn push_health_findings_compact(
             .max_file_lines
             .map(|max| format!(",line_count={},max_file_lines={max}", finding.line_count))
             .unwrap_or_default();
-        // The `high-complexity:` row prefix is deliberately kept even for a
-        // CRAP-only breach (other machine formats route that to
-        // `fallow/high-crap-score`): renaming a line prefix breaks grep-based CI
-        // consumers, and `exceeded=` carries the dimension instead (issue #2163).
+        let code = finding.exceeded.rule_code().unwrap_or("complexity");
         lines.push(format!(
-            "high-complexity:{}:{}:{}:cyclomatic={},cognitive={},severity={},exceeded={}{}{}",
+            "{code}:{}:{}:{}:cyclomatic={},cognitive={},severity={},exceeded={}{}{}",
             relative,
             finding.line,
             finding.name,

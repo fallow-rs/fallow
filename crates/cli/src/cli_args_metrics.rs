@@ -9,6 +9,8 @@ use super::*;
     reason = "clap needs one field per command line flag"
 )]
 pub struct HealthArgs {
+    #[command(flatten)]
+    pub selectors: crate::rule_selection_args::RuleSelectionArgs<2>,
     /// Maximum cyclomatic complexity threshold (overrides the config file).
     #[arg(long, help_heading = "Detection")]
     pub max_cyclomatic: Option<u16>,

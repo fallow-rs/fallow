@@ -10,6 +10,7 @@ vi.mock("vscode", async () => {
   return createTreeViewVscodeMock("/workspace");
 });
 
+import { SECURITY_CODES } from "../src/generated/rules.js";
 import { countCheckFindings } from "../src/analysis-utils.js";
 import { DIAGNOSTIC_CATEGORIES } from "../src/diagnosticFilter.js";
 import { FINDING_CATEGORY_LABELS, type FindingCategory } from "../src/labels.js";
@@ -36,8 +37,7 @@ import type { TestTreeItem } from "./vscodeTreeMock.js";
  */
 const NON_DEAD_CODE_CODES = new Set<string>([
   "code-duplication",
-  "security-sink",
-  "security-client-server-leak",
+  ...SECURITY_CODES,
 ]);
 
 /**

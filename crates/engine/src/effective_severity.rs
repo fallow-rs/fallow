@@ -920,7 +920,8 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.boundary_coverage,
         &mut rules.boundary_call_violation,
         &mut rules.boundary_violation,
-        &mut rules.coverage_gaps,
+        &mut rules.untested_file,
+        &mut rules.untested_export,
         &mut rules.stale_suppressions,
         &mut rules.require_suppression_reason,
         &mut rules.unused_catalog_entries,
@@ -1096,6 +1097,7 @@ mod tests {
         }
         let mut from_table: Vec<String> = fallow_config::KNOWN_RULE_NAMES
             .iter()
+            .filter(|key| fallow_types::rules::rule_group(key).is_none())
             .flat_map(|key| fallow_config::project_level_override_rules(&parse(key)))
             .map(str::to_owned)
             .collect();

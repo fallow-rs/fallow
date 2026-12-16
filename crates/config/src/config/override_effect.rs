@@ -38,7 +38,7 @@ const PROJECT_LEVEL_RULES: [(&str, bool, OverrideSeverity); 11] = [
 /// a fixture gives a finding with the rule on and none with the override.
 /// The list excludes security rules, because `fallow security` starts its
 /// detector by itself.
-const BASE_GATED_RULES: [(&str, OverrideSeverity, TopLevelSeverity); 18] = [
+const BASE_GATED_RULES: [(&str, OverrideSeverity, TopLevelSeverity); 19] = [
     ("unused-file", |r| r.unused_files, |r| r.unused_files),
     ("unused-export", |r| r.unused_exports, |r| r.unused_exports),
     ("unused-type", |r| r.unused_types, |r| r.unused_types),
@@ -87,7 +87,12 @@ const BASE_GATED_RULES: [(&str, OverrideSeverity, TopLevelSeverity); 18] = [
         |r| r.boundary_call_violation,
         |r| r.boundary_call_violation,
     ),
-    ("coverage-gap", |r| r.coverage_gaps, |r| r.coverage_gaps),
+    ("untested-file", |r| r.untested_file, |r| r.untested_file),
+    (
+        "untested-export",
+        |r| r.untested_export,
+        |r| r.untested_export,
+    ),
     (
         "css-token-drift",
         |r| r.css_token_drift,

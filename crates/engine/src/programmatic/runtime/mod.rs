@@ -508,6 +508,7 @@ fn health_execution_options<'a>(
     run: &crate::programmatic::ComplexityRunOptions<'a>,
 ) -> crate::health::HealthExecutionOptions<'a> {
     crate::health::HealthExecutionOptions {
+        selection: options.selection,
         root: resolved.root(),
         config_path: resolved.config_path(),
         output: OutputFormat::Human,

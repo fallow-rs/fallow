@@ -15,7 +15,7 @@
 use std::sync::LazyLock;
 
 use fallow_output::explain::{
-    RuleDef, all_rules, bare_rule_id, explain_rule, rule_command, rule_docs_url, rule_severity_key,
+    RuleDef, all_rules, bare_rule_id, explain_rule, rule_command, rule_docs_url,
     serialize_explain_programmatic_json,
 };
 use fallow_types::finding_meta::finding_is_fixable;
@@ -108,11 +108,13 @@ fn explain_uri(rule: &RuleDef) -> String {
 fn rules_payload() -> Value {
     let defaults = fallow_output::explain::default_rule_severities();
     let rows: Vec<Value> = all_rules()
+        .filter(|rule| {
+            fallow_types::rules::Rule::from_code(bare_rule_id(rule))
+                .is_some_and(|r| !r.descriptor().inventory)
+        })
         .map(|rule| {
             let bare = bare_rule_id(rule);
-            let default_severity = rule_severity_key(rule)
-                .and_then(|key| defaults.get(key))
-                .and_then(Value::as_str);
+            let default_severity = defaults.get(bare).and_then(Value::as_str);
             let (name, summary) = explain_rule(rule.id).map_or_else(
                 |_| (rule.name.to_string(), rule.short.to_string()),
                 |output| (output.name, output.summary),
@@ -125,7 +127,6 @@ fn rules_payload() -> Value {
                 "name": name,
                 "summary": summary,
                 "default_severity": default_severity,
-                "note": fallow_output::explain::shared_severity_note(rule),
                 "opt_in": default_severity.map(|severity| severity == "off"),
                 "fixable": finding_is_fixable(bare),
                 "docs_url": rule_docs_url(rule),
@@ -134,7 +135,7 @@ fn rules_payload() -> Value {
         })
         .collect();
     serde_json::json!({
-        "note": "When default_severity has a value, set rules.<id> unless the row names a shared setting. See rules in fallow schema for selection and suppression details.",
+        "note": "When default_severity has a value, set rules.<id>. See rules in fallow schema for selection and suppression details.",
         "rules": rows,
     })
 }
@@ -380,7 +381,7 @@ fn unknown_uri_error(uri: &str) -> McpError {
 }
 
 /// Decode `%XX` escapes so a client that applied RFC 6570 simple expansion to
-/// `security/sql-injection` (`security%2Fsql-injection`) still resolves.
+/// `fallow/sql-injection` (`fallow%2Fsql-injection`) still resolves.
 fn percent_decode(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -410,7 +411,7 @@ fn hex_pair(high: u8, low: u8) -> Option<u8> {
 /// Rule ids are kebab-case word lists, so the shared word-aligned scorer in
 /// [`crate::nearest`] ranks them, exactly as it ranks the snake_case tool
 /// names above. All this adds is the namespace a caller may have typed
-/// (`fallow/unused-exports`, `security/sql-injection`) and a leading `--`
+/// (`fallow/unused-exports`, `fallow/sql-injection`) and a leading `--`
 /// copied off a CLI flag: `/` is not a word separator the scorer splits on,
 /// so a namespaced token would otherwise align its first word against
 /// `fallow/unused` and match nothing.

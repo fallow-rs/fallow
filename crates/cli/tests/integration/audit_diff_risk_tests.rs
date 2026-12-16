@@ -507,7 +507,7 @@ fn added_fallow_ignore_exposes_kinds_reason_and_reasonless_security_flag() {
     let dir = tmp.path();
     fs::write(
         dir.join("src/index.ts"),
-        "// fallow-ignore-next-line security-sink\nexport const a = 1;\n// fallow-ignore-next-line security-sink -- the value is a constant\nexport const b = 2;\n// fallow-ignore-next-line unused-export\nexport const c = 3;\n// @ts-ignore\nexport const price = (n: number): number => n * 2;\n",
+        "// fallow-ignore-next-line security-sinks\nexport const a = 1;\n// fallow-ignore-next-line security-sinks -- the value is a constant\nexport const b = 2;\n// fallow-ignore-next-line unused-export\nexport const c = 3;\n// @ts-ignore\nexport const price = (n: number): number => n * 2;\n",
     )
     .unwrap();
 
@@ -526,7 +526,7 @@ fn added_fallow_ignore_exposes_kinds_reason_and_reasonless_security_flag() {
     let reasonless = by_line(1);
     assert_eq!(
         reasonless["suppression"]["kinds"],
-        serde_json::json!(["security-sink"])
+        serde_json::json!(["security-sinks"])
     );
     assert!(
         reasonless["suppression"]["reason"].is_null(),
@@ -563,7 +563,7 @@ fn review_brief_names_a_reasonless_security_suppression() {
     let dir = tmp.path();
     fs::write(
         dir.join("src/index.ts"),
-        "// fallow-ignore-next-line security-client-server-leak\nexport const price = (n: number): number => n * 2;\n",
+        "// fallow-ignore-file server-leaks\nexport const price = (n: number): number => n * 2;\n",
     )
     .unwrap();
     commit_all(dir, "head");
@@ -585,8 +585,7 @@ fn review_brief_names_a_reasonless_security_suppression() {
     assert!(
         weakening.iter().any(|signal| {
             signal["kind"] == "suppression-added"
-                && signal["evidence"]
-                    == "fallow-ignore added (security-client-server-leak, no reason)"
+                && signal["evidence"] == "fallow-ignore added (server-leaks, no reason)"
         }),
         "{weakening:?}"
     );

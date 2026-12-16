@@ -143,7 +143,7 @@ fn an_active_client_server_leak_rule_without_client_roots_is_reported() {
     let root = temp.path().join("project");
     write_project_without_client_roots(&root);
     let mut config = create_config_with_cache(root, temp.path().join("cache"));
-    config.rules.security_client_server_leak = Severity::Warn;
+    super::common::enable_security_group(&mut config.rules, "server-leaks");
 
     let results = crate::run(&config).expect("analysis succeeds");
 
@@ -167,7 +167,7 @@ fn a_client_root_suppresses_the_no_client_roots_diagnostic() {
     )
     .expect("write client module");
     let mut config = create_config_with_cache(root, temp.path().join("cache"));
-    config.rules.security_client_server_leak = Severity::Warn;
+    super::common::enable_security_group(&mut config.rules, "server-leaks");
 
     let results = crate::run(&config).expect("analysis succeeds");
 
@@ -186,7 +186,7 @@ fn a_disabled_client_server_leak_rule_is_not_reported() {
     let root = temp.path().join("project");
     write_project_without_client_roots(&root);
     let mut config = create_config_with_cache(root, temp.path().join("cache"));
-    config.rules.security_client_server_leak = Severity::Off;
+    config.rules.security = fallow_config::SecurityLevels::default();
 
     let _ = crate::run(&config).expect("analysis succeeds");
 

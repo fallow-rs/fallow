@@ -300,6 +300,12 @@ fn extend_non_core_unchecked_kinds(
         let Some(token) = supp.kind.as_deref() else {
             continue;
         };
+        if let Some(group) = fallow_types::suppress::RuleGroup::parse(token)
+            && group.members().iter().all(Rule::is_non_core_stale_kind)
+            && seen.insert(group.name())
+        {
+            stale_unchecked_kinds.push(group.name().to_owned());
+        }
         if let Some(kind) = Rule::parse(token)
             && kind.is_non_core_stale_kind()
         {

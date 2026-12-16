@@ -165,16 +165,33 @@ pub(super) fn filter_coverage_gaps(
 ) {
     // An `off` override exempts the file as the file suppression comment
     // does: the file also leaves the file coverage ratio.
-    let keep = |path: &Path| {
+    let keep = |path: &Path, export| {
         path_in_health_scope(path, config, changed_files, ws_roots, ignore_set)
-            && coverage_gap_severity(config, path) != Severity::Off
+            && coverage_gap_severity(config, path, export) != Severity::Off
     };
-    runtime_paths.retain(|path| keep(path));
-    coverage_gaps.files.retain(|item| keep(&item.file.path));
-    coverage_gaps.exports.retain(|item| keep(&item.export.path));
+    runtime_paths.retain(|path| keep(path, false));
+    let level = |path: &Path, export| {
+        use fallow_types::output_dead_code::EffectiveSeverity;
+        if !path_in_health_scope(path, config, changed_files, ws_roots, ignore_set) {
+            return None;
+        }
+        match coverage_gap_severity(config, path, export) {
+            Severity::Off => None,
+            Severity::Warn => Some(EffectiveSeverity::Warn),
+            Severity::Error => Some(EffectiveSeverity::Error),
+        }
+    };
+    coverage_gaps.files.retain_mut(|item| {
+        item.effective_severity = level(&item.file.path, false);
+        item.effective_severity.is_some()
+    });
+    coverage_gaps.exports.retain_mut(|item| {
+        item.effective_severity = level(&item.export.path, true);
+        item.effective_severity.is_some()
+    });
     coverage_gaps
         .mocked_seams
-        .retain(|item| keep(&item.seam.importer));
+        .retain(|item| keep(&item.seam.importer, false));
 
     runtime_paths.sort();
     runtime_paths.dedup();

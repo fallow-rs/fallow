@@ -5,11 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use fallow_config::{
-    CONFIG_FILE_NAMES, EnvSnapshot, EnvValue, EnvVar, FallowConfig, UNRECOGNIZED_CONFIG_FILE_NAMES,
+    CONFIG_FILE_NAMES, EnvSnapshot, EnvValue, EnvVar, UNRECOGNIZED_CONFIG_FILE_NAMES,
     WorkspaceDiagnostic, WorkspaceDiagnosticKind,
 };
 use fallow_types::sourced::{Source, Sourced};
-use rustc_hash::FxHashSet;
 
 use super::ResolveError;
 
@@ -28,8 +27,6 @@ pub(super) struct NoticeInput<'a> {
     pub(super) root: &'a Path,
     /// The snapshot with only the variables that the run reads.
     pub(super) env: &'a EnvSnapshot,
-    /// The validated config.
-    pub(super) file: &'a FallowConfig,
     /// The config file of the run.
     pub(super) config_file: &'a Sourced<Option<PathBuf>>,
     /// The config error that made the run use the default config.
@@ -97,16 +94,6 @@ pub(super) fn run_notices(input: &NoticeInput<'_>) -> Vec<WorkspaceDiagnostic> {
                 notice(path, kind)
             }),
     );
-    notices.extend(
-        unknown_security_categories(input.file)
-            .into_iter()
-            .map(|id| {
-                notice(
-                    input.root.to_path_buf(),
-                    WorkspaceDiagnosticKind::UnknownSecurityCategory { id },
-                )
-            }),
-    );
     notices
 }
 
@@ -165,26 +152,6 @@ fn unrecognized_config_files(root: &Path, config_file: &Sourced<Option<PathBuf>>
         .iter()
         .map(|name| root.join(name))
         .filter(|candidate| candidate.is_file())
-        .collect()
-}
-
-/// The ids of `security.categories` that fallow does not know, without
-/// repeats, in the order of the config.
-fn unknown_security_categories(file: &FallowConfig) -> Vec<String> {
-    let Some(categories) = &file.security.categories else {
-        return Vec::new();
-    };
-    let known: FxHashSet<String> = fallow_security::security_categories()
-        .into_iter()
-        .map(|category| category.id)
-        .collect();
-    let mut seen = FxHashSet::default();
-    [categories.include.as_ref(), categories.exclude.as_ref()]
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|id| !known.contains(id.as_str()) && seen.insert(id.as_str()))
-        .cloned()
         .collect()
 }
 
@@ -419,25 +386,5 @@ mod tests {
         let session =
             serde_json::to_string(runnable.workspace_diagnostics()).expect("diagnostics serialize");
         assert!(!session.contains(&host), "{session}");
-    }
-
-    #[test]
-    fn an_unknown_security_category_is_a_notice_in_each_session() {
-        let (_dir, root) = project(&[(
-            ".fallowrc.json",
-            r#"{"security":{"categories":{"include":["sql-injektion","sql-injektion"]}}}"#,
-        )]);
-        let run = resolve(&root, Surface::Cli, &[]);
-        assert_eq!(kinds(&run), ["unknown-security-category"]);
-        let super::super::AnalysisSlot::Runs(runnable) = run.analysis(PlannedAnalysis::DeadCode)
-        else {
-            panic!("dead code runs");
-        };
-        assert!(
-            runnable
-                .workspace_diagnostics()
-                .iter()
-                .any(|diagnostic| diagnostic.kind.id() == "unknown-security-category")
-        );
     }
 }

@@ -107,6 +107,10 @@ export type OwnershipEmailMode = 'raw' | 'handle' | 'anonymized' | 'hash';
 export type TargetEffort = 'low' | 'medium' | 'high';
 
 export interface ComplexityOptions extends TypeAwareAnalysisOptions, ReportOptions {
+  /** Report only these health rule codes or groups. An empty list selects no findings. */
+  onlyRules?: string[];
+  /** Exclude health rule codes or groups. Do not combine with onlyRules. */
+  skipRules?: string[];
   /** Ignore the `baselines` config section for this call, as `--no-baseline` does. */
   noBaseline?: boolean;
   minScore?: number;

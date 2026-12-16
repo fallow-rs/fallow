@@ -23,7 +23,7 @@ fn audit_rules_resolve_by_bare_token_and_report_under_audit() {
         let bare = bare_rule_id(rule);
         assert_eq!(rule_by_token(bare).map(|found| found.id), Some(rule.id));
         assert_eq!(rule_command(rule), "audit");
-        assert_eq!(rule_severity_key(rule), Some(bare));
+        assert!(is_rule_severity_key(bare));
     }
 }
 
@@ -38,7 +38,6 @@ fn all_rules_walks_every_registry_in_order() {
         .chain(SECURITY_RULES)
         .chain(AUDIT_RULES)
         .chain(MUTATION_RULES)
-        .chain(FAMILY_RULES)
         .map(|rule| rule.id)
         .collect();
     assert_eq!(ids, expected);
@@ -62,51 +61,15 @@ fn rule_command_names_the_owning_registry() {
 }
 
 #[test]
-fn severity_key_follows_the_gating_rule() {
-    let by_id = |id: &str| rule_by_id(id).unwrap();
-    assert_eq!(bare_rule_id(by_id("fallow/unused-export")), "unused-export");
-    assert_eq!(
-        bare_rule_id(by_id("security/sql-injection")),
-        "sql-injection"
-    );
-    assert_eq!(
-        rule_severity_key(by_id("fallow/unused-export")),
-        Some("unused-export")
-    );
-    assert_eq!(
-        rule_severity_key(by_id("fallow/untested-file")),
-        Some("coverage-gap")
-    );
-    assert_eq!(
-        rule_severity_key(by_id("security/sql-injection")),
-        Some("security-sink")
-    );
-    assert_eq!(
-        rule_severity_key(by_id("security/client-server-leak")),
-        Some("security-client-server-leak")
-    );
-    assert_eq!(
-        rule_severity_key(by_id("fallow/high-cyclomatic-complexity")),
-        Some("complexity-cyclomatic")
-    );
-    assert_eq!(
-        rule_severity_key(by_id("fallow/long-file")),
-        Some("complexity-file-lines")
-    );
-    assert_eq!(rule_severity_key(by_id("fallow/high-complexity")), None);
-    assert_eq!(
-        rule_severity_key(by_id("fallow/code-duplication")),
-        None,
-        "a suppression token that is not a rules.* key never becomes a severity key"
-    );
-    let defaults = default_rule_severities();
-    for rule in all_rules() {
-        if let Some(key) = rule_severity_key(rule) {
-            assert!(
-                defaults.get(key).is_some_and(serde_json::Value::is_string),
-                "severity key {key} for {} is not a rules.* config key",
-                rule.id
-            );
+fn every_security_and_health_code_has_its_own_severity() {
+    for surface in [
+        fallow_types::rules::RuleSurface::Health,
+        fallow_types::rules::RuleSurface::Security,
+    ] {
+        for rule in surface.rules().iter() {
+            let code = rule.descriptor().code;
+            assert!(is_rule_severity_key(code), "{code}");
+            assert_eq!(rule_by_token(code).map(bare_rule_id), Some(code));
         }
     }
 }
@@ -437,7 +400,7 @@ fn security_meta_links_each_rule_to_its_rule_page() {
     let rules = meta["rules"].as_object().unwrap();
     assert_eq!(rules.len(), SECURITY_RULES.len());
     for (id, rule) in rules {
-        let bare = id.strip_prefix("security/").unwrap();
+        let bare = id.strip_prefix("fallow/").unwrap();
         assert_eq!(
             rule["docs"],
             format!("https://fallow.tools/docs/rules/{bare}/"),
@@ -598,7 +561,7 @@ fn security_rules_cover_every_catalogue_matcher() {
     }
 
     for matcher in matcher_entries_from_security_catalogue() {
-        let rule_id = format!("security/{}", matcher.id);
+        let rule_id = format!("fallow/{}", matcher.id);
         assert!(
             rule_ids.contains(rule_id.as_str()),
             "security matcher {} has no explain rule",
@@ -610,7 +573,7 @@ fn security_rules_cover_every_catalogue_matcher() {
 #[test]
 fn security_catalogue_rules_match_catalogue_title_and_cwe() {
     for matcher in matcher_entries_from_security_catalogue() {
-        let rule_id = format!("security/{}", matcher.id);
+        let rule_id = format!("fallow/{}", matcher.id);
         let rule = rule_by_id(&rule_id)
             .unwrap_or_else(|| panic!("security matcher {} has no explain rule", matcher.id));
         let cwe = format!("CWE-{}", matcher.cwe);
@@ -762,9 +725,8 @@ fn the_mutation_survived_rule_reports_under_mutation_in_the_tests_category() {
         rule_by_token("mutation-survived").map(|found| found.id),
         Some(rule.id)
     );
-    assert_eq!(
-        rule_severity_key(rule),
-        None,
+    assert!(
+        !is_rule_severity_key(bare_rule_id(rule)),
         "no rules.* key gates a mutation finding"
     );
     assert_eq!(
@@ -814,7 +776,7 @@ fn rationales_are_short_and_security_categories_have_own_examples() {
     for rule in SECURITY_RULES {
         if matches!(
             rule.id,
-            "security/tainted-sink" | "security/client-server-leak" | "security/hardcoded-secret"
+            "fallow/server-only-import" | "fallow/client-server-leak" | "fallow/hardcoded-secret"
         ) {
             continue;
         }

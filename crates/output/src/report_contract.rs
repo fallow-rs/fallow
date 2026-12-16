@@ -349,7 +349,7 @@ fn security_field_definitions() -> BTreeMap<String, String> {
         ),
         (
             "config.rules.*.configured".to_string(),
-            "Severity from resolved config before the security command forced default-off rules on."
+            "Explicit level in the resolved config, or null when unset."
                 .to_string(),
         ),
         (
@@ -357,14 +357,12 @@ fn security_field_definitions() -> BTreeMap<String, String> {
             "Severity used for this security command run.".to_string(),
         ),
         (
-            "config.categories_include".to_string(),
-            "Configured security category include list. null means unset, [] means explicitly empty."
-                .to_string(),
+            "config.rules.*.opt_in".to_string(),
+            "Only a positive level on this specific code enables the rule.".to_string(),
         ),
         (
-            "config.categories_exclude".to_string(),
-            "Configured security category exclude list. null means unset, [] means explicitly empty."
-                .to_string(),
+            "config.candidates".to_string(),
+            "Enabled rules and groups that report matches without source evidence.".to_string(),
         ),
         (
             "security_findings[]".to_string(),

@@ -903,14 +903,14 @@ mod tests {
             .expect("health findings");
         let file_finding = findings
             .iter()
-            .find(|finding| finding["rule"] == "file-lines")
+            .find(|finding| finding["rule"] == "long-file")
             .unwrap_or_else(|| panic!("file-length finding: {json}"));
         assert_eq!(file_finding["location"]["path"], "index.ts");
         assert_eq!(file_finding["details"]["line_count"], 4);
         assert_eq!(file_finding["details"]["max_file_lines"], 3);
     }
 
-    /// An enabled `coverage-gap` rule reports coverage gaps on the
+    /// An enabled `coverage-gaps` rule reports coverage gaps on the
     /// in-process route, as it does on bare `fallow`. Without the rule the
     /// section stays out.
     #[test]
@@ -925,7 +925,7 @@ mod tests {
             .expect("write source");
         std::fs::write(
             project.path().join(".fallowrc.json"),
-            r#"{"rules":{"coverage-gap":"error"}}"#,
+            r#"{"rules":{"coverage-gaps":"error"}}"#,
         )
         .expect("write config");
         let params = CombinedParams {

@@ -77,7 +77,9 @@ const V3_TOKENS: &[(&str, &str)] = &[
         "misconfigured-overrides",
         "misconfigured-dependency-override",
     ),
-    ("coverage-gaps", "coverage-gap"),
+    ("coverage-gap", "coverage-gaps"),
+    ("security-sink", "security-sinks"),
+    ("security-client-server-leak", "server-leaks"),
     ("thin-wrappers", "thin-wrapper"),
     ("duplicate-prop-shapes", "duplicate-prop-shape"),
     ("weakened-tests", "weakened-test"),
@@ -123,7 +125,9 @@ pub(super) fn suppression_token(token: &str) -> TokenRewrite {
         TokenRewrite::Boundary(code.to_owned())
     } else if code != token {
         TokenRewrite::Replace(code.to_owned())
-    } else if Rule::from_code(code).is_some() {
+    } else if Rule::from_code(code).is_some()
+        || fallow_types::suppress::RuleGroup::parse(code).is_some()
+    {
         TokenRewrite::Keep
     } else {
         TokenRewrite::Unknown
@@ -142,7 +146,11 @@ mod tests {
                 other => panic!("{token}: {other:?}"),
             };
             assert_eq!(new, code);
-            assert!(Rule::from_code(code).is_some(), "{token} -> {new}");
+            assert!(
+                Rule::from_code(code).is_some()
+                    || fallow_types::suppress::RuleGroup::parse(code).is_some(),
+                "{token} -> {new}"
+            );
             assert!(matches!(
                 suppression_token(code),
                 TokenRewrite::Keep | TokenRewrite::Boundary(_)
@@ -153,10 +161,7 @@ mod tests {
     #[test]
     fn tokens_map_to_report_codes() {
         assert_eq!(suppression_token("unused-export"), TokenRewrite::Keep);
-        assert_eq!(
-            suppression_token("coverage-gaps"),
-            TokenRewrite::Replace("coverage-gap".into())
-        );
+        assert_eq!(suppression_token("coverage-gaps"), TokenRewrite::Keep);
         assert_eq!(
             suppression_token("policy-violations:pack/rule"),
             TokenRewrite::Replace("policy-violation:pack/rule".into())

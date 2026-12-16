@@ -117,6 +117,7 @@ impl ConfigFormat {
 fn deep_merge_json(base: &mut serde_json::Value, overlay: serde_json::Value) {
     match (base, overlay) {
         (serde_json::Value::Object(base_map), serde_json::Value::Object(overlay_map)) => {
+            super::rule_groups::apply_sink_group(base_map, &overlay_map);
             for (key, value) in overlay_map {
                 if let Some(base_value) = base_map.get_mut(&key) {
                     deep_merge_json(base_value, value);
@@ -559,6 +560,7 @@ impl RemoteExtendsFetcher for NoRemoteFetcher {
 }
 
 struct ExtendsResolver {
+    migrating: bool,
     options: ConfigLoadOptions,
     active: FxHashSet<ConfigResourceId>,
     resolved: FxHashMap<ConfigResourceId, ResolvedConfig>,
@@ -617,6 +619,7 @@ struct ResolvedConfig {
 impl ExtendsResolver {
     fn new(options: ConfigLoadOptions) -> Self {
         Self {
+            migrating: false,
             options,
             active: FxHashSet::default(),
             resolved: FxHashMap::default(),
@@ -758,6 +761,7 @@ impl ExtendsResolver {
         self.local_values
             .push(super::outside_root::LocalValue::new(path, inside, &value));
         super::banned_dependencies::canonicalize_local_value(&mut value, path, inside)?;
+        super::rule_groups::prepare(&mut value, self.migrating)?;
         if extends.is_empty() {
             return Ok(value);
         }
@@ -860,6 +864,7 @@ impl ExtendsResolver {
             .map_err(|message| miette::miette!(message))?;
         let extends = extract_extends(&mut value, &url_display)?;
         super::banned_dependencies::canonicalize_remote_value(&mut value, &url_display)?;
+        super::rule_groups::prepare(&mut value, self.migrating)?;
         if extends.is_empty() {
             return Ok(value);
         }
@@ -1238,6 +1243,7 @@ fn uses_v3_config_names(value: &serde_json::Value) -> bool {
             .is_some()
     }) || value.pointer("/baselines/deadCode").is_some()
         || value.pointer("/workspaces/packages").is_some()
+        || value.pointer("/security/categories").is_some()
         || unknown(value)
         || value["overrides"]
             .as_array()
@@ -1302,6 +1308,7 @@ impl FallowConfig {
     ) -> Result<(serde_json::Value, Vec<PathBuf>), miette::Report> {
         let mut packages = Vec::new();
         let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(false));
+        resolver.migrating = true;
         let mut merged = resolver.resolve_local(path, 0)?;
         // A v3 child can override individual fields of a migrated parent.
         // Reject unmigrated parents below. The CLI checks conflicts in the child.
@@ -1326,6 +1333,9 @@ impl FallowConfig {
                 ));
             }
             let value = &source.value;
+            if let Some(local) = resolver.local_values.first() {
+                super::rule_groups::check_legacy_off(&local.value, value)?;
+            }
             let threshold = value["duplication"]["threshold"].as_f64();
             if threshold == Some(0.0)
                 || (threshold.is_some() && merged["duplication"]["threshold"].as_f64() == Some(0.0))

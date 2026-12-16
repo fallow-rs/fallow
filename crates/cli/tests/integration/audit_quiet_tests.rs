@@ -366,7 +366,7 @@ fn quiet_keeps_a_worsened_complexity_finding() {
     assert!(
         quiet
             .stdout
-            .contains("high-complexity:src/index.js:1:work:"),
+            .contains("high-cyclomatic-complexity:src/index.js:1:work:"),
         "{}",
         quiet.stdout
     );

@@ -183,10 +183,48 @@ fn gate_fails_on_a_server_only_import_added_to_an_existing_use_client_file() {
         )],
     );
 
-    let (code, json) = security(
-        dir.path(),
-        &["--candidates", "--gate", "new", "--changed-since", "HEAD~1"],
+    let migrate = |args: &[&str]| {
+        let output = Command::new(fallow_bin())
+            .args([
+                "migrate", "v4", "--write", "--format", "json", "--quiet", "--root",
+            ])
+            .arg(dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    migrate(&[]);
+    let config = dir.path().join(".fallowrc.json");
+    assert!(!config.exists());
+    let hidden = Command::new(fallow_bin())
+        .args([
+            "security",
+            "--gate",
+            "new",
+            "--changed-since",
+            "HEAD~1",
+            "--format",
+            "json",
+            "--quiet",
+            "--root",
+        ])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(hidden.status.code(), Some(2), "{hidden:?}");
+    assert!(
+        String::from_utf8_lossy(&hidden.stdout).contains("security.candidates"),
+        "{hidden:?}"
     );
+    migrate(&["--preserve-v3-defaults"]);
+    let settings: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(config).unwrap()).unwrap();
+    assert_eq!(
+        settings["security"]["candidates"],
+        serde_json::json!(["security-sinks", "server-leaks"])
+    );
+    let (code, json) = gate_new(dir.path());
     assert_eq!(code, 8, "{json:#}");
     let finding = only_finding(&json);
     assert_eq!(finding["category"], "server-only-import");

@@ -315,6 +315,10 @@ pub struct ArchitectureParams {
 /// repos. Raise `FALLOW_TIMEOUT_SECS` in the server environment when needed.
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct SecurityCandidatesParams {
+    /// Report only these rule codes or groups.
+    pub only_rules: Option<Vec<String>>,
+    /// Exclude these rule codes or groups.
+    pub skip_rules: Option<Vec<String>>,
     pub candidates: Option<bool>,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
@@ -1634,7 +1638,7 @@ pub struct AuditParams {
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct ExplainParams {
     /// Rule or rule id to explain, for example "unused-export",
-    /// "fallow/unused-dependency", "high-complexity", or "code-duplication".
+    /// "fallow/unused-dependency", "high-cyclomatic-complexity", or "code-duplication".
     pub rule: String,
 }
 

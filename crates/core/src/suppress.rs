@@ -737,6 +737,16 @@ fn stale_entry_for_suppression(
     s: &Suppression,
     warned: &mut FxHashSet<(String, String)>,
 ) -> Option<StaleSuppression> {
+    if let Some(fallow_types::suppress::SuppressionTarget::Group(group)) = &s.target
+        && !group.members().iter().any(|rule| {
+            !rule.is_non_core_stale_kind()
+                && rule.descriptor().suppress.is_some()
+                && (s.scope == SuppressionScope::File || !rule.descriptor().suppress_file_level())
+                && file_rules.severity_for_kind(rule) != Severity::Off
+        })
+    {
+        return None;
+    }
     if let Some(kind) = s.finding_kind_target()
         && kind.is_non_core_stale_kind()
     {
@@ -1022,8 +1032,6 @@ mod tests {
             Rule::BoundaryViolation,
             Rule::BoundaryCoverage,
             Rule::BoundaryCallViolation,
-            Rule::SecurityClientServerLeak,
-            Rule::SecuritySink,
             Rule::PolicyViolation,
             Rule::InvalidClientExport,
             Rule::MixedClientServerBarrel,
@@ -1049,7 +1057,10 @@ mod tests {
         ];
 
         for &kind in Rule::ALL {
-            let in_core = core_kinds.contains(&kind);
+            let in_core = core_kinds.contains(&kind)
+                || fallow_types::rules::RuleSurface::Security
+                    .rules()
+                    .contains(kind);
             let in_non_core = kind.is_non_core_stale_kind();
             assert!(
                 in_core != in_non_core,

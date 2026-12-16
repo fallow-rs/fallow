@@ -47,7 +47,7 @@ fn class_with_run(class: &str, branches: usize) -> String {
 fn fixture(source: &str) -> TempDir {
     fixture_with_health_config(
         source,
-        r#""rules": {"complexity-cyclomatic": "error", "complexity-cognitive": "error"},"#,
+        r#""rules": {"high-cyclomatic-complexity": "error", "high-cognitive-complexity": "error"},"#,
     )
 }
 
@@ -193,10 +193,13 @@ fn increased_exceeded_metric_in_the_same_tier_is_worsened() {
 
     let result = audit(tmp.path());
 
-    assert_worsened(&result, 1, 1);
+    assert_worsened(&result, 2, 2);
     assert_eq!(
         result.findings,
-        vec![(18, 17, "both".to_string(), false)],
+        vec![
+            (18, 17, "cyclomatic".to_string(), false),
+            (18, 17, "cognitive".to_string(), false)
+        ],
         "growth of a metric that the base already exceeds is worsened"
     );
 }
@@ -209,7 +212,7 @@ fn increased_exceeded_metric_into_a_higher_tier_is_introduced() {
 
     let result = audit(tmp.path());
 
-    assert_introduced(&result, 1, 0);
+    assert_introduced(&result, 2, 0);
 }
 
 #[test]
@@ -219,17 +222,17 @@ fn renamed_file_compares_metrics_with_the_old_path() {
     git(dir, &["mv", "src/index.js", "src/moved.js"]);
     commit_all(dir, "rename");
 
-    assert_inherited(&audit(dir), 1);
+    assert_inherited(&audit(dir), 2);
 
     fs::write(dir.join("src/moved.js"), hotspot("hotspot", 16)).unwrap();
     commit_all(dir, "rename plus improvement");
 
-    assert_inherited(&audit(dir), 1);
+    assert_inherited(&audit(dir), 2);
 
     fs::write(dir.join("src/moved.js"), hotspot("hotspot", 18)).unwrap();
     commit_all(dir, "rename plus regression");
 
-    assert_worsened(&audit(dir), 1, 1);
+    assert_worsened(&audit(dir), 2, 2);
 }
 
 #[test]
@@ -244,7 +247,7 @@ fn same_named_methods_count_and_compare_separately() {
     edit(dir, &format!("{base}// edited file\n"));
 
     // Each same-named method counts once, and both are unchanged.
-    assert_inherited(&audit(dir), 2);
+    assert_inherited(&audit(dir), 4);
 
     // Worsen the first method only. The second method still matches its own
     // unchanged base finding.
@@ -256,7 +259,7 @@ fn same_named_methods_count_and_compare_separately() {
             class_with_run("Second", 20)
         ),
     );
-    assert_worsened(&audit(dir), 2, 1);
+    assert_worsened(&audit(dir), 4, 2);
 
     // Move the first method to the `high` tier (cognitive 25).
     edit(
@@ -268,7 +271,7 @@ fn same_named_methods_count_and_compare_separately() {
         ),
     );
     let result = audit(dir);
-    assert_introduced(&result, 1, 1);
+    assert_introduced(&result, 2, 2);
     assert_eq!(
         result
             .findings
@@ -288,7 +291,7 @@ fn estimated_crap_fixture() -> TempDir {
     let tmp = fixture("export const value = 1;\n");
     fs::write(
         tmp.path().join(".fallowrc.json"),
-        r#"{"entry": ["src/*.js"], "rules": {"complexity-crap": "error"}, "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 10, "maxUnitSize": 999999}}"#,
+        r#"{"entry": ["src/*.js"], "rules": {"high-crap-score": "error"}, "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 10, "maxUnitSize": 999999}}"#,
     )
     .unwrap();
     commit_all(tmp.path(), "gate CRAP");
@@ -394,5 +397,5 @@ fn function_moved_to_another_file_stays_inherited() {
         ],
     );
 
-    assert_inherited(&audit(dir), 3);
+    assert_inherited(&audit(dir), 6);
 }

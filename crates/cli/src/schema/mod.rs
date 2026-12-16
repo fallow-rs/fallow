@@ -24,8 +24,8 @@ use fallow_types::suppress::Rule;
 use crate::Cli;
 use crate::cli_format::Format;
 use crate::exit_codes::exit_invalid_input;
-use crate::explain::{RuleDef, rule_docs_url, rule_severity_key};
-use fallow_output::explain::{all_rules, rule_command, shared_severity_note};
+use crate::explain::{RuleDef, rule_docs_url};
+use fallow_output::explain::{all_rules, rule_command};
 
 pub use cli_reference::SchemaArgs;
 
@@ -113,18 +113,21 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
         "default_command": null,
         "default_behavior": "Runs dead code, architecture, duplication and health. Use --only-analyses or --skip-analyses to select.",
         "rules": rules_schema(),
+        "inventory": RULES.iter().filter(|row|row.inventory).map(|row|row.code).collect::<Vec<_>>(),
+        "explain_topics": all_rules().map(fallow_output::explain::bare_rule_id).filter(|id|Rule::from_code(id).is_none()).collect::<Vec<_>>(),
+        "rule_groups": fallow_types::rules::RULE_GROUPS.iter().map(|(name,rules)|(*name,rules.iter().map(|r|r.descriptor().code).collect::<Vec<_>>())).collect::<std::collections::BTreeMap<_,_>>(),
         "suppression_comments": {
             "next_line": "// fallow-ignore-next-line [rule-code]",
             "file": "// fallow-ignore-file [rule-code]",
-            "note": "Omit [rule-code] to suppress all rules. Each unknown token produces a stale-suppression finding with a suggested code. Valid tokens still apply."
+            "note": "Use a rule code or group. Omit the token to suppress all rules. Each unknown token produces a stale-suppression finding with a suggested code. Valid tokens still apply."
         },
         "output_formats": output_formats_schema(),
         "exit_codes": exit_codes_schema(),
         "environment_variables": environment_variables_schema(),
         "severity_levels": ["error", "warn", "off"],
         "field_notes": {
-            "id": "When default_severity has a value, set rules.<id> unless note names a shared setting. Groups are only for rule selection.",
-            "default_severity": "The rule's severity under zero config (error/warn/off). null means the finding is not gated by a rules.* severity (a metric or command-driven finding, or a security-catalogue row).",
+            "id": "Use this code for configuration, selection, suppression and explain. Groups select multiple rules. A code beats a group within one rules object.",
+            "default_severity": "The default on the command that reports the rule. Unset security rules default to warn on fallow security except for opt-in rules.",
             "opt_in": "true when the rule defaults to off and reports nothing until enabled. Enabling an opt_in rule blindly is the most common way to flood a repo with findings, so treat true as a deliberate decision.",
             "frameworks": "Non-empty ONLY when the rule's DETECTOR self-gates on that framework (it does nothing unless the framework is declared). An EMPTY array does NOT mean the rule is framework-agnostic: many rules are framework-relevant (see the description) yet fire on any matching syntax, so never disable a rule solely because frameworks is empty.",
         },
@@ -206,7 +209,6 @@ struct RuleMeta {
     label: Option<&'static str>,
     registry_index: Option<usize>,
     flags: RuleMetaFlags,
-    result_key: Option<&'static str>,
     summary_label: Option<&'static str>,
     summary_docs_anchor: Option<&'static str>,
     sarif_rule_ids: Option<Vec<String>>,
@@ -236,7 +238,6 @@ impl RuleMeta {
             }
         }
         if let Some(contract) = finding_output_contract_by_code(bare_id) {
-            meta.result_key = Some(contract.result_key);
             meta.summary_label = Some(contract.summary_label);
             meta.summary_docs_anchor = Some(contract.summary_docs_anchor);
             meta.sarif_rule_ids = Some(contract.sarif_rule_ids);
@@ -251,7 +252,7 @@ impl RuleMeta {
     }
 }
 
-/// The machine-readable vocabulary for `security.categories.include` /
+/// The machine-readable catalogue of security rules.
 /// `exclude`: every valid category id, its title, CWE (when it maps to one),
 /// and whether it is include-required (runs only when explicitly named). This
 /// is the id list the config file's `security` key needs and the config-schema
@@ -270,7 +271,7 @@ fn security_categories_schema() -> serde_json::Value {
         })
         .collect();
     serde_json::json!({
-        "note": "Valid ids for security.categories.include / exclude. The default report requires default_without_source or source_backed evidence. Use --candidates to include other matches. An include list selects sinks. It restricts client boundary checks only if it names a client boundary category. Include-required categories always need an explicit entry. Exclude takes precedence.",
+        "note": "Security rule metadata. Set levels in rules. security.candidates accepts codes and groups for matches without source evidence.",
         "categories": categories,
     })
 }
@@ -281,6 +282,10 @@ fn rules_schema() -> serde_json::Value {
     // every rule with a config key, including rules that share a suppression.
     let default_severities = fallow_output::explain::default_rule_severities();
     let rows = all_rules()
+        .filter(|rule| {
+            Rule::from_code(fallow_output::explain::bare_rule_id(rule))
+                .is_some_and(|r| !r.descriptor().inventory)
+        })
         .map(|rule| rule_row(rule, rule_command(rule), &default_severities))
         .collect();
     serde_json::Value::Array(rows)
@@ -317,9 +322,8 @@ fn rule_row(
     let shared = meta.registry_index.and_then(|i| RULES.get(i));
     let kind = shared.map(|m| m.rule);
     let surface = shared.and_then(|row| row.surface());
-    let severity_key = rule_severity_key(rule);
-    let default_severity = severity_key
-        .and_then(|key| default_severities.get(key))
+    let default_severity = default_severities
+        .get(bare_id)
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     let opt_in = default_severity.as_deref().map(|sev| sev == "off");
@@ -337,7 +341,6 @@ fn rule_row(
         "registry_index": meta.registry_index,
         "lsp": meta.flags.contains(RuleMetaFlags::LSP),
         "only_rules": surface.map(|_| bare_id),
-        "result_key": meta.result_key,
         "summary_label": meta.summary_label,
         "summary_docs_anchor": meta.summary_docs_anchor,
         "sarif_rule_ids": meta.sarif_rule_ids,
@@ -356,10 +359,7 @@ fn rule_row(
         // framework-agnostic majority). "detector self-gates on X", NOT
         // "commonly relevant to X"; see frameworks_for_kind.
         "frameworks": frameworks,
-        "note": match (meta.note, shared_severity_note(rule)) {
-            (Some(note), Some(setting)) => Some(format!("{note}. {setting}")),
-            (note, setting) => setting.or_else(|| note.map(str::to_owned)),
-        },
+        "note": meta.note,
         "license": if meta.flags.contains(RuleMetaFlags::FREEMIUM) { "freemium" } else { "free" },
         "license_note": meta.flags.contains(RuleMetaFlags::FREEMIUM).then_some(RUNTIME_COVERAGE_LICENSE_NOTE),
         "docs_url": rule_docs_url(rule),
@@ -543,18 +543,6 @@ fn apply_architecture_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
 
 fn apply_health_finding_meta(bare_id: &str, m: &mut RuleMeta) {
     match bare_id {
-        "high-cyclomatic-complexity"
-        | "high-cognitive-complexity"
-        | "high-complexity"
-        | "high-crap-score" => {
-            m.suppress = Some(("complexity", false));
-        }
-        "long-file" => {
-            m.suppress = Some(("complexity", true));
-        }
-        "untested-file" | "untested-export" => {
-            m.suppress = Some(("coverage-gap", true));
-        }
         "runtime-safe-to-delete"
         | "runtime-review-required"
         | "runtime-low-traffic"
@@ -590,26 +578,10 @@ fn apply_standalone_finding_meta(bare_id: &str, m: &mut RuleMeta) {
 }
 
 fn apply_security_finding_meta(bare_id: &str, m: &mut RuleMeta) {
-    match bare_id {
-        "security-sink" | "security-client-server-leak" => {}
-        "client-server-leak" => {
-            m.suppress = Some(("security-client-server-leak", true));
-        }
-        "hardcoded-secret" => {
-            m.suppress = Some(("security-sink", false));
-            m.note = Some("Include-required category: enable via security.categories.include");
-        }
-        "tainted-sink" => {
-            m.suppress = Some(("security-sink", false));
-        }
-        // Every other id is a tainted-sink catalogue category; ONE
-        // suppression token (security-sink) covers them all.
-        _ => {
-            m.suppress = Some(("security-sink", false));
-            m.note = Some(
-                "Tainted-sink catalogue category; the security-sink suppression token covers every category",
-            );
-        }
+    if Rule::from_code(bare_id).is_some_and(Rule::requires_explicit_enable) {
+        m.note = Some(
+            "Enable this code explicitly in rules. A group or security.candidates alone does not enable it.",
+        );
     }
 }
 
@@ -948,18 +920,22 @@ mod tests {
     fn rules_cover_every_explain_rule() {
         let schema = schema();
         let rows = schema["rules"].as_array().unwrap();
-        assert_eq!(rows.len(), all_rules().count(), "one row per explain rule");
-        let row_rule_ids: FxHashSet<&str> = rows
-            .iter()
-            .map(|r| r["rule_id"].as_str().unwrap())
-            .collect();
-        assert_eq!(row_rule_ids.len(), rows.len(), "duplicate rule_id in rules");
+        let topics = schema["explain_topics"].as_array().unwrap();
         for rule in all_rules() {
-            assert!(
-                row_rule_ids.contains(rule.id),
-                "explain rule {} has no rules row",
-                rule.id
+            let code = fallow_output::explain::bare_rule_id(rule);
+            let report = rows.iter().any(|row| row["id"] == code);
+            let inventory = schema["inventory"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|id| id == code);
+            let topic = topics.iter().any(|id| id == code);
+            assert_eq!(
+                usize::from(report) + usize::from(inventory) + usize::from(topic),
+                1,
+                "{code}"
             );
+            assert!(fallow_output::explain::explain_rule(code).is_ok(), "{code}");
         }
     }
 
@@ -990,7 +966,7 @@ mod tests {
         );
         for name in KNOWN_FINDING_KIND_NAMES.iter() {
             let kind = Rule::parse(name).unwrap();
-            if kind == Rule::SharedState {
+            if kind.descriptor().inventory {
                 continue;
             }
             assert!(
@@ -1113,31 +1089,11 @@ mod tests {
     /// The severity of a report row follows its rule or its shared detector.
     #[test]
     fn rule_default_severity_and_opt_in_track_the_gating_rule() {
-        let defaults = serde_json::to_value(fallow_config::RulesConfig::default()).unwrap();
+        let defaults = fallow_output::explain::default_rule_severities();
         let schema = schema();
         for row in schema["rules"].as_array().unwrap() {
             let id = row["id"].as_str().unwrap();
-            let severity_key = match id {
-                "high-cyclomatic-complexity" => Some("complexity-cyclomatic"),
-                "high-cognitive-complexity" => Some("complexity-cognitive"),
-                "high-crap-score" => Some("complexity-crap"),
-                "long-file" => Some("complexity-file-lines"),
-                _ if defaults.get(id).is_some() => Some(id),
-                _ => row["suppress_comment"]
-                    .as_str()
-                    .and_then(|comment| comment.split_whitespace().last()),
-            };
-            if let Some(key) = severity_key
-                && key != id
-                && defaults.get(key).is_some()
-            {
-                assert!(
-                    row["note"]
-                        .as_str()
-                        .is_some_and(|note| note.contains(&format!("rules.{key}"))),
-                    "{id} needs its shared setting"
-                );
-            }
+            let severity_key = Some(id);
             let expected = severity_key
                 .and_then(|key| defaults.get(key))
                 .and_then(serde_json::Value::as_str);
@@ -1184,7 +1140,7 @@ mod tests {
                 .find(|row| row["id"] == id)
                 .and_then(|row| row["opt_in"].as_bool())
         };
-        for id in ["tainted-sink", "client-server-leak", "hardcoded-secret"] {
+        for id in ["secret-to-network", "hardcoded-secret"] {
             assert_eq!(
                 opt_in(id),
                 Some(true),
@@ -1213,7 +1169,8 @@ mod tests {
             "prop-drilling",
             "thin-wrapper",
             "duplicate-prop-shape",
-            "feature-flag",
+            "untested-file",
+            "untested-export",
         ] {
             assert!(
                 opt_in_ids.contains(&expected),
@@ -1250,9 +1207,7 @@ mod tests {
         }
     }
 
-    /// The manifest carries the security-category vocabulary an agent needs to
-    /// author `security.categories.include` / `exclude`, since the config-schema
-    /// only describes the mechanism, not the valid ids.
+    /// Catalogue metadata identifies checks that require a per-code opt-in.
     #[test]
     fn schema_has_security_categories_with_include_required_flags() {
         let schema = schema();
@@ -1282,7 +1237,6 @@ mod tests {
             let obj = row.as_object().unwrap();
             for key in [
                 "only_rules",
-                "result_key",
                 "summary_label",
                 "summary_docs_anchor",
                 "sarif_rule_ids",
@@ -1328,7 +1282,7 @@ mod tests {
         for row in rows {
             if !in_dead_code_envelope(row) {
                 assert!(
-                    row["result_key"].is_null(),
+                    row.get("result_key").is_none(),
                     "non dead-code row {} must not expose a dead-code result_key",
                     row["id"]
                 );
@@ -1362,7 +1316,11 @@ mod tests {
             }
 
             let counts = row["counts_in_total"].as_bool().unwrap();
-            if let Some(result_key) = row["result_key"].as_str() {
+            if let Some(result_key) = row["id"]
+                .as_str()
+                .and_then(finding_output_contract_by_code)
+                .map(|contract| contract.result_key)
+            {
                 assert!(
                     row["summary_label"]
                         .as_str()
@@ -1420,7 +1378,12 @@ mod tests {
         let missing: FxHashSet<&str> = rows
             .iter()
             .filter(|row| in_dead_code_envelope(row))
-            .filter(|row| row["result_key"].as_str().is_some())
+            .filter(|row| {
+                row["id"]
+                    .as_str()
+                    .and_then(finding_output_contract_by_code)
+                    .is_some()
+            })
             .filter(|row| row["codeclimate_check_names"].is_null())
             .map(|row| row["id"].as_str().unwrap())
             .collect();

@@ -87,7 +87,7 @@ pub fn fix_intent(finding: &CiFinding) -> Option<&'static str> {
         "fallow/high-crap-score" => Some(
             "Add tests for the risky branches. When full coverage cannot clear the score, make the function easier to read.",
         ),
-        "fallow/high-complexity" => Some(
+        "fallow/high-cyclomatic-complexity" | "fallow/high-cognitive-complexity" => Some(
             "Make the function easier to read. Do not move code to a helper only to pass the threshold.",
         ),
         "fallow/unresolved-import" => Some("Fix the import path, or install the missing package."),
@@ -302,7 +302,8 @@ mod tests {
             "the line must cover a score that tests alone cannot clear: {crap}"
         );
         assert!(!crap.to_lowercase().contains("split"), "{crap}");
-        let complexity = fix_intent(&finding("fallow/high-complexity")).expect("a fix line");
+        let complexity =
+            fix_intent(&finding("fallow/high-cyclomatic-complexity")).expect("a fix line");
         assert!(complexity.contains("easier to read"), "{complexity}");
         assert!(!complexity.to_lowercase().contains("split"), "{complexity}");
     }

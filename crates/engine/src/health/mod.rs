@@ -609,6 +609,8 @@ fallow_types::flag_set! {
 /// These fields are shared runner inputs rather than rendering concerns.
 #[derive(Debug, Clone)]
 pub struct HealthExecutionOptions<'a> {
+    /// Rule codes selected before baselines and gates.
+    pub selection: fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>,
     /// Project root to analyze.
     pub root: &'a Path,
     /// Explicit config file path; `None` triggers automatic discovery.
@@ -898,6 +900,7 @@ mod tests {
 
         fn options<'a>(&'a self, root: &'a Path) -> HealthExecutionOptions<'a> {
             HealthExecutionOptions {
+                selection: fallow_types::finding_filter_set::Selection::default(),
                 root,
                 config_path: &self.config_path,
                 output: OutputFormat::Human,
@@ -1083,7 +1086,7 @@ mod tests {
         let canonical_entry = std::fs::canonicalize(&entry).unwrap_or(entry);
 
         let mut project_config = crate::project_config::default_project_config(&canonical_root);
-        project_config.config.rules.coverage_gaps = fallow_config::Severity::Error;
+        project_config.config.rules.untested_file = fallow_config::Severity::Error;
         let session = crate::session::AnalysisSession::from_project_config(project_config, None);
 
         let fixture = HealthExecutionOptionsFixture::new();

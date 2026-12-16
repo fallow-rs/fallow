@@ -840,7 +840,7 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
             "migrate",
             "v4",
             arg,
-            "--preserve-v3-severities",
+            "--preserve-v3-defaults",
             "--root",
             root.to_str().unwrap(),
             "--format",
@@ -1012,7 +1012,7 @@ fn migrate_v4_resolves_inherited_rules_without_editing_the_base() {
             "migrate",
             "v4",
             "--write",
-            "--preserve-v3-severities",
+            "--preserve-v3-defaults",
             "--root",
             root.to_str().unwrap(),
             "--config",
@@ -1396,7 +1396,7 @@ fn migrate_v4_counts_changed_comments_and_preserves_source_bytes() {
         before
             .replace(
                 "coverage-gaps, weakened-tests",
-                "coverage-gap, weakened-test"
+                "coverage-gaps, weakened-test"
             )
             .replace("policy-violations:pack/id", "policy-violation:pack/id")
     );

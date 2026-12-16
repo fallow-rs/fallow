@@ -222,11 +222,10 @@ describe("generated/output-contract.d.ts", () => {
       elapsed_ms: 0,
       config: {
         rules: {
-          security_client_server_leak: { configured: "off", effective: "warn" },
-          security_sink: { configured: "off", effective: "warn" },
+          "client-server-leak": { configured: null, effective: "warn", opt_in: false },
+          "hardcoded-secret": { configured: null, effective: "off", opt_in: true },
         },
-        categories_include: null,
-        categories_exclude: null,
+        candidates: [],
       },
       summary: { by_rule: {}, total_findings: 1 },
       findings: [],

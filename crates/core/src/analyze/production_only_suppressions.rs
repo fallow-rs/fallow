@@ -248,6 +248,7 @@ fn targets_kind(suppression: &Suppression, kind: Rule) -> bool {
     match &suppression.target {
         None => true,
         Some(SuppressionTarget::Finding(target)) => *target == kind,
+        Some(SuppressionTarget::Group(group)) => group.members().contains(kind),
         Some(SuppressionTarget::PolicyRule(_)) => false,
     }
 }

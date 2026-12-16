@@ -71,7 +71,7 @@ pub struct ArchitectureArgs {
     #[arg(long, help_heading = "Sections")]
     pub shared_state: bool,
     #[command(flatten)]
-    pub selectors: crate::rule_selection_args::RuleSelectionArgs<true>,
+    pub selectors: crate::rule_selection_args::RuleSelectionArgs<1>,
 
     /// Only report findings in the specified files (repeatable). Fallow
     /// still builds the full project graph and filters only the reported
@@ -493,6 +493,8 @@ pub struct FlagsArgs {
 #[derive(clap::Args)]
 #[group(skip)]
 pub struct SecurityArgs {
+    #[command(flatten)]
+    pub selectors: crate::rule_selection_args::RuleSelectionArgs<3>,
     #[command(subcommand)]
     pub subcommand: Option<SecuritySubcommand>,
     /// Path to runtime coverage input (a V8 directory, a single V8 JSON
@@ -500,16 +502,16 @@ pub struct SecurityArgs {
     /// state to `tainted-sink` candidates as a ranking signal. A single
     /// local capture is free; continuous or multi-capture monitoring
     /// requires a license (see `fallow license`).
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, help_heading = "Detection", value_name = "PATH")]
     pub runtime_coverage: Option<PathBuf>,
     /// Minimum invocation count to classify a function as a hot path when
     /// `--runtime-coverage` is set.
-    #[arg(long, default_value_t = 100)]
+    #[arg(long, help_heading = "Detection", default_value_t = 100)]
     pub min_invocations_hot: u64,
     /// Only report security candidates in or reachable from the specified
     /// files (repeatable). Fallow still builds the full project graph and
     /// scopes output to matching anchors or trace hops.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, help_heading = "Detection", value_name = "PATH")]
     pub file: Vec<std::path::PathBuf>,
     /// Opt-in regression gate: exit with code 8 when the change adds a
     /// security-sink candidate (`new`) or makes one reachable from an entry
@@ -523,13 +525,13 @@ pub struct SecurityArgs {
     /// On a failed verdict, human output says `REVIEW REQUIRED`. JSON
     /// output adds a `gate` block (`mode`, `verdict`, `new_count`), and
     /// SARIF output holds the verdict in `run.properties.fallowGate`.
-    #[arg(long, value_name = "MODE")]
+    #[arg(long, help_heading = "Gates", value_name = "MODE")]
     pub gate: Option<security::SecurityGateArg>,
     /// Include unverified matches from all enabled categories for review.
-    #[arg(long)]
+    #[arg(long, help_heading = "Detection")]
     pub candidates: bool,
     /// Include the attack-surface inventory in JSON output.
-    #[arg(long)]
+    #[arg(long, help_heading = "Detection")]
     pub surface: bool,
 
     /// Limit reported findings to this file or directory (default: whole project).

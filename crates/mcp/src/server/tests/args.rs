@@ -200,16 +200,11 @@ fn security_candidates_args_with_scope_and_performance_options() {
         candidates: Some(true),
         root: Some("/repo".to_string()),
         config: Some("fallow.toml".to_string()),
-        allow_remote_extends: None,
         workspace: Some("apps/web".to_string()),
         changed_since: Some("origin/main".to_string()),
-        paths: None,
-        changed_workspaces: None,
-        surface: None,
-        gate: None,
         no_cache: Some(true),
         threads: Some(4),
-        max_output_bytes: None,
+        ..SecurityCandidatesParams::default()
     };
     let args = build_security_candidates_args(&params).unwrap();
     assert_eq!(
@@ -1423,6 +1418,8 @@ fn type_aware_options_reach_analyze_health_and_audit() {
 )]
 fn health_args_with_all_options() {
     let params = HealthParams {
+        only_rules: None,
+        skip_rules: None,
         root: Some("/src".to_string()),
         config: Some("fallow.toml".to_string()),
         allow_remote_extends: None,

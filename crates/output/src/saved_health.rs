@@ -411,6 +411,7 @@ impl From<SavedCoverageGapSummary> for CoverageGapSummary {
 impl From<SavedUntestedFile> for UntestedFileFinding {
     fn from(saved: SavedUntestedFile) -> Self {
         Self {
+            effective_severity: None,
             file: UntestedFile {
                 path: saved.path,
                 value_export_count: saved.value_export_count,
@@ -423,6 +424,7 @@ impl From<SavedUntestedFile> for UntestedFileFinding {
 impl From<SavedUntestedExport> for UntestedExportFinding {
     fn from(saved: SavedUntestedExport) -> Self {
         Self {
+            effective_severity: None,
             export: UntestedExport {
                 path: saved.path,
                 export_name: saved.export_name,

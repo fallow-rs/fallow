@@ -74,7 +74,7 @@ pub fn build_suppress_security_actions(
         file_lines,
     } = input;
     let mut actions = Vec::new();
-    let mut file_level_tokens: FxHashSet<&'static str> = FxHashSet::default();
+    let mut file_level_tokens: FxHashSet<&str> = FxHashSet::default();
     let mut position_mapper = PositionMapper::default();
 
     for finding in &results.security_findings {
@@ -94,7 +94,7 @@ pub fn build_suppress_security_actions(
             continue;
         };
 
-        let token = security_token(finding.kind);
+        let token = security_token(finding);
         let label = security_label(finding);
         let linked = security_diagnostic(finding, &mut position_mapper);
 
@@ -117,7 +117,7 @@ pub fn build_suppress_security_actions(
             ));
         }
 
-        // File-level: one per distinct kind, inserted at the top of the file.
+        // File-level: one per distinct rule, inserted at the top of the file.
         // Both kinds honor file-level suppression.
         if file_level_tokens.insert(token) {
             actions.push(suppress_action(
@@ -317,11 +317,11 @@ mod tests {
         // Indentation is matched on the line-level insert.
         assert_eq!(
             first_edit_text(&actions[0]),
-            "  // fallow-ignore-next-line security-sink\n"
+            "  // fallow-ignore-next-line dangerous-html\n"
         );
         assert_eq!(
             first_edit_text(&actions[1]),
-            "// fallow-ignore-file security-sink\n"
+            "// fallow-ignore-file dangerous-html\n"
         );
     }
 
@@ -385,7 +385,7 @@ mod tests {
         assert!(!titles.iter().any(|t| t.contains("on this line")));
         assert_eq!(
             first_edit_text(&actions[0]),
-            "// fallow-ignore-file security-client-server-leak\n"
+            "// fallow-ignore-file client-server-leak\n"
         );
     }
 
@@ -418,7 +418,7 @@ mod tests {
             .as_ref()
             .and_then(|e| e.changes.as_ref())
             .expect("edit has changes")[&uri][0];
-        assert_eq!(edit.new_text, "// fallow-ignore-file security-sink\n");
+        assert_eq!(edit.new_text, "// fallow-ignore-file dangerous-html\n");
         assert_eq!(
             edit.range.start,
             Position {

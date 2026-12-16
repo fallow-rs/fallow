@@ -1088,20 +1088,10 @@ fn complexity_description_both_threshold_exceeded() {
                 cognitive: 20,
                 line_count: 50,
                 param_count: 2,
-                react_hook_count: 0,
-                react_jsx_max_depth: 0,
-                react_prop_count: 0,
-                react_hook_profile: None,
                 exceeded: ExceededThreshold::Both,
                 effective_severity: None,
                 severity: FindingSeverity::High,
                 crap: None,
-                mutation: None,
-                coverage_pct: None,
-                coverage_tier: None,
-                coverage_source: None,
-                inherited_from: None,
-                component_rollup: None,
                 contributions: vec![],
                 ..Default::default()
             }
@@ -1112,7 +1102,10 @@ fn complexity_description_both_threshold_exceeded() {
     let json =
         codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
     let cc_rows = json.as_array().unwrap();
-    assert_eq!(cc_rows[0]["check_name"], "fallow/high-complexity");
+    assert_eq!(
+        cc_rows[0]["check_name"],
+        "fallow/high-cyclomatic-complexity"
+    );
     let desc = cc_rows[0]["description"].as_str().unwrap();
     assert!(desc.contains("cyclomatic complexity"), "desc: {desc}");
     assert!(desc.contains("cognitive complexity"), "desc: {desc}");

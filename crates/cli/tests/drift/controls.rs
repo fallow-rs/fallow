@@ -891,7 +891,7 @@ fn audit_options_control_files() -> Materialized {
         ),
         (
             ".fallowrc.json",
-            r#"{"rules":{"complexity-cyclomatic":"error","complexity-cognitive":"error"}}"#,
+            r#"{"rules":{"high-cyclomatic-complexity":"error","high-cognitive-complexity":"error"}}"#,
         ),
         (
             "packages/a/package.json",

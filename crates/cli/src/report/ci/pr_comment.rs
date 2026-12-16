@@ -869,7 +869,7 @@ mod tests {
             "fallow/boundary-violation",
             "fallow/stale-suppression",
             "fallow/private-type-leak",
-            "fallow/high-complexity",
+            "fallow/high-cyclomatic-complexity",
             "fallow/high-crap-score",
         ] {
             assert!(

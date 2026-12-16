@@ -461,7 +461,7 @@ incomparable scopes. A valid empty diff passes.
   attributes as inherited once the base function also exceeds the threshold,
   and test deletions cannot surface as `introduced` complexity findings (the
   base is scored with the post-deletion map); coverage regressions belong to
-  `rules.coverage-gap` and health trends. The auto-detected map's content
+  `rules.coverage-gaps` and health trends. The auto-detected map's content
   participates in the base-snapshot cache key exactly like `--coverage`.
 - New-only estimated CRAP: under `--gate new-only`, `audit_run::attribute`
   calls `demote_estimated_crap_gates` (`crates/engine/src/audit/audit_complexity.rs`)

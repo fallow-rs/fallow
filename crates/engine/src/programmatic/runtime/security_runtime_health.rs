@@ -78,6 +78,7 @@ fn security_runtime_health_options<'a>(
         .production(fallow_config::PlannedAnalysis::DeadCode)
         .value();
     HealthExecutionOptions {
+        selection: fallow_types::finding_filter_set::Selection::default(),
         root: opts.root(),
         config_path: opts.run.config_file().value(),
         output: config.output,

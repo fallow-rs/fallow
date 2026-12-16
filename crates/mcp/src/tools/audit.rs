@@ -1030,7 +1030,7 @@ mod tests {
         .expect("write package");
         std::fs::write(
             project.path().join(".fallowrc.json"),
-            r#"{"rules":{"complexity-cyclomatic":"error","complexity-cognitive":"error"},"health":{"maxCyclomatic":15,"maxCognitive":15,"maxCrap":999999999,"maxUnitSize":999999}}"#,
+            r#"{"rules":{"high-cyclomatic-complexity":"error","high-cognitive-complexity":"error"},"health":{"maxCyclomatic":15,"maxCognitive":15,"maxCrap":999999999,"maxUnitSize":999999}}"#,
         )
         .expect("write config");
         std::fs::write(project.path().join("src/index.ts"), hotspot_source(20, 2))
@@ -1068,7 +1068,7 @@ mod tests {
             .expect("typed API path");
         assert_eq!(default["verdict"], "warn", "{default:#}");
         assert_eq!(default["attribution"]["worsened"], "warn");
-        assert_eq!(default["attribution"]["complexity_worsened"], 1);
+        assert_eq!(default["attribution"]["complexity_worsened"], 2);
 
         let error = run_audit_api_value(&params(Some("error")))
             .expect("error MCP API value")

@@ -38,9 +38,9 @@ const WARN_RULES: &str = r#"{
   "entry": ["src/index.ts"],
   "rules": {
     "unused-export": "warn",
-    "complexity-cyclomatic": "warn",
-    "complexity-cognitive": "warn",
-    "complexity-crap": "warn"
+    "high-cyclomatic-complexity": "warn",
+    "high-cognitive-complexity": "warn",
+    "high-crap-score": "warn"
   },
   "health": { "maxCyclomatic": 5, "maxCognitive": 50, "maxCrap": 1000 }
 }
@@ -50,9 +50,9 @@ const ERROR_RULES: &str = r#"{
   "entry": ["src/index.ts"],
   "rules": {
     "unused-export": "error",
-    "complexity-cyclomatic": "error",
-    "complexity-cognitive": "warn",
-    "complexity-crap": "warn"
+    "high-cyclomatic-complexity": "error",
+    "high-cognitive-complexity": "warn",
+    "high-crap-score": "warn"
   },
   "health": { "maxCyclomatic": 5, "maxCognitive": 50, "maxCrap": 1000 }
 }

@@ -1135,6 +1135,7 @@ async fn typed_analyze_count(fixture: &str, filters: &[&str], rule: &str) -> usi
         .surface()
         .unwrap();
     let result = match surface {
+        RuleSurface::Health | RuleSurface::Security => panic!("expected a check rule"),
         RuleSurface::DeadCode => run_analyze(crate::params::AnalyzeParams {
             root,
             only_rules,

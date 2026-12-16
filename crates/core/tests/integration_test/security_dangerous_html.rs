@@ -7,7 +7,6 @@
 //! (negative), and a non-literal `dangerouslySetInnerHTML` JSX attribute
 //! (positive).
 
-use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFindingKind};
 
 use super::common::{create_config, create_config_with_rules, fixture_path};
@@ -15,7 +14,7 @@ use super::common::{create_config, create_config_with_rules, fixture_path};
 fn analyze_with_security_sink() -> AnalysisResults {
     let root = fixture_path("security-dangerous-html");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     crate::run(&config).expect("analysis should succeed")
 }
@@ -177,7 +176,7 @@ fn default_off_emits_no_tainted_sink_findings() {
     // analysis produces zero tainted-sink findings.
     let root = fixture_path("security-dangerous-html");
     let config = create_config(root);
-    assert_eq!(config.rules.security_sink, Severity::Off);
+    assert!(!config.rules.security.enabled());
     let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results

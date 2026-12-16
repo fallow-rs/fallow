@@ -76,7 +76,7 @@ fn complex_project() -> TempDir {
     let root = dir.path();
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"rules":{"complexity-cyclomatic":"error","complexity-cognitive":"error","complexity-crap":"error"}}"#,
+        r#"{"rules":{"high-cyclomatic-complexity":"error","high-cognitive-complexity":"error","high-crap-score":"error"}}"#,
     )
     .expect("rules");
     let mut body =
@@ -1765,7 +1765,7 @@ fn assert_fail_on_findings_hint(output: &CommandOutput, gate_name: &str) {
         output.stderr
     );
     assert!(
-        !output.stderr.contains("set its rule to") && !output.stderr.contains("complexity-crap to"),
+        !output.stderr.contains("set its rule to") && !output.stderr.contains("high-crap-score to"),
         "a `warn` rule does not help under --fail-on-findings: {}",
         output.stderr
     );

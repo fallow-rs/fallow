@@ -195,7 +195,9 @@ impl BaselineFile {
                 continue;
             };
             let code = match target {
-                "coverage-gaps" => "coverage-gap",
+                "coverage-gap" => "coverage-gaps",
+                "security-sink" => "security-sinks",
+                "security-client-server-leak" => "server-leaks",
                 "weakened-tests" => "weakened-test",
                 _ => continue,
             };

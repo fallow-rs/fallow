@@ -128,10 +128,6 @@ pub fn rule_selection(
         (None, Some(names)) => (names, false),
     };
     let rules = resolve_rule_names(names.iter().map(String::as_str), surface).map_err(|error| {
-        let (other, kind) = match surface {
-            RuleSurface::Architecture => (RuleSurface::DeadCode, "dead-code"),
-            RuleSurface::DeadCode => (RuleSurface::Architecture, "architecture"),
-        };
         let Some(name) = names
             .iter()
             .map(|name| name.trim())
@@ -139,7 +135,15 @@ pub fn rule_selection(
         else {
             return error;
         };
-        if other.names().any(|(candidate, _)| candidate == name) {
+        if let Some((_, kind)) = [
+            (RuleSurface::DeadCode, "dead-code"),
+            (RuleSurface::Architecture, "architecture"),
+            (RuleSurface::Health, "health"),
+            (RuleSurface::Security, "security"),
+        ]
+        .into_iter()
+        .find(|(other, _)| other.names().any(|(candidate, _)| candidate == name))
+        {
             return format!("Use kind = {kind} for rule '{name}'.");
         }
         if matches!(

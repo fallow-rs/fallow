@@ -837,16 +837,12 @@ fn security_defaults_require_measured_precision_or_a_source_trace() {
     let config = root.join(".fallowrc.json");
     std::fs::write(
         &config,
-        r#"{"security":{"categories":{"include":["dangerous-html"]}}}"#,
+        r#"{"rules":{"security-sinks":"off","dangerous-html":"warn"},"security":{"candidates":["dangerous-html"]}}"#,
     )
     .expect("include");
     assert_eq!(scan(&[]), all[..2]);
     assert_eq!(scan(&["--candidates"]), all[..2]);
-    std::fs::write(
-        &config,
-        r#"{"security":{"categories":{"exclude":["dangerous-html"]}}}"#,
-    )
-    .expect("exclude");
+    std::fs::write(&config, r#"{"rules":{"dangerous-html":"off"}}"#).expect("exclude");
     assert_eq!(scan(&[]), all[2..]);
     assert_eq!(scan(&["--candidates"]), all[2..]);
 }
@@ -857,7 +853,7 @@ fn security_sink_include_keeps_the_client_boundary_gate() {
     let config = project.path().join(".fallowrc.json");
     std::fs::write(
         &config,
-        r#"{"security":{"categories":{"include":["dangerous-html"]}}}"#,
+        r#"{"rules":{"security-sinks":"off","dangerous-html":"warn"},"security":{"candidates":["dangerous-html"]}}"#,
     )
     .expect("config");
     let scan = || {
@@ -879,7 +875,7 @@ fn security_sink_include_keeps_the_client_boundary_gate() {
     );
     std::fs::write(
         &config,
-        r#"{"security":{"categories":{"include":["server-only-import"]}}}"#,
+        r#"{"rules":{"security-sinks":"off","server-leaks":"off","server-only-import":"warn"},"security":{"candidates":["server-only-import"]}}"#,
     )
     .expect("config");
     let findings = scan();

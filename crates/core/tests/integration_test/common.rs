@@ -514,3 +514,14 @@ pub fn artifacts(
     fallow_engine::session::AnalysisSession::from_resolved_config(config.clone())?
         .analyze_dead_code_with_artifacts(complexity, graph)
 }
+
+pub fn enable_security_group(rules: &mut RulesConfig, name: &str) {
+    for rule in fallow_types::rules::rule_group(name)
+        .expect("security group")
+        .iter()
+    {
+        if !rule.requires_explicit_enable() {
+            rules.security.set(rule, fallow_config::Severity::Warn);
+        }
+    }
+}

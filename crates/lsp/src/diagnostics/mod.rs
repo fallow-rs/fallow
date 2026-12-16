@@ -39,7 +39,7 @@ fn doc_link_for_code(code: &str) -> Option<CodeDescription> {
 }
 
 /// Build a `CodeDescription` with the rule page URL of a registry rule id,
-/// such as `fallow/code-duplication` or `security/sql-injection`.
+/// such as `fallow/code-duplication` or `fallow/sql-injection`.
 fn doc_link_for_rule(rule_id: &str) -> Option<CodeDescription> {
     let url = fallow_output::explain::rule_docs_url(fallow_output::explain::rule_by_id(rule_id)?);
     url.parse::<Uri>().ok().map(|href| CodeDescription { href })
@@ -415,7 +415,7 @@ mod tests {
         let file_diags = diags.get(&uri).expect("security diagnostic present");
         assert!(file_diags.iter().any(|d| matches!(
             &d.code,
-            Some(ls_types::NumberOrString::String(c)) if c == "security-sink"
+            Some(ls_types::NumberOrString::String(c)) if c == "dangerous-html"
         )));
     }
 

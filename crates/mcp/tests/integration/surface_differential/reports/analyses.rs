@@ -46,9 +46,14 @@ fn duplication() {
 fn health() {
     compare(
         &fixture(),
-        &["health", "--explain"],
+        &[
+            "health",
+            "--explain",
+            "--only-rules",
+            "complexity,untested-file",
+        ],
         "analyze",
-        json!({"kind":"health"}),
+        json!({"kind":"health","only_rules":["complexity","untested-file"]}),
     );
 }
 
@@ -141,9 +146,9 @@ fn suppressions() {
 fn security() {
     compare(
         &fixture(),
-        &["security", "--candidates"],
+        &["security", "--candidates", "--skip-rules", "server-leaks"],
         "security",
-        json!({"candidates":true}),
+        json!({"candidates":true,"skip_rules":["server-leaks"]}),
     );
 }
 

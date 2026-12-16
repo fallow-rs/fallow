@@ -1,5 +1,5 @@
 //! End-to-end exit-code contract for the `fallow security --gate new` regression
-//! gate (issue #886): a new security-sink candidate on a changed LINE exits 8; a
+//! gate (issue #886): a new security-sinks candidate on a changed LINE exits 8; a
 //! diff that touches the file but not the sink line exits 0; a gate with no diff
 //! source hard-errors (exit 2), never a green gate.
 

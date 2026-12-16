@@ -496,7 +496,7 @@ fn type_aware_mixed_mode_project() -> TempDir {
     write(
         root,
         ".fallowrc.json",
-        r#"{"entry":["src/entry.ts"],"typeAware":{"enabled":true},"rules":{"complexity-crap":"off"}}"#,
+        r#"{"entry":["src/entry.ts"],"typeAware":{"enabled":true},"rules":{"high-crap-score":"off"}}"#,
     );
     write(
         root,
@@ -544,7 +544,7 @@ fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
     write(
         root,
         ".fallowrc.json",
-        r#"{"entry":["src/entry.ts"],"baselines":{"health":"health.json"},"typeAware":{"enabled":true},"rules":{"complexity-crap":"off"}}"#,
+        r#"{"entry":["src/entry.ts"],"baselines":{"health":"health.json"},"typeAware":{"enabled":true},"rules":{"high-crap-score":"off"}}"#,
     );
 
     let without_only = run_sidecar(&[
@@ -731,7 +731,7 @@ fn setup_downgrade_repro_project() -> (TempDir, String) {
     write(
         root,
         ".fallowrc.json",
-        r#"{"entry":["src/work.ts"],"health":{"maxCrap":0},"rules":{"complexity-crap":"off","complexity-cognitive":"error","complexity-cyclomatic":"error"}}"#,
+        r#"{"entry":["src/work.ts"],"health":{"maxCrap":0},"rules":{"high-crap-score":"off","high-cognitive-complexity":"error","high-cyclomatic-complexity":"error"}}"#,
     );
     write(root, "src/work.ts", &nested_ifs_source(9));
     crate::common::git(root, &["init", "-b", "main"]);

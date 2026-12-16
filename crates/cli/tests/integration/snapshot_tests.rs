@@ -34,7 +34,7 @@ use fallow_types::results::*;
 
 #[path = "snapshot_sample_results.rs"]
 mod sample;
-use sample::sample_results;
+use sample::{sample_health_report, sample_results};
 
 fn sarif_rule(id: &str, fallback_short: &str, level: &str) -> serde_json::Value {
     let def = fallow_cli::explain::rule_by_id(id);
@@ -663,7 +663,9 @@ fn mixed_severity_rules() -> RulesConfig {
         boundary_violation: fallow_config::Severity::Warn,
         boundary_coverage: fallow_config::Severity::Warn,
         boundary_call_violation: fallow_config::Severity::Warn,
-        coverage_gaps: fallow_config::Severity::Warn,
+        disabled_coverage: fallow_types::rules::RuleSet::empty(),
+        untested_file: fallow_config::Severity::Warn,
+        untested_export: fallow_config::Severity::Warn,
         feature_flags: fallow_config::Severity::Off,
         stale_suppressions: fallow_config::Severity::Warn,
         require_suppression_reason: fallow_config::Severity::Warn,
@@ -672,8 +674,7 @@ fn mixed_severity_rules() -> RulesConfig {
         unresolved_catalog_references: fallow_config::Severity::Error,
         unused_dependency_overrides: fallow_config::Severity::Warn,
         misconfigured_dependency_overrides: fallow_config::Severity::Error,
-        security_client_server_leak: fallow_config::Severity::Off,
-        security_sink: fallow_config::Severity::Off,
+        security: fallow_config::SecurityLevels::default(),
         policy_violation: fallow_config::Severity::Warn,
         invalid_client_export: fallow_config::Severity::Warn,
         mixed_client_server_barrel: fallow_config::Severity::Warn,
@@ -2642,105 +2643,6 @@ fn markdown_workspace_dep_snapshot() {
         }));
     let output = build_markdown(&results, &root);
     insta::assert_snapshot!("markdown_workspace_deps", output);
-}
-
-/// Build a minimal health report with one finding for snapshot tests.
-fn sample_health_report(root: &Path) -> HealthReport {
-    let action_ctx = fallow_output::HealthActionContext {
-        opts: fallow_output::HealthActionOptions::default(),
-        max_cyclomatic_threshold: 20,
-        max_cognitive_threshold: 15,
-        max_crap_threshold: 30.0,
-        crap_refactor_band: 5,
-    };
-    HealthReport {
-        sections: None,
-        crap_unmatched: None,
-        mutation: None,
-        findings: vec![fallow_output::HealthFinding::with_actions(
-            ComplexityViolation {
-                path: root.join("src/complex.ts"),
-                name: "processData".to_string(),
-                line: 42,
-                col: 0,
-                cyclomatic: 25,
-                standard_cyclomatic: None,
-                cognitive: 30,
-                line_count: 120,
-                param_count: 0,
-                react_hook_count: 0,
-                react_jsx_max_depth: 0,
-                react_prop_count: 0,
-                react_hook_profile: None,
-                exceeded: ExceededThreshold::Both,
-                effective_severity: None,
-                severity: FindingSeverity::High,
-                crap: None,
-                mutation: None,
-                coverage_pct: None,
-                coverage_tier: None,
-                coverage_source: None,
-                inherited_from: None,
-                component_rollup: None,
-                contributions: Vec::new(),
-                effective_thresholds: None,
-                threshold_source: None,
-                override_comment_line: None,
-                max_file_lines: None,
-            },
-            &action_ctx,
-        )],
-        summary: HealthSummary {
-            files_analyzed: 50,
-            functions_analyzed: 200,
-            functions_above_threshold: 1,
-            max_cyclomatic_threshold: 20,
-            cyclomatic_policy: None,
-            crap_coverage: None,
-            max_cognitive_threshold: 15,
-            max_crap_threshold: 30.0,
-            max_unit_size_threshold: 60,
-            max_file_lines_threshold: None,
-            files_scored: None,
-            average_maintainability: None,
-            coverage_model: None,
-            coverage_input_format: None,
-            coverage_source_consistency: None,
-            istanbul_matched: None,
-            istanbul_files_matched: None,
-            istanbul_files_total: None,
-            istanbul_total: None,
-            severity_critical_count: 0,
-            severity_high_count: 1,
-            severity_moderate_count: 0,
-            baseline_staleness: None,
-        },
-        vital_signs: None,
-        health_score: None,
-        file_scores: vec![],
-        coverage_gaps: None,
-        threshold_overrides: vec![],
-        inline_threshold_overrides: vec![],
-        inline_threshold_override_problems: vec![],
-        prop_drilling_chains: vec![],
-        hotspots: vec![],
-        hotspot_summary: None,
-        change_coupling: None,
-        shallow_directories: None,
-        large_functions: vec![],
-        large_functions_omitted: None,
-        targets: vec![],
-        target_thresholds: None,
-        health_trend: None,
-        runtime_coverage: None,
-        coverage_intelligence: None,
-        actions_meta: None,
-        framework_health: None,
-        css_analytics: None,
-        styling_health: None,
-        styling_findings: vec![],
-        render_fan_in_top: rustc_hash::FxHashMap::default(),
-    }
 }
 
 fn health_report_with_runtime_coverage(root: &Path) -> HealthReport {

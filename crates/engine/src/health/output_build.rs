@@ -200,7 +200,7 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         has_istanbul_coverage: build.has_istanbul_coverage,
         groups: grouping.as_ref().map(grouping::snapshot_grouping),
     })?;
-    let grouping = grouping.map(|built| built.grouping);
+    let mut grouping = grouping.map(|built| built.grouping);
 
     let framework_health = build_framework_health_diagnostics(
         build.config,
@@ -217,7 +217,6 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
             .stale_threshold_override_level(&build.config.health)
             .is_some())
     .then(|| build.threshold_overrides.config.clone());
-    let cyclomatic_policy = build.config.health.cyclomatic_policy;
     let mut report = build_health_report_from_pipeline(
         opts,
         &action_ctx,
@@ -230,6 +229,34 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
             framework_health,
         ),
     );
+    set_threshold_summary(&mut report, opts, build);
+    report.crap_unmatched = crap_unmatched;
+    split_report_thresholds(
+        &mut report,
+        grouping.as_mut(),
+        build.config,
+        &action_ctx,
+        opts.gates
+            .flags
+            .contains(crate::health::HealthGateFlags::FAIL_ON_FINDINGS),
+    );
+
+    Ok(HealthOutputParts {
+        report,
+        grouping,
+        timings,
+        coverage_gaps_has_findings,
+        coverage_gaps_has_error_findings,
+        judged_threshold_overrides,
+    })
+}
+
+fn set_threshold_summary<R>(
+    report: &mut fallow_output::HealthReport,
+    opts: &HealthOptions<'_>,
+    build: &HealthOutputBuildInput<'_, R>,
+) {
+    let cyclomatic_policy = build.config.health.cyclomatic_policy;
     report.summary.cyclomatic_policy =
         (!cyclomatic_policy.is_standard()).then_some(cyclomatic_policy);
     report.summary.max_file_lines_threshold =
@@ -241,16 +268,6 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         == fallow_config::CrapCoverage::Measured;
     report.summary.crap_coverage = (measured_only && build.has_istanbul_coverage)
         .then_some(fallow_config::CrapCoverage::Measured);
-    report.crap_unmatched = crap_unmatched;
-
-    Ok(HealthOutputParts {
-        report,
-        grouping,
-        timings,
-        coverage_gaps_has_findings,
-        coverage_gaps_has_error_findings,
-        judged_threshold_overrides,
-    })
 }
 
 fn build_health_report_pipeline_input<R>(
@@ -482,6 +499,74 @@ fn build_health_grouping_from_context<R: super::HealthGroupResolver>(
     )
 }
 
+// Baselines, ranking and group truncation count functions. The report counts rules.
+fn split_report_thresholds(
+    report: &mut fallow_output::HealthReport,
+    grouping: Option<&mut fallow_output::HealthGrouping>,
+    config: &ResolvedConfig,
+    actions: &fallow_output::HealthActionContext,
+    fail_on_findings: bool,
+) {
+    split_thresholds(&mut report.findings, config, actions, fail_on_findings);
+    if let Some(grouping) = grouping {
+        for group in &mut grouping.groups {
+            split_thresholds(&mut group.findings, config, actions, fail_on_findings);
+        }
+    }
+}
+
+fn split_thresholds(
+    rows: &mut Vec<fallow_output::HealthFinding>,
+    config: &ResolvedConfig,
+    actions: &fallow_output::HealthActionContext,
+    fail_on_findings: bool,
+) {
+    use fallow_output::ExceededThreshold as Limit;
+    use fallow_types::output_dead_code::EffectiveSeverity;
+    let mut split = Vec::with_capacity(rows.len());
+    for row in rows.drain(..) {
+        let v = &row.violation;
+        let limit = v.exceeded;
+        if !matches!(
+            limit,
+            Limit::Both | Limit::All | Limit::CyclomaticCrap | Limit::CognitiveCrap
+        ) {
+            split.push(row);
+            continue;
+        }
+        let rules = config.resolve_rules_for_path(&v.path);
+        for (included, exceeded, level) in [
+            (
+                limit.includes_cyclomatic(),
+                Limit::Cyclomatic,
+                rules.complexity_cyclomatic,
+            ),
+            (
+                limit.includes_cognitive(),
+                Limit::Cognitive,
+                rules.complexity_cognitive,
+            ),
+            (limit.includes_crap(), Limit::Crap, rules.complexity_crap),
+        ] {
+            if included {
+                let mut violation = v.clone();
+                violation.exceeded = exceeded;
+                violation.effective_severity = Some(
+                    if fail_on_findings || level == fallow_config::Severity::Error {
+                        EffectiveSeverity::Error
+                    } else {
+                        EffectiveSeverity::Warn
+                    },
+                );
+                split.push(fallow_output::HealthFinding::with_actions(
+                    violation, actions,
+                ));
+            }
+        }
+    }
+    *rows = split;
+}
+
 fn health_coverage_gaps_has_findings(score_output: Option<&scoring::FileScoreOutput>) -> bool {
     score_output.is_some_and(|output| !output.coverage.report.is_empty())
 }
@@ -491,17 +576,20 @@ fn health_coverage_gaps_has_error_findings(
     score_output: Option<&scoring::FileScoreOutput>,
     config: &fallow_config::ResolvedConfig,
 ) -> bool {
-    let is_error = |path| {
-        super::coverage_settings::coverage_gap_severity(config, path)
+    let is_error = |path, export| {
+        super::coverage_settings::coverage_gap_severity(config, path, export)
             == fallow_config::Severity::Error
     };
     score_output.is_some_and(|output| {
         let report = &output.coverage.report;
-        report.files.iter().any(|item| is_error(&item.file.path))
+        report
+            .files
+            .iter()
+            .any(|item| is_error(&item.file.path, false))
             || report
                 .exports
                 .iter()
-                .any(|item| is_error(&item.export.path))
+                .any(|item| is_error(&item.export.path, true))
     })
 }
 

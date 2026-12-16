@@ -13,7 +13,7 @@ fallow explain fallow/code-duplication --format json --quiet
 
 | Argument | Description |
 |----------|-------------|
-| `<rule>` | Report code or SARIF ID, for example `unused-export`, `fallow/unused-dependency`, `high-complexity`, or `code-duplication`. |
+| `<rule>` | Report code or SARIF ID, for example `unused-export`, `fallow/unused-dependency`, `high-cyclomatic-complexity`, or `code-duplication`. |
 
 ## JSON Output Structure
 

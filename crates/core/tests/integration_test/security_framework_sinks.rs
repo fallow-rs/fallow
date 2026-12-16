@@ -1,4 +1,4 @@
-//! Integration tests for framework-scoped security-sink catalogue rows (#861).
+//! Integration tests for framework-scoped security-sinks catalogue rows (#861).
 //!
 //! Framework-scoped rows carry an `enabler` package gate so a per-framework
 //! idiom is recognized with higher precision: it fires only when the framework
@@ -11,7 +11,6 @@
 //!     `bypassSecurityTrustHtml` call does NOT fire (precision), while a global
 //!     `innerHTML` sink still does (global rows are not framework-gated).
 
-use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFindingKind};
 
 use super::common::{create_config_with_rules, fixture_path};
@@ -19,7 +18,7 @@ use super::common::{create_config_with_rules, fixture_path};
 fn analyze_fixture(name: &str) -> AnalysisResults {
     let root = fixture_path(name);
     let config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     crate::run(&config).expect("analysis should succeed")
 }
