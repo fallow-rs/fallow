@@ -36,6 +36,7 @@
     "directory": "crates/napi"
   },
   "homepage": "https://fallow.tools/docs/",
+  "funding": "https://github.com/sponsors/fallow-rs",
   "bugs": {
     "url": "https://github.com/fallow-rs/fallow/issues"
   },
