@@ -936,7 +936,7 @@ pub enum Command {
         complexity_breakdown: bool,
 
         /// List only the N most complex functions, file scores, hotspots and
-        /// refactoring targets. The exit gates still judge every finding.
+        /// refactoring targets. Never changes the exit code.
         #[arg(long, help_heading = "Output")]
         top: Option<usize>,
 

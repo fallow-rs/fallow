@@ -7847,7 +7847,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "List only the N most complex functions, file scores, hotspots and refactoring targets. The exit gates still judge every finding",
+          "help": "List only the N most complex functions, file scores, hotspots and refactoring targets. Never changes the exit code",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,

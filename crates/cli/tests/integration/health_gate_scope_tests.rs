@@ -1,8 +1,11 @@
-//! The health findings gates judge every finding of the run.
+//! The scope of the health findings gates.
 //!
-//! A section flag, `--trend`, `--format badge` and `--top` select what the
-//! report lists. None of them may change the verdict, or a CI job passes on a
-//! project that fails without the flag (issues #6689 and #6690).
+//! A gate that a flag armed (`--min-severity`, `--fail-on-issues`, `--ci`)
+//! judges every finding, whatever sections or format the run shows (issue
+//! #6689). `--top` limits the listed rows and never the gate (issue #6690).
+//! A run without a gate flag that lists no findings, for example `--score`
+//! or `--format badge`, shows a view: it exits 0, and its `health-findings`
+//! entry is `skipped`.
 
 #![allow(
     clippy::unwrap_used,
@@ -76,33 +79,72 @@ fn health_json(dir: &TempDir, args: &[&str]) -> (CommandOutput, Value) {
     (output, envelope)
 }
 
+/// The section flags of a run that lists no complexity finding.
+const VIEWS: [&[&str]; 8] = [
+    &["--score"],
+    &["--trend"],
+    &["--file-scores"],
+    &["--hotspots"],
+    &["--hotspots", "--ownership"],
+    &["--targets"],
+    &["--coverage-gaps"],
+    &["--score", "--hotspots", "--targets"],
+];
+
 #[test]
-fn a_run_that_does_not_list_the_findings_still_judges_them() {
+fn a_gate_flag_judges_the_findings_that_the_run_does_not_list() {
     let dir = warn_first_project();
-    for (args, gate) in [
-        (&["--score"][..], "health-findings"),
-        (&["--trend"], "health-findings"),
-        (&["--file-scores"], "health-findings"),
-        (&["--hotspots"], "health-findings"),
-        (&["--targets"], "health-findings"),
-        (&["--coverage-gaps"], "health-findings"),
-        (
-            &["--min-score", "0", "--min-severity", "high"],
-            "health-min-severity",
-        ),
-        (
-            &["--hotspots", "--min-severity", "high"],
-            "health-min-severity",
-        ),
-    ] {
-        let (output, envelope) = health_json(&dir, args);
+    for view in VIEWS {
+        for (flags, gate, observed) in [
+            (&["--min-severity", "high"][..], "health-min-severity", 1.0),
+            (
+                &["--min-score", "0", "--min-severity", "high"],
+                "health-min-severity",
+                1.0,
+            ),
+            // `--fail-on-issues` raises the warning, so both findings block.
+            (&["--fail-on-issues"], "health-findings", 2.0),
+            (&["--ci"], "health-findings", 2.0),
+        ] {
+            let args = [view, flags].concat();
+            let (output, envelope) = health_json(&dir, &args);
+            assert!(
+                envelope["findings"].as_array().is_none_or(Vec::is_empty),
+                "{args:?} lists no finding"
+            );
+            let entry = &envelope["gate_outcomes"][gate];
+            assert_eq!(entry["status"], "fail", "{args:?}: {entry}");
+            assert_eq!(entry["enforced"], true, "{args:?}: {entry}");
+            assert_eq!(entry["observed"], observed, "{args:?}: {entry}");
+            assert_eq!(output.code, 1, "{args:?}: {}", output.stderr);
+        }
+    }
+}
+
+#[test]
+fn a_view_without_a_gate_flag_does_not_judge_the_findings() {
+    let dir = warn_first_project();
+    for view in VIEWS {
+        let (output, envelope) = health_json(&dir, view);
         assert!(
             envelope["findings"].as_array().is_none_or(Vec::is_empty),
-            "{args:?} lists no finding"
+            "{view:?} lists no finding"
         );
-        let entry = &envelope["gate_outcomes"][gate];
+        assert_eq!(
+            envelope["gate_outcomes"]["health-findings"],
+            serde_json::json!({ "status": "skipped", "enforced": false }),
+            "{view:?}"
+        );
+        assert_eq!(output.code, 0, "{view:?}: {}", output.stderr);
+    }
+
+    // A run that lists the complexity section next to another section
+    // judges the findings, as the plain run does.
+    for args in [&[][..], &["--complexity"], &["--score", "--complexity"]] {
+        let (output, envelope) = health_json(&dir, args);
+        let entry = &envelope["gate_outcomes"]["health-findings"];
         assert_eq!(entry["status"], "fail", "{args:?}: {entry}");
-        assert_eq!(entry["observed"], 1.0, "{args:?}: {entry}");
+        assert_eq!(entry["enforced"], true, "{args:?}: {entry}");
         assert_eq!(output.code, 1, "{args:?}: {}", output.stderr);
     }
 }
@@ -119,15 +161,23 @@ fn min_score_alone_still_ignores_the_findings() {
     assert_eq!(output.code, 0, "{}", output.stderr);
 }
 
+/// The badge format lists no finding, so only a gate flag makes it fail.
 #[test]
-fn the_exit_code_is_the_same_in_the_badge_format() {
+fn the_badge_format_fails_only_with_a_gate_flag() {
     let dir = warn_first_project();
-    for args in [&[][..], &["--fail-on-issues"], &["--min-severity", "high"]] {
+    for (args, code) in [
+        (&[][..], 0),
+        (&["--top", "0"], 0),
+        (&["--fail-on-issues"], 1),
+        (&["--ci"], 1),
+        (&["--min-severity", "high"], 1),
+        (&["--min-score", "0", "--min-severity", "high"], 1),
+    ] {
         let mut badge = vec!["--format", "badge"];
         badge.extend_from_slice(args);
         let output = health(&dir, &badge);
         assert!(output.stdout.contains("<svg"), "{args:?}: a badge");
-        assert_eq!(output.code, 1, "{args:?}: {}", output.stderr);
+        assert_eq!(output.code, code, "{args:?}: {}", output.stderr);
     }
 }
 
@@ -174,6 +224,19 @@ fn top_limits_the_listed_findings_and_not_the_gate() {
         assert_eq!(entry["observed"], observed, "{args:?}: {entry}");
         assert_eq!(output.code, 1, "{args:?}: {}", output.stderr);
     }
+
+    // `--top` does not arm a gate either: a view stays a view.
+    for args in [
+        &["--score", "--top", "0"][..],
+        &["--hotspots", "--top", "1"],
+    ] {
+        let (output, envelope) = health_json(&dir, args);
+        assert_eq!(
+            envelope["gate_outcomes"]["health-findings"]["status"], "skipped",
+            "{args:?}"
+        );
+        assert_eq!(output.code, 0, "{args:?}: {}", output.stderr);
+    }
 }
 
 /// The count that the gates read comes after the baseline filter.
@@ -190,9 +253,10 @@ fn a_baseline_that_accepts_every_finding_passes_a_run_that_lists_none() {
     );
 
     for args in [
-        &["--score"][..],
+        &["--score", "--fail-on-issues"][..],
         &["--top", "0"],
         &["--min-severity", "high"],
+        &["--hotspots", "--min-severity", "high"],
     ] {
         let mut with_baseline = vec!["--baseline", baseline];
         with_baseline.extend_from_slice(args);
@@ -220,24 +284,29 @@ fn the_job_summary_of_a_list_cut_to_nothing_gives_the_count() {
     );
 }
 
-/// Outside a Git repository `--hotspots` has no row to print. The run still
-/// counts the function above the threshold and fails on it.
+/// Outside a Git repository `--hotspots` has no row to print. The human
+/// output still gives the count of the functions above a threshold. Without
+/// a gate flag the run exits 0, and with one it fails on them.
 #[test]
 fn a_human_run_with_no_row_to_list_does_not_call_the_project_clean() {
     let dir = warn_first_project();
     let root = dir.path().to_str().expect("temp path is UTF-8");
-    let output = run_fallow_raw(&["health", "--root", root, "--hotspots"]);
-    assert_eq!(output.code, 1, "{}", output.stderr);
-    assert!(
-        !output.stderr.contains("No functions exceed"),
-        "{}",
-        output.stderr
-    );
-    assert!(
-        output.stderr.contains("2 above threshold"),
-        "{}",
-        output.stderr
-    );
+    for (flags, code) in [(&[][..], 0), (&["--min-severity", "high"], 1)] {
+        let mut args = vec!["health", "--root", root, "--hotspots"];
+        args.extend_from_slice(flags);
+        let output = run_fallow_raw(&args);
+        assert_eq!(output.code, code, "{flags:?}: {}", output.stderr);
+        assert!(
+            !output.stderr.contains("No functions exceed"),
+            "{flags:?}: {}",
+            output.stderr
+        );
+        assert!(
+            output.stderr.contains("2 above threshold"),
+            "{flags:?}: {}",
+            output.stderr
+        );
+    }
 }
 
 #[test]

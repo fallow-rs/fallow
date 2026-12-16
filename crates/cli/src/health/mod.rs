@@ -765,8 +765,9 @@ impl HealthResult {
 /// the lines. Standalone `fallow health` invocations pass `false`.
 ///
 /// Exit-code gating (when `report_only` is `false`): the score gate
-/// (`--min-score`), the findings gate (`--min-severity`, or any finding when
-/// no gate flag is set), the runtime-coverage gate, the opt-in stale-baseline
+/// (`--min-score`), the findings gate (`--min-severity`, or the default gate
+/// of `default_findings_gate_count` when no gate flag is set), the
+/// runtime-coverage gate, the opt-in stale-baseline
 /// gate (`--fail-on-stale-baseline`) and the coverage-gap gate are
 /// OR-combined. `report_only` short-circuits all of them to
 /// `ExitCode::SUCCESS` after rendering. Combined and audit callers pass
@@ -920,7 +921,7 @@ fn health_gate_outcomes(
             .then(|| has_failing_runtime_coverage(result)),
         baseline_staleness: result.report.summary.baseline_staleness.as_ref(),
         fail_on_stale_baseline: options.gates.fail_on_stale_baseline,
-        blocking_findings: blocking_findings_count(result),
+        blocking_findings: default_findings_gate_count(result, options),
         type_aware_meta: result.type_aware_meta.as_ref(),
         parse_error: health_parse_error_outcome(result, options),
         stale_threshold_override: health_stale_threshold_override_outcome(result, options),
@@ -1291,10 +1292,59 @@ fn findings_gate_failed(result: &HealthResult, options: HealthPrintOptions<'_>) 
     if let Some(min_sev) = options.gates.min_severity {
         result.findings_gate.blocking_at_or_above(min_sev) > 0
     } else if options.gates.min_score.is_none() {
-        blocking_findings_count(result) > 0
+        default_findings_gate_count(result, options).is_some_and(|blocking| blocking > 0)
     } else {
         false
     }
+}
+
+/// The count that the default `health-findings` gate judges on a standalone
+/// run, or `None` when the run does not arm the gate.
+///
+/// `--fail-on-issues` and `--ci` arm the gate for every complexity finding,
+/// whatever the run lists. Without them, the gate judges what the run lists:
+/// the complexity findings when the `complexity` section is in the report,
+/// and the styling findings when the `css` section is. A run that lists
+/// neither, for example `--score`, `--hotspots` or `--format badge`, asked
+/// for a view and not for a verdict on the findings, so it exits 0 and its
+/// gate entry is `skipped`.
+///
+/// `--top` never changes the count: an armed gate reads the engine count,
+/// which covers the findings that the cut removed.
+fn default_findings_gate_count(
+    result: &HealthResult,
+    options: HealthPrintOptions<'_>,
+) -> Option<usize> {
+    use fallow_output::HealthSection;
+
+    // A report without `sections` comes from a caller that built it without
+    // a section selection, so it lists every finding it holds.
+    let lists = |section| {
+        result
+            .report
+            .sections
+            .as_ref()
+            .is_none_or(|sections| sections.contains(&section))
+    };
+    let judges_complexity = options.gates.fail_on_issues || lists(HealthSection::Complexity);
+    if !judges_complexity && !lists(HealthSection::Css) {
+        return None;
+    }
+    let complexity = if judges_complexity {
+        result.findings_gate.blocking()
+    } else {
+        0
+    };
+    Some(complexity + blocking_styling_findings(result))
+}
+
+fn blocking_styling_findings(result: &HealthResult) -> usize {
+    result
+        .report
+        .styling_findings
+        .iter()
+        .filter(|finding| finding.blocks())
+        .count()
 }
 
 /// Total blocking findings for the `health-findings` gate: complexity findings
@@ -1306,13 +1356,7 @@ fn findings_gate_failed(result: &HealthResult, options: HealthPrintOptions<'_>) 
 /// `--top` cuts it, and a run that does not show the complexity section
 /// leaves it empty.
 pub fn blocking_findings_count(result: &HealthResult) -> usize {
-    result.findings_gate.blocking()
-        + result
-            .report
-            .styling_findings
-            .iter()
-            .filter(|finding| finding.blocks())
-            .count()
+    result.findings_gate.blocking() + blocking_styling_findings(result)
 }
 
 fn has_failing_runtime_coverage(result: &HealthResult) -> bool {

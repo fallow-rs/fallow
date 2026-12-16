@@ -229,8 +229,8 @@ pub struct DuplicationAnalysis {
 /// [`fallow_output::ComplexityViolation::blocks`]). The counts are taken after
 /// the rules, the diff filter and the baseline, and before `--top` and the
 /// section selection. Both of these only select what the report lists, so
-/// `report.findings` can hold fewer findings than the counts, or none. An exit
-/// gate reads the counts, not the list (issues #6689 and #6690).
+/// `report.findings` can hold fewer findings than the counts, or none. An armed
+/// exit gate reads the counts, not the list (issues #6689 and #6690).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HealthFindingsGate {
     /// Blocking findings in the `moderate` band.

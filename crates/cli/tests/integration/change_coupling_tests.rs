@@ -102,9 +102,7 @@ fn health(root: &Path, extra: &[&str]) -> Value {
     args.extend_from_slice(extra);
     let clock = CLOCK.to_string();
     let output = run_fallow_raw_with_env(&args, &[("FALLOW_CLOCK_EPOCH", clock.as_str())]);
-    // The fixture has a function above a threshold, so the findings gate
-    // decides between 0 and 1. Both are a completed analysis.
-    assert!(matches!(output.code, 0 | 1), "stderr: {}", output.stderr);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     parse_json(&output)
 }
 
@@ -168,9 +166,7 @@ fn human_output_lists_the_hidden_pair() {
         ],
         &[("FALLOW_CLOCK_EPOCH", clock.as_str()), ("NO_COLOR", "1")],
     );
-    // The fixture has a function above a threshold, so the findings gate
-    // decides between 0 and 1. Both are a completed analysis.
-    assert!(matches!(output.code, 0 | 1), "stderr: {}", output.stderr);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     assert!(
         output.stdout.contains("Hidden change coupling (1 pair"),
         "stdout: {}",
@@ -443,9 +439,7 @@ fn health_text(root: &Path, format: &str) -> String {
         ],
         &[("FALLOW_CLOCK_EPOCH", clock.as_str()), ("NO_COLOR", "1")],
     );
-    // The fixture has a function above a threshold, so the findings gate
-    // decides between 0 and 1. Both are a completed analysis.
-    assert!(matches!(output.code, 0 | 1), "stderr: {}", output.stderr);
+    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     output.stdout
 }
 

@@ -4922,7 +4922,7 @@
           "name": "--top",
           "type": "string",
           "required": false,
-          "description": "List only the N most complex functions, file scores, hotspots and refactoring targets. The exit gates still judge every finding"
+          "description": "List only the N most complex functions, file scores, hotspots and refactoring targets. Never changes the exit code"
         },
         {
           "name": "--sort",

@@ -22,7 +22,10 @@
 //! flag armed a gate: `error-severity-findings` on `dead-code`, `check` and the
 //! combined run, `health-findings` on `health`, `security-advisory` on
 //! `security` and `audit-verdict` on `audit`. A JSON reader then sees a failing
-//! run without the exit code. `dupes` has no default rule, so a `dupes` run
+//! run without the exit code. A `health` run that passes no gate flag and
+//! lists neither the complexity section nor the `css` section (for example
+//! `health --score`) does not judge the findings: its `health-findings` entry
+//! is `skipped` with `enforced: false`. `dupes` has no default rule, so a `dupes` run
 //! that armed nothing publishes no object and always exits 0. On `dupes`,
 //! `--fail-on-issues` arms [`GateName::DuplicationFindings`].
 //!
@@ -557,10 +560,12 @@ pub struct HealthGateInputs<'a> {
     pub baseline_staleness: Option<&'a fallow_output::BaselineStaleness>,
     /// `--fail-on-stale-baseline`.
     pub fail_on_stale_baseline: bool,
-    /// The number of health findings at `error` severity (complexity findings
-    /// whose `complexity-*` rule is `error` plus styling findings whose `css-*`
-    /// rule is `error`).
-    pub blocking_findings: usize,
+    /// The number of health findings at `error` severity that the default
+    /// findings gate judges (complexity findings whose `complexity-*` rule is
+    /// `error` plus styling findings whose `css-*` rule is `error`). `None`
+    /// when the run did not arm the gate: it passes no gate flag and lists
+    /// neither the complexity findings nor the styling findings.
+    pub blocking_findings: Option<usize>,
     /// The metadata of the type-aware coupling pass, when it ran.
     pub type_aware_meta: Option<&'a fallow_types::envelope::TypeAwareMeta>,
     /// The `parse-error` gate, when it is armed, built with `enforced: true`.
@@ -580,8 +585,11 @@ pub struct HealthGateInputs<'a> {
 /// makes the run exit 0 before any gate runs, so it clamps `enforced` to false
 /// on every entry and keeps each verdict. `health-findings` is the default
 /// exit rule, so it is always in the object, except when `--min-severity`
-/// replaces it. The type-aware completeness gate is not a health gate:
-/// `--report-only` does not stop it, so its entry stays `enforced`.
+/// replaces it. It is `skipped` and not enforced when `--min-score` turns it
+/// off, and when a run without a gate flag lists neither the complexity
+/// section nor the `css` section. The type-aware completeness gate is not a
+/// health gate: `--report-only` does not stop it, so its entry stays
+/// `enforced`.
 pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes> {
     let enforced = !input.report_only;
     let mut gates = GateOutcomes::new();
@@ -676,13 +684,16 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
     if input.min_severity.is_none() {
         gates.insert(
             GateName::HealthFindings,
-            if input.min_score.is_some() {
-                // `--min-score` alone turns the findings branch off: complexity
-                // findings become informational.
-                GateOutcome::new(GateStatus::Skipped, false)
-            } else {
-                health_findings_outcome(input.blocking_findings, enforced)
-            },
+            // `--min-score` alone turns the findings branch off: complexity
+            // findings become informational. A run that did not arm the gate
+            // has the same entry, because nothing judged its findings.
+            input
+                .blocking_findings
+                .filter(|_| input.min_score.is_none())
+                .map_or_else(
+                    || GateOutcome::new(GateStatus::Skipped, false),
+                    |blocking| health_findings_outcome(blocking, enforced),
+                ),
         );
     }
 
@@ -1228,7 +1239,7 @@ mod tests {
             runtime_coverage: None,
             baseline_staleness: None,
             fail_on_stale_baseline: false,
-            blocking_findings: 0,
+            blocking_findings: Some(0),
             type_aware_meta: None,
             parse_error: parse_error_outcome(true, true, &files),
             stale_threshold_override: None,
@@ -1238,6 +1249,38 @@ mod tests {
         let entry = gates.get(&GateName::ParseError).expect("armed");
         assert_eq!(entry.status, GateStatus::Fail);
         assert!(!entry.fails_run());
+    }
+
+    #[test]
+    fn a_default_findings_gate_that_the_run_did_not_arm_is_skipped() {
+        let inputs = |blocking_findings, min_score| HealthGateInputs {
+            report_only: false,
+            min_score,
+            min_severity: None,
+            coverage_gaps: None,
+            runtime_coverage: None,
+            baseline_staleness: None,
+            fail_on_stale_baseline: false,
+            blocking_findings,
+            type_aware_meta: None,
+            parse_error: None,
+            stale_threshold_override: None,
+            unmatched_coverage: None,
+        };
+        let entry = |inputs: &HealthGateInputs<'_>| {
+            let gates =
+                health_gate_outcomes(inputs).expect("health always states its default rule");
+            serde_json::to_value(gates.get(&GateName::HealthFindings).expect("default rule"))
+                .expect("serializable")
+        };
+        let skipped = serde_json::json!({ "status": "skipped", "enforced": false });
+
+        assert_eq!(entry(&inputs(None, None)), skipped);
+        assert_eq!(entry(&inputs(Some(3), Some((50.0, Some(80.0))))), skipped);
+        let armed = entry(&inputs(Some(3), None));
+        assert_eq!(armed["status"], "fail");
+        assert_eq!(armed["enforced"], true);
+        assert_eq!(armed["observed"], 3.0);
     }
 
     #[test]
@@ -1256,7 +1299,7 @@ mod tests {
             runtime_coverage: None,
             baseline_staleness: None,
             fail_on_stale_baseline: false,
-            blocking_findings: 0,
+            blocking_findings: Some(0),
             type_aware_meta: Some(&partial),
             parse_error: None,
             stale_threshold_override: None,

@@ -1072,9 +1072,15 @@ line states exit code 0.
 
 1. The findings, hotspot and target stages apply `--top` to the project lists.
    `finalize_health_findings` counts the blocking findings before the cut
-   (`HealthAnalysisResult::findings_gate`). The findings gates read that
+   (`HealthAnalysisResult::findings_gate`). An armed findings gate reads that
    count, not `report.findings`, which `--top` cuts and which a run without
-   the complexity section leaves empty.
+   the complexity section leaves empty. `--min-severity`, `--fail-on-issues`
+   and `--ci` arm a gate on every run. Without them, the default gate is
+   armed only for what the run lists (`default_findings_gate_count` in
+   `crates/cli/src/health/mod.rs`): the complexity count when `sections`
+   contains `complexity`, the styling findings when it contains `css`. A run
+   that lists neither exits 0 on findings and publishes `health-findings` as
+   `skipped` with `enforced: false`.
    When `--group-by` is active and `--top` removes entries, each stage also
    keeps the complete list (`group_findings`, `GroupUntruncatedLists`).
    Project targets use the truncated hotspots, as an ungrouped run does.
