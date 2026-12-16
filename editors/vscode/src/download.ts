@@ -728,7 +728,7 @@ const ensureManagedBinaryTrusted = (
   return false;
 };
 
-export const getExtensionVersion = (): string | null => {
+const getExtensionVersion = (): string | null => {
   const version = vscode.extensions.getExtension(EXTENSION_ID)?.packageJSON?.version as
     | string
     | undefined;
@@ -748,7 +748,7 @@ const fetchReleaseForExtension = async (signal?: AbortSignal): Promise<GithubRel
   return JSON.parse(releaseJson) as GithubRelease;
 };
 
-export interface InstalledBinaryOptions {
+interface InstalledBinaryOptions {
   readonly autoDownload: boolean;
   readonly versions: Map<string, string>;
 }
