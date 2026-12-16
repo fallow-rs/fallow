@@ -437,7 +437,7 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
 
     let has_check_findings = result.summary.dead_code_findings > 0;
     let has_health_findings = quiet::complexity_section_has_rows(result, quiet);
-    let has_dupe_groups = result.summary.duplication_clone_groups > 0;
+    let has_dupe_groups = quiet::duplication_section_has_rows(result);
     // Styling is verdict-neutral but must still surface when it is the ONLY
     // signal (a project clean of dead-code/complexity/duplication but with styling
     // candidates), else the styling summary is invisible on the common case.
@@ -492,7 +492,7 @@ pub fn print_audit_findings(result: &AuditResult, quiet: bool, explain: bool, sh
         print_audit_dead_code_section(check, quiet, explain, show_headers);
     }
 
-    if result.summary.duplication_clone_groups > 0
+    if quiet::duplication_section_has_rows(result)
         && let Some(ref duplication) = result.duplication
     {
         print_audit_duplication_section(duplication, quiet, explain, show_headers);
@@ -1130,7 +1130,7 @@ fn print_audit_status_line(result: &AuditResult) {
             AuditVerdict::Pass => format!("0 {} in {files_str}", pass_finding_noun(result)),
             AuditVerdict::Warn | AuditVerdict::Fail => format!(
                 "{}{} \u{00b7} {files_str}",
-                build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} "),
+                verdict_line::status_summary(result),
                 fail_on_findings_reason(result)
             ),
         };

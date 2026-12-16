@@ -96,6 +96,7 @@ mod tests {
     #[test]
     fn lists_each_marker_with_its_problem() {
         let problems = vec![RangeMarkerFinding {
+            introduced: None,
             effective_severity: None,
             path: PathBuf::from("/repo/src/a.ts"),
             problem: RangeMarkerProblem {

@@ -10094,6 +10094,10 @@ region?: (number | null)
  */
 export interface RangeMarkerFindingDetails {
 /**
+ * Whether the base snapshot lacks this comment problem. Audit only.
+ */
+introduced?: (boolean | null)
+/**
  * Path to the file that holds the marker.
  */
 path: string
@@ -14951,6 +14955,10 @@ lines?: number
  * comment has no effect.
  */
 export interface InvalidThresholdOverrideFindingDetails {
+/**
+ * Whether the base snapshot lacks this comment problem. Audit only.
+ */
+introduced?: (boolean | null)
 /**
  * File that holds the comment.
  */
@@ -31313,6 +31321,10 @@ reachability_caveats?: ReachabilityCaveat[]
  */
 export interface RangeMarkerFinding {
 /**
+ * Whether the base snapshot lacks this comment problem. Audit only.
+ */
+introduced?: (boolean | null)
+/**
  * Path to the file that holds the marker.
  */
 path: string
@@ -31532,6 +31544,10 @@ effective_severity?: (EffectiveSeverity | null)
  * comment has no effect.
  */
 export interface InvalidThresholdOverrideFinding {
+/**
+ * Whether the base snapshot lacks this comment problem. Audit only.
+ */
+introduced?: (boolean | null)
 /**
  * File that holds the comment.
  */

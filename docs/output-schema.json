@@ -40641,6 +40641,13 @@
     "RangeMarkerFinding": {
       "type": "object",
       "properties": {
+        "introduced": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the base snapshot lacks this comment problem. Audit only."
+        },
         "path": {
           "type": "string",
           "description": "Path to the file that holds the marker."
@@ -47968,6 +47975,13 @@
     "InvalidThresholdOverrideFinding": {
       "type": "object",
       "properties": {
+        "introduced": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the base snapshot lacks this comment problem. Audit only."
+        },
         "path": {
           "type": "string",
           "description": "File that holds the comment."
@@ -54366,6 +54380,13 @@
     "InvalidThresholdOverrideFindingDetails": {
       "type": "object",
       "properties": {
+        "introduced": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the base snapshot lacks this comment problem. Audit only."
+        },
         "path": {
           "type": "string",
           "description": "File that holds the comment."
@@ -54904,6 +54925,13 @@
     "RangeMarkerFindingDetails": {
       "type": "object",
       "properties": {
+        "introduced": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the base snapshot lacks this comment problem. Audit only."
+        },
         "path": {
           "type": "string",
           "description": "Path to the file that holds the marker."

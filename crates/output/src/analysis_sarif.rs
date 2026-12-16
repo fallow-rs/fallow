@@ -172,14 +172,18 @@ fn build_duplication_sarif_with_group(
             } else {
                 "warning"
             };
-            sarif_results.push(sarif_result_with_snippet(
+            let mut result = sarif_result_with_snippet(
                 id,
                 level,
                 &marker.problem.description(),
                 &relative_uri(&marker.path, root),
                 Some((line, 1)),
                 snippets.line(&marker.path, line).as_deref(),
-            ));
+            );
+            if let Some(introduced) = marker.introduced {
+                set_sarif_result_property(&mut result, "introduced", introduced);
+            }
+            sarif_results.push(result);
         }
         rules.push(rule_builder(id, "Invalid suppression marker", highest));
     }
@@ -267,7 +271,11 @@ pub fn annotate_sarif_results(
     }
 }
 
-fn set_sarif_result_property(result: &mut serde_json::Value, key: &str, value: String) {
+fn set_sarif_result_property(
+    result: &mut serde_json::Value,
+    key: &str,
+    value: impl Into<serde_json::Value>,
+) {
     let Some(result) = result.as_object_mut() else {
         return;
     };
@@ -277,7 +285,7 @@ fn set_sarif_result_property(result: &mut serde_json::Value, key: &str, value: S
     let Some(props) = props.as_object_mut() else {
         return;
     };
-    props.insert(key.to_string(), serde_json::Value::String(value));
+    props.insert(key.to_string(), value.into());
 }
 
 fn append_health_sarif_results(
@@ -288,14 +296,18 @@ fn append_health_sarif_results(
 ) {
     append_complexity_sarif_results(sarif_results, report, root, snippets);
     for finding in &report.threshold_findings {
-        sarif_results.push(sarif_result_with_snippet(
+        let mut result = sarif_result_with_snippet(
             fallow_types::rules::Rule::InvalidThresholdOverride.report_id(),
             if finding.blocks() { "error" } else { "warning" },
             &finding.description(),
             &relative_uri(&finding.path, root),
             Some((finding.line, 1)),
             snippets.line(&finding.path, finding.line).as_deref(),
-        ));
+        );
+        if let Some(introduced) = finding.introduced {
+            set_sarif_result_property(&mut result, "introduced", introduced);
+        }
+        sarif_results.push(result);
     }
 
     if let Some(ref production) = report.runtime_coverage {

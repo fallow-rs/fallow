@@ -22,8 +22,12 @@ pub(super) fn gate_excluded_inherited(result: &AuditResult) -> usize {
     };
     (result.attribution.dead_code_inherited
         + result.attribution.complexity_inherited
-        + result.attribution.duplication_inherited)
-        .saturating_sub(gated_worsened)
+        + result.attribution.duplication_inherited
+        + result.comparison.as_ref().map_or(0, |comparison| {
+            comparison.invalid_markers.inherited_count()
+                + comparison.invalid_thresholds.inherited_count()
+        }))
+    .saturating_sub(gated_worsened)
 }
 
 /// `findings` for the pass status line, or `introduced findings` when the gate

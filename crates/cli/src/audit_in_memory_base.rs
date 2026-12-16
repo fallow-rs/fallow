@@ -681,6 +681,7 @@ fn compute_in_memory_base_snapshot(
             critical_entries: base_critical_entries.as_ref(),
         }),
         duplication: base_duplication.as_ref().map(|analysis| DuplicationView {
+            range_marker_problems: &analysis.report.range_marker_problems,
             clone_groups: analysis.report.clone_groups.iter().collect(),
             ignored_groups: &analysis.ignored_clone_groups,
             root: &base_config.root,

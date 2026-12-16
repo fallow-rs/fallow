@@ -894,7 +894,7 @@ pub fn build_duplication_codeclimate<M: CloneMetadata>(
         } else {
             CodeClimateSeverity::Minor
         };
-        findings.push(crate::build_codeclimate_finding(CodeClimateFindingInput {
+        let mut row = crate::build_codeclimate_finding(CodeClimateFindingInput {
             check_name,
             description: &marker.problem.description(),
             severity,
@@ -908,7 +908,11 @@ pub fn build_duplication_codeclimate<M: CloneMetadata>(
                 &marker.problem.kind.to_code().to_string(),
                 marker.problem.token.as_deref().unwrap_or_default(),
             ]),
-        }));
+        });
+        row.audit = marker
+            .introduced
+            .map(crate::dead_code_codeclimate::audit_review_context);
+        findings.push(row);
     }
 
     findings

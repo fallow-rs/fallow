@@ -239,3 +239,85 @@ fn counted_warning_uses_the_audit_findings_gate() {
         assert_eq!(report["exit_code"], code);
     }
 }
+
+#[test]
+fn invalid_comments_follow_the_audit_gate_on_every_surface() {
+    for (rule, section, comment) in [
+        (
+            "invalid-suppression-marker",
+            "duplication",
+            "// fallow-ignore-start unused-export",
+        ),
+        (
+            "invalid-threshold-override",
+            "health",
+            "// fallow-override-threshold-next-line maxCognitive=no -- parser",
+        ),
+    ] {
+        for (severity, override_level, changed, gate, promote, verdict) in [
+            ("error", None, true, "new-only", false, "fail"),
+            ("error", None, false, "new-only", false, "pass"),
+            ("error", None, false, "all", false, "fail"),
+            ("error", Some("warn"), true, "new-only", false, "warn"),
+            ("warn", None, true, "new-only", true, "fail"),
+            ("warn", None, false, "new-only", true, "pass"),
+            ("off", None, true, "all", true, "pass"),
+            ("error", Some("off"), true, "new-only", true, "pass"),
+            ("off", Some("error"), true, "new-only", false, "fail"),
+        ] {
+            let mut project = super::Project::default();
+            let mut config = json!({"rules":{(rule):severity,"added-suppression":"off"}});
+            if let Some(level) = override_level {
+                config["overrides"] = json!([{"files":["src/**"],"rules":{(rule):level}}]);
+            }
+            project.file(".fallowrc.json", config.to_string());
+            project.file(
+                "package.json",
+                r#"{"name":"comments","main":"src/index.ts"}"#,
+            );
+            let source = format!("{comment}\nexport const f = () => 1;\n");
+            project.file("src/index.ts", &source);
+            let run = super::materialize(&project);
+            // Change only the invalid token, or keep the same comment in a changed file.
+            let head = if changed {
+                source
+                    .replace("unused-export", "unused-type")
+                    .replace("=no", "=bad")
+            } else {
+                source.replace("=> 1", "=> 2")
+            };
+            std::fs::write(run.root.join("src/index.ts"), head).unwrap();
+            let mut args = vec!["audit", "--explain", "--base", "HEAD", "--gate", gate];
+            if promote {
+                args.push("--fail-on-findings");
+            }
+            let report = compare(
+                &run,
+                &args,
+                "audit",
+                json!({
+                    "base":"HEAD", "gate":gate, "fail_on_findings":promote,
+                }),
+            );
+            assert_eq!(
+                report["verdict"], verdict,
+                "{rule} {config} {args:?} {report}"
+            );
+            assert_eq!(report["gate_outcomes"]["audit-verdict"]["status"], verdict);
+            assert_eq!(report["exit_code"], i32::from(verdict == "fail"));
+            let level = override_level.unwrap_or(severity);
+            let rows = report[section]["findings"].as_array().unwrap();
+            if level == "off" {
+                assert!(rows.is_empty(), "{report}");
+                continue;
+            }
+            assert_eq!(rows.len(), 1, "{report}");
+            assert_eq!(rows[0]["rule"], rule);
+            assert_eq!(rows[0]["severity"], level);
+            assert_eq!(
+                rows[0]["details"]["introduced"].as_bool(),
+                (gate == "new-only").then_some(changed)
+            );
+        }
+    }
+}

@@ -22,6 +22,7 @@
 
 mod base_files;
 mod clone_regions;
+mod comments;
 mod manifests;
 mod outcome;
 mod own_config;
@@ -36,7 +37,7 @@ use crate::changed_files::RenamedFile;
 use crate::repo_refs::{BaseAnalysisRoot, resolve_base_analysis_root};
 use fallow_config::{AuditGate, AuditWorsened, ResolvedConfig, RulesConfig};
 use fallow_output::HealthReport;
-use fallow_types::duplication::CloneGroup;
+use fallow_types::duplication::{CloneGroup, RangeMarkerFinding};
 use fallow_types::results::AnalysisResults;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -160,6 +161,8 @@ impl UnscopedKeys {
 
 /// The duplication analysis of one audit side, as the audit reads it.
 pub struct DuplicationView<'a> {
+    /// Invalid range markers in output order.
+    pub range_marker_problems: &'a [RangeMarkerFinding],
     /// Clone groups in output order.
     pub clone_groups: Vec<&'a CloneGroup>,
     /// Clone groups that `duplication.ignoredClones` hid.
@@ -210,6 +213,8 @@ pub trait AuditAnalyses {
     /// The dead-code findings, for the dependency scope and the introduced
     /// flags.
     fn dead_code_results_mut(&mut self) -> Option<&mut AnalysisResults>;
+    /// The range markers, for the introduced flags.
+    fn range_marker_problems_mut(&mut self) -> &mut [RangeMarkerFinding];
     /// The health report, for the introduced flags.
     fn health_report_mut(&mut self) -> Option<&mut HealthReport>;
     /// Record the warning of a degraded type-aware comparison on the
@@ -956,7 +961,7 @@ pub fn run<B: AuditBackend>(
     }))
 }
 
-/// Copy the comparison result onto the complexity and styling findings.
+/// Copy the comparison onto the findings in the health report.
 fn annotate_health_report(report: &mut HealthReport, comparison: &AuditComparison) {
     for ((finding, introduced), class) in report
         .findings
@@ -979,6 +984,13 @@ fn annotate_health_report(report: &mut HealthReport, comparison: &AuditCompariso
         .zip(comparison.styling.introduced())
     {
         finding.internal.introduced = Some(introduced);
+    }
+    for (row, introduced) in report
+        .threshold_findings
+        .iter_mut()
+        .zip(comparison.invalid_thresholds.introduced())
+    {
+        row.introduced = Some(introduced);
     }
 }
 
@@ -1116,14 +1128,20 @@ pub fn attribute<A: AuditAnalyses>(
     }
 }
 
-/// Write the introduced flags of the comparison onto the dead-code results
-/// and the health report.
+/// Copy the comparison onto the findings before the surfaces render them.
 fn annotate_introductions<A: AuditAnalyses>(analyses: &mut A, comparison: &AuditComparison) {
     if let Some(results) = analyses.dead_code_results_mut() {
         comparison.dead_code.annotate_results(results);
     }
     if let Some(report) = analyses.health_report_mut() {
         annotate_health_report(report, comparison);
+    }
+    for (row, introduced) in analyses
+        .range_marker_problems_mut()
+        .iter_mut()
+        .zip(comparison.invalid_markers.introduced())
+    {
+        row.introduced = Some(introduced);
     }
 }
 

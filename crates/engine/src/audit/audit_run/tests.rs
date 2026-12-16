@@ -926,6 +926,12 @@ impl AuditAnalyses for StubAnalyses {
         Some(&mut self.results)
     }
 
+    fn range_marker_problems_mut(
+        &mut self,
+    ) -> &mut [fallow_types::duplication::RangeMarkerFinding] {
+        &mut []
+    }
+
     fn health_report_mut(&mut self) -> Option<&mut HealthReport> {
         None
     }

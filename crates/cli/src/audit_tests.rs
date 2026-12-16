@@ -2446,6 +2446,8 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         ))
         .collect(),
         styling: std::iter::once("styling:a".to_string()).collect(),
+        invalid_markers: std::iter::once("marker:a".to_string()).collect(),
+        invalid_thresholds: std::iter::once("threshold:b".to_string()).collect(),
         duplication: ["dupe:a".to_string(), "dupe:b".to_string()]
             .into_iter()
             .collect(),
@@ -2585,6 +2587,8 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
     );
     assert_eq!(decoded.health, snapshot.health);
     assert_eq!(decoded.styling, snapshot.styling);
+    assert_eq!(decoded.invalid_markers, snapshot.invalid_markers);
+    assert_eq!(decoded.invalid_thresholds, snapshot.invalid_thresholds);
     assert_eq!(decoded.duplication, snapshot.duplication);
     assert_eq!(decoded.boundary_edges, snapshot.boundary_edges);
     assert_eq!(decoded.cycles, snapshot.cycles);
@@ -3040,30 +3044,8 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         base_sha: "head".to_string(),
     };
     let cached = CachedAuditKeySnapshot {
-        branching: Vec::new(),
-        split_facts: Vec::new(),
-        accepted_dupe_groups: Vec::new(),
-        dupe_groups: Vec::new(),
-        version: AUDIT_BASE_SNAPSHOT_CACHE_VERSION,
-        cli_version: env!("CARGO_PKG_VERSION").to_string(),
-        key_hash: key.hash,
         base_sha: "other".to_string(),
-        type_aware_identity: None,
-        type_aware_gap_signature: Vec::new(),
-        syntactic_dead_code: None,
-        dead_code: vec!["dead:a".to_string()],
-        unscoped_dead_code: vec![],
-        unprovable_dead_code: vec![],
-        health: vec![],
-        styling: vec![],
-        duplication: vec![],
-        boundary_edges: vec![],
-        cycles: vec![],
-        public_api: vec![],
-        public_api_consumers: vec![],
-        public_api_signatures: None,
-        own_config_unused_code: None,
-        critical_entries: None,
+        ..cached_from_snapshot(&key, &AuditKeySnapshot::default()).unwrap()
     };
     let cache_dir = audit_base_snapshot_cache_dir(&cache_root);
     ensure_audit_base_snapshot_cache_dir(&cache_dir).expect("cache dir should be created");

@@ -245,6 +245,14 @@ pub fn compare(
         dead_code,
         health,
         health_classes,
+        invalid_thresholds: AuditDomainLedger::compare(
+            super::comments::invalid_thresholds(view),
+            base.map(|snapshot| &snapshot.invalid_thresholds),
+        ),
+        invalid_markers: AuditDomainLedger::compare(
+            super::comments::invalid_markers(view),
+            base.map(|snapshot| &snapshot.invalid_markers),
+        ),
         duplication,
         dupe_regions: super::clone_regions::CloneRegions::default(),
         styling,
@@ -601,7 +609,7 @@ fn verdict_flags(
                 .threshold
                 .is_some_and(|limit| duplication.duplication_percentage > limit)
     });
-    VerdictFlags {
+    let mut flags = VerdictFlags {
         errors: dead_code_errors
             || complexity.errors
             || styling_errors
@@ -611,7 +619,17 @@ fn verdict_flags(
             || complexity.counted_warnings
             || clone_warnings,
         warnings: dead_code_warnings || complexity.warnings || clone_warnings,
+    };
+    for severity in super::comments::counted_severities(view, comparison, new_only) {
+        match severity {
+            EffectiveSeverity::Error => flags.errors = true,
+            EffectiveSeverity::Warn => {
+                flags.counted_warnings = true;
+                flags.warnings = true;
+            }
+        }
     }
+    flags
 }
 
 /// Whether the head dead-code findings hold an error-severity finding, by the

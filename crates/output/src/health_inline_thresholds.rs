@@ -63,6 +63,9 @@ impl InlineThresholdOverrideState {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct InvalidThresholdOverrideFinding {
+    /// Whether the base snapshot lacks this comment problem. Audit only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced: Option<bool>,
     /// File that holds the comment.
     #[serde(serialize_with = "fallow_types::serde_path::serialize")]
     pub path: std::path::PathBuf,

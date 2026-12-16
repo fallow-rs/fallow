@@ -1096,6 +1096,7 @@ impl ThresholdOverrideStateTracker {
             .into_iter()
             .filter_map(|(path, problem)| {
                 Some(fallow_output::InvalidThresholdOverrideFinding {
+                    introduced: None,
                     effective_severity: severity(&path, problem.line)?,
                     path,
                     line: problem.line,
