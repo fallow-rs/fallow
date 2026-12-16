@@ -7,6 +7,7 @@
     "type": "git",
     "url": "git+https://github.com/fallow-rs/fallow.git"
   },
+  "funding": "https://github.com/sponsors/fallow-rs",
   "engines": {
     "node": ">=22"
   },
