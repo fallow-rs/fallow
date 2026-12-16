@@ -397,14 +397,14 @@ pub const MUTATION_HINT: &str = r#"Use action "plan" with changed_since, paths o
 
 const FIX_HINT: &str = "After approval, pass the entire fix_preview report object as plan to fix_apply. Include protocol_version, fixes and the nested plan. Use the same root and scope. The server sets no_cache to true for fix_apply.";
 
-const ANALYZE_HINT: &str = r#"Select one kind. Use only_analyses or skip_analyses for combined (default). Use only_rules or skip_rules for dead-code, architecture, duplication or health. For unused exports, pass {kind:"dead-code",only_rules:["unused-export"]}. To limit dead-code to files, set file to an array of paths. Use top only for health, duplication or flags. The complexity and coverage-gaps groups select health findings. Each exceeded threshold has a separate row."#;
+const ANALYZE_HINT: &str = r#"Select one kind. Use summary only with kind "health". Use only_analyses or skip_analyses for combined (default). Use only_rules or skip_rules for dead-code, architecture, duplication or health. For unused exports, pass {kind:"dead-code",only_rules:["unused-export"]}. To limit dead-code to files, set file to an array of paths. Use top only for health, duplication or flags. The complexity and coverage-gaps groups select health findings. Each exceeded threshold has a separate row."#;
+
+const INSPECT_HINT: &str = r#"For transitive impact, use {"kind":"impact-closure","path":"src/lib.ts"}. Trace consumers with {kind:"export",file:"src/lib.ts",export_name:"parse"} or {kind:"file",file:"src/lib.ts"}. For a report, put type inside target. Use {kind:"target",target:{type:"file",file}} or {kind:"target",target:{type:"symbol",file,export_name}}."#;
 
 pub fn validation_hint(tool: &str) -> &'static str {
     match tool {
         "trace" => TRACE_HINT,
-        "inspect" => {
-            r#"Use {kind:"export",file,export_name} or {kind:"file",file} to trace consumers. Put type inside target for kind "target"."#
-        }
+        "inspect" => INSPECT_HINT,
         "mutation" => MUTATION_HINT,
         "fix_preview" | "fix_apply" => FIX_HINT,
         "analyze" => ANALYZE_HINT,
@@ -426,7 +426,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "inspect",
-            r#"Trace consumers with {kind:"export",file:"src/lib.ts",export_name:"parse"} or {kind:"file",file:"src/lib.ts"}. For a report use {kind:"target",target:{type:"file",file}} or {kind:"target",target:{type:"symbol",file,export_name}}. Use "impact-closure" for transitive impact."#,
+            INSPECT_HINT,
             &[
                 INSPECT_TARGET_SECTIONS,
                 TRACE_EXPORT_SECTIONS,

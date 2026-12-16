@@ -591,7 +591,7 @@ pub fn invalid_for_tool(
 }
 #[tool_router]
 impl FallowMcp {
-    /// Find issues by kind. Use only_analyses for combined (default). For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. Use only_rules for architecture, health or duplication (code-duplication, suppressions). Use max_cyclomatic for health, min_tokens for duplication and retirement for flags. See fallow://tools/analyze.
+    /// Find issues by kind. Use summary only with kind "health". Use only_analyses for combined (default). For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. Use only_rules for architecture, health or duplication (code-duplication, suppressions). Use max_cyclomatic for health, min_tokens for duplication and retirement for flags. See fallow://tools/analyze.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn analyze(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("analyze", params.0).await
@@ -603,7 +603,7 @@ impl FallowMcp {
         self.dispatch("audit", params.0).await
     }
 
-    /// Trace file or export consumers before deletion without the TypeScript companion. Use target for a full report or impact-closure for transitive impact.
+    /// Trace file or export consumers before deletion without the TypeScript companion. For transitive impact, use `{"kind":"impact-closure","path":"src/lib.ts"}`. Use target for a full report.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn inspect(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("inspect", params.0).await
