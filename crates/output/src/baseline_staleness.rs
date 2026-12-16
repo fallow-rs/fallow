@@ -59,7 +59,7 @@ pub enum ScopeReason {
     /// test, story and dev files at discovery.
     Production,
     /// `--include-entry-exports` or the `includeEntryExports` config key. It
-    /// changes which exports `unused-exports` reports, so the run judges a
+    /// changes which exports `unused-export` reports, so the run judges a
     /// different export surface than a run without it.
     IncludeEntryExports,
 }

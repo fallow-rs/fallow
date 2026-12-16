@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Current per-instance flips:
 ///
-/// - `remove-catalog-entry` (`unused-catalog-entries`): `true` only when the
+/// - `remove-catalog-entry` (`unused-catalog-entry`): `true` only when the
 ///   finding's `hardcoded_consumers` array is empty and the source is
 ///   `pnpm-workspace.yaml`. When a workspace package still pins a hardcoded
 ///   version of the same package, `fallow fix` skips the entry to avoid
@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 ///   not remove a dependency that another workspace imports). On findings
 ///   without cross-workspace consumers the action stays `remove-dependency`
 ///   with `auto_fixable: true`.
-/// - `add-to-config` for `ignoreExports` (`duplicate-exports`): `true` when
+/// - `add-to-config` for `ignoreExports` (`duplicate-export`): `true` when
 ///   `fallow fix` can safely apply the action without further user setup.
 ///   That is: a fallow config file exists on disk, OR no config exists AND
 ///   the working directory is NOT inside a monorepo subpackage (in which
@@ -72,7 +72,7 @@ use serde::{Deserialize, Serialize};
 ///   always `false`. The action is present on a finding in a generated file,
 ///   and on an unused export in a shadcn/ui folder that `components.json`
 ///   names.
-/// - `update-catalog-reference` (`unresolved-catalog-references`): always
+/// - `update-catalog-reference` (`unresolved-catalog-reference`): always
 ///   `false` today (the catalog-switching applier is not wired in yet); the
 ///   field is non-singleton so that future enablement does not require a
 ///   schema change.
@@ -192,7 +192,7 @@ pub enum FixActionType {
     /// Install a missing dependency.
     InstallDependency,
     /// Remove a duplicate export (the canonical action for
-    /// `duplicate-exports`).
+    /// `duplicate-export`).
     RemoveDuplicate,
     /// Move a production dependency to `devDependencies`
     /// (used by type-only-dependency and test-only-dependency findings).
@@ -322,7 +322,7 @@ pub struct SuppressLineAction {
     /// comma-separated finding-kind list such as
     /// `// fallow-ignore-next-line unused-export, complexity`.
     pub comment: String,
-    /// Present on multi-location rules (e.g., `duplicate_exports`) to
+    /// Present on multi-location rules (e.g., `duplicate-export`) to
     /// indicate the comment must be applied at each location.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<SuppressLineScope>,
@@ -343,7 +343,7 @@ pub enum SuppressLineKind {
 #[serde(rename_all = "kebab-case")]
 pub enum SuppressLineScope {
     /// Apply the suppression comment at each location of the multi-location
-    /// finding (e.g., every `duplicate_exports` site).
+    /// finding (e.g., every `duplicate-export` site).
     PerLocation,
 }
 
