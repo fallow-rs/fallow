@@ -48,10 +48,30 @@ measurements. The ledger dispatch uses this second form. Check the image,
 compiler and binutils versions before accepting a new baseline.
 
 Separate runners measure the `release-debug` CLI with and without default
-features. Each runner logs peak resident memory and samples disk use every
-30 seconds. A third job checks both measurements against the same commit.
-Keep full debug information until after the link. Turning it off changes
-the stripped size and the symbol totals. The npm multicall package also includes LSP
+features. Each build uses two Cargo jobs and a 12 GiB memory limit. The
+runner agent stays outside that limit. The build runs at lower CPU and
+I/O priority. Keep swap available. The runner samples memory, swap, disk
+use and pressure on memory and I/O every 30 seconds.
+
+If a build fails and the cgroup records an OOM kill, the runner retries
+that build once. A lost runner cannot retry. A third job checks both
+measurements against the same commit. A missing or invalid measurement
+holds the release with `CLI size measurement did not complete`. A file
+above the limit holds it with `CLI size above budget`. Neither result
+triggers a retry of the comparison.
+
+In [six hosted checks on 8e50bf6eb](https://github.com/fallow-rs/fallow/pull/6683),
+the minimal jobs took 20m13s to 28m25s. The default jobs took 29m30s to
+47m33s. All 12 builds reached 12 GiB of cgroup memory. Peak sampled
+swap use reached 15,222,001,664 bytes. All six checks completed the
+measurements and reported excess size. No build needed a retry.
+
+Keep full debug information until after the link. In the
+[hosted comparison](https://github.com/fallow-rs/fallow/actions/runs/49634636317),
+disabling it reduced the stripped files by 24,664 bytes for minimal and
+16,472 bytes for default. It changed 12 minimal and 11 default group totals.
+
+The npm multicall package also includes LSP
 and MCP. To compare release builds, dispatch `binary-size-pgo.yml` with
 the `profile` artifact ID of a trusted Linux x86_64 musl release. The
 `binary-size-pgo` artifact contains both sizes. PGO offsets can change.
