@@ -307,7 +307,7 @@ fn gate_audits_the_install_root_from_a_session_subdirectory() {
     }
 }
 
-/// `fallow hooks install --root packages/app` puts the install root below the
+/// `fallow setup hooks install --root packages/app` puts the install root below the
 /// git root. The walk finds the gate there before it reaches the git root.
 #[test]
 fn gate_audits_an_install_root_below_the_git_root() {

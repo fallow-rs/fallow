@@ -82,6 +82,8 @@ pub enum DoctorCheckId {
     GraphCache,
     /// The installed version of the mutation test runner.
     MutationRunner,
+    /// An installed command uses a retired CLI path.
+    CommandPath,
 }
 
 /// Stable category for a doctor check.

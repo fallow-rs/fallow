@@ -1,4 +1,4 @@
-//! `fallow hooks install --target agent`: generate or remove the Claude Code and Codex
+//! `fallow setup hooks install --target agent`: generate or remove the Claude Code and Codex
 //! PreToolUse gate files for this repo. For Codex it also maintains a routing
 //! block in `AGENTS.md`.
 //!
@@ -60,7 +60,7 @@ pub const AGENTS_BLOCK_START: &str = "<!-- fallow:setup-hooks:start -->";
 /// Managed-block end marker for the AGENTS.md routing block.
 pub const AGENTS_BLOCK_END: &str = "<!-- fallow:setup-hooks:end -->";
 
-// The managed block that `fallow hooks install --target agent` maintains in `AGENTS.md`
+// The managed block that `fallow setup hooks install --target agent` maintains in `AGENTS.md`
 // states the gate and points to the `fallow` skill; the PreToolUse hooks do
 // the enforcement. `AGENTS.md` loads in every session, so the task map stays
 // in the skill, which loads only on demand. The `start` and `end` markers
@@ -147,10 +147,10 @@ impl Mode {
 
 #[cfg(test)]
 fn run_setup_hooks(opts: &SetupHooksOptions<'_>) -> ExitCode {
-    run_setup_hooks_with_label(opts, "fallow hooks install --target agent")
+    run_setup_hooks_with_label(opts, "fallow setup hooks install --target agent")
 }
 
-/// Entry point used by the `fallow hooks ... --target agent` namespace while
+/// Entry point used by the `fallow setup hooks ... --target agent` namespace while
 /// reusing the same installation engine and summary renderer.
 pub fn run_setup_hooks_with_label(opts: &SetupHooksOptions<'_>, command_label: &str) -> ExitCode {
     let mode = if opts.flags.contains(SetupHooksFlags::UNINSTALL) {
@@ -268,9 +268,10 @@ fn git_hook_status(root: &Path) -> HookSurfaceStatus {
     let husky = root.join(".husky").join("pre-commit");
     let path = if husky.exists() { husky } else { git_hook };
     let raw = read_in_root(root, &path).ok().flatten();
-    let managed = raw
-        .as_deref()
-        .is_some_and(|text| text.contains(crate::init::GIT_HOOK_MARKER));
+    let managed = raw.as_deref().is_some_and(|text| {
+        text.contains(crate::init::GIT_HOOK_MARKER)
+            || text.contains(crate::init::V3_GIT_HOOK_MARKER)
+    });
     HookSurfaceStatus {
         installed: managed,
         managed_block_present: managed,
@@ -1351,7 +1352,7 @@ pub fn remove_managed_block(path: &Path, dry_run: bool) -> std::io::Result<Agent
 
 /// The text with the managed block (and the separator `upsert_managed_block`
 /// added in front of it) removed, or `None` when no well-formed block exists.
-/// Shared with `fallow agent` so its authored-content hash sees the same
+/// Shared with `fallow setup agent` so its authored-content hash sees the same
 /// text before and after the block is removed.
 pub fn strip_managed_block(existing: &str) -> Option<String> {
     let (start, end) = find_managed_block_bounds(existing)?;

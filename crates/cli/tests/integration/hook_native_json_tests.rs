@@ -79,6 +79,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
 if [ "$1" = hooks ]; then exec "$FALLOW_TEST_NATIVE" "$@"; fi
 if [ "$1" = --version ]; then echo 'fallow {}'; exit 0; fi
 cat "$FALLOW_TEST_REPORT"
+if grep -q pass "$FALLOW_TEST_REPORT"; then exit 0; fi
 exit 1
 "#,
             env!("CARGO_PKG_VERSION")
@@ -137,7 +138,7 @@ fn native_json_gate_blocks_without_jq_and_names_the_finding() {
 
     let installed = Command::new(crate::common::fallow_bin())
         .args([
-            "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
+            "setup", "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
         ])
         .arg(&root)
         .env("HOME", &root)
@@ -153,7 +154,7 @@ fn native_json_gate_blocks_without_jq_and_names_the_finding() {
     symlink(crate::common::fallow_bin(), status_bin.join("fallow")).unwrap();
     let read_status = || {
         let result = Command::new(crate::common::fallow_bin())
-            .args(["agent", "status", "--format", "json", "--root"])
+            .args(["setup", "agent", "status", "--format", "json", "--root"])
             .arg(&root)
             .env("HOME", &root)
             .env("PATH", &status_bin)
@@ -330,7 +331,7 @@ fn native_json_status_inventories_project_launchers_without_executing_them() {
     let (_temp, root, _script, bin) = fixture();
     let install = Command::new(crate::common::fallow_bin())
         .args([
-            "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
+            "setup", "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
         ])
         .arg(&root)
         .env("HOME", &root)
@@ -359,7 +360,7 @@ fn native_json_status_inventories_project_launchers_without_executing_them() {
             std::fs::remove_file(local.join("fallow")).unwrap();
         }
         let result = Command::new(crate::common::fallow_bin())
-            .args(["agent", "status", "--root"])
+            .args(["setup", "agent", "status", "--root"])
             .arg(&root)
             .args(["--format", "json"])
             .env("HOME", &root)
@@ -400,7 +401,7 @@ fn native_json_status_preserves_unverified_ancestor_project_launchers() {
     std::fs::create_dir_all(&app).unwrap();
     let installed = Command::new(crate::common::fallow_bin())
         .args([
-            "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
+            "setup", "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
         ])
         .arg(&app)
         .env("HOME", &root)
@@ -419,7 +420,7 @@ fn native_json_status_preserves_unverified_ancestor_project_launchers() {
     );
     let path = format!("{}:{}", local.display(), bin.display());
     let result = Command::new(crate::common::fallow_bin())
-        .args(["agent", "status", "--root"])
+        .args(["setup", "agent", "status", "--root"])
         .arg(&app)
         .args(["--format", "json"])
         .env("HOME", &root)
@@ -507,7 +508,7 @@ fn native_json_status_does_not_certify_a_reader_outside_the_audit_root() {
     );
     let installed = Command::new(crate::common::fallow_bin())
         .args([
-            "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
+            "setup", "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
         ])
         .arg(&app)
         .env("HOME", &root)
@@ -541,7 +542,7 @@ fn native_json_status_does_not_certify_a_reader_outside_the_audit_root() {
         String::from_utf8_lossy(&output.stderr)
     );
     let result = Command::new(crate::common::fallow_bin())
-        .args(["agent", "status", "--root"])
+        .args(["setup", "agent", "status", "--root"])
         .arg(&app)
         .args(["--format", "json"])
         .env("HOME", &root)
@@ -593,7 +594,7 @@ fn native_json_status_does_not_execute_ancestor_owned_tools() {
             }
             let installed = Command::new(crate::common::fallow_bin())
                 .args([
-                    "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
+                    "setup", "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
                 ])
                 .arg(&app)
                 .env("HOME", &workspace)
@@ -630,7 +631,7 @@ fn native_json_status_does_not_execute_ancestor_owned_tools() {
                 format!("{}:{}", tools.display(), bin.display())
             };
             let result = Command::new(crate::common::fallow_bin())
-                .args(["agent", "status", "--root"])
+                .args(["setup", "agent", "status", "--root"])
                 .arg(&app)
                 .args(["--format", "json"])
                 .current_dir(temp.path())
@@ -737,5 +738,31 @@ fn gate_audits_quote_obfuscated_git_writes() {
             "`{command}` skipped the audit: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+}
+
+#[test]
+fn installed_gate_versions_agree_on_pass_and_fail() {
+    let (_temp, root, script, bin) = fixture();
+    let payload = serde_json::to_vec(
+        &serde_json::json!({"cwd": root, "tool_input": {"command": "git commit -m test"}}),
+    )
+    .unwrap();
+    // The v3 template differs only in the installation instructions.
+    let current = project_gate();
+    let installed = current.replace("fallow setup agent install", "fallow agent install");
+    for (verdict, expected) in [("fail", 2), ("pass", 0)] {
+        std::fs::write(
+            root.join(".stub-report"),
+            format!(r#"{{"verdict":"{verdict}"}}"#),
+        )
+        .unwrap();
+        let run = |template: &str| {
+            std::fs::write(&script, template).unwrap();
+            let output = run_gate(&root, &script, &bin, &payload);
+            assert_eq!(output.status.code(), Some(expected), "{output:?}");
+            (output.stdout, output.stderr)
+        };
+        assert_eq!(run(&installed), run(&current));
     }
 }

@@ -1,4 +1,4 @@
-//! The location of the Git `pre-commit` hook that `fallow hooks install
+//! The location of the Git `pre-commit` hook that `fallow setup hooks install
 //! --target git` manages.
 
 use std::path::{Path, PathBuf};

@@ -251,6 +251,7 @@ fn the_generated_hook_audits_the_staged_index() {
     let install = crate::common::run_fallow_raw_with_clean_git(&[
         "--root",
         dir.to_str().unwrap(),
+        "setup",
         "hooks",
         "install",
         "--target",

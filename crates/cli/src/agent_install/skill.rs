@@ -415,7 +415,7 @@ fn stub_skill(skill: &ReleasedSkill, frontmatter: &str) -> String {
     let shipped = skill.node_modules_dir();
     let mut text = format!(
         "{frontmatter}{}\n\n# {}\n\n\
-This pointer skill was written by `fallow agent install`. The complete, version-matched skill ships inside the installed npm package:\n\n\
+This pointer skill was written by `fallow setup agent install`. The complete, version-matched skill ships inside the installed npm package:\n\n\
 - `{shipped}/SKILL.md` (start here)\n\
 - `{shipped}/references/` ({})\n\n\
 Read that `SKILL.md` before running fallow. Resolve current flags from `fallow --help` and `fallow <command> --help`, never from memory.\n",
