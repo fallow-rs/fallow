@@ -389,7 +389,7 @@ pub fn package_scripts_pass_explicit_config(
 
 /// Return `true` when a `start` or `serve` script (or a script it chains to)
 /// invokes a server runtime (`node`, `tsx`, `ts-node`, `babel-node`, `bun`,
-/// `deno`, `pm2`, `nodemon`).
+/// `deno`, `pm2`, `nodemon`, `nitro start`, `nitro serve`).
 ///
 /// Static preview commands such as `vite preview` or `http-server` return
 /// `false`. When `allow_framework_output_entry` is `true`, running compiled
@@ -484,6 +484,10 @@ fn server_runtime_index(tokens: &[&str], idx: usize) -> Option<usize> {
     }
     let bin_idx = invoked_binary_index(tokens, idx)?;
     let bin = tool_name(tokens[bin_idx]);
+    // Nitro v3 runs these commands from source. `nitro preview` uses the build.
+    if bin == "nitro" && matches!(tokens.get(bin_idx + 1), Some(&("start" | "serve"))) {
+        return Some(bin_idx);
+    }
     matches!(
         bin,
         "node" | "tsx" | "ts-node" | "babel-node" | "deno" | "pm2" | "pm2-runtime" | "nodemon"

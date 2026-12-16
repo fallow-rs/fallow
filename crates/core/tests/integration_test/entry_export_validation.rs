@@ -464,3 +464,32 @@ fn storybook_exports_are_framework_used_with_include_entry_exports() {
         );
     }
 }
+
+#[test]
+fn nitro_v3_credits_routes_config_and_tooling() {
+    let mut config = create_config(fixture_path("nitro-v3"));
+    config.include_entry_exports = true;
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let unused_files: Vec<_> = results
+        .unused_files
+        .iter()
+        .map(|f| f.file.path.file_name().unwrap())
+        .collect();
+    assert_eq!(unused_files, ["orphan.ts"]);
+
+    let config_exports: Vec<_> = results
+        .unused_exports
+        .iter()
+        .filter(|e| e.export.path.ends_with("nitro.config.mts"))
+        .map(|e| e.export.export_name.as_str())
+        .collect();
+    assert_eq!(config_exports, ["unusedHelper"]);
+
+    let unused_dev: Vec<_> = results
+        .unused_dev_dependencies
+        .iter()
+        .map(|d| d.dep.package_name.as_str())
+        .collect();
+    assert_eq!(unused_dev, ["unused-control"]);
+}
