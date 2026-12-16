@@ -344,8 +344,9 @@ impl CommandMode {
                         "Check each use of `$FALLOW_ARGS` with `FALLOW_COMMAND: audit` by hand. ",
                         "Replace `--fail-on-warnings` with `--fail-on-findings` and ",
                         "`--no-fail-on-warnings` with `--no-fail-on-findings`. ",
-                        "On audit, `--ci` now fails on counted warnings. To keep the v3 verdict, ",
-                        "remove `--fail-on-issues` and replace `--ci` with `--format sarif --quiet` ",
+                        "On audit, `--ci` alone fails on counted warnings only from v4. ",
+                        "For the v4 verdict on both 3.59 and v4, add `--fail-on-findings` next to `--ci`. ",
+                        "For the v3 verdict, remove `--fail-on-issues` and replace `--ci` with `--format sarif --quiet` ",
                         "unless the caller sets those options"
                     ).to_owned(),
                 ));
@@ -1243,6 +1244,15 @@ mod tests {
         assert!(notes.is_empty());
     }
 
+    fn explains_shared_audit_args(note: &str) -> bool {
+        note.contains("$FALLOW_ARGS")
+            && note.contains("`--ci` alone fails on counted warnings only from v4")
+            && note.contains("both 3.59 and v4, add `--fail-on-findings` next to `--ci`")
+            && note.contains(
+                "remove `--fail-on-issues` and replace `--ci` with `--format sarif --quiet`",
+            )
+    }
+
     #[test]
     fn audit_migration_reports_shared_arguments_and_format_overrides() {
         let root = tempfile::tempdir().unwrap();
@@ -1258,9 +1268,11 @@ mod tests {
                 HealthGateOptions::from_config(preserve, &serde_json::Value::Null),
             )
             .unwrap();
-            assert!(plan.notes.iter().any(|note| {
-                note.contains("$FALLOW_ARGS") && note.contains("counted warnings")
-            }));
+            assert!(
+                plan.notes
+                    .iter()
+                    .any(|note| explains_shared_audit_args(note))
+            );
             assert_eq!(
                 plan.notes.iter().any(|note| note.contains("FALLOW_FORMAT")),
                 preserve
@@ -1284,7 +1296,11 @@ mod tests {
                 gitlab(source, &mut notes, &mut CommandMode::default()),
                 source
             );
-            assert!(notes.iter().any(|(_, note)| note.contains("$FALLOW_ARGS")));
+            assert!(
+                notes
+                    .iter()
+                    .any(|(_, note)| explains_shared_audit_args(note))
+            );
         }
     }
 
