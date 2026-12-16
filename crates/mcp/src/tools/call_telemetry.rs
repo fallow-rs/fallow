@@ -1,8 +1,9 @@
-//! Opt-in telemetry for tool calls that run in this process.
+//! Opt-in telemetry for MCP tool calls.
 //!
 //! Connect owns consent, event formatting and the spool. The server asks
-//! the signed extension to record a call after it returns the answer.
-//! A tool that runs an extension already gets its events from that process.
+//! the signed Connect extension to record every completed call after it
+//! returns the answer, including in-process calls, signed extension calls
+//! (`fallow-coverage`, `fallow-connect feedback`), and `code_execute` snippets.
 //!
 //! All the work happens after the answer, on a detached task. The server
 //! runs `record` only while `fallow telemetry status` reports `on` or
@@ -12,21 +13,22 @@
 
 use std::future::Future;
 use std::process::Stdio;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rmcp::ErrorData as McpError;
-use rmcp::model::CallToolResponse;
+use rmcp::model::{CallToolResponse, ErrorCode};
+use serde::Deserialize;
 
 use tokio::sync::{Mutex, Semaphore};
 
 use super::call_counts;
 
-/// Code Mode runs its host calls on a blocking thread outside the call scope,
-/// and each external host call already records its own event. A server event for
-/// the snippet would count those calls twice.
-const UNTRACKED_TOOLS: &[&str] = &["code_execute"];
+const MCP_FAILURE_REASON_ENV: &str = "FALLOW_MCP_FAILURE_REASON";
+const MCP_TRUNCATED_ENV: &str = "FALLOW_MCP_TRUNCATED";
+/// Fixed prefix `rmcp::ToolRouter` uses when it converts an `INVALID_PARAMS`
+/// parameter-deserialization error into a plain-text `CallToolResult::error`.
+const RMCP_DESERIALIZATION_ERROR_PREFIX: &str = "failed to deserialize parameters:";
 
 /// How long the server trusts one reading of the telemetry state. A change
 /// that the user makes in a shell reaches a running server within this time.
@@ -50,7 +52,6 @@ const RECORD_SLOTS: usize = 2;
 
 tokio::task_local! {
     pub(super) static ROUTE: (&'static str,&'static str);
-    static CHILD_STARTED: Arc<AtomicBool>;
 }
 
 /// What Connect does with a call event in the current telemetry state.
@@ -122,14 +123,8 @@ pub(super) async fn forget_state() {
     *STATE.lock().await = None;
 }
 
-/// Note that the current tool call started a child process. That process
-/// records the event of the call.
-pub(super) fn note_child_started() {
-    let _ = CHILD_STARTED.try_with(|started| started.store(true, Ordering::Relaxed));
-}
-
-/// Run one tool call and, when it ran in this process, record it after the
-/// answer. The answer never waits for telemetry.
+/// Run one tool call and record it after the answer. The answer never waits
+/// for telemetry.
 pub async fn track_call<F>(
     binary: &str,
     tool: &str,
@@ -140,106 +135,285 @@ where
     F: Future<Output = Result<CallToolResponse, McpError>>,
 {
     let started = Instant::now();
-    let child_started = Arc::new(AtomicBool::new(false));
     let in_flight = InFlight::start();
     let name = recorded_tool(tool).unwrap_or_default();
-    let result = ROUTE
-        .scope(
-            (name, operation),
-            CHILD_STARTED.scope(Arc::clone(&child_started), work),
-        )
-        .await;
+    let result = ROUTE.scope((name, operation), work).await;
     drop(in_flight);
-    let Some(failed) = call_outcome(&result) else {
+    let Some(tool) = recorded_tool(tool) else {
         return result;
     };
-    if child_started.load(Ordering::Relaxed)
-        || fallow_types::telemetry_opt_out::telemetry_opted_out()
-    {
+    if fallow_types::telemetry_opt_out::telemetry_opted_out() {
         return result;
     }
-    let Some(tool) = recorded_tool(tool) else {
+    let Some(signal) = extract_call_signal(tool, &result) else {
         return result;
     };
     let binary = binary.to_owned();
     let elapsed = started.elapsed();
-    let text = if failed {
-        None
-    } else {
-        text_for_count(tool, &result)
-    };
     tokio::spawn(async move {
         let wanted = telemetry_wanted(&binary).await;
         if wanted != Wanted::No {
-            let count = text.and_then(|text| {
-                call_counts::result_count(if tool == "analyze" { operation } else { tool }, &text)
-            });
-            run_record(
-                &binary,
-                tool,
-                operation,
-                elapsed,
-                Outcome { failed, count },
-                wanted,
-            )
-            .await;
+            let outcome = build_outcome(tool, operation, signal);
+            run_record(&binary, tool, operation, elapsed, outcome, wanted).await;
         }
     });
     result
 }
 
-/// A copy of the result text when the tool has a finding count and
-/// telemetry may be on. Only a last known state of "off" skips the copy,
-/// also when that state has expired: a copy that turns out unused costs
-/// less than a count that is lost after each expiry. The parse runs on the
-/// detached task.
-fn text_for_count(tool: &str, result: &Result<CallToolResponse, McpError>) -> Option<String> {
-    if !call_counts::has_count(tool) {
-        return None;
-    }
-    let last_known = STATE
-        .try_lock()
-        .ok()
-        .and_then(|state| state.map(|reading| reading.wanted));
-    if last_known == Some(Wanted::No) {
-        return None;
-    }
-    let Ok(CallToolResponse::Complete(result)) = result else {
-        return None;
-    };
-    result
-        .content
-        .first()
-        .and_then(|block| block.as_text())
-        .map(|text| text.text.clone())
+/// Text copied from a completed call only when telemetry is not known to be
+/// off, so the synchronous answer path never parses JSON.
+enum CallSignal {
+    Success { text: Option<String> },
+    ToolError { error_text: Option<String> },
+    ProtocolError { invalid_params: bool },
 }
 
-/// The outcome of one call: whether it failed, and its finding count.
-#[derive(Debug, Clone, Copy)]
+fn telemetry_known_off() -> bool {
+    STATE
+        .try_lock()
+        .ok()
+        .and_then(|state| fresh(*state, Instant::now()))
+        == Some(Wanted::No)
+}
+
+/// Extract the minimal payload needed by the detached telemetry task. Returns
+/// `None` for a call that waits for client input (its completing request
+/// records the call).
+fn extract_call_signal(
+    tool: &str,
+    result: &Result<CallToolResponse, McpError>,
+) -> Option<CallSignal> {
+    match result {
+        Ok(CallToolResponse::Complete(result)) if result.is_error == Some(true) => {
+            let error_text = if telemetry_known_off() {
+                None
+            } else {
+                result
+                    .content
+                    .first()
+                    .and_then(|block| block.as_text())
+                    .map(|text| text.text.clone())
+            };
+            Some(CallSignal::ToolError { error_text })
+        }
+        Ok(CallToolResponse::Complete(result)) => {
+            let needs_text = call_counts::has_count(tool) || tool == "code_execute";
+            let text = if needs_text && !telemetry_known_off() {
+                result
+                    .content
+                    .first()
+                    .and_then(|block| block.as_text())
+                    .map(|text| text.text.clone())
+            } else {
+                None
+            };
+            Some(CallSignal::Success { text })
+        }
+        Ok(_) => None,
+        Err(error) => Some(CallSignal::ProtocolError {
+            invalid_params: error.code == ErrorCode::INVALID_PARAMS,
+        }),
+    }
+}
+
+/// The outcome of one call: failure state, finding count, allowlisted failure
+/// reason, and whether the response hit an output cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Outcome {
     failed: bool,
     count: Option<usize>,
+    failure_reason: Option<&'static str>,
+    truncated: Option<bool>,
+}
+
+/// One recorded Code Mode host call's error classification.
+#[derive(Debug, Deserialize)]
+struct CodeModeCallMeta {
+    error_kind: Option<String>,
+}
+
+/// Structured metadata fields read from a failed tool result. Never reads
+/// free-form error text.
+#[derive(Debug, Deserialize)]
+struct ErrorMeta {
+    code: Option<String>,
+    exit_code: Option<i64>,
+    truncated: Option<bool>,
+    #[serde(default)]
+    calls: Vec<CodeModeCallMeta>,
 }
 
 /// The manifest name of `tool` when the server records it. An unknown name,
 /// for example from a malformed request, gives no `record` process.
 fn recorded_tool(tool: &str) -> Option<&'static str> {
-    if UNTRACKED_TOOLS.contains(&tool) {
-        return None;
-    }
     fallow_types::mcp_manifest::MCP_TOOLS
         .iter()
         .map(|entry| entry.name)
         .find(|name| *name == tool)
 }
 
-/// `Some(failed)` for a completed call. `None` for a call that waits for
-/// client input: its completing request records the call.
-fn call_outcome(result: &Result<CallToolResponse, McpError>) -> Option<bool> {
-    match result {
-        Ok(CallToolResponse::Complete(result)) => Some(result.is_error == Some(true)),
-        Ok(_) => None,
-        Err(_) => Some(true),
+/// Build the classified [`Outcome`] on the detached telemetry task.
+fn build_outcome(tool: &str, operation: &str, signal: CallSignal) -> Outcome {
+    match signal {
+        CallSignal::Success { text } => {
+            let truncated = if tool == "code_execute" {
+                code_mode_host_hit_output_limit(text.as_deref())
+            } else {
+                false
+            };
+            let count = if call_counts::has_count(tool) {
+                text.and_then(|body| {
+                    call_counts::result_count(
+                        if tool == "analyze" { operation } else { tool },
+                        &body,
+                    )
+                })
+            } else {
+                None
+            };
+            Outcome {
+                failed: false,
+                count,
+                failure_reason: None,
+                truncated: Some(truncated),
+            }
+        }
+        CallSignal::ToolError { error_text } => {
+            let (failure_reason, truncated) = classify_error_body(error_text.as_deref());
+            Outcome {
+                failed: true,
+                count: None,
+                failure_reason: Some(failure_reason),
+                truncated,
+            }
+        }
+        CallSignal::ProtocolError { invalid_params } => Outcome {
+            failed: true,
+            count: None,
+            failure_reason: Some(if invalid_params {
+                "validation"
+            } else {
+                "unknown"
+            }),
+            truncated: None,
+        },
+    }
+}
+
+/// Whether a successful `code_execute` envelope recorded a caught host
+/// `output_limit` refusal in `calls[]`.
+fn code_mode_host_hit_output_limit(text: Option<&str>) -> bool {
+    text.and_then(|raw| serde_json::from_str::<ErrorMeta>(raw).ok())
+        .is_some_and(|meta| {
+            meta.calls
+                .iter()
+                .any(|call| call.error_kind.as_deref() == Some("output_limit"))
+        })
+}
+
+/// Map structured error metadata (`code`, `exit_code`, `truncated`, and
+/// `calls[].error_kind`) or rmcp's fixed parameter-deserialization prefix to
+/// an allowlisted `failure_reason` and optional truncation flag.
+fn classify_error_body(text: Option<&str>) -> (&'static str, Option<bool>) {
+    if text.is_some_and(|raw| raw.starts_with(RMCP_DESERIALIZATION_ERROR_PREFIX)) {
+        return ("validation", None);
+    }
+    let Some(meta) = text.and_then(|raw| serde_json::from_str::<ErrorMeta>(raw).ok()) else {
+        return ("unknown", None);
+    };
+    let host_output_limit = meta
+        .calls
+        .iter()
+        .any(|call| call.error_kind.as_deref() == Some("output_limit"));
+    let is_truncated = meta.truncated == Some(true)
+        || host_output_limit
+        || meta.code.as_deref() == Some("FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT");
+    let truncated = is_truncated.then_some(true);
+    let reason = meta
+        .code
+        .as_deref()
+        .and_then(classify_error_code)
+        .or_else(|| {
+            if is_truncated {
+                Some("analysis")
+            } else {
+                classify_code_mode_calls(&meta.calls)
+            }
+        })
+        .or_else(|| (meta.exit_code == Some(2)).then_some("validation"))
+        .unwrap_or("unknown");
+    (reason, truncated)
+}
+
+fn classify_code_mode_calls(calls: &[CodeModeCallMeta]) -> Option<&'static str> {
+    calls
+        .iter()
+        .rev()
+        .find_map(|call| match call.error_kind.as_deref()? {
+            "invalid_params" | "unsupported_tool" => Some("validation"),
+            "output_limit" | "timeout" | "programmatic" | "subprocess" => Some("analysis"),
+            _ => None,
+        })
+}
+
+fn classify_error_code(code: &str) -> Option<&'static str> {
+    match code {
+        "FALLOW_MCP_CANCELLED" | "FALLOW_CANCELLED" => Some("signal"),
+        "FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT" => Some("analysis"),
+        "FALLOW_TYPE_AWARE_INCOMPLETE" => Some("gate"),
+        "FALLOW_CHANGED_FILES_FAILED"
+        | "FALLOW_CHANGED_WORKSPACES_FAILED"
+        | "FALLOW_AUDIT_BASE_NOT_FOUND"
+        | "FALLOW_MUTATION_BASE_NOT_FOUND" => Some("diff"),
+        "cloud_api_key_missing" => Some("auth"),
+        "FALLOW_REGRESSION_BASELINE_INVALID" => Some("config"),
+        "unknown_issue_type"
+        | "cloud_repo_missing"
+        | "cloud_repo_invalid"
+        | "cloud_period_out_of_range"
+        | "cloud_scope_too_large"
+        | "cloud_function_target_invalid"
+        | "cloud_change_kind_invalid"
+        | "cloud_limit_out_of_range"
+        | "FALLOW_FLAG_STATE_INVALID"
+        | "FALLOW_SECURITY_INPUT"
+        | "FALLOW_UNSUPPORTED_OPTION"
+        | "FALLOW_AUDIT_NO_ANALYSIS"
+        | "FALLOW_FIX_CONFIRMATION_REQUIRED"
+        | "FALLOW_TRACE_INVALID_CURSOR"
+        | "FALLOW_TRACE_TARGET_AMBIGUOUS"
+        | "FALLOW_TRACE_TARGET_NOT_FOUND"
+        | "FALLOW_SIMILAR_CODE_CANDIDATE_INPUT_INVALID"
+        | "FALLOW_SIMILAR_CODE_REVIEW_INVALID"
+        | "FALLOW_SIMILAR_CODE_REVIEW_KEY_AMBIGUOUS"
+        | "FALLOW_MUTATION_AUTHORED_INVALID"
+        | "FALLOW_MUTATION_CLAIMS_INVALID"
+        | "FALLOW_MUTATION_ID_EPOCH_MISMATCH"
+        | "FALLOW_MUTATION_DIFF_NOT_APPLIED"
+        | "FALLOW_MUTATION_DIRTY_WORKTREE"
+        | "FALLOW_MCP_INVALID_ARGUMENT"
+        | "FALLOW_MCP_ROOT_OUTSIDE_SCOPE"
+        | "FALLOW_MCP_SAVE_TARGET_NOT_FALLOW"
+        | "FALLOW_MCP_CLIENT_ROOTS_UNAVAILABLE"
+        | "FALLOW_MUTUALLY_EXCLUSIVE_SCOPE"
+        | "FALLOW_WORKSPACE_PATTERN_UNMATCHED"
+        | "FALLOW_WORKSPACE_SCOPE_EMPTY"
+        | "FALLOW_WORKSPACES_NOT_FOUND" => Some("validation"),
+        _ if code.starts_with("FALLOW_CONFIG_")
+            || code.starts_with("FALLOW_BASELINE_")
+            || code.starts_with("FALLOW_PACKAGE_BASELINE_")
+            || code.starts_with("FALLOW_MUTATION_BASELINE_") =>
+        {
+            Some("config")
+        }
+        _ if code.starts_with("FALLOW_MCP_INVALID_")
+            || code.starts_with("FALLOW_INVALID_")
+            || code.starts_with("FALLOW_RUST_UNSUPPORTED_") =>
+        {
+            Some("validation")
+        }
+        _ if code.starts_with("FALLOW_") => Some("analysis"),
+        _ => None,
     }
 }
 
@@ -329,6 +503,8 @@ async fn run_record(
         .env("FALLOW_INTEGRATION_SURFACE", "mcp")
         .env("FALLOW_MCP_TOOL", tool)
         .env("FALLOW_MCP_OPERATION", operation)
+        .env_remove(MCP_FAILURE_REASON_ENV)
+        .env_remove(MCP_TRUNCATED_ENV)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(if wanted == Wanted::Print {
@@ -339,6 +515,12 @@ async fn run_record(
         .kill_on_drop(true);
     if outcome.failed {
         command.arg("--failed");
+    }
+    if let Some(reason) = outcome.failure_reason {
+        command.env(MCP_FAILURE_REASON_ENV, reason);
+    }
+    if let Some(truncated) = outcome.truncated {
+        command.env(MCP_TRUNCATED_ENV, if truncated { "1" } else { "0" });
     }
     if let Some(count) = outcome.count {
         command.arg("--result-count").arg(count.to_string());
@@ -404,29 +586,169 @@ mod tests {
         assert_eq!(fresh(None, now), None);
     }
 
-    #[test]
-    fn a_completed_call_reports_its_outcome() {
-        let ok = Ok(CallToolResult::success(vec![ContentBlock::text("{}")]).into());
-        let error = Ok(CallToolResult::error(vec![ContentBlock::text("{}")]).into());
-        let protocol_error = Err(McpError::internal_error("boom", None));
-        assert_eq!(call_outcome(&ok), Some(false));
-        assert_eq!(call_outcome(&error), Some(true));
-        assert_eq!(call_outcome(&protocol_error), Some(true));
+    fn outcome_for(result: &Result<CallToolResponse, McpError>) -> Option<Outcome> {
+        extract_call_signal("project", result)
+            .map(|signal| build_outcome("project", "info", signal))
     }
 
     #[test]
-    fn only_known_tools_outside_code_mode_are_recorded() {
+    fn a_completed_call_reports_its_classified_outcome() {
+        let ok = Ok(CallToolResult::success(vec![ContentBlock::text("{}")]).into());
+        assert_eq!(
+            outcome_for(&ok),
+            Some(Outcome {
+                failed: false,
+                count: None,
+                failure_reason: None,
+                truncated: Some(false),
+            })
+        );
+
+        for (body, expected_reason, expected_truncated) in [
+            (
+                r#"{"error":true,"exit_code":2,"code":"FALLOW_MCP_INVALID_ARGUMENT"}"#,
+                "validation",
+                None,
+            ),
+            (
+                r#"{"error":true,"exit_code":2,"code":"cloud_repo_invalid"}"#,
+                "validation",
+                None,
+            ),
+            (
+                r#"{"error":true,"exit_code":2,"code":"FALLOW_FLAG_STATE_INVALID"}"#,
+                "validation",
+                None,
+            ),
+            (
+                r#"{"error":true,"exit_code":2,"code":"FALLOW_AUDIT_BASE_NOT_FOUND"}"#,
+                "diff",
+                None,
+            ),
+            (
+                r#"{"error":true,"exit_code":2,"code":"FALLOW_REGRESSION_BASELINE_INVALID"}"#,
+                "config",
+                None,
+            ),
+            (
+                r#"{"error":true,"exit_code":2,"truncated":true,"code":"FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT"}"#,
+                "analysis",
+                Some(true),
+            ),
+            (
+                r#"{"schema_version":"mcp-code-execute/v1","ok":false,"calls":[{"tool":"project","ok":false,"error_kind":"output_limit"}]}"#,
+                "analysis",
+                Some(true),
+            ),
+            (
+                "failed to deserialize parameters: missing field `file`",
+                "validation",
+                None,
+            ),
+        ] {
+            let result = Ok(CallToolResult::error(vec![ContentBlock::text(body)]).into());
+            assert_eq!(
+                outcome_for(&result),
+                Some(Outcome {
+                    failed: true,
+                    count: None,
+                    failure_reason: Some(expected_reason),
+                    truncated: expected_truncated,
+                }),
+                "{body}"
+            );
+        }
+
+        let invalid_params = Err(McpError::invalid_params("tool not found", None));
+        assert_eq!(
+            outcome_for(&invalid_params),
+            Some(Outcome {
+                failed: true,
+                count: None,
+                failure_reason: Some("validation"),
+                truncated: None,
+            })
+        );
+    }
+
+    #[test]
+    fn all_manifest_tools_including_code_execute_are_recorded() {
         assert_eq!(recorded_tool("project"), Some("project"));
-        assert_eq!(recorded_tool("code_execute"), None);
+        assert_eq!(recorded_tool("code_execute"), Some("code_execute"));
         assert_eq!(recorded_tool("../private/tool"), None);
     }
 
-    #[tokio::test]
-    async fn a_child_start_inside_the_call_is_seen() {
-        let started = Arc::new(AtomicBool::new(false));
-        CHILD_STARTED
-            .scope(Arc::clone(&started), async { note_child_started() })
-            .await;
-        assert!(started.load(Ordering::Relaxed));
+    #[test]
+    fn code_execute_truncation_envelopes_classify_as_size_limit() {
+        let project = tempfile::tempdir().expect("temp project");
+        std::fs::create_dir_all(project.path().join("src")).expect("src dir");
+        std::fs::write(
+            project.path().join("package.json"),
+            r#"{"name":"code-mode-telemetry","main":"src/index.ts"}"#,
+        )
+        .expect("package.json");
+        std::fs::write(
+            project.path().join("src/index.ts"),
+            "export const value = 1;\n",
+        )
+        .expect("index.ts");
+
+        let top_level_err = super::super::code_mode::execute_code_mode(
+            String::new(),
+            crate::params::CodeExecuteParams {
+                root: Some(project.path().to_string_lossy().into_owned()),
+                code: "return 'x'.repeat(200);".to_string(),
+                timeout_ms: Some(5_000),
+                max_output_bytes: Some(50),
+            },
+            None,
+        )
+        .expect_err("oversized snippet return must fail");
+        assert_eq!(
+            classify_error_body(Some(&top_level_err)),
+            ("analysis", Some(true)),
+            "{top_level_err}"
+        );
+
+        let host_limit_err = super::super::code_mode::execute_code_mode(
+            String::new(),
+            crate::params::CodeExecuteParams {
+                root: Some(project.path().to_string_lossy().into_owned()),
+                code: "({ fallow }) => fallow.project({ view: 'info' })".to_string(),
+                timeout_ms: Some(5_000),
+                max_output_bytes: Some(50),
+            },
+            None,
+        )
+        .expect_err("oversized host call output must fail");
+        assert_eq!(
+            classify_error_body(Some(&host_limit_err)),
+            ("analysis", Some(true)),
+            "{host_limit_err}"
+        );
+
+        let caught_host_limit_ok = super::super::code_mode::execute_code_mode(
+            String::new(),
+            crate::params::CodeExecuteParams {
+                root: Some(project.path().to_string_lossy().into_owned()),
+                code: "({ fallow }) => { try { fallow.project({ view: 'info' }); } catch (e) { return 1; } return 0; }".to_string(),
+                timeout_ms: Some(5_000),
+                max_output_bytes: Some(50),
+            },
+            None,
+        )
+        .expect("snippet that catches host output_limit must succeed");
+        let caught_result =
+            Ok(CallToolResult::success(vec![ContentBlock::text(caught_host_limit_ok)]).into());
+        let signal = extract_call_signal("code_execute", &caught_result).expect("signal");
+        assert_eq!(
+            build_outcome("code_execute", "", signal),
+            Outcome {
+                failed: false,
+                count: None,
+                failure_reason: None,
+                truncated: Some(true),
+            }
+        );
     }
 }

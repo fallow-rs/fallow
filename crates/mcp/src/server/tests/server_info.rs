@@ -155,6 +155,18 @@ fn parameters_must_apply_to_the_selected_operation() {
                 .contains(expected)
         );
     }
+    assert_eq!(
+        group.requested_kind(serde_json::json!({}).as_object().unwrap()),
+        "combined"
+    );
+    assert_eq!(
+        group.requested_kind(serde_json::json!({"kind":"health"}).as_object().unwrap()),
+        "health"
+    );
+    assert_eq!(
+        group.requested_kind(serde_json::json!({"kind":42}).as_object().unwrap()),
+        ""
+    );
     let trace = crate::routes::group("trace").unwrap();
     let schema = trace.schema();
     let examples = schema["examples"].as_array().unwrap();

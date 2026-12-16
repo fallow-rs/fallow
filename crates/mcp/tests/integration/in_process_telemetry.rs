@@ -210,7 +210,7 @@ fn a_failed_in_process_call_gives_a_failed_event() {
     write_project(project.path());
     let home = tempfile::tempdir().expect("home");
     let mut server = McpServer::start(home.path(), Some("on"));
-    // `trace_file` without its `file` parameter fails in the server process.
+    // `inspect` with kind=file and no `file` parameter fails in the server process.
     server.call_raw(
         "inspect",
         &serde_json::json!({"kind":"file", "root": project.path() }),
@@ -218,6 +218,84 @@ fn a_failed_in_process_call_gives_a_failed_event() {
     wait_for_spool(home.path(), &["inspect"]);
     let spool = spool_text(home.path());
     assert!(spool.contains("\"outcome\":\"failed\""), "{spool}");
+    assert!(
+        spool.contains("\"failure_reason\":\"validation\""),
+        "{spool}"
+    );
+}
+
+#[test]
+fn validation_refusals_removed_tools_truncation_and_code_execute_record_friction_events() {
+    let project = tempfile::tempdir().expect("project");
+    write_project(project.path());
+    let home = tempfile::tempdir().expect("home");
+    let mut server = McpServer::start_with(
+        home.path(),
+        Some("inspect"),
+        &crate::signed_extensions::binary("fallow-connect"),
+        &[("FALLOW_MCP_MAX_OUTPUT_BYTES", "64")],
+    );
+
+    // 1. `group.validate` failure records against the requested operation with `validation`.
+    server.call_raw(
+        "analyze",
+        &serde_json::json!({ "kind": "health", "bogus_param": true }),
+    );
+    server.wait_for_events("\"mcp_tool\": \"analyze\"", 1);
+    let stderr = server.stderr();
+    assert!(
+        stderr.contains("\"workflow\": \"health\"")
+            && stderr.contains("\"failure_reason\": \"validation\""),
+        "expected health validation event on group.validate failure: {stderr}"
+    );
+
+    // 2. Retired v3 tool name records against its static v4 replacement as `validation`.
+    let before_removed = stderr.len();
+    server.call_raw("find_dupes", &serde_json::json!({ "root": project.path() }));
+    server.wait_for_events("\"workflow\": \"duplication\"", 1);
+    let stderr = server.stderr();
+    let removed_chunk = &stderr[before_removed..];
+    assert!(
+        removed_chunk.contains("\"mcp_tool\": \"analyze\"")
+            && removed_chunk.contains("\"workflow\": \"duplication\"")
+            && removed_chunk.contains("\"failure_reason\": \"validation\""),
+        "expected static replacement validation event for removed v3 tool: {removed_chunk}"
+    );
+
+    // 3. Over-limit refusal records `report_truncated: true` and `size_limit`.
+    let before_limit = stderr.len();
+    server.call_raw(
+        "project",
+        &serde_json::json!({ "view": "info", "root": project.path() }),
+    );
+    server.wait_for_events("\"mcp_tool\": \"project\"", 1);
+    let stderr = server.stderr();
+    let limit_chunk = &stderr[before_limit..];
+    assert!(
+        limit_chunk.contains("\"report_truncated\": true")
+            && limit_chunk.contains("\"truncation_reason\": \"size_limit\""),
+        "expected over-limit truncation event: {limit_chunk}"
+    );
+
+    // 4. `code_execute` is tracked and classifies validation refusals.
+    let before_code_execute = stderr.len();
+    let code_execute_resp = server.call_raw(
+        "code_execute",
+        &serde_json::json!({
+            "root": project.path(),
+            "code": "return 1;",
+            "bogus_param": true,
+        }),
+    );
+    server.wait_for_events("\"mcp_tool\": \"code_execute\"", 1);
+    let stderr = server.stderr();
+    let code_execute_chunk = &stderr[before_code_execute..];
+    assert!(
+        code_execute_chunk.contains("\"mcp_tool\": \"code_execute\"")
+            && code_execute_chunk.contains("\"workflow\": \"unknown\"")
+            && code_execute_chunk.contains("\"failure_reason\": \"validation\""),
+        "expected code_execute validation telemetry event:\nresp={code_execute_resp}\nevent={code_execute_chunk}"
+    );
 }
 
 /// A `fallow` wrapper that logs each argument list, so a test sees which
@@ -443,8 +521,8 @@ impl McpServer {
         );
     }
 
-    /// Call `tool` and ignore whether it succeeds.
-    fn call_raw(&mut self, tool: &str, arguments: &serde_json::Value) {
+    /// Call `tool` and return the raw JSON-RPC response regardless of `isError`.
+    fn call_raw(&mut self, tool: &str, arguments: &serde_json::Value) -> serde_json::Value {
         let id = self.take_id();
         self.send(&serde_json::json!({
             "jsonrpc": "2.0",
@@ -452,7 +530,7 @@ impl McpServer {
             "method": "tools/call",
             "params": { "name": tool, "arguments": arguments }
         }));
-        self.response(id);
+        self.response(id)
     }
 
     /// Call `tool` as an MCP task and poll `tasks/get` until it settles.
