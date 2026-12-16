@@ -95,22 +95,32 @@ fn remove_export_action(
     uri: &Uri,
     source: &str,
 ) -> Option<CodeActionOrCommand> {
-    let ExportRemoval { export, kind, edit } = removal;
+    let ExportRemoval {
+        export,
+        kind,
+        edit,
+        module_marker,
+    } = removal;
     let msg_prefix = match kind {
         ExportKind::Value => "Export",
         ExportKind::Type => "Type export",
     };
+    // The second edit appends `export {};` when the removal takes away the
+    // last import or export of the file, so that the file stays a module.
+    let text_edits = std::iter::once(edit)
+        .chain(module_marker)
+        .map(|edit| {
+            Some(TextEdit {
+                range: Range {
+                    start: lsp_position(source, edit.start)?,
+                    end: lsp_position(source, edit.end)?,
+                },
+                new_text: edit.replacement,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
     let mut changes = HashMap::new();
-    changes.insert(
-        uri.clone(),
-        vec![TextEdit {
-            range: Range {
-                start: lsp_position(source, edit.start)?,
-                end: lsp_position(source, edit.end)?,
-            },
-            new_text: edit.replacement,
-        }],
-    );
+    changes.insert(uri.clone(), text_edits);
 
     let export_line = export.line.saturating_sub(1);
     let mut position_mapper = PositionMapper::default();
@@ -781,10 +791,15 @@ mod tests {
 
         let changes = ca.edit.as_ref().unwrap().changes.as_ref().unwrap();
         let edits = changes.get(&uri).unwrap();
-        assert_eq!(edits.len(), 1);
+        assert_eq!(edits.len(), 2);
         assert_eq!(edits[0].range.start.character, 0);
         assert_eq!(edits[0].range.end.character, 7);
         assert_eq!(edits[0].new_text, "");
+        // The file has no other import or export, so a second edit at the
+        // end of the document keeps it a module.
+        assert_eq!(edits[1].range.start, edits[1].range.end);
+        assert_eq!(edits[1].range.start.character, 22);
+        assert_eq!(edits[1].new_text, "\nexport {};");
     }
 
     #[test]
@@ -807,7 +822,7 @@ mod tests {
 
         let changes = ca.edit.as_ref().unwrap().changes.as_ref().unwrap();
         let edits = changes.get(&uri).unwrap();
-        assert_eq!(edits.len(), 1);
+        assert_eq!(edits.len(), 2);
         assert_eq!(edits[0].range.start.character, 0);
         assert_eq!(edits[0].range.end.character, 15);
         assert_eq!(edits[0].new_text, "");
@@ -837,7 +852,7 @@ mod tests {
 
         let changes = ca.edit.as_ref().unwrap().changes.as_ref().unwrap();
         let edits = changes.get(&uri).unwrap();
-        assert_eq!(edits.len(), 1);
+        assert_eq!(edits.len(), 2);
         assert_eq!(edits[0].range.start.line, 1);
         assert_eq!(edits[0].range.start.character, 4);
         assert_eq!(edits[0].range.end.character, 11);

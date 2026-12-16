@@ -1730,6 +1730,16 @@ FIX_DEP_WITHHELD='{
 }'
 OUT_DEP_WITHHELD=$(printf '%s' "$FIX_DEP_WITHHELD" | jq -r -f "$JQ_DIR/summary-fix.jq" 2>&1)
 assert_not_contains "$OUT_DEP_WITHHELD" "No fixable issues found" "withheld dependency is not reported as clean"
+
+# A skip entry without a counter of its own counts in `skipped`. The gate
+# counts the entry, so the summary must not call the run clean.
+FIX_NO_SAFE_EDIT='{
+  "fixes": [{"type": "remove_enum_member", "path": "src/e.ts", "line": 1, "parent": "E", "name": "B", "applied": false, "skipped": true, "skip_reason": "no_safe_edit"}],
+  "total_fixed": 0, "skipped": 1, "dry_run": true
+}'
+OUT_NO_SAFE_EDIT=$(printf '%s' "$FIX_NO_SAFE_EDIT" | jq -r -f "$JQ_DIR/summary-fix.jq" 2>&1)
+assert_not_contains "$OUT_NO_SAFE_EDIT" "No fixable issues found" "a finding without a safe edit is not reported as clean"
+assert_contains "$OUT_NO_SAFE_EDIT" "skipped 1 other fix(es)" "the summary counts the other skips"
 assert_contains "$OUT_DEP_WITHHELD" "kept 1 declared package(s)" "withheld dependency reaches the headline"
 # A withheld removal is not a removal: listing it under the count table would
 # report a write that never happened.

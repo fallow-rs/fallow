@@ -4,7 +4,7 @@ use super::*;
 
 /// The withholding counters of the fix envelope, with the clause each one
 /// adds to the headline: `, {before}{count}{after}`.
-const SKIP_CLAUSES: [(&str, &str, &str); 9] = [
+const SKIP_CLAUSES: [(&str, &str, &str); 10] = [
     (
         "skipped_content_changed",
         "skipped ",
@@ -49,6 +49,12 @@ const SKIP_CLAUSES: [(&str, &str, &str); 9] = [
         "skipped_kept_imports",
         "kept ",
         " unused export(s) that a file imports where fix cannot remove the import",
+    ),
+    // `skipped` counts each skip entry that has no counter of its own.
+    (
+        "skipped",
+        "skipped ",
+        " other fix(es), each with its reason in the JSON output",
     ),
 ];
 

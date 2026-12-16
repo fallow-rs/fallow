@@ -705,9 +705,25 @@ line states exit code 0.
   (`crates/cli/src/fix/source_edits.rs`) and gets the text that the analysis
   read, also after another fixer queued edits for the file. The fixer queues
   byte edits against that text, and `FixPlan::commit` applies the edits of a
-  file one time. An edit that overlaps a queued edit is not applied and gets
-  no fix record. The fixers of `package.json`, `pnpm-workspace.yaml` and the
+  file one time. An edit that overlaps a queued edit is not applied. Its
+  finding gets the `no_safe_edit` skip entry of
+  `crates/cli/src/fix/unplanned.rs`. The fixers of `package.json`, `pnpm-workspace.yaml` and the
   config file still stage whole files.
+- Module marker of `fallow fix`: `SourceFacts::is_module` is true for a text
+  with a top-level `import` or `export` statement, and for each Vue, Svelte
+  or Astro file. When the kept groups of a file make a module a script,
+  `SourceSnapshots::check_edits` marks the file, and the rewrite ends with
+  `export {};` (`post_edit::module_marker_suffix`). The single-document plan
+  of the language server (`plan_export_keyword_removals`) returns the same
+  text as a second edit. Without the statement TypeScript reads the file as a
+  global script, and two such files that declare one name fail with TS2451.
+- Order of the fixers in `fallow fix`: the source fixers queue their edits,
+  then the post-edit check runs, then `plan_config_fixes` plans the
+  `ignoreExports` rules, then `unplanned::record_unplanned_findings` adds a
+  skip entry for each auto-fixable finding without an entry. The config fix
+  runs after the check because a location whose export the run removes gets
+  no rule. Its entries keep their place in `fixes` through a slot entry that
+  `apply_all_fixes` pushes.
 - Post-edit check of `fallow fix`: before the plan writes, or before a
   preview prints its JSON, `SourceSnapshots::check_edits`
   (`crates/engine/src/fix_plan/snapshots/verify.rs`) applies the queued edits
@@ -728,9 +744,10 @@ line states exit code 0.
   checks; after that, each group of a failing half goes. It also drops each group that
   shares a line with a dropped group, because the fix entries are matched to
   a group by their path and line. A file of a parsed type that does not parse
-  before the edit keeps all its text. The JSON output lists no entry for a
-  dropped group, and a human format prints one `Kept <path>:<line>` line on
-  stderr. The source fixers keep their `Would remove` and `Removed` lines
+  before the edit keeps all its text. Each fix entry of a dropped group becomes a skip entry
+  (`applied: false`, `skipped: true`, `skip_reason: "post_edit_check"`, with
+  the violation in `help`), and a human format prints one
+  `Kept <path>:<line>` line on stderr. The source fixers keep their `Would remove` and `Removed` lines
   (`FixPlan::preview`) and their `Would keep` and `Kept` lines
   (`FixPlan::note`) in the plan. The orchestrator prints them after the
   check in path and line order, without the edit lines of dropped edits.

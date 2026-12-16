@@ -571,11 +571,10 @@ pub(super) struct WithheldEntrySink<'a> {
 /// or a re-export that names one of them stays too.
 pub(super) fn withhold_test_imported_exports(
     sink: &mut WithheldEntrySink<'_>,
-    findings: &[&fallow_types::output_dead_code::UnusedExportFinding],
+    exports: &[&fallow_types::results::UnusedExport],
 ) {
     let reason = SkipReason::TestImporters;
-    for finding in findings {
-        let export = &finding.export;
+    for export in exports {
         let relative = export.path.strip_prefix(sink.root).unwrap_or(&export.path);
         let relative_display = relative.to_string_lossy().replace('\\', "/");
         if sink.dry_run && !matches!(sink.output, OutputFormat::Json) {

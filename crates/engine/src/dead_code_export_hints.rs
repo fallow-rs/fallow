@@ -13,6 +13,15 @@
 //!   removal breaks that import. No config action is added: the export is
 //!   unused in production, and the finding stays correct.
 //!
+//! - An export in a form that `fallow fix` has no edit for (issue #6707):
+//!   `export default <expression>`, `export * as name`, and an export in a
+//!   file type that fix does not edit. The `remove-export` action is not
+//!   auto-fixable, with the reason in its note.
+//!
+//! The pass also sets the `ignoreExports` rules of each duplicate-export
+//! finding: paths relative to the project root, with glob metacharacters
+//! escaped, so that a pasted rule matches its own file (issue #6703).
+//!
 //! Each generated or shadcn/ui finding gets an `add-to-config` action with the `ignoreExports`
 //! rule that hides it. The findings stay in the report. The human report
 //! prints one hint per group from these actions.
@@ -25,9 +34,13 @@ use fallow_types::output::{
     AddToConfigAction, AddToConfigKind, AddToConfigValue, GENERATED_FILE_EXPORTS_HINT,
     IgnoreExportsRule, IssueAction, UI_FOLDER_EXPORTS_HINT,
 };
-use fallow_types::output_dead_code::{IGNORE_EXPORTS_VALUE_SCHEMA, TEST_IMPORTERS_NOTE};
-use fallow_types::results::AnalysisResults;
+use fallow_types::output_dead_code::{
+    IGNORE_EXPORTS_VALUE_SCHEMA, NO_SAFE_EXPORT_EDIT_NOTE, TEST_IMPORTERS_NOTE,
+};
+use fallow_types::results::{AnalysisResults, UnusedExport};
 use rustc_hash::FxHashMap;
+
+use crate::source_edits::SourceEditIndex;
 use serde_json::Value;
 
 /// The header length that the generated-file check needs.
@@ -47,15 +60,18 @@ const TSCONFIG_FILES: &[&str] = &["tsconfig.json", "tsconfig.app.json", "jsconfi
 /// finding has none.
 pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &ResolvedConfig) {
     // Base audit snapshots compare finding keys and do not read fix actions.
-    if config.analysis_snapshot == fallow_config::AnalysisSnapshot::Base
-        || (results.unused_exports.is_empty() && results.unused_types.is_empty())
-    {
+    if config.analysis_snapshot == fallow_config::AnalysisSnapshot::Base {
+        return;
+    }
+    set_duplicate_export_rules(results, config.root.as_path());
+    if results.unused_exports.is_empty() && results.unused_types.is_empty() {
         return;
     }
     let mut files = FileFacts {
         root: config.root.as_path(),
         generated: FxHashMap::default(),
         ui_folders: FxHashMap::default(),
+        sources: FxHashMap::default(),
     };
     for finding in &mut results.unused_exports {
         if finding.test_importers.is_some() {
@@ -63,14 +79,17 @@ pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &
         }
         let path = finding.export.path.clone();
         if files.is_generated(&path) {
-            mark_generated(&mut finding.actions, &files.relative(&path));
+            mark_generated(&mut finding.actions, &files.file_pattern(&path));
         } else if !has_ignore_exports_action(&finding.actions)
             && let Some(folder) = files.ui_folder(&path)
         {
-            let pattern = format!("{}/**", forward_slashes(&folder));
+            let pattern = format!("{}/**", globset::escape(&forward_slashes(&folder)));
             finding
                 .actions
                 .push(ignore_exports_action(UI_FOLDER_EXPORTS_HINT, pattern));
+        }
+        if !files.has_export_edit(&finding.export) {
+            mark_no_safe_edit(&mut finding.actions);
         }
     }
     for finding in &mut results.unused_types {
@@ -79,8 +98,35 @@ pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &
         }
         let path = finding.export.path.clone();
         if files.is_generated(&path) {
-            mark_generated(&mut finding.actions, &files.relative(&path));
+            mark_generated(&mut finding.actions, &files.file_pattern(&path));
         }
+        if !files.has_export_edit(&finding.export) {
+            mark_no_safe_edit(&mut finding.actions);
+        }
+    }
+}
+
+/// Set the rules of the `add-to-config` action of each duplicate-export
+/// finding from its locations.
+fn set_duplicate_export_rules(results: &mut AnalysisResults, root: &Path) {
+    for finding in &mut results.duplicate_exports {
+        let Some(IssueAction::AddToConfig(action)) = finding.actions.first_mut() else {
+            continue;
+        };
+        if action.config_key != "ignoreExports" {
+            continue;
+        }
+        let mut rules: Vec<IgnoreExportsRule> = Vec::new();
+        for location in &finding.export.locations {
+            let file = fallow_config::ignore_exports_file_pattern(root, &location.path);
+            if !rules.iter().any(|rule| rule.file == file) {
+                rules.push(IgnoreExportsRule {
+                    file,
+                    exports: vec!["*".to_string()],
+                });
+            }
+        }
+        action.value = AddToConfigValue::ExportsRules(rules);
     }
 }
 
@@ -89,11 +135,56 @@ struct FileFacts<'a> {
     root: &'a Path,
     generated: FxHashMap<PathBuf, bool>,
     ui_folders: FxHashMap<PathBuf, Option<PathBuf>>,
+    /// The text of each file whose finding needs it. `None` when the file
+    /// cannot be read.
+    sources: FxHashMap<PathBuf, Option<String>>,
 }
 
 impl FileFacts<'_> {
-    fn relative(&self, path: &Path) -> String {
-        forward_slashes(path.strip_prefix(self.root).unwrap_or(path))
+    /// The `ignoreExports` pattern that matches only the file at `path`.
+    fn file_pattern(&self, path: &Path) -> String {
+        fallow_config::ignore_exports_file_pattern(self.root, path)
+    }
+
+    /// False when `fallow fix` has no edit for the form of `export`. Only a
+    /// default export, a re-export and an export in a file type that fix
+    /// does not parse need the text of the file. A file that cannot be read
+    /// or does not parse keeps the answer `true`: fix reads it again and
+    /// records why it leaves the file.
+    fn has_export_edit(&mut self, export: &UnusedExport) -> bool {
+        let parses = crate::post_edit::checks_file(&export.path);
+        if parses && export.export_name != "default" && !export.is_re_export {
+            return true;
+        }
+        let source = self
+            .sources
+            .entry(export.path.clone())
+            .or_insert_with(|| std::fs::read_to_string(&export.path).ok());
+        let Some(source) = source else {
+            return true;
+        };
+        let line = source
+            .lines()
+            .nth(export.line.saturating_sub(1) as usize)
+            .unwrap_or_default()
+            .trim_start();
+        if !parses {
+            // Fix edits an export list by its text, in each file type. A
+            // specifier of a list over several lines is on its own line.
+            return line.strip_prefix("export").is_none_or(|rest| {
+                let rest = rest.trim_start();
+                rest.strip_prefix("type")
+                    .map_or(rest, str::trim_start)
+                    .starts_with('{')
+            });
+        }
+        if export.is_re_export {
+            return !line.starts_with("export *");
+        }
+        SourceEditIndex::parse(&export.path, source).is_none_or(|index| {
+            crate::fix_plan::exports::resolve_export_statement(&index, export)
+                .is_none_or(|statement| statement.keyword_edit().is_some())
+        })
     }
 
     fn is_generated(&mut self, path: &Path) -> bool {
@@ -143,6 +234,20 @@ fn mark_test_imported(actions: &mut [IssueAction]) {
         if let IssueAction::Fix(fix) = action {
             fix.auto_fixable = false;
             fix.note = Some(TEST_IMPORTERS_NOTE.to_string());
+        }
+    }
+}
+
+/// Make the code fix of an export that `fallow fix` has no edit for not
+/// auto-fixable, with the reason in its note. A note that another pass set
+/// stays.
+fn mark_no_safe_edit(actions: &mut [IssueAction]) {
+    for action in actions.iter_mut() {
+        if let IssueAction::Fix(fix) = action {
+            if fix.auto_fixable || fix.note.is_none() {
+                fix.note = Some(NO_SAFE_EXPORT_EDIT_NOTE.to_string());
+            }
+            fix.auto_fixable = false;
         }
     }
 }
