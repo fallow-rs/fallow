@@ -82,7 +82,7 @@ jobs:
           command: dead-code
           root: tests/fixtures/basic-project
           format: json
-          fail-on-findings: false
+          findings-gate: false
 
       - name: Check the result and the installed version
         id: check

@@ -75,7 +75,8 @@ Set `findings-gate: false` to keep only explicit gates active. The default
 is `true`, which also checks for clone groups. Set `fail-on-findings: true`
 to pass `--fail-on-findings` and promote warnings. The default is `false`.
 For `command: audit`, use `args: --fail-on-warnings` to fail on warnings.
-Keep `findings-gate: true` with `fail-on-findings: true` or `min-severity`. Set
+Keep `findings-gate: true` with `fail-on-findings: true`. The `min-severity`
+gate stays active with `findings-gate: false`. Set
 `fail-on-empty-analysis: true` to check for a run that analyzed no source
 files. The CLI reports this gate as `empty-analysis`. Use
 `fail-on-stale-baseline: true` to check the selected baseline sections.

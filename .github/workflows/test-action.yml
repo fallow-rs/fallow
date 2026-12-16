@@ -86,7 +86,7 @@ jobs:
         with:
           root: tests/fixtures/basic-project
           format: sarif
-          fail-on-findings: false
+          findings-gate: false
 
       - name: Verify SARIF output exists and is valid
         env:
@@ -143,7 +143,7 @@ jobs:
           command: dead-code
           root: tests/fixtures/basic-project
           format: json
-          fail-on-findings: false
+          findings-gate: false
 
       - name: Verify JSON results
         env:
@@ -200,7 +200,7 @@ jobs:
           root: tests/fixtures/basic-project
           format: json
           annotations: true
-          fail-on-findings: false
+          findings-gate: false
 
       - name: Verify native annotation fastpath ran
         env:
@@ -274,7 +274,7 @@ jobs:
         with:
           root: /tmp/clean-project
           format: json
-          fail-on-findings: true
+          findings-gate: true
           auto-changed-since: false
 
       - name: Verify zero findings
@@ -317,7 +317,7 @@ jobs:
           command: duplication
           root: tests/fixtures/duplicate-code
           format: json
-          fail-on-findings: false
+          findings-gate: false
 
       - name: Verify duplication JSON results
         env:
@@ -372,7 +372,7 @@ jobs:
           command: fix
           root: tests/fixtures/basic-project
           format: json
-          fail-on-findings: false
+          findings-gate: false
           dry-run: true
 
       - name: Verify fix JSON results
@@ -428,7 +428,7 @@ jobs:
           only-rules: unused-export
           root: tests/fixtures/basic-project
           format: json
-          fail-on-findings: false
+          findings-gate: false
 
       - name: Verify rule selection produces valid output
         env:
@@ -471,7 +471,7 @@ jobs:
         with:
           root: tests/fixtures/basic-project
           format: json
-          fail-on-findings: false
+          findings-gate: false
 
       - name: Verify combined JSON structure
         env:
@@ -525,7 +525,7 @@ jobs:
         with:
           root: tests/fixtures/basic-project
           format: json
-          fail-on-findings: false
+          findings-gate: false
           comment: true
           comment-id: action-smoke-test
 
