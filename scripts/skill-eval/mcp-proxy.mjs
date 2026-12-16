@@ -301,6 +301,8 @@ const runStdioProxy = () => {
       }
       pending.set(jsonRpcIdKey(message.id), {
         method: "tools/call",
+        confirmationResponse:
+          tool === "fix_apply" && Boolean(message.params?.inputResponses?.confirm_fix_apply),
         requestSeq,
         tool,
         args,
@@ -349,6 +351,7 @@ const runStdioProxy = () => {
               tool: request.tool,
               args: request.args,
               canonicalArgs: request.canonicalArgs,
+              ...(request.confirmationResponse ? { confirmationResponse: true } : {}),
               requestBytes: request.requestBytes,
               responseBytes,
               ...inspected,

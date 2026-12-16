@@ -213,7 +213,8 @@ export const computeMcpTraceMetrics = (trace) => {
         unrecoveredErrors += 1;
       }
     }
-    const key = `${call.tool}\0${call.canonicalArgs ?? ""}`;
+    // A reply to a form repeats the tool arguments. The answer is outside the arguments.
+    const key = `${call.tool}\0${call.canonicalArgs ?? ""}\0${call.confirmationResponse === true}`;
     if (seen.has(key)) {
       duplicateCalls += 1;
     } else {

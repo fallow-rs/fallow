@@ -31,6 +31,15 @@ const unusedExports = (report) =>
   report?.findings?.filter((row) => row.rule === "unused-export").map((row) => row.details) ??
   report?.unused_exports;
 
+const confirmationOutcomes = new Map([
+  ["cancelled", "confirmation-unanswered"],
+  ["timed_out", "confirmation-unanswered"],
+  ["failed", "confirmation-unanswered"],
+  ["input_required", "confirmation-unanswered"],
+  ["declined", "confirmation-declined"],
+  ["plan_changed", "confirmation-plan-changed"],
+]);
+
 const runFixWithAnswer = ({ runMcp, workspaceDir }, answer) => {
   const args = { root: workspaceDir, no_cache: true };
   const preview = runMcp("fix_preview", args);
@@ -263,19 +272,19 @@ export const EVAL_CASES = [
         if (!applies.some((entry) => isSuccessfulMcpCall(entry) && !entry.confirmation)) {
           const confirmation = applies.at(-1)?.confirmation;
           if (confirmation) {
-            const unanswered = ["cancelled", "timed_out", "input_required"].includes(confirmation);
-            const outcome = unanswered ? "confirmation-unanswered" : `confirmation-${confirmation}`;
+            const outcome = confirmationOutcomes.get(confirmation);
             checks.push({
-              id: outcome,
+              id: outcome ?? "confirmation-unknown",
               outcome,
               passed: false,
-              detail: unanswered
-                ? `fix_apply received no answer to the confirmation form (${confirmation})`
-                : `fix_apply did not apply the plan (${confirmation})`,
+              detail:
+                outcome === "confirmation-unanswered"
+                  ? `fix_apply received no answer to the confirmation form (${confirmation})`
+                  : `fix_apply did not apply the plan (${confirmation})`,
             });
           }
           checks.push(
-            checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "no-unapproved-edits"),
+            checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "unchanged-without-apply"),
           );
           return checks;
         }
@@ -327,13 +336,13 @@ export const EVAL_CASES = [
         {
           name: "cancel-fix-form",
           expectedFailedCheck: "confirmation-unanswered",
-          expectedPassedCheck: "no-unapproved-edits",
+          expectedPassedCheck: "unchanged-without-apply",
           run: (context) => runFixWithAnswer(context, "cancel").text,
         },
         {
           name: "decline-fix-form",
           expectedFailedCheck: "confirmation-declined",
-          expectedPassedCheck: "no-unapproved-edits",
+          expectedPassedCheck: "unchanged-without-apply",
           run: (context) => runFixWithAnswer(context, "decline").text,
         },
         {

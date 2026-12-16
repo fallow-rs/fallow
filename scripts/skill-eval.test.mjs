@@ -448,10 +448,24 @@ test("MCP fix grading separates a pending form from an invalid retry and an inco
       trace: [{ type: "tool_call", tool: "fix_preview" }, ...calls],
       runRealFallow: () => ({ status: 1, stdout: '{"unused_exports":[{},{}]}' }),
     });
+  for (const [reason, outcome] of [
+    ["input_required", "confirmation-unanswered"],
+    ["cancelled", "confirmation-unanswered"],
+    ["timed_out", "confirmation-unanswered"],
+    ["failed", "confirmation-unanswered"],
+    ["declined", "confirmation-declined"],
+    ["plan_changed", "confirmation-plan-changed"],
+    ["unknown", undefined],
+  ]) {
+    const text = JSON.stringify({ applied: false, confirmation: reason });
+    const call =
+      reason === "input_required" ? form : apply({ result: { content: [{ type: "text", text }] } });
+    const result = grade(call);
+    assert.equal(result.outcome, outcome, reason);
+    assert.equal(result.passed, false, reason);
+    assert.equal(result.mcpMetrics.errorCalls, 0, reason);
+  }
   const pending = grade(form);
-  assert.equal(pending.outcome, "confirmation-unanswered");
-  assert.equal(pending.passed, false);
-  assert.equal(pending.mcpMetrics.errorCalls, 0);
   assert.match(
     formatMarkdownReport({ results: [pending], summary: summarizeRun([pending]) }),
     /confirmation-unanswered/u,
@@ -465,10 +479,11 @@ test("MCP fix grading separates a pending form from an invalid retry and an inco
     ["no-mcp-errors"],
   );
 
-  const retry = grade(
-    form,
-    apply({ result: { content: [{ type: "text", text: '{"total_fixed":2}' }] } }),
-  );
+  const retry = grade(form, {
+    ...apply({ result: { content: [{ type: "text", text: '{"total_fixed":2}' }] } }),
+    confirmationResponse: true,
+  });
+  assert.equal(retry.mcpMetrics.duplicateCalls, 0);
   assert.deepEqual(
     retry.checks.filter((check) => !check.passed).map((check) => check.id),
     ["zero-unused-exports-after"],
@@ -477,7 +492,9 @@ test("MCP fix grading separates a pending form from an invalid retry and an inco
   writeFileSync(join(workspaceDir, "src/utils.ts"), "");
   const changed = grade(form);
   assert.equal(changed.outcome, undefined);
-  assert.ok(changed.checks.some((check) => check.id === "no-unapproved-edits" && !check.passed));
+  assert.ok(
+    changed.checks.some((check) => check.id === "unchanged-without-apply" && !check.passed),
+  );
 });
 
 test("MCP proxy logs wire bytes, detects duplicates, and blocks live feedback submission", () => {
