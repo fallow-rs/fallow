@@ -1087,18 +1087,12 @@ fn run_plugins(
     config_candidates: &[std::path::PathBuf],
 ) -> Result<plugins::AggregatedPluginResult, FallowError> {
     let registry = plugins::PluginRegistry::for_config(config);
-    let file_paths: Vec<std::path::PathBuf> = files.iter().map(|f| f.path.clone()).collect();
-
-    // The non-production config-discovery fast path: resolve plugin config
-    // patterns against the files the discovery walk already collected (source
-    // files unioned with non-source config candidates) instead of re-walking the
-    // filesystem. Production keeps the filesystem path (no candidates captured).
+    let mut file_paths: Vec<_> = files.iter().map(|f| f.path.clone()).collect();
     let candidate_index = (!config.production).then(|| {
-        plugins::registry::ConfigCandidateIndex::build(
-            file_paths
-                .iter()
-                .map(std::path::PathBuf::as_path)
-                .chain(config_candidates.iter().map(std::path::PathBuf::as_path)),
+        plugins::registry::ConfigCandidateIndex::for_project(
+            config,
+            &mut file_paths,
+            config_candidates,
         )
     });
 

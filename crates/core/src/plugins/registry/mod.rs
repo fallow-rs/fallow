@@ -1269,6 +1269,7 @@ fn resolve_workspace_plugin_configs(
             plugin: *plugin,
             matchers,
             relative_files: input.relative_files,
+            candidate_index: input.candidate_index,
             root: input.root,
             project_root: input.project_root,
             result,
@@ -1484,7 +1485,8 @@ fn load_workspace_filesystem_configs(input: &mut WorkspaceFsConfigInput<'_, '_>)
         let mut plugin_result =
             crate::discover::project_read::with_project_root(input.project_root, || {
                 plugin.resolve_config_in_project(abs_path, &source, input.root, input.project_root)
-            });
+            })
+            .for_discovered_config(abs_path, input.candidate_index);
         config_scope::scope_config_dependencies(
             *plugin,
             &mut plugin_result,
@@ -1532,7 +1534,14 @@ fn resolve_plugin_config_files(input: &mut PluginConfigResolutionInput<'_>) {
         .config_matchers
         .par_iter()
         .map(|(plugin, matchers)| {
-            resolve_matching_files(*plugin, matchers, relative_files, (root, root), &trace)
+            resolve_matching_files(
+                *plugin,
+                matchers,
+                relative_files,
+                (root, root),
+                input.candidate_index,
+                &trace,
+            )
         })
         .collect();
     let mut resolved_configs: FxHashSet<(&Path, &str)> = FxHashSet::default();
@@ -1570,7 +1579,7 @@ fn resolve_plugin_config_files(input: &mut PluginConfigResolutionInput<'_>) {
         process_resolved_plugin_config(ResolvedPluginConfigInput {
             plugin: *plugin,
             abs_path,
-            plugin_result,
+            plugin_result: plugin_result.for_discovered_config(abs_path, input.candidate_index),
             result: input.result,
             regex_errors: input.regex_errors,
             message: "resolved config (filesystem fallback)",
@@ -1583,6 +1592,7 @@ struct PluginMatchingFilesInput<'plugins, 'data, 'state> {
     plugin: &'plugins dyn Plugin,
     matchers: &'data [fallow_config::PathMatcher],
     relative_files: &'data [(PathBuf, String)],
+    candidate_index: Option<&'data ConfigCandidateIndex>,
     root: &'data Path,
     project_root: &'data Path,
     result: &'state mut AggregatedPluginResult,
@@ -1602,6 +1612,7 @@ fn resolve_plugin_matching_files(input: &mut PluginMatchingFilesInput<'_, '_, '_
         input.matchers,
         input.relative_files,
         (input.root, input.project_root),
+        input.candidate_index,
         &trace,
     );
     merge_matching_files(
@@ -1622,6 +1633,7 @@ fn resolve_matching_files<'f>(
     matchers: &[fallow_config::PathMatcher],
     relative_files: &'f [(PathBuf, String)],
     (root, project_root): (&Path, &Path),
+    candidate_index: Option<&ConfigCandidateIndex>,
     trace: &crate::trace_context::TraceContext,
 ) -> MatchedPluginFiles<'f> {
     use rayon::prelude::*;
@@ -1645,7 +1657,8 @@ fn resolve_matching_files<'f>(
                 let mut plugin_result =
                     crate::discover::project_read::with_project_root(project_root, || {
                         plugin.resolve_config_in_project(abs_path, &source, root, project_root)
-                    });
+                    })
+                    .for_discovered_config(abs_path, candidate_index);
                 config_scope::scope_config_dependencies(
                     plugin,
                     &mut plugin_result,
