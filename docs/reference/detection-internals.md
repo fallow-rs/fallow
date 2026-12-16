@@ -547,8 +547,11 @@ error by suppressing a downstream detector.
   re-export and emits `SemanticFact::ForwardOnlyImportBinding` when every
   reference to the binding is a local `export { x }` specifier.
   `attach_symbol_reference` then skips the import, and the re-export edge
-  carries the credit when something uses the re-exported name. The result
-  equals the result of `export { x } from './a'`. A binding that the module
+  carries the credit when something uses the re-exported name. The named
+  propagation then also passes the import of the forwarder to `a.x`, as a
+  reference from the forwarding file, so `--trace` and `--impact-closure`
+  list a used forwarder as a `pass-through` consumer. The unused-export
+  result equals the result of `export { x } from './a'`. A binding that the module
   also reads, or exports with `export default x`, gets no fact and keeps the
   direct credit. `unused_import_bindings` does not list such a binding: the
   import still loads the module at run time, and import elision reads that

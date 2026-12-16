@@ -171,10 +171,9 @@ fn fix_removes_an_unread_binding_and_a_list_binding_of_one_import() {
         read(root, "src/barrel.ts"),
         "import { used } from './used';\n\nexport { used };\n"
     );
-    assert_eq!(
-        read(root, "src/a.ts"),
-        "export function a() {}\nfunction x() {}\n"
-    );
+    // Nothing imports the forwarded `a`, so the forward credits nothing and
+    // the same run also reports `a` in `a.ts` (issue #6694).
+    assert_eq!(read(root, "src/a.ts"), "function a() {}\nfunction x() {}\n");
 }
 
 #[test]

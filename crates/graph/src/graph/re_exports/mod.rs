@@ -1110,6 +1110,11 @@ impl ModuleGraph {
                 imported_name: &entry.imported_name,
                 exported_name: &entry.exported_name,
                 is_type_only: entry.is_type_only,
+                forwarded_import: context.binding_usage.forwarded_import(
+                    entry.barrel,
+                    entry.source,
+                    &entry.imported_name,
+                ),
                 existing_refs: context.existing_refs,
                 declaration_routes: context.declaration_routes,
                 scratch: context.scratch,

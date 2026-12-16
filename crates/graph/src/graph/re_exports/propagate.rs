@@ -1050,6 +1050,19 @@ struct ModuleBindingUsage {
 }
 
 impl<'a> ImportBindingUsageIndex<'a> {
+    /// See [`ForwardOnlyImportBindings::forwarded_import`].
+    ///
+    /// [`ForwardOnlyImportBindings::forwarded_import`]: crate::graph::narrowing::ForwardOnlyImportBindings::forwarded_import
+    pub(in crate::graph) fn forwarded_import(
+        &self,
+        forwarder: FileId,
+        source: FileId,
+        imported_name: &str,
+    ) -> Option<(oxc_span::Span, ReferenceKind)> {
+        self.forward_only
+            .forwarded_import(forwarder, source, imported_name)
+    }
+
     pub(in crate::graph) fn build(module_by_id: &FxHashMap<FileId, &'a ResolvedModule>) -> Self {
         let by_module = module_by_id
             .iter()
@@ -1453,17 +1466,24 @@ pub(in crate::graph) struct NamedReExportPropagation<'a> {
     pub(in crate::graph) imported_name: &'a str,
     pub(in crate::graph) exported_name: &'a str,
     pub(in crate::graph) is_type_only: bool,
+    /// The import that this re-export forwards, when the barrel spells the
+    /// re-export as `import { x } from './source'; export { x };` and reads
+    /// `x` nowhere else.
+    pub(in crate::graph) forwarded_import: Option<(oxc_span::Span, ReferenceKind)>,
     pub(in crate::graph) existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
     pub(in crate::graph) declaration_routes: &'a mut EffectiveDeclarationRouteCache,
     pub(in crate::graph) scratch: &'a mut NamedPropagationScratch,
     pub(in crate::graph) reference_paths: &'a mut ReferencePathInterner,
 }
 
-/// Fill the per-namespace reference buffers the source module will receive.
+/// Fill the per-namespace reference buffers the source module will receive:
+/// the references of the barrel export, and the forwarded import of a used
+/// forward.
 fn collect_barrel_namespace_references(
     barrel: &ModuleNode,
     exported_name: &str,
     resolves: (bool, bool),
+    forwarded_import: Option<(oxc_span::Span, ReferenceKind)>,
     buffers: (&mut Vec<RoutedReference>, &mut Vec<RoutedReference>),
 ) {
     let ((type_resolves, value_resolves), (type_refs, value_refs)) = (resolves, buffers);
@@ -1475,6 +1495,49 @@ fn collect_barrel_namespace_references(
     if value_resolves {
         collect_namespace_references(barrel, exported_name, ExportNamespace::Value, value_refs);
     }
+    add_forwarded_import_reference(barrel.file_id, forwarded_import, type_refs, value_refs);
+}
+
+/// Add the import of a forwarding barrel to the references that its
+/// re-export passes to the source.
+///
+/// A used forward is a consumer of the source too: the forwarding file must
+/// change when the source export changes. An unused forward adds nothing, so
+/// the source export stays unused with it (issue #6694).
+fn add_forwarded_import_reference(
+    barrel_id: FileId,
+    forwarded_import: Option<(oxc_span::Span, ReferenceKind)>,
+    type_refs: &mut Vec<RoutedReference>,
+    value_refs: &mut Vec<RoutedReference>,
+) {
+    let Some((import_span, kind)) = forwarded_import else {
+        return;
+    };
+    for (namespace, refs) in [
+        (ExportNamespace::Type, type_refs),
+        (ExportNamespace::Value, value_refs),
+    ] {
+        if !refs.is_empty() {
+            refs.push(RoutedReference {
+                reference: SymbolReference {
+                    from_file: barrel_id,
+                    kind,
+                    namespace,
+                    import_span,
+                    decorator_metadata: None,
+                },
+                path: None,
+            });
+        }
+    }
+}
+
+/// Whether the barrel export credits its source without a consumer.
+///
+/// A JSDoc visibility tag such as `@public` on the barrel export marks it as
+/// public API, so it credits its source like an entry-point export does.
+fn credits_like_an_entry_point(barrel: &ModuleNode, exported_name: &str) -> bool {
+    barrel.is_entry_point() || barrel.export_is_public(exported_name)
 }
 
 pub(in crate::graph) fn propagate_named_re_export(input: NamedReExportPropagation<'_>) -> bool {
@@ -1488,6 +1551,7 @@ pub(in crate::graph) fn propagate_named_re_export(input: NamedReExportPropagatio
         imported_name,
         exported_name,
         is_type_only,
+        forwarded_import,
         existing_refs,
         declaration_routes,
         scratch,
@@ -1522,13 +1586,11 @@ pub(in crate::graph) fn propagate_named_re_export(input: NamedReExportPropagatio
         &modules[barrel_idx],
         exported_name,
         (type_resolves, value_resolves),
+        forwarded_import,
         (type_refs, value_refs),
     );
 
-    // A JSDoc visibility tag such as `@public` on the barrel export marks it
-    // as public API, so it credits its source like an entry-point export does.
-    let is_entry_point =
-        modules[barrel_idx].is_entry_point() || modules[barrel_idx].export_is_public(exported_name);
+    let is_entry_point = credits_like_an_entry_point(&modules[barrel_idx], exported_name);
     let mut changed = false;
     for (namespace, resolves, refs) in [
         (ExportNamespace::Type, type_resolves, type_refs.as_slice()),

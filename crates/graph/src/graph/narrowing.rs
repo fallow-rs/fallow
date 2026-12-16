@@ -166,17 +166,26 @@ fn is_unused_import_binding(
 /// local `export { x }` (`SemanticFact::ForwardOnlyImportBinding`).
 ///
 /// The re-export edge carries the credit to the source export, so such an
-/// import must not add a reference of its own: nothing in the module reads
-/// the binding (issue #6694). The sets are built once per graph build,
+/// import must not add a reference of its own while nothing uses the
+/// re-export: nothing in the module reads the binding (issue #6694). The sets are built once per graph build,
 /// because every import symbol of a module asks.
 #[derive(Default)]
 pub(in crate::graph) struct ForwardOnlyImportBindings<'a> {
     by_module: FxHashMap<FileId, FxHashSet<&'a str>>,
+    sites: FxHashMap<FileId, Vec<ForwardedImportSite<'a>>>,
+}
+
+/// The import statement of one forward-only binding.
+struct ForwardedImportSite<'a> {
+    target: FileId,
+    imported_name: &'a ImportedName,
+    span: oxc_span::Span,
 }
 
 impl<'a> ForwardOnlyImportBindings<'a> {
     pub(in crate::graph) fn build(module_by_id: &FxHashMap<FileId, &'a ResolvedModule>) -> Self {
         let mut by_module: FxHashMap<FileId, FxHashSet<&'a str>> = FxHashMap::default();
+        let mut sites: FxHashMap<FileId, Vec<ForwardedImportSite<'a>>> = FxHashMap::default();
         // A module without a re-export forwards nothing.
         for (file_id, module) in module_by_id
             .iter()
@@ -192,11 +201,25 @@ impl<'a> ForwardOnlyImportBindings<'a> {
                     _ => None,
                 })
                 .collect();
-            if !names.is_empty() {
-                by_module.insert(*file_id, names);
+            if names.is_empty() {
+                continue;
             }
+            let module_sites: Vec<ForwardedImportSite<'a>> = module
+                .resolved_imports
+                .iter()
+                .filter(|import| names.contains(import.info.local_name.as_str()))
+                .filter_map(|import| {
+                    Some(ForwardedImportSite {
+                        target: import.target.internal_file_id()?,
+                        imported_name: &import.info.imported_name,
+                        span: import.info.span,
+                    })
+                })
+                .collect();
+            sites.insert(*file_id, module_sites);
+            by_module.insert(*file_id, names);
         }
-        Self { by_module }
+        Self { by_module, sites }
     }
 
     pub(in crate::graph) fn contains(&self, file_id: FileId, local_name: &str) -> bool {
@@ -205,6 +228,30 @@ impl<'a> ForwardOnlyImportBindings<'a> {
                 .by_module
                 .get(&file_id)
                 .is_some_and(|names| names.contains(local_name))
+    }
+
+    /// The import of `forwarder` that its re-export of `imported_name` from
+    /// `source` forwards: the span of the import and its reference kind.
+    pub(in crate::graph) fn forwarded_import(
+        &self,
+        forwarder: FileId,
+        source: FileId,
+        imported_name: &str,
+    ) -> Option<(oxc_span::Span, ReferenceKind)> {
+        self.sites.get(&forwarder)?.iter().find_map(|site| {
+            if site.target != source {
+                return None;
+            }
+            match site.imported_name {
+                ImportedName::Named(name) if name == imported_name => {
+                    Some((site.span, ReferenceKind::NamedImport))
+                }
+                ImportedName::Default if imported_name == "default" => {
+                    Some((site.span, ReferenceKind::DefaultImport))
+                }
+                _ => None,
+            }
+        })
     }
 }
 
