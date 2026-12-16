@@ -893,6 +893,12 @@ const createReuseControl = (projects, workers) => {
 
 const DETECTED = new Set(["killed", "timeout"]);
 
+// A suite hook reports its timeout outside a test. In concurrent tests,
+// another failure can decide the verdict before a test times out.
+const hasTimeout = (body) =>
+  body.tests.some((test) => test.failure_kind === "timeout") ||
+  body.unhandled_errors.some((error) => TIMEOUT_MESSAGE.test(error.message));
+
 /** The worker modes of a run request that share one worker for its files. */
 const SHARED_MODES = new Set(["shared", "reused"]);
 
@@ -1674,7 +1680,7 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
     );
     // A timeout can leave a pending promise that the worker state check
     // cannot see. Close the worker before confirmation or the next mutant.
-    if (polluted || (outcome.body.worker_mode === "reused" && outcome.body.status === "timeout")) {
+    if (polluted || (outcome.body.worker_mode === "reused" && hasTimeout(outcome.body))) {
       await recycle();
     } else if (reusable) processSet = set;
     if (!shared || !DETECTED.has(outcome.body.status)) return outcome.body;

@@ -72,16 +72,19 @@ test("consecutive runs share one process and the pool answers start and stop", a
   await pool.close();
 });
 
-test("a mutant timeout ends a reused worker with a pending promise", async (t) => {
+test("test and suite hook timeouts end reused workers with pending promises", async (t) => {
   processes = [];
   const root = process.cwd();
   const index = { project: "", module: join(root, "a.test.js"), task: "a" };
   const testId = "a.test.js::waits";
+  let mutant;
   const project = {
     name: index.project,
     config: { pool: "forks", setupFiles: [] },
     vite: { config: { plugins: [{ name: "fallow-mutation-overlay" }] } },
-    provide() {},
+    provide(key, value) {
+      if (key === "fallowActiveMutant") mutant = value;
+    },
     createSpecification: (moduleId) => ({ project, moduleId }),
   };
   const vitest = {
@@ -90,26 +93,37 @@ test("a mutant timeout ends a reused worker with a pending promise", async (t) =
     globTestSpecifications: () => [],
     close() {},
     async runTestSpecifications([spec]) {
-      let fallowPolluted;
-      const { stopping } = await runOnce(project.config.poolRunner, (worker) => {
-        const baseline = captureWorkerState();
-        if (processes.length === 1) worker.pending = new Promise(() => {});
-        fallowPolluted = workerStateChanged(baseline);
-        assert.equal(fallowPolluted, false);
-      });
-      await stopping;
-      const result = processes.at(-1).pending
-        ? { state: "failed", errors: [new Error("Test timed out in 1000ms")] }
-        : { state: "passed" };
+      const pool = project.config.poolRunner;
+      const errors = [];
+      let result = { state: "passed" };
+      let fallowPolluted = false;
+      if (pool) {
+        const { stopping } = await runOnce(pool, (worker) => {
+          assert.equal(worker.pending, undefined);
+          if (mutant === "m3") return;
+          const baseline = captureWorkerState();
+          worker.pending = new Promise(() => {});
+          fallowPolluted = workerStateChanged(baseline);
+          assert.equal(fallowPolluted, false);
+          if (mutant === "m1") {
+            result = { state: "failed", errors: [new Error("Test timed out in 1000ms")] };
+          } else {
+            result = { state: "skipped" };
+            errors.push(new Error("Hook timed out in 1000ms"));
+          }
+        });
+        await stopping;
+      }
       const task = {
         id: index.task,
         fullName: "waits",
+        options: {},
         diagnostic: () => ({}),
         meta: () => ({ fallowPolluted }),
         result: () => result,
       };
       const children = { allTests: () => [task], allSuites: () => [] };
-      return { testModules: [{ ...spec, children, errors: () => [] }] };
+      return { testModules: [{ ...spec, children, errors: () => errors }] };
     },
   };
   const adapter = await createAdapter({ root, run_dir: root, path_map: {} }, () => ({
@@ -129,8 +143,12 @@ test("a mutant timeout ends a reused worker with a pending promise", async (t) =
     });
   assert.equal((await run("m1")).status, "timeout");
   assert.equal(processes[0].stopped, true);
-  assert.equal((await run("m2")).status, "survived");
-  assert.equal(processes.length, 2);
+  const confirmed = await run("m2");
+  assert.equal(confirmed.worker_mode, "isolated");
+  assert.equal(confirmed.status, "survived");
+  assert.equal(processes[1].stopped, true);
+  assert.equal((await run("m3")).status, "survived");
+  assert.equal(processes.length, 3);
 });
 
 test("the process ends after the run limit, and its exit does not reach the next run", async () => {
