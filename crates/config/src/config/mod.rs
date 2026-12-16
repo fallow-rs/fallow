@@ -834,7 +834,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub public_packages: Vec<String>,
 
-    /// In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnWarnings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `duplication`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches). The matching CLI flag overrides each field.
+    /// In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnFindings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `duplication`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches). The matching CLI flag overrides each field.
     #[serde(default, skip_serializing_if = "AuditConfig::is_empty")]
     pub audit: AuditConfig,
 
@@ -1140,15 +1140,15 @@ pub struct AuditConfig {
     #[serde(default, skip_serializing_if = "AuditWorsened::is_default")]
     pub worsened: AuditWorsened,
 
-    /// Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-warnings` and `--no-fail-on-warnings`).
+    /// Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-findings` and `--no-fail-on-findings`).
     ///
     /// Under `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `duplication: false`, or pass `--only-analyses dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fail_on_warnings: Option<bool>,
+    pub fail_on_findings: Option<bool>,
 
     /// Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).
     ///
-    /// `true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), and `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnWarnings`, or removes the `sealed` flag of a config source). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. The kinds come from the `weakened-test` and `added-suppression` rules and from the CI security scan, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    /// `true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), and `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnFindings`, or removes the `sealed` flag of a config source). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. The kinds come from the `weakened-test` and `added-suppression` rules and from the CI security scan, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fail_on_weakening: Option<FailOnWeakening>,
 
@@ -1215,7 +1215,7 @@ impl AuditConfig {
     pub fn is_empty(&self) -> bool {
         self.gate.is_default()
             && self.worsened.is_default()
-            && self.fail_on_warnings.is_none()
+            && self.fail_on_findings.is_none()
             && self.fail_on_weakening.is_none()
             && self.gate_test_files.is_none()
             && self.dead_code.is_none()

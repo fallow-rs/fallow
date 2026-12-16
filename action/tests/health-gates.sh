@@ -80,3 +80,16 @@ assert_contains "$(cat "$RUNNER_TMP/args")" "--top 1" "keep the report limit"
 
 check_health_gate health health-findings 0 '{"status":"skipped","enforced":false}' "${prefix}SCORE=true"
 assert_not_contains "$(cat "$RUNNER_TMP/args")" "--complexity" "keep a score-only report"
+
+# Both wrappers pass the audit switch and publish the failed verdict.
+jq '.kind = "audit" | .verdict = "fail" | .exit_code = 1 |
+    .gate_outcomes = {"audit-verdict":{"status":"fail","enforced":true}}' \
+  "$DIR/../../action/tests/fixtures/combined.json" > "$RUNNER_TMP/audit.json"
+out=$(run_health_gate "$RUNNER_TMP/audit.json" audit "${prefix}FAIL_ON_FINDINGS=true")
+if [ "$?" = 1 ]; then
+  pass "fail the job on the audit verdict"
+else
+  fail "fail the job on the audit verdict" "$out"
+fi
+assert_contains "$(cat "$RUNNER_TMP/argv")" "--fail-on-findings" "pass the audit findings switch"
+assert_contains "$(cat "$gate_output")" "$failed_key=audit-verdict" "publish the failed audit gate"

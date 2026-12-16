@@ -84,9 +84,13 @@ pub(super) fn add(
             disabled.check(&edit.path, selections(&edit.before, kind))?;
         }
         let mut notes = Vec::new();
+        let mut mode = CommandMode {
+            health_gates,
+            notices: Vec::new(),
+        };
         let after = match kind {
-            Kind::PackageJson => package_json(&edit.before, &mut notes, health_gates.preserve),
-            Kind::Workflow => workflow(&edit.before, &mut notes, health_gates),
+            Kind::PackageJson => package_json(&edit.before, &mut notes, &mut mode),
+            Kind::Workflow => workflow(&edit.before, &mut notes, &mut mode),
             Kind::GitLab => {
                 let includes = super::gitlab_includes::local_files(
                     &edit.before,
@@ -95,10 +99,15 @@ pub(super) fn add(
                     &mut notes,
                 );
                 pending.extend(includes.into_iter().map(|path| (path, Kind::GitLab)));
-                gitlab(&edit.before, &mut notes, health_gates)
+                gitlab(&edit.before, &mut notes, &mut mode)
             }
         };
         let display = edit.path.to_string_lossy().replace('\\', "/");
+        plan.notes.extend(
+            mode.notices
+                .into_iter()
+                .map(|(line, notice)| format!("{display}:{line}: {notice}")),
+        );
         plan.notes.extend(notes.into_iter().map(|(line, note)| {
             format!(
                 "{display}:{line}: left unchanged. {}.",
@@ -247,7 +256,8 @@ fn manual_replacements(line: &str) -> String {
         let replacement = match word {
             "--only" => "--only-analyses".to_owned(),
             "--skip" => "--skip-analyses".to_owned(),
-            "--fail-on-issues" => "--fail-on-findings".to_owned(),
+            "--fail-on-issues" | "--fail-on-warnings" => "--fail-on-findings".to_owned(),
+            "--no-fail-on-warnings" => "--no-fail-on-findings".to_owned(),
             "issue-types" => "only-rules".to_owned(),
             "FALLOW_ISSUE_TYPES" => "FALLOW_ONLY_RULES".to_owned(),
             "dupes" => "duplication".to_owned(),
@@ -285,14 +295,79 @@ fn manual_note(reason: &str, command: &str) -> String {
     }
 }
 
-fn package_json(source: &str, notes: &mut Vec<Note>, preserve: bool) -> String {
+#[derive(Default)]
+struct CommandMode {
+    health_gates: HealthGateOptions,
+    notices: Vec<Note>,
+}
+
+impl CommandMode {
+    /// Both CI wrappers supply the format and quiet flags before the extra arguments.
+    fn audit_args(
+        &mut self,
+        lines: &mut [String],
+        indices: &[usize],
+        command: &str,
+        args: &str,
+        notes: &mut Vec<Note>,
+    ) {
+        const PREFIX: &str = "fallow audit --quiet --format json";
+        if !indices.iter().any(|&i| {
+            key_line(&lines[i]).is_some_and(|key| key.key == command && key.value == "audit")
+        }) {
+            return;
+        }
+        for &index in indices {
+            let line = &lines[index];
+            let Some(key) = key_line(line).filter(|key| key.key == args) else {
+                continue;
+            };
+            if !key.value.split_whitespace().any(|word| {
+                matches!(
+                    word,
+                    "--fail-on-warnings" | "--no-fail-on-warnings" | "--fail-on-issues" | "--ci"
+                )
+            }) {
+                continue;
+            }
+            let result = self.rewrite(&format!("{PREFIX} {}", key.value), index + 1);
+            if !result.skipped.is_empty() || dynamic_value(key.value) {
+                notes.push((
+                    index + 1,
+                    manual_note("Check the audit flags by hand", key.value),
+                ));
+            } else if let Some(value) = result
+                .text
+                .as_deref()
+                .and_then(|text| text.strip_prefix(PREFIX))
+            {
+                let value = value.trim_start();
+                let value = if value.is_empty() && key.quote.is_empty() {
+                    "\"\""
+                } else {
+                    value
+                };
+                lines[index] = render(line, &key, args, value);
+            }
+        }
+    }
+
+    fn rewrite(&mut self, command: &str, line: usize) -> super::invocations::Rewrite {
+        let mut result = rewrite_command_for_migration(command, self.health_gates.preserve);
+        self.notices
+            .extend(result.notices.drain(..).map(|notice| (line, notice)));
+        result
+    }
+}
+
+fn package_json(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String {
     let mut out = source.to_owned();
     for (start, end) in script_values(source).into_iter().rev() {
         let Ok(script) = serde_json::from_str::<String>(&source[start..end]) else {
             continue;
         };
         let line = line_of(source, start);
-        let rewrite = rewrite_command_for_migration(&script, preserve);
+        let rewrite = mode.rewrite(&script, line);
         notes.extend(
             rewrite
                 .skipped
@@ -453,7 +528,7 @@ fn command_lines(
     keys: &[&str],
     headers: &FxHashSet<usize>,
     notes: &mut Vec<Note>,
-    preserve: bool,
+    mode: &mut CommandMode,
 ) {
     let mut resume = 0;
     for found in command_spans(lines, keys, |index| headers.contains(&index)) {
@@ -477,7 +552,7 @@ fn command_lines(
                     }
                     continue;
                 }
-                let rewrite = rewrite_command_for_migration(command, preserve);
+                let rewrite = mode.rewrite(command, line + 1);
                 notes.extend(
                     rewrite
                         .skipped
@@ -683,7 +758,7 @@ fn conflicting_input(lines: &[String], indices: &[usize], name: &str) -> bool {
     })
 }
 
-fn workflow(source: &str, notes: &mut Vec<Note>, health_gates: HealthGateOptions) -> String {
+fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String {
     let Some(document) = yaml_document(source, notes) else {
         return source.to_owned();
     };
@@ -694,15 +769,10 @@ fn workflow(source: &str, notes: &mut Vec<Note>, health_gates: HealthGateOptions
         lines = after.split_inclusive('\n').map(str::to_owned).collect();
     }
     groups.exclude_anchors(&shared);
-    command_lines(
-        &mut lines,
-        &["run"],
-        &groups.headers,
-        notes,
-        health_gates.preserve,
-    );
+    command_lines(&mut lines, &["run"], &groups.headers, notes, mode);
     for step in groups.inputs {
-        rewrite_step(&mut lines, &step, notes, health_gates);
+        mode.audit_args(&mut lines, &step, "command", "args", notes);
+        rewrite_step(&mut lines, &step, notes, mode.health_gates);
     }
     lines.concat()
 }
@@ -871,7 +941,7 @@ fn referenced(source: &str, name: &str) -> bool {
             })
 }
 
-fn gitlab(source: &str, notes: &mut Vec<Note>, health_gates: HealthGateOptions) -> String {
+fn gitlab(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String {
     let Some(document) = yaml_document(source, notes) else {
         return source.to_owned();
     };
@@ -883,10 +953,13 @@ fn gitlab(source: &str, notes: &mut Vec<Note>, health_gates: HealthGateOptions) 
         &["script", "before_script", "after_script"],
         &groups.headers,
         notes,
-        health_gates.preserve,
+        mode,
     );
     for indices in groups.inputs {
-        rewrite_variables(source, &mut lines, &indices, notes, health_gates);
+        if !referenced(source, "FALLOW_ARGS") {
+            mode.audit_args(&mut lines, &indices, "FALLOW_COMMAND", "FALLOW_ARGS", notes);
+        }
+        rewrite_variables(source, &mut lines, &indices, notes, mode.health_gates);
     }
     lines.concat()
 }
@@ -1081,8 +1154,10 @@ fn old_selection_lines(source: &str, preserve: bool) -> Vec<(usize, String)> {
                     }
                     let hints = manual_replacements(line);
                     (!hints.is_empty()).then_some(hints)
-                })?;
-            Some((index + 1, suggestion))
+                });
+            let mut notices = rewrite.notices;
+            notices.extend(suggestion);
+            (!notices.is_empty()).then(|| (index + 1, notices.join(" ")))
         })
         .collect()
 }
@@ -1128,8 +1203,28 @@ mod tests {
         let source = "{\n  \"scripts\": {\n    \"lint\": \"eslint .\",\n    \"dead\": \"fallow dead-code --unused-exports\"\n  }\n}\n";
         let mut notes = Vec::new();
         assert_eq!(
-            package_json(source, &mut notes, false),
+            package_json(source, &mut notes, &mut CommandMode::default()),
             "{\n  \"scripts\": {\n    \"lint\": \"eslint .\",\n    \"dead\": \"fallow dead-code --only-rules unused-export\"\n  }\n}\n"
+        );
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn audit_wrapper_args_keep_the_json_format_and_yaml_quotes() {
+        let workflow_source = "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: audit\n          args: '--fail-on-warnings --ci'\n";
+        let variables = "variables:\n  FALLOW_COMMAND: audit\n  FALLOW_ARGS: --fail-on-issues\n";
+        let mut mode = CommandMode {
+            health_gates: HealthGateOptions::from_config(true, &serde_json::Value::Null),
+            ..Default::default()
+        };
+        let mut notes = Vec::new();
+        assert_eq!(
+            workflow(workflow_source, &mut notes, &mut mode),
+            workflow_source.replace("--fail-on-warnings --ci", "--fail-on-findings")
+        );
+        assert_eq!(
+            gitlab(variables, &mut notes, &mut mode),
+            variables.replace("--fail-on-issues", "\"\"")
         );
         assert!(notes.is_empty());
     }
@@ -1155,7 +1250,7 @@ jobs:
           only: dupes
 ";
         let mut notes = Vec::new();
-        let after = workflow(source, &mut notes, HealthGateOptions::default());
+        let after = workflow(source, &mut notes, &mut CommandMode::default());
         assert_eq!(
             after,
             "\
@@ -1208,7 +1303,7 @@ jobs:
 ";
         let mut notes = Vec::new();
         assert_eq!(
-            workflow(source, &mut notes, HealthGateOptions::default()),
+            workflow(source, &mut notes, &mut CommandMode::default()),
             source.replace(" --unused-exports", " --only-rules unused-export")
         );
         for (line, replacement) in [
@@ -1234,7 +1329,7 @@ jobs:
             );
             let mut notes = Vec::new();
             assert_eq!(
-                workflow(&source, &mut notes, HealthGateOptions::default()),
+                workflow(&source, &mut notes, &mut CommandMode::default()),
                 source
             );
             assert_eq!(notes.len(), 1);
@@ -1265,7 +1360,7 @@ jobs:
         run: echo one
 ";
         let mut notes = Vec::new();
-        let after = workflow(source, &mut notes, HealthGateOptions::default());
+        let after = workflow(source, &mut notes, &mut CommandMode::default());
         assert!(
             after.contains(
                 "echo 'steps.report.outputs.issues' ${{ steps.report.outputs.findings }}"
@@ -1300,7 +1395,7 @@ fallow:
 ";
         let mut notes = Vec::new();
         assert_eq!(
-            gitlab(source, &mut notes, HealthGateOptions::default()),
+            gitlab(source, &mut notes, &mut CommandMode::default()),
             source
         );
         assert_eq!(notes.len(), 1);
@@ -1320,7 +1415,7 @@ variables:
 ";
         let mut notes = Vec::new();
         assert_eq!(
-            gitlab(source, &mut notes, HealthGateOptions::default()),
+            gitlab(source, &mut notes, &mut CommandMode::default()),
             "\
 variables:
   FALLOW_COMMAND: \"dead-code\"
@@ -1332,7 +1427,7 @@ variables:
         );
         let source = "variables:\n  FALLOW_ISSUE_TYPES: circular-deps\n";
         assert_eq!(
-            gitlab(source, &mut notes, HealthGateOptions::default()),
+            gitlab(source, &mut notes, &mut CommandMode::default()),
             source
         );
         assert_eq!(notes.len(), 1);
@@ -1390,13 +1485,16 @@ variables:
 
     #[test]
     fn preserve_health_view_rewrites_are_idempotent_and_keep_multiline_siblings_intact() {
-        let preserve = HealthGateOptions::from_config(true, &serde_json::Value::Null);
+        let mut mode = CommandMode {
+            health_gates: HealthGateOptions::from_config(true, &serde_json::Value::Null),
+            ..Default::default()
+        };
         let pkg = "{\n  \"scripts\": {\n    \"score\": \"fallow health --score\"\n  }\n}\n";
         let mut notes = Vec::new();
-        let pkg_once = package_json(pkg, &mut notes, true);
+        let pkg_once = package_json(pkg, &mut notes, &mut mode);
         assert!(notes.is_empty(), "{notes:?}");
         assert!(pkg_once.contains("\"fallow health --score --no-findings-gate\""));
-        let pkg_twice = package_json(&pkg_once, &mut notes, true);
+        let pkg_twice = package_json(&pkg_once, &mut notes, &mut mode);
         assert_eq!(pkg_twice, pkg_once);
         assert!(notes.is_empty(), "{notes:?}");
 
@@ -1412,14 +1510,14 @@ jobs:
             apps/web
             apps/api
 ";
-        let wf_once = workflow(wf, &mut notes, preserve);
+        let wf_once = workflow(wf, &mut notes, &mut mode);
         assert!(notes.is_empty(), "{notes:?}");
         assert!(
             support::yaml::parse_with_locations(&wf_once).is_ok(),
             "multiline sibling must stay valid YAML:\n{wf_once}"
         );
         assert!(wf_once.contains("command: health\n          findings-gate: false\n"));
-        let wf_twice = workflow(&wf_once, &mut notes, preserve);
+        let wf_twice = workflow(&wf_once, &mut notes, &mut mode);
         assert_eq!(wf_twice, wf_once);
         assert!(notes.is_empty(), "{notes:?}");
 
@@ -1429,10 +1527,10 @@ health:
     FALLOW_COMMAND: health
     FALLOW_SCORE: \"true\"
 ";
-        let gl_once = gitlab(gl, &mut notes, preserve);
+        let gl_once = gitlab(gl, &mut notes, &mut mode);
         assert!(notes.is_empty(), "{notes:?}");
         assert!(gl_once.contains("FALLOW_COMMAND: health\n    FALLOW_FINDINGS_GATE: \"false\"\n"));
-        let gl_twice = gitlab(&gl_once, &mut notes, preserve);
+        let gl_twice = gitlab(&gl_once, &mut notes, &mut mode);
         assert_eq!(gl_twice, gl_once);
         assert!(notes.is_empty(), "{notes:?}");
     }

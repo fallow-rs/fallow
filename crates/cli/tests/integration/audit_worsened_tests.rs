@@ -555,27 +555,27 @@ fn inherited_review_comment_names_the_base_values() {
     );
 }
 
-/// `--fail-on-warnings` fails only on a finding that the gate counts. A
+/// `--fail-on-findings` fails only on a finding that the gate counts. A
 /// worsened finding under `--worsened warn` does not count, so the verdict
 /// stays `warn`.
 #[test]
-fn fail_on_warnings_keeps_an_uncounted_worsened_finding_at_warn() {
+fn fail_on_findings_keeps_an_uncounted_worsened_finding_at_warn() {
     let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), CONFIG);
-    let run = audit(tmp.path(), &["--fail-on-warnings"]);
+    let run = audit(tmp.path(), &["--fail-on-findings"]);
     assert_eq!(run.finding("work")["attribution"], "worsened");
     assert_eq!(run.verdict(), "warn", "{:#}", run.json);
     assert_eq!(run.code, 0);
 }
 
 /// Under `--worsened error`, the worsened finding counts. With its
-/// complexity rules at `warn`, `--fail-on-warnings` fails the verdict.
+/// complexity rules at `warn`, `--fail-on-findings` fails the verdict.
 #[test]
-fn fail_on_warnings_fails_a_counted_worsened_warn_finding() {
+fn fail_on_findings_fails_a_counted_worsened_warn_finding() {
     let config = r#"{"entry": ["src/*.js"], "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}, "rules": {"high-cyclomatic-complexity": "warn", "high-cognitive-complexity": "warn"}}"#;
     let tmp = fixture(&hotspot("work", 20, 2), &hotspot("work", 20, 40), config);
     let run = audit(tmp.path(), &["--worsened", "error"]);
     assert_eq!(run.verdict(), "warn", "{:#}", run.json);
-    let run = audit(tmp.path(), &["--worsened", "error", "--fail-on-warnings"]);
+    let run = audit(tmp.path(), &["--worsened", "error", "--fail-on-findings"]);
     assert_eq!(run.verdict(), "fail", "{:#}", run.json);
     assert_eq!(run.code, 1);
 }

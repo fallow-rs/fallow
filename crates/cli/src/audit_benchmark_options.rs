@@ -41,7 +41,7 @@ pub(super) fn audit_review_benchmark_options<'a>(
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
         analyses: AuditAnalysisSelection::ALL,
         runtime_coverage: None,

@@ -299,7 +299,7 @@ pub struct HealthArgs {
 }
 
 /// Audit arguments outside the standalone decision report.
-const AUDIT_ONLY_OPTIONS: [&str; 36] = [
+const AUDIT_ONLY_OPTIONS: [&str; 35] = [
     "production_dead_code",
     "production_health",
     "production_duplication",
@@ -316,8 +316,7 @@ const AUDIT_ONLY_OPTIONS: [&str; 36] = [
     "no_css_deep",
     "gate",
     "worsened",
-    "fail_on_warnings",
-    "no_fail_on_warnings",
+    "no_fail_on_findings",
     "fail_on_weakening",
     "no_fail_on_weakening",
     "gate_test_files",
@@ -454,21 +453,10 @@ pub struct AuditArgs {
     #[arg(long, value_enum, help_heading = "Gates")]
     pub worsened: Option<AuditWorsenedArg>,
 
-    /// Fail the audit on a `warn` finding that the gate counts. Overrides
-    /// `audit.failOnWarnings` in the config file.
-    ///
-    /// A counted `warn` dead-code, complexity or clone-group finding then
-    /// fails the verdict with exit code 1. Each finding keeps its
-    /// configured severity. Diff-risk findings and worsened findings that
-    /// the gate does not count stay `warn`. Use with `--only-analyses dead-code` to
-    /// gate on new dead code only.
-    #[arg(long, help_heading = "Gates")]
-    pub fail_on_warnings: bool,
-
     /// Keep `warn` findings advisory for this run, also when the config
-    /// sets `audit.failOnWarnings`.
-    #[arg(long, help_heading = "Gates", conflicts_with = "fail_on_warnings")]
-    pub no_fail_on_warnings: bool,
+    /// sets `audit.failOnFindings`.
+    #[arg(long, help_heading = "Gates", conflicts_with_all = ["fail_on_findings", "ci"])]
+    pub no_fail_on_findings: bool,
 
     /// Fail the audit with exit code 1 when the change weakens a
     /// guardrail. Overrides `audit.failOnWeakening` in the config file.

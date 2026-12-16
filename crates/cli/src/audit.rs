@@ -25,7 +25,7 @@ pub use fallow_engine::audit::audit_run::{
 /// Full audit result containing verdict, summary, and sub-results.
 pub struct AuditResult {
     pub verdict: AuditVerdict,
-    /// The switch of `--fail-on-warnings` when it turned a `warn` verdict into `fail`.
+    /// The switch of `--fail-on-findings` when it turned a `warn` verdict into `fail`.
     pub failed_on_warnings: Option<&'static str>,
     /// The `guardrail-weakening` gate. `None` when no flag or config key
     /// armed it.
@@ -200,8 +200,8 @@ pub struct AuditOptions<'a> {
     /// (`--worsened` / `audit.worsened`).
     pub worsened: AuditWorsened,
     /// Fail the verdict on a counted `warn` finding
-    /// (`--fail-on-warnings` / `audit.failOnWarnings`).
-    pub fail_on_warnings: FailOnWarnings,
+    /// (`--fail-on-findings` / `audit.failOnFindings`).
+    pub fail_on_findings: FailOnFindings,
     /// The weakening kinds that fail the run
     /// (`--fail-on-weakening` / `audit.failOnWeakening`). Off on the brief.
     pub fail_on_weakening: WeakeningGate,
@@ -238,9 +238,9 @@ pub struct AuditOptions<'a> {
     pub critical_entries: &'a [String],
 }
 
-#[path = "audit_fail_on_warnings.rs"]
-mod fail_on_warnings;
-pub use fail_on_warnings::FailOnWarnings;
+#[path = "audit_fail_on_findings.rs"]
+mod fail_on_findings;
+pub use fail_on_findings::FailOnFindings;
 #[path = "audit_empty_result.rs"]
 mod empty_result;
 use empty_result::empty_audit_result;
@@ -1055,7 +1055,7 @@ fn finish_audit_result(
         weakening_gate,
         failed_on_warnings: outcome
             .failed_on_warnings
-            .then(|| opts.fail_on_warnings.switch())
+            .then(|| opts.fail_on_findings.switch())
             .flatten(),
         summary,
         attribution: outcome.attribution,

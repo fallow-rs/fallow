@@ -561,6 +561,7 @@ assert.equal((await analyze({ root })).kind, "combined");
 for (const key of ["cycles", "boundaries", "policy"]) {
   await assert.rejects(analyze({ kind: "architecture", [key]: true }), /onlyRules/);
 }
+await assert.rejects(audit({ failOnWarnings: false }), /failOnFindings/);
 await assert.rejects(audit({ only: ["health"] }), /onlyAnalyses/);
 await assert.rejects(audit({ skip: ["health"] }), /skipAnalyses/);
 await assert.rejects(analyze({ kind: "dead-code", unusedFiles: true }), /onlyRules.*"unused-file"/);

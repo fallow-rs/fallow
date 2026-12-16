@@ -82,7 +82,7 @@ impl BaseRunInputs {
             coverage_root: self.coverage.coverage_root.as_deref(),
             gate: AuditGate::All,
             worsened: fallow_config::AuditWorsened::Warn,
-            fail_on_warnings: super::FailOnWarnings::Off,
+            fail_on_findings: super::FailOnFindings::Off,
             fail_on_weakening: super::WeakeningGate::default(),
             analyses: opts.analyses,
             runtime_coverage: None,

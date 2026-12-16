@@ -146,3 +146,63 @@ fn brief_keeps_all_configured_sections() {
         assert!(report[section].is_object(), "{section}");
     }
 }
+
+#[test]
+fn counted_warning_uses_the_audit_findings_gate() {
+    for (flag, params, configured, verdict, enforced, code) in [
+        (None, json!({}), false, "warn", true, 0),
+        (
+            Some("--fail-on-findings"),
+            json!({"fail_on_findings":true}),
+            false,
+            "fail",
+            true,
+            1,
+        ),
+        (None, json!({}), true, "fail", true, 1),
+        (
+            Some("--no-findings-gate"),
+            json!({"findings_gate":false}),
+            false,
+            "warn",
+            false,
+            0,
+        ),
+        (
+            Some("--no-findings-gate"),
+            json!({"findings_gate":false}),
+            true,
+            "fail",
+            false,
+            0,
+        ),
+        (
+            Some("--no-fail-on-findings"),
+            json!({"fail_on_findings":false}),
+            true,
+            "warn",
+            true,
+            0,
+        ),
+    ] {
+        let run = fixture();
+        let mut config = json!({"rules":{"unused-file":"warn"}});
+        if configured {
+            config["audit"] = json!({"failOnFindings":true});
+        }
+        std::fs::write(run.root.join(".fallowrc.json"), config.to_string()).unwrap();
+        std::fs::write(run.root.join("src/new.ts"), "export const extra = 1;\n").unwrap();
+        let mut args = vec!["audit", "--explain", "--base", "HEAD"];
+        args.extend(flag);
+        let mut params = params;
+        params["base"] = json!("HEAD");
+        let report = compare(&run, &args, "audit", params);
+        assert_eq!(report["attribution"]["dead_code_introduced"], 1, "{report}");
+        assert_eq!(report["dead_code"]["findings"][0]["severity"], "warn");
+        assert_eq!(report["verdict"], verdict, "{args:?}");
+        let gate = &report["gate_outcomes"]["audit-verdict"];
+        assert_eq!(gate["status"], verdict);
+        assert_eq!(gate["enforced"], enforced);
+        assert_eq!(report["exit_code"], code);
+    }
+}

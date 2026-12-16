@@ -173,9 +173,9 @@ pub fn build_audit_args(params: &AuditParams) -> Result<Vec<String>, String> {
     push_str_flag(&mut args, "--group-by", params.group_by.as_deref());
     push_str_flag(&mut args, "--gate", params.gate.as_deref());
     push_str_flag(&mut args, "--worsened", params.worsened.as_deref());
-    match params.fail_on_warnings {
-        Some(true) => args.push("--fail-on-warnings".to_string()),
-        Some(false) => args.push("--no-fail-on-warnings".to_string()),
+    match params.findings.fail_on_findings {
+        Some(true) => args.push("--fail-on-findings".to_string()),
+        Some(false) => args.push("--no-fail-on-findings".to_string()),
         None => {}
     }
     match params.gate_test_files {
@@ -369,7 +369,7 @@ pub(super) fn audit_options_from_params(
         css_deep: params.css_deep,
         gate,
         worsened,
-        fail_on_warnings: params.fail_on_warnings,
+        fail_on_findings: params.findings.fail_on_findings,
         gate_test_files: params.gate_test_files,
         max_crap: params.max_crap,
         coverage: non_empty_path(params.coverage.as_deref()),

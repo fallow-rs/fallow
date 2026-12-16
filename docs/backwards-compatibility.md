@@ -182,9 +182,26 @@ baseline checks and `security --gate` stay active. Combining
 You can combine it with `--report-only` to disable all analysis gates.
 Replace the CLI flag `--fail-on-issues` with `--fail-on-findings`.
 
+For `audit`, replace `--fail-on-warnings` with `--fail-on-findings` and
+`audit.failOnWarnings` with `audit.failOnFindings`. The old names cause
+exit 2. Use `--no-fail-on-findings` in place of `--no-fail-on-warnings`
+to override the config for one run. Use `failOnFindings` in Node and
+`fail_on_findings` in MCP. An explicit `false` overrides the config.
+The audit verdict changes from `warn` to `fail` only for warnings that
+the active gate counts. Each finding keeps its severity. The JSON
+`policy_changes` records use the key `audit.failOnFindings`.
+With `--no-findings-gate`, a failed verdict has `enforced: false`.
+
+Run `fallow migrate v4` to update config files and scripts. In v3,
+`fallow audit` ignored the warning policy of `--fail-on-issues` and `--ci`.
+The migration warns that these commands can now fail on counted warnings.
+With `--preserve-v3-defaults`, it removes `--fail-on-issues` from audit
+and replaces `--ci` with `--format sarif --quiet`.
+
 The Action uses `findings-gate` (default `true`) for default gates. Set
 `fail-on-findings: true` to pass `--fail-on-findings` and promote warnings.
-The default is `false`. Audit keeps its own `--fail-on-warnings` policy.
+The default is `false`. For `command: audit`, this input and the GitLab
+variable `FALLOW_FAIL_ON_FINDINGS: "true"` fail the verdict on counted warnings.
 Node accepts `findingsGate` and `failOnFindings` with the same defaults.
 The MCP tools `analyze`, `audit` and `security` accept `findings_gate` and
 `fail_on_findings`. Conflicting settings cause an input error.

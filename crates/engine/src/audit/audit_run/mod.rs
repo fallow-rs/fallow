@@ -434,8 +434,8 @@ pub struct AuditRunInput<'a> {
     pub gate: AuditGate,
     /// How a worsened complexity finding affects the verdict.
     pub worsened: AuditWorsened,
-    /// Fail the verdict on a counted `warn` finding (`--fail-on-warnings`).
-    pub fail_on_warnings: bool,
+    /// Fail the verdict on a counted `warn` finding (`--fail-on-findings`).
+    pub fail_on_findings: bool,
     /// Gate complexity findings in test files (`audit.gateTestFiles`).
     pub gate_test_files: bool,
     /// Resolved base ref.
@@ -474,8 +474,8 @@ pub struct AuditAttributionInput<'a> {
     pub gate: AuditGate,
     /// How a worsened complexity finding affects the verdict.
     pub worsened: AuditWorsened,
-    /// Fail the verdict on a counted `warn` finding (`--fail-on-warnings`).
-    pub fail_on_warnings: bool,
+    /// Fail the verdict on a counted `warn` finding (`--fail-on-findings`).
+    pub fail_on_findings: bool,
     /// Gate complexity findings in test files (`audit.gateTestFiles`).
     /// When `false`, each one gets the gate exemption `test-file`.
     pub gate_test_files: bool,
@@ -497,7 +497,7 @@ pub struct AuditAttributionInput<'a> {
 pub struct AuditOutcome {
     /// Overall verdict.
     pub verdict: AuditVerdict,
-    /// `true` when `--fail-on-warnings` turned a `warn` verdict into `fail`.
+    /// `true` when `--fail-on-findings` turned a `warn` verdict into `fail`.
     pub failed_on_warnings: bool,
     /// Per-domain counts.
     pub summary: AuditSummary,
@@ -527,7 +527,7 @@ impl AuditOutcome {
     /// Store the diff-risk findings and fold their severity into the verdict:
     /// an `error` finding fails the audit, a `warn` finding turns a pass into
     /// a warn. A diff-risk `error` fails the audit also without
-    /// `--fail-on-warnings`, so that flag is then not the reason of the fail.
+    /// `--fail-on-findings`, so that flag is then not the reason of the fail.
     fn apply_diff_risk(&mut self, report: fallow_output::DiffRiskReport) {
         if report.has_errors() {
             self.verdict = AuditVerdict::Fail;
@@ -866,7 +866,7 @@ pub fn run<B: AuditBackend>(
         root,
         gate,
         worsened,
-        fail_on_warnings,
+        fail_on_findings,
         gate_test_files,
         base_ref,
         cache_dir: _,
@@ -910,7 +910,7 @@ pub fn run<B: AuditBackend>(
                     root,
                     gate,
                     worsened,
-                    fail_on_warnings,
+                    fail_on_findings,
                     gate_test_files,
                     base_ref,
                     base,
@@ -1017,7 +1017,7 @@ pub fn attribute<A: AuditAnalyses>(
         root,
         gate,
         worsened,
-        fail_on_warnings,
+        fail_on_findings,
         gate_test_files,
         base_ref,
         base,
@@ -1090,7 +1090,7 @@ pub fn attribute<A: AuditAnalyses>(
         let policy = VerdictPolicy {
             gate,
             worsened,
-            fail_on_warnings,
+            fail_on_findings,
         };
         let result = outcome(policy, &view, &comparison, base_snapshot.is_some());
         (comparison, source, result)

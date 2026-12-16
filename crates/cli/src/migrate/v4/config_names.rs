@@ -3,11 +3,12 @@
 use serde_json::Value;
 
 /// The parent object (empty for the root), the v3 name and the v4 name.
-const RENAMED: [(&str, &str, &str); 6] = [
+const RENAMED: [(&str, &str, &str); 7] = [
     ("", "duplicates", "duplication"),
     ("baselines", "deadCode", "dead_code"),
     ("baselines", "dupes", "duplication"),
     ("audit", "dupes", "duplication"),
+    ("audit", "failOnWarnings", "failOnFindings"),
     ("production", "dupes", "duplication"),
     ("workspaces", "packages", "patterns"),
 ];

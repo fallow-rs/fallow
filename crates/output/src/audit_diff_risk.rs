@@ -278,7 +278,7 @@ impl PolicyChangeClassification {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PolicyChange {
-    /// `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,
+    /// `audit.failOnWeakening`, `audit.gate`, `audit.failOnFindings`,
     /// `sealed`, `boundaries`, `bannedDependencies`, `rulePacks`, `rules` or
     /// `overrides`.
     pub key: String,

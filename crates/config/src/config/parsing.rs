@@ -1242,6 +1242,7 @@ fn uses_v3_config_names(value: &serde_json::Value) -> bool {
             .and_then(|section| section.get(old))
             .is_some()
     }) || value.pointer("/baselines/deadCode").is_some()
+        || value.pointer("/audit/failOnWarnings").is_some()
         || value.pointer("/workspaces/packages").is_some()
         || value.pointer("/security/categories").is_some()
         || unknown(value)
@@ -1442,17 +1443,14 @@ impl FallowConfig {
             ("production", "dupes", "production.duplication"),
             ("baselines", "dupes", "baselines.duplication"),
             ("workspaces", "packages", "workspaces.patterns"),
+            ("audit", "failOnWarnings", "audit.failOnFindings"),
             ("audit", "deadCodeBaseline", "baselines.dead_code"),
             ("audit", "healthBaseline", "baselines.health"),
             ("audit", "dupesBaseline", "baselines.duplication"),
             ("regression", "baseline", "the --regression-baseline option"),
             ("baselines", "deadCode", "baselines.dead_code"),
         ] {
-            if merged
-                .get(section)
-                .and_then(|value| value.get(key))
-                .is_some()
-            {
+            if merged[section].get(key).is_some() {
                 return Err(miette::miette!(
                     "{section}.{key} was removed in v4. Use {replacement}. {}",
                     fallow_types::MIGRATE_V4_HINT

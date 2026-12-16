@@ -49,7 +49,7 @@ pub(super) fn decision_surface_audit_options<'a>(
         worsened: inputs.audit_cfg.worsened,
         // The brief path always exits 0, so the verdict policy does not
         // reach an exit code here.
-        fail_on_warnings: audit::FailOnWarnings::Off,
+        fail_on_findings: audit::FailOnFindings::Off,
         fail_on_weakening: audit::WeakeningGate::default(),
         analyses: audit::AuditAnalysisSelection::ALL,
         runtime_coverage: None,
@@ -79,7 +79,7 @@ pub(super) fn decision_surface_audit_args(max_decisions: usize) -> AuditDispatch
         css_deep: super::FlagOverride::Inherit,
         gate: None,
         worsened: None,
-        fail_on_warnings: super::FlagOverride::Inherit,
+        fail_on_findings: super::FlagOverride::Inherit,
         fail_on_weakening: None,
         gate_test_files: None,
         runtime_coverage: None,

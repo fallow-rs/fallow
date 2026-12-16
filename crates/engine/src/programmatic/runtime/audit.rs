@@ -98,8 +98,6 @@ fn run_typed_audit(
     let start = Instant::now();
     let resolved_base = resolve_audit_base_ref(options)?;
     let mut analysis = analysis_options_for_audit(options, &resolved_base.git_ref);
-    // Audit uses its own warning policy for the verdict.
-    analysis.gates.fail_on_findings = false;
     let resolved = audit_section_context(&analysis)?;
     // A global worker can start another audit while it waits for a join.
     // Two nested head passes and a base pass exhausted 1 MiB in a debug
@@ -628,17 +626,21 @@ fn audit_subanalysis_options(
     analysis: &AnalysisOptions,
     coverage_relocated: bool,
 ) -> AuditSubanalysisOptions {
+    // Only the audit verdict counts warnings. Both sides must report the
+    // configured severity so inherited and advisory findings stay advisory.
+    let mut section = analysis.clone();
+    section.gates.fail_on_findings = false;
     AuditSubanalysisOptions {
         dead_code: DeadCodeOptions {
             finding_ids: Vec::new(),
-            analysis: analysis.clone(),
+            analysis: section.clone(),
             selection: Selection::Default,
             files: Vec::new(),
             include_entry_exports: options.include_entry_exports,
             show_cascade: options.show_cascade,
         },
         duplication: DuplicationOptions {
-            analysis: analysis.clone(),
+            analysis: section.clone(),
             ..DuplicationOptions::default()
         },
         complexity: ComplexityOptions {
@@ -650,7 +652,7 @@ fn audit_subanalysis_options(
                     low_traffic_threshold: None,
                 }
             }),
-            analysis: analysis.clone(),
+            analysis: section,
             max_crap: options.max_crap,
             flags: fallow_types::flag_set!(ComplexityFlags {
                 COMPLEXITY: true,

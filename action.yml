@@ -54,7 +54,7 @@ inputs:
     required: false
     default: 'true'
   fail-on-findings:
-    description: 'Pass --fail-on-findings to promote warnings and fail on any clone group or security candidate. Audit uses --fail-on-warnings.'
+    description: 'Pass --fail-on-findings to promote warnings and fail on any clone group or security candidate. For audit, fail on counted warnings.'
     required: false
     default: 'false'
   changed-since:

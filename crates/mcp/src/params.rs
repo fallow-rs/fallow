@@ -1585,10 +1585,6 @@ pub struct AuditParams {
     /// `audit.worsened`.
     pub worsened: Option<String>,
 
-    /// `true` fails the verdict on a counted `warn` finding; diff-risk stays
-    /// `warn`. Unset uses `audit.failOnWarnings`.
-    pub fail_on_warnings: Option<bool>,
-
     /// `true` gates complexity findings in test files like findings in other
     /// files; `false` keeps them out of the gate. Unset uses
     /// `audit.gateTestFiles`.

@@ -195,6 +195,8 @@ pub fn analysis_list(list: &str) -> String {
 pub struct Rewrite {
     /// The new text, or `None` when nothing changed.
     pub text: Option<String>,
+    /// Changes to the verdict of a migrated command.
+    pub notices: Vec<String>,
     /// The Fallow invocations that the rewrite had to leave unchanged.
     pub skipped: Vec<String>,
 }
@@ -421,9 +423,13 @@ pub(super) fn private_leak_list(value: &str) -> bool {
 }
 
 /// The changes for one Fallow invocation in `tokens` after the launcher.
-fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
+fn invocation_changes(
+    line: &str,
+    tokens: &[Token<'_>],
+    preserve: bool,
+) -> Result<Vec<Change>, String> {
     let tokens = options_part(tokens);
-    let mut changes = renamed_names(line, tokens)?;
+    let mut changes = renamed_names(line, tokens, preserve)?;
     for change in selection_changes(line, tokens)? {
         // A selected architecture rule can change the target of `check`.
         changes.retain(|edit| edit.0 != change.0);
@@ -450,13 +456,64 @@ fn unsupported_decision_option<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
     None
 }
 
-fn renamed_flags(tokens: &[Token<'_>]) -> Vec<Change> {
+fn is_audit(tokens: &[Token<'_>]) -> bool {
+    first_subcommand(tokens).is_some_and(|index| tokens[index].text == "audit")
+}
+
+fn explicit_audit_policy(tokens: &[Token<'_>]) -> bool {
+    tokens.iter().any(|token| {
+        matches!(
+            token.text,
+            "--fail-on-warnings"
+                | "--no-fail-on-warnings"
+                | "--fail-on-findings"
+                | "--no-fail-on-findings"
+        )
+    })
+}
+
+/// An explicit format takes precedence over the SARIF default of `--ci`.
+fn ci_output_flags(tokens: &[Token<'_>]) -> &'static str {
+    let format = tokens.iter().any(|token| {
+        token.text == "--format"
+            || token.text.starts_with("--format=")
+            || token.text.starts_with("-f")
+    });
+    let quiet = tokens
+        .iter()
+        .any(|token| matches!(token.text, "-q" | "--quiet"));
+    match (format, quiet) {
+        (false, false) => "--format sarif --quiet",
+        (false, true) => "--format sarif",
+        (true, false) => "--quiet",
+        (true, true) => "",
+    }
+}
+
+fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change> {
+    let audit = is_audit(tokens);
+    let keep_verdict = audit && (preserve || explicit_audit_policy(tokens));
     let mut changes = Vec::new();
     for token in tokens {
-        if let Some(rest) = token.text.strip_prefix("--fail-on-issues")
-            && (rest.is_empty() || rest.starts_with('='))
-        {
-            changes.push((token.start, token.end, format!("--fail-on-findings{rest}")));
+        let (flag, rest) = token
+            .text
+            .split_at(token.text.find('=').unwrap_or(token.text.len()));
+        let replacement = match flag {
+            "--fail-on-issues" if keep_verdict => "",
+            "--ci" if keep_verdict => ci_output_flags(tokens),
+            "--fail-on-issues" => "--fail-on-findings",
+            "--fail-on-warnings" if audit => "--fail-on-findings",
+            "--no-fail-on-warnings" if audit => "--no-fail-on-findings",
+            _ => continue,
+        };
+        if replacement.is_empty() {
+            changes.push((
+                line[..token.start].trim_end().len(),
+                token.end,
+                String::new(),
+            ));
+        } else {
+            changes.push((token.start, token.end, format!("{replacement}{rest}")));
         }
     }
     changes
@@ -464,8 +521,8 @@ fn renamed_flags(tokens: &[Token<'_>]) -> Vec<Change> {
 
 /// Locate the first command before looking for section flags. A file named
 /// like a command after a different command must stay a file.
-fn renamed_names(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
-    let mut changes = renamed_flags(tokens);
+fn renamed_names(line: &str, tokens: &[Token<'_>], preserve: bool) -> Result<Vec<Change>, String> {
+    let mut changes = renamed_flags(line, tokens, preserve);
     let Some(mut index) = first_subcommand(tokens) else {
         return Ok(changes);
     };
@@ -741,7 +798,7 @@ fn variable_launcher_with_old_flags(line: &str, tokens: &[Token<'_>]) -> bool {
         return false;
     };
     command_position(&tokens[..launcher])
-        && invocation_changes(line, &tokens[launcher + 1..])
+        && invocation_changes(line, &tokens[launcher + 1..], true)
             .is_ok_and(|changes| !changes.is_empty())
 }
 
@@ -769,7 +826,21 @@ fn forwards_old_flags(tokens: &[Token<'_>]) -> bool {
     })
 }
 
-/// Rewrite each Fallow invocation in a shell command line.
+fn audit_notices(options: &[Token<'_>], notices: &mut Vec<String>) {
+    if !is_audit(options) || explicit_audit_policy(options) {
+        return;
+    }
+    for arg in options {
+        if matches!(arg.text, "--ci" | "--fail-on-issues") {
+            notices.push(format!(
+                "The v3 audit ignored warning promotion from `{}`. The migrated command fails on counted warnings. Use --preserve-v3-defaults to keep the v3 verdict.",
+                arg.text
+            ));
+        }
+    }
+}
+
+/// Preview the default rewrite for one command.
 pub fn rewrite_command(line: &str) -> Rewrite {
     rewrite_command_inner(line, false, false)
 }
@@ -783,6 +854,7 @@ pub(super) fn rewrite_command_for_migration(line: &str, preserve: bool) -> Rewri
 fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
     let mut skipped = Vec::new();
+    let mut notices = Vec::new();
     let continued = line.trim_end().ends_with('\\');
     for tokens in commands(line) {
         let invocation = invocation_text(line, &tokens);
@@ -808,14 +880,18 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             continue;
         }
         let variable = tokens.iter().any(|token| token.text.contains('$'));
-        let renames = invocation_changes(line, args).map_or(true, |found| !found.is_empty());
+        if !preserve && command_position(&tokens[..launcher]) {
+            audit_notices(options_part(args), &mut notices);
+        }
+        let edits = invocation_changes(line, args, preserve);
+        let renames = edits.as_ref().map_or(true, |found| !found.is_empty());
         if variable && (selects(args) || renames) {
             skipped.push(format!(
                 "`{invocation}` uses a shell or workflow variable. Check its flags by hand"
             ));
             continue;
         }
-        match invocation_changes(line, args) {
+        match edits {
             Ok(found) if found.is_empty() => {}
             Ok(_) if !command_position(&tokens[..launcher]) => skipped.push(format!(
                 "`{invocation}` names fallow but does not start it. Check it by hand"
@@ -830,6 +906,7 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
     if changes.is_empty() {
         return Rewrite {
             text: None,
+            notices,
             skipped,
         };
     }
@@ -840,6 +917,7 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
     }
     Rewrite {
         text: Some(text),
+        notices,
         skipped,
     }
 }
@@ -975,6 +1053,32 @@ mod tests {
             let rewrite = rewrite_command(line);
             assert_eq!(rewrite.text, None, "{line}");
             assert_eq!(rewrite.skipped.len(), 1, "{line}");
+        }
+    }
+
+    #[test]
+    fn audit_preserves_explicit_format_quiet_and_warning_policy() {
+        for (old, new) in [
+            (
+                "fallow audit --ci --format json",
+                "fallow audit --quiet --format json",
+            ),
+            ("fallow audit --ci -q", "fallow audit --format sarif -q"),
+            (
+                "fallow --ci audit -fjson --quiet",
+                "fallow audit -fjson --quiet",
+            ),
+            (
+                "fallow audit --fail-on-issues --fail-on-warnings",
+                "fallow audit --fail-on-findings",
+            ),
+        ] {
+            assert_eq!(
+                super::rewrite_command_for_migration(old, true)
+                    .text
+                    .as_deref(),
+                Some(new)
+            );
         }
     }
 

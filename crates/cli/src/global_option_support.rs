@@ -186,7 +186,8 @@ const SUPPORTED: Support = Support::Supported;
 
 const NO_BASELINE_MESSAGE: &str = "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`.";
 const AUDIT_BASELINE_MESSAGE: &str = "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --duplication-baseline (or save them with `fallow dead-code|health|duplication --save-baseline <file>`)";
-const OUTPUT_GATE_MESSAGE: &str = "--ci, --fail-on-findings, --sarif-file, and --output-file are only valid with dead-code, architecture, duplication, health, security, or bare invocation";
+const OUTPUT_GATE_MESSAGE: &str =
+    "This command does not accept --ci, --fail-on-findings, --sarif-file, or --output-file";
 const BASELINES_MESSAGE: &str = "`fallow config baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.";
 const SECURITY_MESSAGE: &str = "<option> is not valid with `fallow security`.";
 const SUBCOMMAND_MESSAGE: &str = "<option> is not valid with `fallow <command>`.";
@@ -197,7 +198,7 @@ const VIZ_OUTPUT_FILE_MESSAGE: &str = "`fallow viz` writes the map to the path o
 const COVERAGE_ANALYZE_OUTPUT_FILE_MESSAGE: &str = "`fallow coverage analyze` writes a report only with <formats>, so use one of these formats with `--output-file`.";
 const FLAGS_OUTPUT_FILE_MESSAGE: &str =
     "`fallow flags` writes the file of `--output-file` only with <formats>.";
-const FLAGS_GATE_MESSAGE: &str = "<option> is not valid with `fallow flags`. Use `--ci` and `--fail-on-findings` with dead-code, architecture, duplication, health, security, or bare invocation.";
+const FLAGS_GATE_MESSAGE: &str = "<option> is not valid with `fallow flags`. Use `--ci` and `--fail-on-findings` with dead-code, architecture, duplication, health, audit, security, or bare invocation.";
 const STDOUT_REPORT_MESSAGE: &str = "`fallow <command>` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead.";
 const DOCTOR_MESSAGE: &str = "<option> is not valid with `fallow doctor`.";
 const DOCTOR_OUTPUT_FILE_MESSAGE: &str = "--output-file is not valid with `fallow doctor`; doctor is read-only and writes its report to stdout";

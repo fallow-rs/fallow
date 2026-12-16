@@ -349,7 +349,7 @@ fn audit_ignores_fail_on_findings() {
 /// The hint that follows the status line of a dead-code run that passes with
 /// findings.
 const WARN_ONLY_HINT: &str =
-    "Warnings do not change the exit code. Set a rule to `error` to fail on it.";
+    "By default, warnings do not change the exit code. Set a rule to `error` to fail on it.";
 
 fn hint_count(output: &CommandOutput) -> usize {
     output.stderr.matches(WARN_ONLY_HINT).count() + output.stdout.matches(WARN_ONLY_HINT).count()

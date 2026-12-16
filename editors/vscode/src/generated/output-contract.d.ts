@@ -3972,7 +3972,7 @@ duplication?: (CombinedDuplicationSection | null)
 diff_risk?: (DiffRiskReport | null)
 /**
  * Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,
- * `audit.failOnWarnings`) and of the `sealed` flag of each config source
+ * `audit.failOnFindings`) and of the `sealed` flag of each config source
  * between the base and the head config chain. A `relaxed` record gives a
  * `policy-relaxed` weakening signal. Absent when the change touches no
  * config file, or changes none of these values.
@@ -10202,7 +10202,7 @@ security_without_reason: boolean
  */
 export interface PolicyChange {
 /**
- * `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,
+ * `audit.failOnWeakening`, `audit.gate`, `audit.failOnFindings`,
  * `sealed`, `boundaries`, `bannedDependencies`, `rulePacks`, `rules` or
  * `overrides`.
  */

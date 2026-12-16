@@ -204,18 +204,18 @@ pub(super) fn audit_css_enabled(
     !args.flags.contains(AuditDispatchArgsFlags::NO_CSS) && config.css.unwrap_or(true)
 }
 
-/// `--fail-on-warnings` and `--no-fail-on-warnings` override
-/// `audit.failOnWarnings`.
-pub(super) fn audit_fail_on_warnings(
+/// `--fail-on-findings` and `--no-fail-on-findings` override
+/// `audit.failOnFindings`.
+pub(super) fn audit_fail_on_findings(
     config: &fallow_config::AuditConfig,
     args: &AuditDispatchArgs,
-) -> audit::FailOnWarnings {
-    match args.fail_on_warnings {
-        super::FlagOverride::Enable => audit::FailOnWarnings::Flag,
-        super::FlagOverride::Inherit if config.fail_on_warnings == Some(true) => {
-            audit::FailOnWarnings::Config
+) -> audit::FailOnFindings {
+    match args.fail_on_findings {
+        super::FlagOverride::Enable => audit::FailOnFindings::Flag,
+        super::FlagOverride::Inherit if config.fail_on_findings == Some(true) => {
+            audit::FailOnFindings::Config
         }
-        _ => audit::FailOnWarnings::Off,
+        _ => audit::FailOnFindings::Off,
     }
 }
 
