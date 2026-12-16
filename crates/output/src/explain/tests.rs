@@ -38,7 +38,6 @@ fn all_rules_walks_every_registry_in_order() {
         .chain(SECURITY_RULES)
         .chain(AUDIT_RULES)
         .chain(MUTATION_RULES)
-        .chain(REPORT_RULES)
         .map(|rule| rule.id)
         .collect();
     assert_eq!(ids, expected);

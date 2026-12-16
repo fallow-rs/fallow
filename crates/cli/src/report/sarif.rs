@@ -1106,11 +1106,6 @@ mod tests {
                 "fallow/high-cognitive-complexity",
             ),
             ("High CRAP score (critical)", "fallow/high-crap-score"),
-            (
-                "Range suppression marker",
-                "fallow/range-suppression-marker",
-            ),
-            ("Security candidate", "fallow/security-candidate"),
         ] {
             let id = native_rule_id(title);
             assert_eq!(id, expected, "{title}");

@@ -144,9 +144,6 @@ The `generated:rules` table below is regenerated from `fallow schema` by scripts
 | `diverged-clone-sibling` | - | - | `// fallow-ignore-next-line diverged-clone-sibling` | The change edits one copy of duplicated code but not its siblings |
 | `added-dependency` | - | - | - | The change adds a dependency. Config suppression only, because `package.json` cannot hold a comment: set `added-dependency` to `off` for the path in an `overrides` entry. |
 | `mutation-survived` | - | - | - | A small code change made no test fail |
-| `range-suppression-marker` | - | - | - | A saved report lists an invalid duplication suppression marker |
-| `security-candidate` | - | - | - | A saved report lists an unverified security candidate |
-| `tainted-sink` | - | - | - | A saved security candidate has no sink category |
 
 Runtime-coverage verdicts and the full security sink catalogue are listed by `fallow schema` (`rules`).
 <!-- generated:rules:end -->

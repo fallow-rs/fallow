@@ -16,15 +16,16 @@ does not. A diagnostic can have a null `default_severity`. The
 `introduced-clone-group` setting controls the audit verdict without
 emitting a separate finding. Group keys appear in `rule_groups`.
 
-The catalog adds 18 rows, including three with `command` set to `report`
-for saved diagnostics. Use `sarif_rule_ids` and `codeclimate_check_names`
-to match findings, including the CodeClimate name `fallow/flag-retirement`
-for `flag-retirement-candidate`. These arrays also cover saved reports.
-When rendering older reports, combined complexity findings now use
-`fallow/high-cyclomatic-complexity` in place of `fallow/high-complexity--<band>`.
-Optional component prop findings use `fallow/absent-component-prop` in
-place of `fallow/absent-optional-component-prop`. This matches live analysis
-([#6736](https://github.com/fallow-rs/fallow/issues/6736)).
+The catalog adds 15 rows. The CodeClimate `check_name` for flag retirement
+changes from `fallow/flag-retirement` to `fallow/flag-retirement-candidate`
+to match the SARIF `ruleId`. Update any filters on the old check name.
+
+When `fallow report --from` renders annotations as SARIF or CodeClimate,
+the title `High complexity (<band>)` for a finding that exceeds both
+thresholds maps to `fallow/high-cyclomatic-complexity` in place of
+`fallow/high-complexity--<band>`. Optional component prop findings use
+`fallow/absent-component-prop` in place of `fallow/absent-optional-component-prop`.
+These IDs match live analysis ([#6736](https://github.com/fallow-rs/fallow/issues/6736)).
 
 ## CLI command paths in v4 (2026-12-16)
 

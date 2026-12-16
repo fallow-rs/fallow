@@ -1872,15 +1872,14 @@ The document has these top-level fields:
 
 `fallow schema rules` prints the npm rule registry. It lists every
 `RuleDef` from `fallow explain`, including diagnostics with no severity
-setting. Rows with `command: "report"` identify diagnostics from saved
-reports that lack current rule metadata. A row has `configurable: true`
+setting. A row has `configurable: true`
 when `rules.<id>` accepts a severity. Group keys appear separately in
 `fallow schema` under `rule_groups`.
 A rule setting takes precedence over a group setting in the same object.
 
-The `rule_id` adds the SARIF namespace to `id`. A CodeClimate check name
-can differ from that ID. For example, the `flag-retirement-candidate` row
-lists `fallow/flag-retirement` in `codeclimate_check_names`.
+The `rule_id` adds the `fallow/` namespace to `id`. SARIF uses it as
+`ruleId` and CodeClimate as `check_name`. The `sarif_rule_ids` and
+`codeclimate_check_names` arrays list the identifiers for each format.
 If `only_rules` is present and non-null, it equals `id` and
 the listed command accepts it in `--only-rules` and `--skip-rules`.
 The CLI uses `findings[].rule` for individual findings and

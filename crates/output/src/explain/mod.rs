@@ -529,7 +529,7 @@ pub fn rule_by_id(id: &str) -> Option<&'static RuleDef> {
 }
 
 /// Every registered rule in registry order: dead-code, health, duplication,
-/// flags, security, audit, mutation and saved reports. The order is the `fallow schema`
+/// flags, security, audit and mutation. The order is the `fallow schema`
 /// `rules` order and the `fallow://rules` resource order.
 pub fn all_rules() -> impl Iterator<Item = &'static RuleDef> {
     CHECK_RULES
@@ -540,7 +540,6 @@ pub fn all_rules() -> impl Iterator<Item = &'static RuleDef> {
         .chain(SECURITY_RULES.iter())
         .chain(AUDIT_RULES.iter())
         .chain(MUTATION_RULES.iter())
-        .chain(REPORT_RULES.iter())
 }
 
 /// The command that reports the rule. Architecture rules share the
@@ -560,8 +559,6 @@ pub fn rule_command(rule: &RuleDef) -> &'static str {
         "audit"
     } else if owns(MUTATION_RULES) {
         "mutation"
-    } else if owns(REPORT_RULES) {
-        "report"
     } else if fallow_types::finding_meta::finding_meta_by_code(bare_rule_id(rule))
         .is_some_and(|meta| meta.architecture_flag().is_some())
     {
@@ -1491,34 +1488,6 @@ pub const MUTATION_RULES: &[RuleDef] = &[RuleDef {
     full: "`fallow mutation` introduces a small code change, such as replacing `>=` with `>`, and runs the tests covering that line. A survived mutant means every test still passed, showing that the test suite does not verify that behavior. CI integrations report survived mutants on changed lines as warnings (CodeClimate severity `minor`) with the mutation operator, function name, and mutant ID, without including source text. Mutants not covered by any test (`no_coverage`) are excluded. Exit codes are controlled by the mutation score gate (`--min-score` or `mutation.minScore`) and mutant coverage gate (`--min-coverage` or `mutation.minCoverage`); no `rules.*` key applies.",
     docs_path: "rules/mutation-survived",
 }];
-
-/// IDs emitted when rendering saved reports that lack current finding metadata.
-const REPORT_RULES: &[RuleDef] = &[
-    RuleDef {
-        id: "fallow/range-suppression-marker",
-        category: "Suppressions",
-        name: "Range Suppression Marker",
-        short: "A saved report lists an invalid duplication suppression marker",
-        full: "A malformed range marker suppresses nothing. Put `// fallow-ignore-start code-duplication` and `// fallow-ignore-end code-duplication` on separate lines around the duplicated code.",
-        docs_path: "rules/range-suppression-marker",
-    },
-    RuleDef {
-        id: "fallow/security-candidate",
-        category: "Security",
-        name: "Security Candidate",
-        short: "A saved report lists an unverified security candidate",
-        full: "The saved finding lacks the details needed to identify a specific security rule. Run `fallow security` on the same revision to inspect the candidate.",
-        docs_path: "rules/security-candidate",
-    },
-    RuleDef {
-        id: "fallow/tainted-sink",
-        category: "Security",
-        name: "Tainted Sink",
-        short: "A saved security candidate has no sink category",
-        full: "The saved report identifies a potential sink without a category. Run `fallow security` on the same revision to check the category and evidence.",
-        docs_path: "rules/tainted-sink",
-    },
-];
 
 macro_rules! security_catalogue_rule {
     ($id:literal, $name:literal, $cwe:literal) => {

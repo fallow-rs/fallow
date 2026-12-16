@@ -4018,7 +4018,7 @@
         "fallow/flag-retirement-candidate"
       ],
       "codeclimate_check_names": [
-        "fallow/flag-retirement"
+        "fallow/flag-retirement-candidate"
       ],
       "counts_in_total": false,
       "fixable": false,
@@ -4090,37 +4090,6 @@
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/mutation-survived/"
-    },
-    {
-      "id": "range-suppression-marker",
-      "rule_id": "fallow/range-suppression-marker",
-      "command": "report",
-      "category": "Suppressions",
-      "description": "A saved report lists an invalid duplication suppression marker",
-      "label": null,
-      "registry_index": null,
-      "lsp": false,
-      "only_rules": null,
-      "summary_label": null,
-      "summary_docs_anchor": null,
-      "sarif_rule_ids": [
-        "fallow/range-suppression-marker"
-      ],
-      "codeclimate_check_names": [
-        "fallow/range-suppression-marker"
-      ],
-      "counts_in_total": false,
-      "fixable": false,
-      "suppressible": false,
-      "suppress_comment": null,
-      "configurable": false,
-      "default_severity": null,
-      "opt_in": null,
-      "frameworks": [],
-      "note": null,
-      "license": "free",
-      "license_note": null,
-      "docs_url": "https://fallow.tools/docs/rules/range-suppression-marker/"
     },
     {
       "id": "refactoring-target",
@@ -4309,35 +4278,6 @@
       "docs_url": "https://fallow.tools/docs/rules/runtime-safe-to-delete/"
     },
     {
-      "id": "security-candidate",
-      "rule_id": "fallow/security-candidate",
-      "command": "report",
-      "category": "Security",
-      "description": "A saved report lists an unverified security candidate",
-      "label": null,
-      "registry_index": null,
-      "lsp": false,
-      "only_rules": null,
-      "summary_label": null,
-      "summary_docs_anchor": null,
-      "sarif_rule_ids": [
-        "fallow/security-candidate"
-      ],
-      "codeclimate_check_names": null,
-      "counts_in_total": false,
-      "fixable": false,
-      "suppressible": false,
-      "suppress_comment": null,
-      "configurable": false,
-      "default_severity": null,
-      "opt_in": null,
-      "frameworks": [],
-      "note": null,
-      "license": "free",
-      "license_note": null,
-      "docs_url": "https://fallow.tools/docs/rules/security-candidate/"
-    },
-    {
       "id": "shallow-directory",
       "rule_id": "fallow/shallow-directory",
       "command": "health",
@@ -4367,35 +4307,6 @@
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/shallow-directory/"
-    },
-    {
-      "id": "tainted-sink",
-      "rule_id": "fallow/tainted-sink",
-      "command": "report",
-      "category": "Security",
-      "description": "A saved security candidate has no sink category",
-      "label": null,
-      "registry_index": null,
-      "lsp": false,
-      "only_rules": null,
-      "summary_label": null,
-      "summary_docs_anchor": null,
-      "sarif_rule_ids": [
-        "fallow/tainted-sink"
-      ],
-      "codeclimate_check_names": null,
-      "counts_in_total": false,
-      "fixable": false,
-      "suppressible": false,
-      "suppress_comment": null,
-      "configurable": false,
-      "default_severity": null,
-      "opt_in": null,
-      "frameworks": [],
-      "note": null,
-      "license": "free",
-      "license_note": null,
-      "docs_url": "https://fallow.tools/docs/rules/tainted-sink/"
     }
   ]
 }

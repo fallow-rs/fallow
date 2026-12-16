@@ -24271,7 +24271,7 @@
         "fallow/flag-retirement-candidate"
       ],
       "codeclimate_check_names": [
-        "fallow/flag-retirement"
+        "fallow/flag-retirement-candidate"
       ],
       "counts_in_total": false,
       "fixable": false,
@@ -26988,131 +26988,6 @@
         "docs": "https://fallow.tools/docs/rules/mutation-survived/"
       },
       "display_label": "Survived mutants"
-    },
-    {
-      "id": "range-suppression-marker",
-      "rule_id": "fallow/range-suppression-marker",
-      "command": "report",
-      "category": "Suppressions",
-      "description": "A saved report lists an invalid duplication suppression marker",
-      "label": null,
-      "registry_index": null,
-      "lsp": false,
-      "only_rules": null,
-      "summary_label": null,
-      "summary_docs_anchor": null,
-      "sarif_rule_ids": [
-        "fallow/range-suppression-marker"
-      ],
-      "codeclimate_check_names": [
-        "fallow/range-suppression-marker"
-      ],
-      "counts_in_total": false,
-      "fixable": false,
-      "suppressible": false,
-      "suppress_comment": null,
-      "configurable": false,
-      "default_severity": null,
-      "opt_in": null,
-      "frameworks": [],
-      "note": null,
-      "license": "free",
-      "license_note": null,
-      "docs_url": "https://fallow.tools/docs/rules/range-suppression-marker/",
-      "explanation": {
-        "id": "fallow/range-suppression-marker",
-        "name": "Range Suppression Marker",
-        "summary": "A saved report lists an invalid duplication suppression marker",
-        "rationale": "A malformed range marker suppresses nothing. Put `// fallow-ignore-start code-duplication` and `// fallow-ignore-end code-duplication` on separate lines around the duplicated code.",
-        "example": null,
-        "example_files": [],
-        "example_base_files": [],
-        "how_to_fix": null,
-        "docs": "https://fallow.tools/docs/rules/range-suppression-marker/"
-      },
-      "display_label": "Range suppression marker"
-    },
-    {
-      "id": "security-candidate",
-      "rule_id": "fallow/security-candidate",
-      "command": "report",
-      "category": "Security",
-      "description": "A saved report lists an unverified security candidate",
-      "label": null,
-      "registry_index": null,
-      "lsp": false,
-      "only_rules": null,
-      "summary_label": null,
-      "summary_docs_anchor": null,
-      "sarif_rule_ids": [
-        "fallow/security-candidate"
-      ],
-      "codeclimate_check_names": null,
-      "counts_in_total": false,
-      "fixable": false,
-      "suppressible": false,
-      "suppress_comment": null,
-      "configurable": false,
-      "default_severity": null,
-      "opt_in": null,
-      "frameworks": [],
-      "note": null,
-      "license": "free",
-      "license_note": null,
-      "docs_url": "https://fallow.tools/docs/rules/security-candidate/",
-      "explanation": {
-        "id": "fallow/security-candidate",
-        "name": "Security Candidate",
-        "summary": "A saved report lists an unverified security candidate",
-        "rationale": "The saved finding lacks the details needed to identify a specific security rule. Run `fallow security` on the same revision to inspect the candidate.",
-        "example": null,
-        "example_files": [],
-        "example_base_files": [],
-        "how_to_fix": null,
-        "docs": "https://fallow.tools/docs/rules/security-candidate/"
-      },
-      "display_label": "Security candidate"
-    },
-    {
-      "id": "tainted-sink",
-      "rule_id": "fallow/tainted-sink",
-      "command": "report",
-      "category": "Security",
-      "description": "A saved security candidate has no sink category",
-      "label": null,
-      "registry_index": null,
-      "lsp": false,
-      "only_rules": null,
-      "summary_label": null,
-      "summary_docs_anchor": null,
-      "sarif_rule_ids": [
-        "fallow/tainted-sink"
-      ],
-      "codeclimate_check_names": null,
-      "counts_in_total": false,
-      "fixable": false,
-      "suppressible": false,
-      "suppress_comment": null,
-      "configurable": false,
-      "default_severity": null,
-      "opt_in": null,
-      "frameworks": [],
-      "note": null,
-      "license": "free",
-      "license_note": null,
-      "docs_url": "https://fallow.tools/docs/rules/tainted-sink/",
-      "explanation": {
-        "id": "fallow/tainted-sink",
-        "name": "Tainted Sink",
-        "summary": "A saved security candidate has no sink category",
-        "rationale": "The saved report identifies a potential sink without a category. Run `fallow security` on the same revision to check the category and evidence.",
-        "example": null,
-        "example_files": [],
-        "example_base_files": [],
-        "how_to_fix": null,
-        "docs": "https://fallow.tools/docs/rules/tainted-sink/"
-      },
-      "display_label": "Tainted sink"
     }
   ],
   "mcp_tools": [

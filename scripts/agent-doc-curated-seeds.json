@@ -1264,12 +1264,6 @@
     },
     {
       "section": "rules",
-      "row": "range-suppression-marker",
-      "column": "Description",
-      "seed": "A saved report lists an invalid duplication suppression marker"
-    },
-    {
-      "section": "rules",
       "row": "re-export-cycle",
       "column": "Description",
       "seed": "Two or more barrel files re-export from each other in a loop"
@@ -1330,12 +1324,6 @@
     },
     {
       "section": "rules",
-      "row": "security-candidate",
-      "column": "Description",
-      "seed": "A saved report lists an unverified security candidate"
-    },
-    {
-      "section": "rules",
       "row": "server-only-import",
       "column": "Description",
       "seed": "Client code imports a server-only module"
@@ -1369,12 +1357,6 @@
       "row": "stale-suppression",
       "column": "Description",
       "seed": "Suppression comment or tag no longer matches any finding; Fix by removing the stale suppression marker itself"
-    },
-    {
-      "section": "rules",
-      "row": "tainted-sink",
-      "column": "Description",
-      "seed": "A saved security candidate has no sink category"
     },
     {
       "section": "rules",

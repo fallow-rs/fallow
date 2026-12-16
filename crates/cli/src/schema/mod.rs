@@ -426,7 +426,7 @@ fn rule_meta(rule: &RuleDef, command: &str) -> RuleMeta {
     }
     if bare_id != "introduced-clone-group" && meta.sarif_rule_ids.is_none() {
         meta.sarif_rule_ids = Some(vec![rule.id.to_owned()]);
-        if command != "security" && !matches!(bare_id, "security-candidate" | "tainted-sink") {
+        if command != "security" {
             meta.codeclimate_check_names = Some(vec![rule.id.to_owned()]);
         }
     }
@@ -608,11 +608,6 @@ fn apply_standalone_finding_meta(bare_id: &str, m: &mut RuleMeta) {
             m.note = Some(
                 "Sets the audit verdict for code-duplication groups. No separate finding uses this ID.",
             );
-        }
-        "flag-retirement-candidate" => {
-            use crate::flags_retirement_formats::{CODECLIMATE_CHECK_NAME, SARIF_RULE_ID};
-            m.sarif_rule_ids = Some(vec![SARIF_RULE_ID.to_owned()]);
-            m.codeclimate_check_names = Some(vec![CODECLIMATE_CHECK_NAME.to_owned()]);
         }
         "feature-flag" => {
             m.suppress = Some(("feature-flag", false));
@@ -1393,11 +1388,10 @@ mod tests {
                 continue;
             }
             assert_eq!(row["sarif_rule_ids"], serde_json::json!([row["rule_id"]]));
-            let expected = match row["id"].as_str().unwrap() {
-                "flag-retirement-candidate" => serde_json::json!(["fallow/flag-retirement"]),
-                "security-candidate" | "tainted-sink" => serde_json::Value::Null,
-                _ if row["command"] == "security" => serde_json::Value::Null,
-                _ => serde_json::json!([row["rule_id"]]),
+            let expected = if row["command"] == "security" {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!([row["rule_id"]])
             };
             assert_eq!(row["codeclimate_check_names"], expected, "{}", row["id"]);
         }

@@ -299,10 +299,6 @@ fn each_rule_has_an_example_or_a_reason() {
     for rule in all_rules() {
         let bare = bare_rule_id(rule);
         known.insert(bare);
-        // Only older report envelopes can produce these IDs.
-        if crate::explain::rule_command(rule) == "report" {
-            continue;
-        }
         let has_example = rule_example(rule).is_some();
         assert!(
             has_example != without.contains(bare),
