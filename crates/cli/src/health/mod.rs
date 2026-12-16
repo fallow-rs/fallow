@@ -1360,20 +1360,16 @@ pub fn blocking_findings_count(result: &HealthResult) -> usize {
 }
 
 fn has_failing_runtime_coverage(result: &HealthResult) -> bool {
+    // Signals cover every finding left after the baseline, before `--top`.
     result
         .report
         .runtime_coverage
         .as_ref()
-        .is_some_and(|report| report.findings.iter().any(is_failing_runtime_coverage))
-}
-
-fn is_failing_runtime_coverage(finding: &fallow_output::RuntimeCoverageFinding) -> bool {
-    matches!(
-        finding.verdict,
-        fallow_output::RuntimeCoverageVerdict::SafeToDelete
-            | fallow_output::RuntimeCoverageVerdict::ReviewRequired
-            | fallow_output::RuntimeCoverageVerdict::LowTraffic
-    )
+        .is_some_and(|report| {
+            report
+                .signals
+                .contains(&fallow_output::RuntimeCoverageSignal::ColdCodeDetected)
+        })
 }
 
 fn maybe_print_score_gate_note(result: &HealthResult, options: HealthPrintOptions<'_>) {
@@ -1713,7 +1709,7 @@ mod tests {
                     cloud_context: None,
                     schema_version: fallow_output::RuntimeCoverageSchemaVersion::V1,
                     verdict: fallow_output::RuntimeCoverageReportVerdict::ColdCodeDetected,
-                    signals: Vec::new(),
+                    signals: vec![fallow_output::RuntimeCoverageSignal::ColdCodeDetected],
                     summary: fx_summary(1, 0, 1, 0),
                     findings: vec![fallow_output::RuntimeCoverageFinding {
                         cloud_context: None,
