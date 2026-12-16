@@ -34,10 +34,10 @@ export const identifyD3Binaries = ({ fallowBin, mcpBin }) => ({
   mcp: identifyBinary(mcpBin),
 });
 
-export const d3Observation = (trace, graded, { expectedTool, expectedOperation }) => {
+export const d3Observation = (trace, graded, { version, expectedTool, expectedOperation }) => {
   const requests = trace.filter((entry) => entry.type === "tool_request");
   const firstTool = requests[0]?.tool ?? null;
-  const firstOperation = d3Operation(requests[0]?.args);
+  const firstOperation = d3Operation(version, firstTool, requests[0]?.args);
   return {
     firstTool,
     expectedTool,
@@ -89,6 +89,7 @@ export const compareD3 = (results) => {
       const reasons = [];
       if (row.runnerExitCode !== 0 || row.runnerError) reasons.push("runner failed");
       if (!row.modelIds.length) reasons.push("missing model ID");
+      if (mcpMetrics.blockedSafetyCalls > 0) reasons.push("blocked call");
       if (requestCount !== mcpMetrics.toolCalls) reasons.push("incomplete proxy trace");
       if (!requestCount && !mcpMetrics.toolsListBytes) reasons.push("no tool discovery");
       if (reasons.length) {
@@ -133,45 +134,55 @@ export const runD3 = (
   execute,
   identify = identifyD3Binaries,
 ) => {
-  const builds = {};
+  const builds = { v3: identify(binaries.v3), v4: identify(binaries.v4) };
+  for (const key of ["fallow", "mcp"]) {
+    if (builds.v3[key].sha256 === builds.v4[key].sha256) {
+      throw new Error(`D3 found identical ${key} binaries for v3 and v4`);
+    }
+  }
   const selected = runner === "both" ? runners : [runner];
   const results = Object.fromEntries(selected.map((name) => [name, { v3: [], v4: [] }]));
+  const gate = runner === "both" && trials === 3;
+  const report = { suite: "d3", surface: "mcp", mode: "baseline", runner, trials, builds, results };
 
   // The synchronous runner must finish every trial on v3 before v4 starts.
   for (const version of versions) {
-    builds[version] = identify(binaries[version]);
     const cases = d3Cases(version);
     for (const name of selected) {
       for (let trial = 1; trial <= trials; trial += 1) {
-        const rows = execute({
-          runner: name,
-          cases,
-          surface: "mcp",
-          mode: "baseline",
-          ...binaries[version],
-          model,
-          timeoutMs,
-        });
-        if (rows.length !== 25 || cases.some((item, index) => rows[index]?.id !== item.id)) {
-          throw new Error(`Incomplete D3 trial: ${name} ${version} ${trial}`);
+        try {
+          const rows = execute({
+            runner: name,
+            cases,
+            surface: "mcp",
+            mode: "baseline",
+            ...binaries[version],
+            model,
+            timeoutMs,
+          });
+          if (rows.length !== 25 || cases.some((item, index) => rows[index]?.id !== item.id)) {
+            throw new Error("Incomplete D3 trial");
+          }
+          results[name][version].push(...rows.map((row) => ({ ...row, trial })));
+        } catch (error) {
+          return {
+            ...report,
+            passed: false,
+            gatePassed: gate ? false : null,
+            comparisons: {},
+            failure: { runner: name, version, trial, message: error.message },
+          };
         }
-        results[name][version].push(...rows.map((row) => ({ ...row, trial })));
       }
     }
   }
   const comparisons = Object.fromEntries(selected.map((name) => [name, compareD3(results[name])]));
   const passed = selected.every((name) => comparisons[name].passed);
   return {
-    suite: "d3",
-    surface: "mcp",
-    mode: "baseline",
-    runner,
-    trials,
-    builds,
-    gatePassed: runner === "both" && trials === 3 ? passed : null,
+    ...report,
+    gatePassed: gate ? passed : null,
     passed,
     comparisons,
-    results,
   };
 };
 
@@ -184,6 +195,10 @@ export const formatD3Report = (report) => {
   for (const version of versions) {
     const { fallow, mcp } = report.builds[version];
     lines.push(`- ${version} binaries: ${fallow.version}, ${mcp.version}`);
+  }
+  if (report.failure) {
+    const { runner, version, trial, message } = report.failure;
+    lines.push(`- Invalid ${runner} ${version} trial ${trial}: ${message}`);
   }
   for (const [runner, comparison] of Object.entries(report.comparisons)) {
     lines.push("", `## ${runner} ${comparison.passed ? "PASS" : "FAIL"}`);

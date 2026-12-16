@@ -42,15 +42,18 @@ D3 MCP evaluation (25 tasks, baseline mode):
   Each directory must contain fallow and fallow-mcp. All v3 trials finish
   before v4 starts. The release gate requires both runners and 3 trials
   (default). Use --runner claude or codex or another --trials count for a
-  diagnostic comparison. A refusal after discovery removes that task and
+  diagnostic comparison. A diagnostic pass exits 0 with gatePassed set
+  to null. A refusal after discovery removes that task and
   trial from both versions. Each runner fails if v4 has more refusals than
   v3 or if more than 3 of 75 pairs are removed (4% rounded down).
   On each runner, v4 must obtain at least as many reports as v3, have no
   higher tool error rate, and choose the right tool first at least 95% of the time.
   The first call must match the reference tool and its kind, view or target
-  type where specified. A first call to code_execute misses this check.
+  type after defaults apply. A first call to code_execute misses this check.
   Each runner must report the same set of model IDs on both versions.
-  JSON includes the version and SHA-256 digest of each binary.
+  A blocked call or an incomplete trial invalidates the run.
+  JSON includes the version and SHA-256 digest of each binary. The v3 and
+  v4 builds of each executable must have different digests.
 
 Options:
   --verify-cases         Verify every case's reference sequence and negative controls

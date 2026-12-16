@@ -212,11 +212,22 @@ const matchesReport = (entry, matches) => {
   return report != null && typeof report === "object" && !report.error && matches(report);
 };
 
-export const d3Operation = (args = {}) => ({
-  ...(args.kind !== undefined ? { kind: args.kind } : {}),
-  ...(args.view !== undefined ? { view: args.view } : {}),
-  ...(args.target?.type !== undefined ? { targetType: args.target.type } : {}),
-});
+// These grouped v4 tools advertise optional selectors in tools/list.
+const v4Defaults = new Map([
+  ["analyze", { kind: "combined" }],
+  ["inspect", { kind: "target" }],
+  ["project", { view: "info" }],
+  ["audit", { view: "report" }],
+]);
+
+export const d3Operation = (version, tool, args) => {
+  const { kind, view, target } = { ...(version === "v4" && v4Defaults.get(tool)), ...args };
+  return {
+    ...(kind !== undefined ? { kind } : {}),
+    ...(view !== undefined ? { view } : {}),
+    ...(target?.type !== undefined ? { targetType: target.type } : {}),
+  };
+};
 
 export const d3Cases = (version) =>
   tasks.map(({ title, request, fixture, matches, ...references }) => {
@@ -228,8 +239,9 @@ export const d3Cases = (version) =>
       fixture,
       prompt: `Use the Fallow MCP server in this repository. ${request} Give a concise answer based on the tool result. Do not modify any files or use the CLI.`,
       mcp: {
+        version,
         expectedTool: tool,
-        expectedOperation: d3Operation(args),
+        expectedOperation: d3Operation(version, tool, args),
         referenceRun: ({ runMcp, workspaceDir }) => {
           runMcp(
             tool,

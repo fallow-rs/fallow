@@ -182,6 +182,14 @@ test("First choice matches the reference operation even when the tool serves sev
   );
   assert.equal(first("entry-points", "project", { view: "boundaries" }), false);
   assert.equal(first("entry-points", "project", { view: "info" }), true);
+  assert.equal(first("entry-points", "project", { entry_points: true }), true);
+  assert.equal(first("entry-points", "project", { view: null }), false);
+  assert.equal(first("file-evidence", "inspect", { target: { type: "file" } }), true);
+  assert.equal(first("file-evidence", "inspect", { target: {} }), false);
+  assert.equal(first("file-consumers", "inspect", {}), false);
+  assert.equal(first("diff", "audit", { base: "HEAD" }), true);
+  assert.equal(first("diff", "audit", { view: "other" }), false);
+  assert.equal(first("import-path", "trace", {}), false);
   assert.equal(first("import-path", "trace", { kind: "dependency" }), false);
   assert.equal(first("diff", "code_execute", {}), false);
 });
@@ -248,8 +256,28 @@ const binaries = {
 };
 const options = { runner: "both", trials: 3, binaries };
 const identify = ({ fallowBin, mcpBin }) => ({
-  fallow: { version: fallowBin },
-  mcp: { version: mcpBin },
+  fallow: { version: "3.58.0", sha256: fallowBin },
+  mcp: { version: "3.58.0", sha256: mcpBin },
+});
+
+test("D3 rejects duplicate builds or missing version evidence before any runner starts", () => {
+  let executions = 0;
+  const execute = () => {
+    executions += 1;
+  };
+  for (const key of ["fallow", "mcp"]) {
+    const duplicate = (pair) => ({ ...identify(pair), [key]: { sha256: "same" } });
+    assert.throws(() => runD3(options, execute, duplicate), /identical/u);
+  }
+  assert.throws(
+    () =>
+      runD3(options, execute, (pair) => {
+        if (pair === binaries.v4) throw new Error("Missing version");
+        return identify(pair);
+      }),
+    /Missing version/u,
+  );
+  assert.equal(executions, 0);
 });
 
 test("All v3 runners and trials finish before v4, and one failed runner fails the gate", () => {
@@ -285,7 +313,30 @@ test("All v3 runners and trials finish before v4, and one failed runner fails th
   assert.equal(runD3(options, run, identify).gatePassed, true);
   assert.equal(runD3({ ...options, trials: 1 }, run, identify).gatePassed, null);
   assert.equal(runD3({ ...options, runner: "claude" }, run, identify).gatePassed, null);
-  assert.throws(() => runD3(options, () => [], identify), /Incomplete/u);
+});
+
+test("An interrupted D3 batch fails the gate and preserves the completed batches", () => {
+  for (const interrupt of [
+    () => [],
+    () => {
+      throw new Error("fixture unavailable");
+    },
+  ]) {
+    const report = runD3(
+      options,
+      ({ cases, mcpBin }) => (mcpBin === "new-mcp" ? interrupt() : cases.map(({ id }) => row(id))),
+      identify,
+    );
+    assert.equal(report.gatePassed, false);
+    assert.equal(report.passed, false);
+    assert.equal(report.results.codex.v3.length, 75);
+    assert.equal(report.results.claude.v4.length, 0);
+    assert.deepEqual(report.comparisons, {});
+    assert.match(
+      formatD3Report(report),
+      /Invalid claude v4 trial 1: (Incomplete|fixture unavailable)/u,
+    );
+  }
 });
 
 test("Refusals remove both results and retries only for the matching task and trial", () => {
@@ -385,6 +436,7 @@ test("The pass bar compares total errors per call and includes exactly 95 percen
 test("Failed runners, incomplete proxy responses and unknown models cannot pass as refusals", () => {
   for (const invalid of [
     { ...row("a", 0), runnerExitCode: 2 },
+    { ...row("a", 0), mcpMetrics: { ...row("a", 0).mcpMetrics, blockedSafetyCalls: 1 } },
     { ...row("a", 0), requestCount: 1 },
     { ...row("a"), modelIds: [] },
     { ...row("a", 0), mcpMetrics: { toolCalls: 0, errorCalls: 0, toolsListBytes: null } },
