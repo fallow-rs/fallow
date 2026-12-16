@@ -74,6 +74,7 @@ This list includes commit contributors and authors of open and closed issues and
 - [DrJKL](https://github.com/DrJKL)
 - [DrJonki](https://github.com/DrJonki)
 - [Elia97](https://github.com/Elia97)
+- [emfelipe](https://github.com/emfelipe)
 - [eojoel](https://github.com/eojoel)
 - [Ericlm](https://github.com/Ericlm)
 - [esafak](https://github.com/esafak)
