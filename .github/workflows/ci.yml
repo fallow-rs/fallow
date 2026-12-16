@@ -548,6 +548,17 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Configure Docker Hub mirror
+        shell: bash
+        run: |
+          config=/etc/docker/daemon.json
+          if sudo test -f "$config"; then
+            sudo cat "$config"
+          else
+            echo '{}'
+          fi | jq -e '."registry-mirrors" |= (["https://mirror.gcr.io"] + .)' > "$RUNNER_TEMP/daemon.json"
+          sudo install -D -m 0644 "$RUNNER_TEMP/daemon.json" "$config"
+          sudo systemctl restart docker
       - name: Build image
         run: docker build -t fallow:ci .
       - name: Run version
@@ -1936,7 +1947,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-deny
+      - run: cargo deny check
 
   # cargo-fallow checks the Rust workspace: unused dependencies and files,
   # visibility, crate boundaries, complexity and duplication. The
