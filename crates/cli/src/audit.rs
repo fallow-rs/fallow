@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use fallow_config::{AuditGate, AuditWorsened, OutputFormat, PlannedAnalysis};
+use fallow_config::{AuditGate, AuditWorsened, OutputFormat};
 use fallow_engine::resolved_run::ResolvedRun;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -351,7 +351,7 @@ mod dead_code;
 use dead_code::{CheckPass, run_audit_check_and_duplication, validate_audit_type_aware_options};
 #[path = "audit_in_memory_base.rs"]
 mod in_memory_base;
-use in_memory_base::run_audit_head_analyses;
+use in_memory_base::{HeadPass, run_audit_head_analyses};
 #[path = "audit_runs.rs"]
 pub mod runs;
 
@@ -362,8 +362,8 @@ pub mod routing;
 
 use crate::report::ci::diff_filter::shared_diff;
 use fallow_engine::audit::audit_run::{
-    AuditAnalyses, AuditAnalysesView, AuditBackend, AuditManifestDeltas, AuditRun, AuditRunInput,
-    BaseCheckout, DeadCodeView, SharedDiff,
+    AuditAnalyses, AuditAnalysesView, AuditManifestDeltas, AuditRun, AuditRunInput, BaseCheckout,
+    DeadCodeView, SharedDiff,
 };
 
 // Move one pointer through each audit branch and Rayon join. Moving the
@@ -444,10 +444,8 @@ impl BaseCheckout for BaseWorktree {
     }
 }
 
-/// The CLI runners of `fallow audit`: `execute_check`, `execute_duplication` and
-/// `execute_health_in`, with baselines, type-aware analysis, runtime coverage,
-/// the reusable base worktree and the base-snapshot cache.
-struct CliAuditBackend<'a> {
+/// Retained reports, base cache and worktree inputs for a CLI audit.
+struct AuditArtifacts<'a> {
     opts: &'a AuditOptions<'a>,
     /// The resolved run of the head side.
     head: &'a ResolvedRun,
@@ -457,17 +455,18 @@ struct CliAuditBackend<'a> {
     host_root: &'a Path,
     type_aware: AuditTypeAwareOptions<'a>,
     base_ref: &'a str,
-    /// Loaded on first use, so an audit without changes reads no config.
-    workspace_patterns: OnceLock<Vec<String>>,
     /// Resolved on first use, so an audit without changes reads no config.
     base_run: OnceLock<BaseRunInputs>,
 }
 
-impl CliAuditBackend<'_> {
+impl AuditArtifacts<'_> {
     /// The `workspaces.patterns` that the base checkout and its cache key use.
     fn config_workspace_patterns(&self) -> &[String] {
-        self.workspace_patterns
-            .get_or_init(|| audit_workspace_patterns(self.opts))
+        self.head
+            .config()
+            .workspaces
+            .as_ref()
+            .map_or(&[][..], |settings| &settings.patterns)
     }
 
     fn base_run(&self) -> &BaseRunInputs {
@@ -498,7 +497,7 @@ fn run_audit_base_analyses(
     head: &ResolvedRun,
     type_aware: AuditTypeAwareOptions<'_>,
     roots: BaseAnalysisRoots<'_>,
-    focus: Option<&FxHashSet<PathBuf>>,
+    side: fallow_engine::programmatic::AuditPass<'_>,
 ) -> Result<HeadAnalyses, ExitCode> {
     let base_root = roots.base;
     // The head and base passes run at the same time, so the base pass gets
@@ -506,14 +505,13 @@ fn run_audit_base_analyses(
     let base_cache_dir = worktree_cache::cache_dir(base_root);
     let _base_parse_cache = worktree_cache::lend_to_base(opts, roots.host, base_root);
     let base_opts = base_run.options(opts, base_root, &base_run.config_path, &base_cache_dir);
-    let run = runs::worktree_run(head, base_root, opts, "--base")?;
-    let share_dead_code_parse_with_health = opts
-        .analyses
-        .flags
-        .contains(crate::audit::AuditAnalysisSelectionFlags::HEALTH)
-        && run.production_modes().dead_code_matches_health();
+    let run = side.run;
+    let focus = side.files.focus();
+    let share_dead_code_parse_with_health = side
+        .plan
+        .contains(fallow_engine::programmatic::CombinedPlan::SHARE_HEALTH);
     let pass = CheckPass {
-        run: &run,
+        run,
         changed_since: None,
         changed_files: focus,
         retain_modules_for_health: share_dead_code_parse_with_health
@@ -523,7 +521,8 @@ fn run_audit_base_analyses(
         handover: crate::check::RunHandover::default(),
         delta_duplication: None,
     };
-    let (mut check, duplication) = run_audit_check_and_duplication(&base_opts, type_aware, pass)?;
+    let (mut check, duplication) =
+        run_audit_check_and_duplication(&base_opts, type_aware, pass, side.plan)?;
     // The public-export set of the base graph is brief-only. The pass keeps
     // the graph for it, as the base options turn the brief off.
     if opts.flags.contains(AuditFlags::BRIEF)
@@ -545,7 +544,7 @@ fn run_audit_base_analyses(
     } else {
         None
     };
-    let health = run_audit_health(&base_opts, &run, None, None, shared_parse, true)?;
+    let health = run_audit_health(&base_opts, run, None, None, shared_parse, true)?;
     if let Some(check) = check.as_mut() {
         check.shared_parse = None;
     }
@@ -925,32 +924,20 @@ fn execute_audit_for_host(
     let active_head = staged.as_ref().unwrap_or(head);
     validate_audit_type_aware_options(opts, type_aware, active_head)?;
     let rule_packs = weakening::rule_pack_config(active_head);
-    let backend = CliAuditBackend {
+    let host = AuditArtifacts {
         opts,
         head: active_head,
         host_root,
         type_aware,
         base_ref: &base_ref,
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
-    let audit =
-        fallow_engine::programmatic::run_audit(fallow_engine::programmatic::PreparedAudit {
-            backend: &backend,
-            include_base_sha: true,
-            input: AuditRunInput {
-                root: opts.root,
-                gate: opts.gate,
-                worsened: opts.worsened,
-                fail_on_warnings: opts.fail_on_warnings.is_on(),
-                gate_test_files: opts.flags.contains(AuditFlags::GATE_TEST_FILES),
-                base_ref: &base_ref,
-                cache_dir: Some(opts.cache_dir),
-                changed_files,
-                inherited_base_refs: &inherited_refs,
-                compare_line_counts: opts.flags.contains(AuditFlags::FILE_LINES_CHECK),
-            },
-        })?;
+    let options = opts.engine_options();
+    let audit = fallow_engine::programmatic::run_audit(host.prepared(
+        &options,
+        changed_files,
+        &inherited_refs,
+    ))?;
     let Some(run) = audit.comparison else {
         return Ok(empty_audit_result(
             base_ref,
@@ -1176,10 +1163,9 @@ pub fn create_audit_review_benchmark_corpus(
     let run = runs::options_run(&opts)?;
     let mut head = run_audit_head_analyses(
         &opts,
-        &run,
+        HeadPass::new(&opts, &run, &changed_files),
         AuditTypeAwareOptions::default(),
         None,
-        &changed_files,
     )?;
 
     // The benchmark targets review assembly. Keeping the duplication and health
@@ -1283,9 +1269,15 @@ pub fn benchmark_audit_analyses(
     let (head, base) = crate::run_facts::join(
         || {
             let type_aware = AuditTypeAwareOptions::default();
-            run_audit_head_analyses(&opts, &run, type_aware, None, &changed_files)
+            run_audit_head_analyses(
+                &opts,
+                HeadPass::new(&opts, &run, &changed_files),
+                type_aware,
+                None,
+            )
         },
         || {
+            let base = runs::worktree_run(&run, base_root, &opts, "--base")?;
             run_audit_base_analyses(
                 &opts,
                 &base_run,
@@ -1296,7 +1288,12 @@ pub fn benchmark_audit_analyses(
                     base: base_root,
                     base_ref: None,
                 },
-                base_focus.as_ref(),
+                fallow_engine::programmatic::AuditPass::new(
+                    &opts.engine_options(),
+                    &base,
+                    fallow_engine::programmatic::AuditFiles::Base(base_focus.as_ref()),
+                    opts.flags.contains(AuditFlags::BRIEF),
+                ),
             )
         },
     );

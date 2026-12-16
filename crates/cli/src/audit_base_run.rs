@@ -7,7 +7,7 @@ use fallow_config::AuditGate;
 use rustc_hash::FxHashSet;
 
 use super::cache::BaseKeyRequest;
-use super::{AuditOptions, CliAuditBackend};
+use super::{AuditArtifacts, AuditOptions};
 
 /// The inputs of the base pass that do not depend on the base worktree. The
 /// cache key is computed before the worktree exists, so the base pass and the
@@ -102,7 +102,7 @@ impl BaseRunInputs {
     }
 }
 
-impl CliAuditBackend<'_> {
+impl AuditArtifacts<'_> {
     /// The cache key inputs of the base pass for `base_ref` and the changed
     /// files `focus`.
     pub(super) fn base_key_request<'b>(

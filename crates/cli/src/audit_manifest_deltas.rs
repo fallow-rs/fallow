@@ -17,7 +17,7 @@ use fallow_engine::programmatic::decision_surface::DependencyAnchor;
 /// The workspace selection of the audit (`--workspace`,
 /// `--changed-workspaces`). The head run already reported an invalid
 /// selection, so an error selects every workspace.
-pub(super) fn selected_workspaces(
+fn selected_workspaces(
     opts: &AuditOptions<'_>,
     workspaces: &[WorkspaceInfo],
     ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,

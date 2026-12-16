@@ -68,7 +68,9 @@ pub(super) fn base_own_config_unused_code(
         coverage_root: None,
         ..input.options.clone()
     };
-    let subanalyses = super::run_audit_subanalyses(&options, &analysis, Some(focus), true).ok()?;
+    let subanalyses =
+        super::run_audit_subanalyses(&options, &analysis, super::AuditFiles::Base(Some(focus)))
+            .ok()?;
     let dead_code = subanalyses.dead_code?;
     Some(crate::audit::audit_run::own_config_unused_code_keys(
         &dead_code.output.results,

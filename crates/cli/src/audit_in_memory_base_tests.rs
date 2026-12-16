@@ -11,12 +11,12 @@ use rustc_hash::FxHashSet;
 
 use super::{AuditBaseSnapshotCacheKey, HeadAnalyses, InMemoryBaseResult};
 use crate::audit::{
-    AuditAnalysisSelection, AuditOptions, AuditTypeAwareOptions, CliAuditBackend, FailOnWarnings,
+    AuditAnalysisSelection, AuditArtifacts, AuditOptions, AuditTypeAwareOptions, FailOnWarnings,
     WeakeningGate, base_run::BaseRunInputs, runs,
 };
 
 fn run_head_with_in_memory_base(
-    backend: &CliAuditBackend<'_>,
+    backend: &AuditArtifacts<'_>,
     input: &AuditRunInput<'_>,
 ) -> InMemoryBaseResult<HeadAnalyses, AuditBaseSnapshotCacheKey, std::process::ExitCode> {
     fallow_engine::thread_pool::in_audit_pool(|| {
@@ -131,12 +131,14 @@ fn test_audit_options<'a>(
 }
 
 fn run_worktree_snapshot(
-    backend: &CliAuditBackend<'_>,
+    backend: &AuditArtifacts<'_>,
     root: &Path,
     base_ref: &str,
     changed_files: &FxHashSet<PathBuf>,
 ) -> AuditKeySnapshot {
     let focus = base_focus_files(changed_files, &[]);
+    let options = backend.opts.engine_options();
+    let backend = backend.prepared(&options, FxHashSet::default(), &[]);
     let checkout = backend
         .create_base_checkout(base_ref, None)
         .expect("base worktree should be created");
@@ -184,13 +186,12 @@ fn run_in_memory_check(
     AuditKeySnapshot,
 ) {
     let head = runs::options_run(opts).expect("resolved run should load");
-    let backend = CliAuditBackend {
+    let backend = AuditArtifacts {
         opts,
         head: &head,
         host_root: root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref,
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     let input = AuditRunInput {
@@ -364,13 +365,12 @@ fn in_memory_base_falls_back_when_base_file_is_minified_generated_js() {
     let cache_dir = root.join(".fallow-cache");
     let opts = test_audit_options(&root, &config_path, &cache_dir);
     let head = runs::options_run(&opts).expect("resolved run should load");
-    let backend = CliAuditBackend {
+    let backend = AuditArtifacts {
         opts: &opts,
         head: &head,
         host_root: &root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref: "HEAD~1",
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     let input = AuditRunInput {
@@ -431,13 +431,12 @@ fn in_memory_base_falls_back_on_storybook_config_edit() {
     let cache_dir = root.join(".fallow-cache");
     let opts = test_audit_options(&root, &config_path, &cache_dir);
     let head = runs::options_run(&opts).expect("resolved run should load");
-    let backend = CliAuditBackend {
+    let backend = AuditArtifacts {
         opts: &opts,
         head: &head,
         host_root: &root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref: "HEAD~1",
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     let input = AuditRunInput {
@@ -485,13 +484,12 @@ fn in_memory_base_falls_back_on_symlink_alias_and_base_symlink_mode() {
     let cache_dir = root.join(".fallow-cache");
     let opts = test_audit_options(&root, &config_path, &cache_dir);
     let head = runs::options_run(&opts).expect("resolved run should load");
-    let backend = CliAuditBackend {
+    let backend = AuditArtifacts {
         opts: &opts,
         head: &head,
         host_root: &root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref: "HEAD~1",
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     let input = AuditRunInput {
@@ -568,13 +566,12 @@ fn in_memory_base_falls_back_on_deleted_or_added_imported_doc() {
     let cache_dir = root.join(".fallow-cache");
     let opts = test_audit_options(&root, &config_path, &cache_dir);
     let head = runs::options_run(&opts).expect("resolved run should load");
-    let backend = CliAuditBackend {
+    let backend = AuditArtifacts {
         opts: &opts,
         head: &head,
         host_root: &root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref: "HEAD~1",
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     let input = AuditRunInput {
@@ -773,13 +770,12 @@ fn in_memory_base_declines_diverged_base_and_disallowed_modes_before_head() {
     let cache_dir = root.join(".fallow-cache");
     let opts = test_audit_options(&root, &config_path, &cache_dir);
     let head = runs::options_run(&opts).expect("resolved run should load");
-    let backend = CliAuditBackend {
+    let backend = AuditArtifacts {
         opts: &opts,
         head: &head,
         host_root: &root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref: "main",
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     let input = AuditRunInput {
@@ -807,13 +803,12 @@ fn in_memory_base_declines_diverged_base_and_disallowed_modes_before_head() {
         .analyses
         .flags
         .without(crate::audit::AuditAnalysisSelectionFlags::HEALTH);
-    let no_health_backend = CliAuditBackend {
+    let no_health_backend = AuditArtifacts {
         opts: &no_health_opts,
         head: &head,
         host_root: &root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref: "HEAD~1",
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     let no_health_input = AuditRunInput {
@@ -835,13 +830,12 @@ fn in_memory_base_declines_scoped_non_source_and_ignore_exports_used_in_file() {
     let mut opts = test_audit_options(&root, &config_path, &cache_dir);
     let head = runs::options_run(&opts).expect("resolved run should load");
 
-    let backend = CliAuditBackend {
+    let backend = AuditArtifacts {
         opts: &opts,
         head: &head,
         host_root: &root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref: "HEAD",
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     let pkg_changed: FxHashSet<PathBuf> = std::iter::once(root.join("package.json")).collect();
@@ -864,13 +858,12 @@ fn in_memory_base_declines_scoped_non_source_and_ignore_exports_used_in_file() {
     );
 
     opts.scope = Some(root.join("src/index.ts"));
-    let scoped_backend = CliAuditBackend {
+    let scoped_backend = AuditArtifacts {
         opts: &opts,
         head: &head,
         host_root: &root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref: "HEAD",
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     let src_changed: FxHashSet<PathBuf> = std::iter::once(root.join("src/index.ts")).collect();
@@ -900,13 +893,12 @@ fn in_memory_base_declines_scoped_non_source_and_ignore_exports_used_in_file() {
     .expect("config should write");
     opts.scope = None;
     let ignore_head = runs::options_run(&opts).expect("resolved run should load");
-    let ignore_backend = CliAuditBackend {
+    let ignore_backend = AuditArtifacts {
         opts: &opts,
         head: &ignore_head,
         host_root: &root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref: "HEAD",
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     assert!(
@@ -939,13 +931,12 @@ fn no_cache_audit_without_head_styling_findings_matches_worktree_audit() {
     opts.flags = opts.flags.with(AuditFlags::NO_CACHE);
 
     let head = runs::options_run(&opts).expect("resolved run should load");
-    let backend = CliAuditBackend {
+    let backend = AuditArtifacts {
         opts: &opts,
         head: &head,
         host_root: &root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref: "HEAD",
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     let changed_files: FxHashSet<PathBuf> = std::iter::once(root.join("src/helper.ts")).collect();
@@ -1006,13 +997,12 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
     opts.flags = opts.flags.with(AuditFlags::NO_CACHE);
 
     let head = runs::options_run(&opts).expect("resolved run should load");
-    let backend = CliAuditBackend {
+    let backend = AuditArtifacts {
         opts: &opts,
         head: &head,
         host_root: root,
         type_aware: AuditTypeAwareOptions::default(),
         base_ref: "HEAD",
-        workspace_patterns: OnceLock::new(),
         base_run: OnceLock::new(),
     };
     let input = AuditRunInput {
@@ -1040,10 +1030,9 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
     let worktree_snapshot = run_worktree_snapshot(&backend, root, "HEAD", changed_files);
     let mut worktree_analyses = super::run_audit_head_analyses_with_delta(
         &opts,
-        &head,
+        super::HeadPass::new(&opts, &head, changed_files),
         AuditTypeAwareOptions::default(),
         Some("HEAD"),
-        changed_files,
         None,
     )
     .expect("second head run should succeed");

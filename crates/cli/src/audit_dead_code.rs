@@ -87,18 +87,8 @@ pub(super) fn run_audit_check_and_duplication<'a>(
     opts: &'a AuditOptions<'a>,
     type_aware: AuditTypeAwareOptions<'a>,
     pass: CheckPass<'a>,
+    plan: fallow_engine::programmatic::CombinedPlan,
 ) -> Result<(Option<CheckResult>, Option<DuplicationResult>), ExitCode> {
-    let plan = fallow_engine::programmatic::CombinedPlan::audit_side(
-        pass.run.production_modes(),
-        opts.analyses
-            .flags
-            .contains(AuditAnalysisSelectionFlags::DEAD_CODE),
-        opts.analyses
-            .flags
-            .contains(AuditAnalysisSelectionFlags::DUPLICATION),
-        pass.retain_modules_for_health || opts.flags.contains(AuditFlags::BRIEF),
-        pass.snapshot,
-    );
     let shared = plan.shared_walk(pass.run).map(|(walked, runnable)| {
         let files = walked.files().to_vec();
         let duplication_opts =
