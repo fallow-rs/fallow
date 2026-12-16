@@ -116,3 +116,37 @@ fn unknown_callee_dynamic_command_and_shadowed_binding_are_not_recorded() {
     );
     assert!(found.is_empty(), "unexpected commands: {found:?}");
 }
+
+#[test]
+fn program_calls_capture_leading_static_arguments() {
+    let module = parse_source(
+        "import { spawn, execFile } from 'node:child_process';\n\
+         import { execa } from 'execa';\n\
+         spawn('node', ['--import', 'tsx', 'scripts/build.ts', dynamicArg, 'after']);\n\
+         execFile('tsx', ['scripts/gen.ts'] as const);\n\
+         execa('eslint', ['--plugin', 'foo', ...rest]);\n\
+         Bun.spawn(['node', 'scripts/bun-task.mjs', dynamicFlag]);\n\
+         Bun.spawnSync({ cmd: ['prettier', '--check', '.'] as const });",
+    );
+    let pairs: Vec<(&str, Vec<&str>, bool)> = module
+        .command_invocations()
+        .iter()
+        .map(|inv| {
+            (
+                inv.command.as_str(),
+                inv.args.iter().map(String::as_str).collect(),
+                inv.shell,
+            )
+        })
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("node", vec!["--import", "tsx", "scripts/build.ts"], false),
+            ("tsx", vec!["scripts/gen.ts"], false),
+            ("eslint", vec!["--plugin", "foo"], false),
+            ("node", vec!["scripts/bun-task.mjs"], false),
+            ("prettier", vec!["--check", "."], false),
+        ]
+    );
+}

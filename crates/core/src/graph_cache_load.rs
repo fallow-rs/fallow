@@ -48,9 +48,17 @@ pub fn try_load_analysis_graph_cache(
             &project.modules,
         );
         production_scope::neutralize(&mut project.modules, &excluded);
+        command_credits::synthesize_command_script_edges(
+            &mut project.modules,
+            modules,
+            input.config,
+            input.files,
+            input.workspaces,
+            &excluded,
+        );
         let mut graph = store.graph;
         let bins = &input.plugin_result.dependency_binaries;
-        credit_bin_path_references(&mut graph, modules, bins, &excluded);
+        credit_runtime_binary_uses(&mut graph, modules, bins, input.workspaces, &excluded);
         crate::graph_build::import_elision_configs::read_decorator_metadata_options(
             &mut graph,
             &input.config.root,

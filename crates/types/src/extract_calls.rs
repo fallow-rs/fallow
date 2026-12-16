@@ -11,6 +11,10 @@ pub struct CommandInvocation {
     /// The command text. For a program call this is the program name. For a
     /// shell call this is the static shell text up to the first expression.
     pub command: String,
+    /// Leading static string arguments of a program call (such as
+    /// `spawn("node", ["scripts/build.js"])` or `Bun.spawn(["tsx", "run.ts"])`).
+    /// Stops before the first non-static argument or spread. Empty for shell calls.
+    pub args: Vec<String>,
     /// True when a shell parses `command` (`exec`, `execSync`, `$` templates).
     pub shell: bool,
     /// Start byte offset of the command literal.

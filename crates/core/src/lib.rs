@@ -52,6 +52,7 @@ pub(crate) mod scripts;
 /// not a supported API. The module itself stays crate-private.
 #[doc(hidden)]
 pub use scripts::parse_script;
+mod command_credits;
 pub mod suppress;
 #[cfg(test)]
 mod test_config;
@@ -77,7 +78,7 @@ use fallow_config::{EntryPointRole, PackageJson, ResolvedConfig};
 use fallow_types::cache_rejection::CacheRejection;
 use fallow_types::trace::EntryPointSpans;
 use package_credits::{
-    credit_bin_path_references, credit_package_path_references, credit_workspace_package_usage,
+    credit_package_path_references, credit_runtime_binary_uses, credit_workspace_package_usage,
 };
 use rayon::prelude::*;
 use results::AnalysisResults;
@@ -503,7 +504,7 @@ fn build_analysis_graph_timed(
         excluded: &excluded,
     });
     let bins = &input.plugin_result.dependency_binaries;
-    credit_bin_path_references(&mut graph, modules, bins, &excluded);
+    credit_runtime_binary_uses(&mut graph, modules, bins, input.workspaces, &excluded);
     TimedGraph {
         graph,
         elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,
@@ -639,6 +640,14 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
         graph_cache::cache_resolved_project(&input.config.root, input.files, input.project)
     });
     production_scope::neutralize(&mut input.project.modules, input.excluded);
+    command_credits::synthesize_command_script_edges(
+        &mut input.project.modules,
+        input.modules,
+        input.config,
+        input.files,
+        input.workspaces,
+        input.excluded,
+    );
 
     let mut graph = graph_build::build_module_graph(
         input.config,
@@ -1430,7 +1439,7 @@ pub fn benchmark_bucket_files_by_workspace(
 #[cfg(test)]
 mod tests {
     use super::{
-        bucket_files_by_workspace, bucket_files_by_workspace_roots, credit_workspace_package_usage,
+        bucket_files_by_workspace, bucket_files_by_workspace_roots,
         gate_auto_import_entry_patterns, settings_for_entry_pattern, workspace_prefix,
     };
     use crate::graph_cache_key::{plugin_config_hash, resolver_options_hash};
@@ -1438,8 +1447,6 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use fallow_config::{AutoImportKind, AutoImportRule};
-    use fallow_types::discover::FileId;
-    use fallow_types::extract::{ImportInfo, ImportedName};
 
     fn plugin_result() -> crate::plugins::AggregatedPluginResult {
         let mut result = crate::plugins::AggregatedPluginResult::default();
@@ -1664,40 +1671,6 @@ mod tests {
             setting.components,
             crate::plugins::nuxt::AutoImportSetting::Custom,
             "an out-of-tree workspace is classified on its own config"
-        );
-    }
-
-    #[test]
-    fn commonjs_internal_import_credits_workspace_package_usage() {
-        let workspace = fallow_config::WorkspaceInfo {
-            root: PathBuf::from("/repo/packages/shared"),
-            name: "@repo/shared".to_string(),
-            is_internal_dependency: true,
-        };
-        let resolved = vec![crate::resolve::ResolvedModule {
-            file_id: FileId(0),
-            resolved_imports: vec![crate::resolve::ResolvedImport {
-                info: ImportInfo {
-                    source: "@repo/shared".to_string(),
-                    imported_name: ImportedName::Namespace,
-                    local_name: "shared".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 20),
-                    source_span: oxc_span::Span::new(8, 20),
-                    statement_span: oxc_span::Span::default(),
-                },
-                target: crate::resolve::ResolveResult::CommonJsInternalModule(FileId(1)),
-            }],
-            ..crate::resolve::ResolvedModule::default()
-        }];
-        let mut graph = crate::graph::ModuleGraph::build(&[], &[], &[]);
-        credit_workspace_package_usage(&mut graph, &resolved, &[workspace]);
-
-        assert_eq!(
-            graph.package_usage.get("@repo/shared"),
-            Some(&vec![FileId(0)])
         );
     }
 

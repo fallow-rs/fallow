@@ -10,6 +10,8 @@ mod bom_package_json;
 mod command_file_references;
 #[path = "integration_test/common.rs"]
 mod common;
+#[path = "integration_test/process_command_credits.rs"]
+mod process_command_credits;
 use common::analyze as run;
 #[path = "integration_test/fixture_file_exports.rs"]
 mod fixture_file_exports;
