@@ -345,10 +345,16 @@ fn health_summary_reads_the_sections_member() {
     assert!(!out.contains("No functions exceed"), "{out}");
     assert!(!out.contains("The count includes"), "{out}");
 
+    // A run that lists the section and no finding, with a function that the
+    // baseline does not accept: `--top 0` cut the list.
     env["sections"] = serde_json::json!(["complexity", "vital-signs", "hotspots"]);
     let out = render_health_summary(&env);
+    assert!(out.contains("**3 functions exceed thresholds**"), "{out}");
+
+    env["summary"]["baseline_staleness"]["remaining_findings"] = serde_json::json!(0);
+    let out = render_health_summary(&env);
     assert!(
-        out.contains("**No functions exceed complexity thresholds**"),
+        out.contains("**No new functions exceed complexity thresholds (3 in the baseline)**"),
         "{out}"
     );
 }

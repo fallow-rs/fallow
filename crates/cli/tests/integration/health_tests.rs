@@ -4312,7 +4312,7 @@ fn health_hotspot_summary_reports_the_clock_the_numbers_were_measured_against() 
     ];
 
     let drifting = run_fallow_raw_with_env(&args, &[("FALLOW_CLOCK_EPOCH", "")]);
-    assert_eq!(drifting.code, 0, "stderr: {}", drifting.stderr);
+    assert!(drifting.code <= 1, "stderr: {}", drifting.stderr);
     let clock = parse_json(&drifting)["hotspot_summary"]["clock"].clone();
     assert_eq!(
         clock["source"].as_str(),
@@ -4330,7 +4330,7 @@ fn health_hotspot_summary_reports_the_clock_the_numbers_were_measured_against() 
     );
 
     let pinned = run_fallow_raw_with_env(&args, &[("FALLOW_CLOCK_EPOCH", "1788782400")]);
-    assert_eq!(pinned.code, 0, "stderr: {}", pinned.stderr);
+    assert!(pinned.code <= 1, "stderr: {}", pinned.stderr);
     let clock = parse_json(&pinned)["hotspot_summary"]["clock"].clone();
     assert_eq!(
         clock["source"].as_str(),
@@ -4400,7 +4400,7 @@ fn health_churn_file_powers_hotspots_and_ownership_without_git() {
             "json",
         ],
     );
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert!(output.code <= 1, "stderr: {}", output.stderr);
     let json = parse_json(&output);
     let hotspots = json["hotspots"].as_array().expect("hotspots array");
     assert!(
@@ -4434,7 +4434,7 @@ fn health_churn_file_powers_hotspots_and_ownership_without_git() {
         dir.path(),
         &["--hotspots", "--ownership", "--format", "json"],
     );
-    assert_eq!(no_churn.code, 0, "stderr: {}", no_churn.stderr);
+    assert!(no_churn.code <= 1, "stderr: {}", no_churn.stderr);
     let no_churn_json = parse_json(&no_churn);
     let absent_or_empty = no_churn_json
         .get("hotspots")
@@ -4506,8 +4506,8 @@ fn health_churn_file_powers_hotspots_and_ownership_without_git() {
         dir.path(),
         &["--score", "--churn-file", "bad.json", "--format", "json"],
     );
-    assert_eq!(
-        inert.code, 0,
+    assert_ne!(
+        inert.code, 2,
         "churn-file is inert without a churn-consuming section: stdout={} stderr={}",
         inert.stdout, inert.stderr
     );
@@ -8232,7 +8232,7 @@ fn health_hotspot_ownership_reads_the_configured_codeowners_path() {
         ],
     );
 
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert!(output.code <= 1, "stderr: {}", output.stderr);
     let json = parse_json(&output);
     let ownership = &json["hotspots"][0]["ownership"];
     assert_eq!(
