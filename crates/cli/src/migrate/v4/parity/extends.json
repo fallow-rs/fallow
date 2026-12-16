@@ -20,7 +20,6 @@
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
         "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
-        "Unknown rule rules.test-only-exports. Suggested replacement: test-only-export. Check the severity before you write.",
         "Rule defaults can change in v4. Use --preserve-v3-defaults to keep v3 defaults."
       ],
       "exit_code": 0,
@@ -45,8 +44,7 @@
       ],
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
-        "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
-        "Unknown rule rules.test-only-exports. Suggested replacement: test-only-export. Check the severity before you write."
+        "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off."
       ],
       "exit_code": 0,
       "type_aware": {

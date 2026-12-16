@@ -30,12 +30,13 @@ pub(super) fn correct_rules(
         .cloned()
         .collect();
     for key in unknown {
-        let suggested = replacement_rule_code(&key)
+        let replacement = replacement_rule_code(&key);
+        let suggested = replacement
             .or_else(|| closest_rule_name(&key))
             .ok_or_else(|| {
                 format!("Unknown rule {context}.{key}. Correct or remove it before migration.")
             })?;
-        if replacement_rule_code(&key).is_some() && rules.get(suggested) == rules.get(&key) {
+        if replacement.is_some() && rules.get(suggested) == rules.get(&key) {
             rules.remove(&key);
             continue;
         }
@@ -46,7 +47,9 @@ pub(super) fn correct_rules(
         }
         let severity = rules.remove(&key).ok_or("Missing rule")?;
         rules.insert(suggested.into(), severity);
-        notes.push(format!("Unknown rule {context}.{key}. Suggested replacement: {suggested}. Check the severity before you write."));
+        if replacement.is_none() {
+            notes.push(format!("Unknown rule {context}.{key}. Suggested replacement: {suggested}. Check the severity before you write."));
+        }
     }
     // A v3 boundary severity applies to all three detectors. Preserve explicit
     // values when the project has already split its settings.

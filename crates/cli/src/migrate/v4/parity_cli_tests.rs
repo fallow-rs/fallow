@@ -25,6 +25,16 @@ fn shared_v4_migration_cli_reports() {
             result.stdout, result.stderr
         );
         let actual: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
-        assert_eq!(expected["output"], actual, "{name}");
+        let mut report = expected["output"].clone();
+        if !super::EMITS_V4_ENVELOPE {
+            let fields = report.as_object_mut().unwrap();
+            for key in ["protocol_version", "schema_version", "type_aware"] {
+                fields.remove(key);
+            }
+            if result.code == 0 {
+                fields.remove("exit_code");
+            }
+        }
+        assert_eq!(report, actual, "{name}");
     });
 }

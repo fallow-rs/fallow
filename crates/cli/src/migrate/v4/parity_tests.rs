@@ -23,11 +23,7 @@ fn shared_v4_migration_plans() {
                 );
             }
             Err(message) => {
-                assert_eq!(
-                    expected["exit"],
-                    fallow_output::exit_code::EXIT_INVALID_INPUT,
-                    "{name}: {message}"
-                );
+                assert_eq!(expected["exit"], 2, "{name}: {message}");
                 assert_eq!(output["message"], message, "{name}");
             }
         }
@@ -41,16 +37,31 @@ fn shared_migration_uses_the_adapter_for_branch_specific_apis() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|ext| ext == "rs") {
             let source = fs::read_to_string(&path).unwrap();
-            for api in [
-                "config",
-                "engine",
-                "types::rules",
-                "types::suppress",
-                "output::text_diff",
-            ] {
+            for token in
+                source.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | ':'))
+            {
+                let Some((name, member)) = token.split_once("::") else {
+                    continue;
+                };
+                let allowed = match name {
+                    "fallow_io" => true,
+                    "fallow_types" => member.starts_with("security_rules::"),
+                    "crate" => matches!(
+                        member.split("::").next(),
+                        Some(
+                            "regression"
+                                | "error"
+                                | "cli_args"
+                                | "DispatchContext"
+                                | "migrate"
+                                | "common"
+                        )
+                    ),
+                    _ => !name.starts_with("fallow_"),
+                };
                 assert!(
-                    !source.contains(&format!("fallow_{api}::")),
-                    "{} must use v4_support",
+                    allowed,
+                    "{} must use v4_support for {token}",
                     path.display()
                 );
             }

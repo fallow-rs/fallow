@@ -71,7 +71,7 @@ pub(super) fn validate_selection(names: &[&str], architecture: bool) -> Result<(
 pub(super) fn effective_migration_input(
     root: &Path,
     path: &Path,
-    check_inherited: &dyn Fn(&Value, &Value) -> Result<(), String>,
+    check_inherited: impl FnMut(&Value, &Value, &Path) -> Result<(), String>,
 ) -> Result<(Value, Vec<PathBuf>), String> {
     FallowConfig::migration_input(root, path, check_inherited).map_err(|e| e.to_string())
 }

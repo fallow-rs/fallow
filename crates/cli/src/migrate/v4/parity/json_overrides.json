@@ -48,8 +48,6 @@
         "Migrated security.categories.exclude to per-code `\"off\"` entries under `rules`.",
         "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` plus the included sink codes).",
         "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
-        "Unknown rule rules.private-type-leaks. Suggested replacement: private-type-leak. Check the severity before you write.",
-        "Unknown rule overrides[0].rules.test-only-exports. Suggested replacement: test-only-export. Check the severity before you write.",
         "Rule defaults can change in v4. Use --preserve-v3-defaults to keep v3 defaults.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4.",
         "src/index.ts: 1 suppression comment to update."
@@ -103,8 +101,6 @@
         "Dropped \"unknown\" from security.categories.include. It did not select a sink in v3. Graph checks are independent.",
         "Migrated security.categories.exclude to per-code `\"off\"` entries under `rules`.",
         "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` plus the included sink codes).",
-        "Unknown rule rules.private-type-leaks. Suggested replacement: private-type-leak. Check the severity before you write.",
-        "Unknown rule overrides[0].rules.test-only-exports. Suggested replacement: test-only-export. Check the severity before you write.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4.",
         "src/index.ts: 1 suppression comment to update."
       ],

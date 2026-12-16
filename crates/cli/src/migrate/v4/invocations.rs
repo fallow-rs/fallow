@@ -368,11 +368,7 @@ fn options_part<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
     &tokens[..end]
 }
 
-/// Recognize a literal selection, including a script already using v4 flags.
-pub(super) fn selects_private_leak(script: &str) -> bool {
-    if !script.contains("private-type-leak") {
-        return false;
-    }
+fn requests(script: &str, selected: impl Fn(&[Token<'_>]) -> bool) -> bool {
     let script = script.replace("\\\r\n", "").replace("\\\n", "");
     script.lines().any(|line| {
         commands(line).into_iter().any(|tokens| {
@@ -382,7 +378,22 @@ pub(super) fn selects_private_leak(script: &str) -> bool {
             if !command_position(&tokens[..start]) {
                 return false;
             }
-            let args = options_part(&tokens[start + 1..]);
+            selected(options_part(&tokens[start + 1..]))
+        })
+    })
+}
+
+pub(super) fn selects_coverage(script: &str) -> bool {
+    script.contains("--coverage-gaps")
+        && requests(script, |args| {
+            args.iter().any(|token| token.text == "--coverage-gaps")
+        })
+}
+
+/// Recognize a literal selection, including a script already using v4 flags.
+pub(super) fn selects_private_leak(script: &str) -> bool {
+    script.contains("private-type-leak")
+        && requests(script, |args| {
             args.iter().enumerate().any(|(i, token)| {
                 let item = token.text;
                 if item == "--private-type-leaks" {
@@ -396,7 +407,6 @@ pub(super) fn selects_private_leak(script: &str) -> bool {
                 value.is_some_and(private_leak_list)
             })
         })
-    })
 }
 
 pub(super) fn private_leak_list(value: &str) -> bool {

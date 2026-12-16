@@ -1305,7 +1305,11 @@ impl FallowConfig {
     pub fn migration_input(
         root: &Path,
         path: &Path,
-        check_inherited: &dyn Fn(&serde_json::Value, &serde_json::Value) -> Result<(), String>,
+        mut check_inherited: impl FnMut(
+            &serde_json::Value,
+            &serde_json::Value,
+            &Path,
+        ) -> Result<(), String>,
     ) -> Result<(serde_json::Value, Vec<PathBuf>), miette::Report> {
         let mut packages = Vec::new();
         let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(false));
@@ -1335,7 +1339,7 @@ impl FallowConfig {
             }
             let value = &source.value;
             if let Some(local) = resolver.local_values.first() {
-                check_inherited(&local.value, value)
+                check_inherited(&local.value, value, &source.path)
                     .map_err(|message| miette::miette!("{message}"))?;
             }
             let threshold = value["duplication"]["threshold"].as_f64();

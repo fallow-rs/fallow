@@ -6,7 +6,8 @@ use rustc_hash::FxHashSet;
 
 use super::files::{Edit, Plan};
 use super::invocations::{
-    Command, analysis_list, private_leak_list, rewrite_command, rule_list, selects_private_leak,
+    Command, analysis_list, private_leak_list, rewrite_command, rule_list, selects_coverage,
+    selects_private_leak,
 };
 use super::yaml_commands::{Found, command_spans};
 
@@ -41,11 +42,7 @@ fn invocation_targets(
 }
 
 /// Add the rewrites of the project files to the plan.
-pub(super) fn add(
-    plan: &mut Plan,
-    patterns: &[String],
-    private_leak_off: bool,
-) -> Result<(), String> {
+pub(super) fn add(plan: &mut Plan, patterns: &[String], disabled: &Disabled) -> Result<(), String> {
     let root = plan.root.clone();
     let targets = invocation_targets(&root, patterns);
     let mut changed = false;
@@ -74,8 +71,8 @@ pub(super) fn add(
             continue;
         }
         let mut edit = Edit::read(&root, &path)?;
-        if private_leak_off && private_leak_selection(&edit.before, kind) {
-            return Err(private_leak_conflict(&edit.path));
+        if disabled.needs_check() {
+            disabled.check(&edit.path, selections(&edit.before, kind))?;
         }
         let mut notes = Vec::new();
         let after = match kind {
@@ -110,7 +107,7 @@ pub(super) fn add(
             changed = true;
         }
     }
-    for (path, line, suggestion) in other_files(&root, candidates, &handled, private_leak_off)? {
+    for (path, line, suggestion) in other_files(&root, candidates, &handled, disabled)? {
         plan.notes.push(format!(
             "{}:{line}: left unchanged. {suggestion}",
             path.strip_prefix(&root)
@@ -135,25 +132,78 @@ enum Kind {
     GitLab,
 }
 
-fn private_leak_conflict(path: &std::path::Path) -> String {
-    let path = path.to_string_lossy().replace('\\', "/");
-    format!(
-        "{path} selects private-type-leak but rules.private-type-leak is off. Remove the selection or remove the off setting before migration."
-    )
+#[derive(Default)]
+pub(super) struct Disabled {
+    pub private_leak_off: bool,
+    pub coverage_parent: Option<String>,
 }
 
-fn private_leak_selection(source: &str, kind: Kind) -> bool {
-    if !source.contains("private-type-leak") && !matches!(kind, Kind::PackageJson) {
-        return false;
+impl Disabled {
+    fn needs_check(&self) -> bool {
+        self.private_leak_off || self.coverage_parent.is_some()
     }
+
+    fn check(&self, path: &std::path::Path, requests: Requests) -> Result<(), String> {
+        let path = path.to_string_lossy().replace('\\', "/");
+        if self.private_leak_off && requests.private_leak {
+            return Err(format!(
+                "{path} selects private-type-leak but rules.private-type-leak is off. Remove the selection or remove the off setting before migration."
+            ));
+        }
+        if requests.coverage
+            && let Some(parent) = &self.coverage_parent
+        {
+            return Err(format!(
+                "{path} uses --coverage-gaps but rules.coverage-gaps is off in {parent}. Remove the flag or remove the inherited off setting before migration."
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Requests {
+    private_leak: bool,
+    coverage: bool,
+}
+
+impl Requests {
+    fn script(&mut self, script: &str) {
+        self.private_leak |= selects_private_leak(script);
+        self.coverage |= selects_coverage(script);
+    }
+
+    fn scripts(&mut self, parent: support::yaml::YamlNode<'_>, keys: &[&str]) {
+        for key in keys {
+            if let Some(script) = parent.get(key) {
+                self.yaml(script);
+            }
+        }
+    }
+
+    fn yaml(&mut self, node: support::yaml::YamlNode<'_>) {
+        if let Some(script) = node.as_str() {
+            self.script(script);
+        } else if let Some(items) = node.as_sequence() {
+            for item in items {
+                self.yaml(item);
+            }
+        }
+    }
+}
+
+fn selections(source: &str, kind: Kind) -> Requests {
+    let mut requests = Requests::default();
     if matches!(kind, Kind::PackageJson) {
-        return script_values(source).into_iter().any(|(start, end)| {
-            serde_json::from_str::<String>(&source[start..end])
-                .is_ok_and(|script| selects_private_leak(&script))
-        });
+        for (start, end) in script_values(source) {
+            if let Ok(script) = serde_json::from_str::<String>(&source[start..end]) {
+                requests.script(&script);
+            }
+        }
+        return requests;
     }
     let Ok(document) = support::yaml::parse_with_locations(source) else {
-        return false;
+        return requests;
     };
     match kind {
         Kind::Workflow => {
@@ -164,19 +214,11 @@ fn private_leak_selection(source: &str, kind: Kind) -> bool {
                 &mut Vec::new(),
             )
             .0
-            .private_leak
+            .requests
         }
-        Kind::GitLab => gitlab_variables(source, document.root()).private_leak,
-        Kind::PackageJson => false,
+        Kind::GitLab => gitlab_variables(source, document.root()).requests,
+        Kind::PackageJson => requests,
     }
-}
-
-fn selects_private_leak_in_script(node: support::yaml::YamlNode<'_>) -> bool {
-    if let Some(script) = node.as_str() {
-        return selects_private_leak(script);
-    }
-    node.as_sequence()
-        .is_some_and(|mut items| items.any(selects_private_leak_in_script))
 }
 
 /// A note on one line of a file. Line 0 means the whole file.
@@ -492,7 +534,7 @@ fn anchored_lines(lines: &[String], notes: &mut Vec<Note>) -> FxHashSet<usize> {
 
 #[derive(Default)]
 struct CiLines {
-    private_leak: bool,
+    requests: Requests,
     headers: FxHashSet<usize>,
     inputs: Vec<Vec<usize>>,
 }
@@ -537,7 +579,7 @@ fn action_inputs(
             .flatten()
         {
             groups.headers.extend(mapping_lines(source, step));
-            groups.private_leak |= step.get("run").is_some_and(selects_private_leak_in_script);
+            groups.requests.scripts(step, &["run"]);
             let Some(uses) = step.get("uses") else {
                 continue;
             };
@@ -553,7 +595,7 @@ fn action_inputs(
             if shared.contains(&(line - 1)) {
                 continue;
             }
-            groups.private_leak |= step.get("with").is_some_and(|inputs| {
+            groups.requests.private_leak |= step.get("with").is_some_and(|inputs| {
                 selects_private_leak_in_inputs(inputs, ["issue-types", "only-rules"])
             });
             if super::action_outputs::old_pin(pin) {
@@ -585,11 +627,11 @@ fn gitlab_variables(source: &str, root: support::yaml::YamlNode<'_>) -> CiLines 
     let jobs = root.as_mapping().into_iter().flat_map(|map| map.values());
     for parent in std::iter::once(root).chain(jobs) {
         groups.headers.extend(mapping_lines(source, parent));
-        groups.private_leak |= ["script", "before_script", "after_script"]
-            .iter()
-            .any(|key| parent.get(key).is_some_and(selects_private_leak_in_script));
+        groups
+            .requests
+            .scripts(parent, &["script", "before_script", "after_script"]);
         if let Some(variables) = parent.get("variables") {
-            groups.private_leak |= selects_private_leak_in_inputs(
+            groups.requests.private_leak |= selects_private_leak_in_inputs(
                 variables,
                 ["FALLOW_ONLY_RULES", "FALLOW_ISSUE_TYPES"],
             );
@@ -877,7 +919,7 @@ fn other_files(
     root: &std::path::Path,
     candidates: Vec<std::path::PathBuf>,
     handled: &rustc_hash::FxHashSet<std::path::PathBuf>,
-    private_leak_off: bool,
+    disabled: &Disabled,
 ) -> Result<Vec<(std::path::PathBuf, usize, String)>, String> {
     let mut found = Vec::new();
     for path in candidates {
@@ -889,10 +931,10 @@ fn other_files(
             if !source.contains("fallow") || source.contains('\0') {
                 continue;
             }
-            if private_leak_off && selects_private_leak(&source) {
-                return Err(private_leak_conflict(
-                    path.strip_prefix(root).unwrap_or(&path),
-                ));
+            if disabled.needs_check() {
+                let mut requests = Requests::default();
+                requests.script(&source);
+                disabled.check(path.strip_prefix(root).unwrap_or(&path), requests)?;
             }
             for (line, suggestion) in old_selection_lines(&source) {
                 found.push((path.clone(), line, suggestion));
@@ -975,7 +1017,7 @@ mod tests {
                 Kind::GitLab,
             ),
         ] {
-            assert!(private_leak_selection(source, kind), "{source}");
+            assert!(selections(source, kind).private_leak, "{source}");
         }
         for script in [
             "fallow dead-code --skip-rules private-type-leak",
@@ -1218,7 +1260,7 @@ variables:
         .unwrap();
         std::fs::write(root.join("verify"), "fallow dupes --fail-on-issues\n").unwrap();
         let handled = FxHashSet::from_iter([root.join("package.json")]);
-        let found = other_files(root, command_files(root), &handled, false).unwrap();
+        let found = other_files(root, command_files(root), &handled, &Disabled::default()).unwrap();
         assert_eq!(
             found,
             vec![

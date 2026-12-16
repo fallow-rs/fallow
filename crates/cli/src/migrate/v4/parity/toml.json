@@ -23,7 +23,6 @@
         "No included v3 sink remains, so rules.security-sinks is off.",
         "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` plus the included sink codes).",
         "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
-        "Unknown rule rules.private-type-leaks. Suggested replacement: private-type-leak. Check the severity before you write.",
         "Rule defaults can change in v4. Use --preserve-v3-defaults to keep v3 defaults."
       ],
       "exit_code": 0,
@@ -53,8 +52,7 @@
         "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
         "Migrated security.categories.exclude to per-code `\"off\"` entries under `rules`.",
         "No included v3 sink remains, so rules.security-sinks is off.",
-        "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` plus the included sink codes).",
-        "Unknown rule rules.private-type-leaks. Suggested replacement: private-type-leak. Check the severity before you write."
+        "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` plus the included sink codes)."
       ],
       "exit_code": 0,
       "type_aware": {

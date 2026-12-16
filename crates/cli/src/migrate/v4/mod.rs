@@ -119,12 +119,36 @@ fn parse(source: &str, format: ConfigFormat) -> Result<Value, String> {
     }
 }
 
-fn effective_config(plan: &mut Plan, path: &Path, before: &Value) -> Result<Value, String> {
+fn effective_config(
+    plan: &mut Plan,
+    path: &Path,
+    before: &Value,
+) -> Result<(Value, Option<String>), String> {
     if before.get("extends").is_none() {
-        return Ok(before.clone());
+        return Ok((before.clone(), None));
     }
+    let mut disabled_in = Vec::new();
     let (merged, packages) =
-        support::effective_migration_input(&plan.root, path, &promoted::check_inherited)?;
+        support::effective_migration_input(&plan.root, path, |local, parent, source| {
+            promoted::check_inherited(local, parent)?;
+            if parent["rules"]["coverage-gaps"] == "off" {
+                disabled_in.push(
+                    source
+                        .strip_prefix(&plan.root)
+                        .unwrap_or(source)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+            Ok(())
+        })?;
+    let coverage_parent = (!disabled_in.is_empty()
+        && merged["rules"]["coverage-gaps"] == "off"
+        && before["rules"]["coverage-gaps"].is_null())
+    .then(|| disabled_in.join(", "));
+    if let Some(parent) = &coverage_parent {
+        plan.notes.push(format!("Inherited rules.coverage-gaps is off in {parent}. In v4 this also disables --coverage-gaps. Remove the setting in the extended config to keep the v3 flag behavior."));
+    }
     for package in packages {
         let shown = package.strip_prefix(&plan.root).unwrap_or(&package);
         plan.notes.push(format!(
@@ -132,7 +156,7 @@ fn effective_config(plan: &mut Plan, path: &Path, before: &Value) -> Result<Valu
             shown.display()
         ));
     }
-    Ok(merged)
+    Ok((merged, coverage_parent))
 }
 
 fn plan_without_config(
@@ -149,7 +173,7 @@ fn plan_without_config(
         plan.create(PathBuf::from(".fallowrc.json"), format!("{content}\n"))?;
     }
     add_regressions(&mut plan, regression)?;
-    invocation_files::add(&mut plan, &[], false)?;
+    invocation_files::add(&mut plan, &[], &invocation_files::Disabled::default())?;
     suppressions::add_edits(&mut plan, &FallowConfig::default())?;
     Ok(plan)
 }
@@ -175,7 +199,7 @@ fn plan(
         ConfigFormat::Json
     };
     let before = parse(&file.before, format)?;
-    let effective = effective_config(&mut plan, &path, &before)?;
+    let (effective, coverage_parent) = effective_config(&mut plan, &path, &before)?;
     let mut after = before.clone();
     // Strict v4 deserialization accepts only full keys. Keep the array in
     // place so the migration pins the mode even when the key list is empty.
@@ -255,7 +279,14 @@ fn plan(
         .workspaces
         .as_ref()
         .map_or(&[][..], |ws| ws.patterns.as_slice());
-    invocation_files::add(&mut plan, patterns, private_leak_off)?;
+    invocation_files::add(
+        &mut plan,
+        patterns,
+        &invocation_files::Disabled {
+            private_leak_off,
+            coverage_parent,
+        },
+    )?;
     suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
 }
