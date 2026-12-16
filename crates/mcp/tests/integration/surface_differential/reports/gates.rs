@@ -191,6 +191,29 @@ fn duplication_rule_selection() {
 }
 
 #[test]
+fn disabled_duplication_without_a_threshold_has_only_the_findings_gate() {
+    let run = fixture();
+    fs::write(
+        run.root.join(".fallowrc.json"),
+        r#"{"rules":{"code-duplication":"off"}}"#,
+    )
+    .unwrap();
+    let report = compare(
+        &run,
+        &["duplication", "--explain", "--only-rules=code-duplication"],
+        "analyze",
+        json!({"kind":"duplication","only_rules":["code-duplication"],"include_fragments":true}),
+    );
+    let gates = &report["gate_outcomes"];
+    assert_eq!(
+        gates["duplication-findings"],
+        json!({"status":"skipped","enforced":false})
+    );
+    assert!(gates.get("duplication-threshold").is_none());
+    assert_eq!(report["workspace_diagnostics"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn explain_skipped() {
     let run = fixture();
     let skipped = run.root.join("storybook-static");

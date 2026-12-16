@@ -479,8 +479,13 @@ pub fn run_cross_reference(
     files: &[DiscoveredFile],
     quiet: bool,
 ) {
-    let dupe_report = fallow_engine::programmatic::run_duplication(
+    let mut dupe_report = fallow_engine::programmatic::run_duplication(
         fallow_engine::programmatic::CrossReferenceDuplication { config, files },
+    );
+    fallow_engine::duplication::apply_clone_severities(
+        &mut dupe_report,
+        config,
+        fallow_config::CommandKind::DeadCode,
     );
     let cross_ref =
         fallow_engine::cross_reference::cross_reference(&dupe_report, unfiltered_results);

@@ -1,9 +1,10 @@
 {
   "files": {
-    ".github/workflows/check.yml": "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dupes\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dupes\n          fail-on-issues: true\n      - uses: fallow-rs/fallow@v3\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: audit\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dupes\n          fail-on-issues: false\n",
-    ".gitlab-ci.yml": "include:\n  - local: /ci/inherited.yml\n  - local: /ci/mixed.yml\nclones:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: \"dupes\"\nexplicit:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: \"dupes\"\n    FALLOW_FAIL_ON_ISSUES: \"true\"\ncombined:\n  extends: .fallow\naudit:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: audit\ndisabled:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: dupes\n    FALLOW_FAIL_ON_ISSUES: \"false\"\n",
+    ".github/workflows/check.yml": "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dupes\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dupes\n          fail-on-issues: true\n      - uses: fallow-rs/fallow@v3\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: audit\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dupes\n          fail-on-issues: false\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dupes\n          fail-on-issues: ${{ inputs.strict }}\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: ${{ matrix.command }}\n      - uses: fallow-rs/fallow@v3\n        with:\n          only: ${{ inputs.analyses }}\n      - uses: fallow-rs/fallow@v3\n        with:\n          skip: ${{ inputs.ignored }}\n      - uses: fallow-rs/fallow@v4\n      - uses: fallow-rs/fallow@v5.0.0\n",
+    ".gitlab-ci.yml": "include:\n  - local: /ci/inherited.yml\n  - local: /ci/mixed.yml\n  - local: /ci/dynamic.yml\nclones:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: \"dupes\"\nexplicit:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: \"dupes\"\n    FALLOW_FAIL_ON_ISSUES: \"true\"\ncombined:\n  extends: .fallow\naudit:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: audit\ndisabled:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: dupes\n    FALLOW_FAIL_ON_ISSUES: \"false\"\n",
     "ci/inherited.yml": "variables:\n  FALLOW_COMMAND: dead-code\n  FALLOW_FAIL_ON_ISSUES: \"false\"\nlint:\n  extends: .fallow\ndupes:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: dupes\n",
-    "ci/mixed.yml": "variables:\n  FALLOW_COMMAND: dupes\nclones:\n  extends: .fallow\nexplicit:\n  extends: .fallow\n  variables:\n    FALLOW_FAIL_ON_ISSUES: \"true\"\naudit:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: audit\ndisabled:\n  extends: .fallow\n  variables:\n    FALLOW_FAIL_ON_ISSUES: \"false\"\n"
+    "ci/dynamic.yml": "matrix:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: $COMMAND\nstrict:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: dupes\n    FALLOW_FAIL_ON_ISSUES: $STRICT\nonly:\n  extends: .fallow\n  variables:\n    FALLOW_ONLY: $ANALYSES\nskip:\n  extends: .fallow\n  variables:\n    FALLOW_SKIP: $IGNORED\n",
+    "ci/mixed.yml": "variables:\n  FALLOW_COMMAND: dupes\nclones:\n  extends:\n    - .fallow\nexplicit:\n  extends: .fallow\n  variables:\n    FALLOW_FAIL_ON_ISSUES: \"true\"\naudit:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: audit\ndisabled:\n  extends: .fallow\n  variables:\n    FALLOW_FAIL_ON_ISSUES: \"false\"\n"
   },
   "default": {
     "exit": 0,
@@ -15,11 +16,15 @@
       "changes": [
         {
           "path": ".gitlab-ci.yml",
-          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -4,12 +4,12 @@\n clones:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: \"dupes\"\n+    FALLOW_COMMAND: \"duplication\"\n explicit:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: \"dupes\"\n-    FALLOW_FAIL_ON_ISSUES: \"true\"\n+    FALLOW_COMMAND: \"duplication\"\n+    FALLOW_FINDINGS_GATE: \"true\"\n combined:\n   extends: .fallow\n audit:\n@@ -19,5 +19,5 @@\n disabled:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: dupes\n-    FALLOW_FAIL_ON_ISSUES: \"false\"\n+    FALLOW_COMMAND: duplication\n+    FALLOW_FINDINGS_GATE: \"false\"\n"
+          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -5,12 +5,12 @@\n clones:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: \"dupes\"\n+    FALLOW_COMMAND: \"duplication\"\n explicit:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: \"dupes\"\n-    FALLOW_FAIL_ON_ISSUES: \"true\"\n+    FALLOW_COMMAND: \"duplication\"\n+    FALLOW_FINDINGS_GATE: \"true\"\n combined:\n   extends: .fallow\n audit:\n@@ -20,5 +20,5 @@\n disabled:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: dupes\n-    FALLOW_FAIL_ON_ISSUES: \"false\"\n+    FALLOW_COMMAND: duplication\n+    FALLOW_FINDINGS_GATE: \"false\"\n"
         },
         {
           "path": ".github/workflows/check.yml",
-          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -3,16 +3,16 @@\n     steps:\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n+          command: duplication\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n-          fail-on-issues: true\n+          command: duplication\n+          findings-gate: true\n       - uses: fallow-rs/fallow@v3\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: audit\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n-          fail-on-issues: false\n+          command: duplication\n+          findings-gate: false\n"
+          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -3,22 +3,22 @@\n     steps:\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n+          command: duplication\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n-          fail-on-issues: true\n+          command: duplication\n+          findings-gate: true\n       - uses: fallow-rs/fallow@v3\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: audit\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n-          fail-on-issues: false\n+          command: duplication\n+          findings-gate: false\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n+          command: duplication\n           fail-on-issues: ${{ inputs.strict }}\n       - uses: fallow-rs/fallow@v3\n         with:\n"
+        },
+        {
+          "path": "ci/dynamic.yml",
+          "diff": "--- v3/ci/dynamic.yml\n+++ v4/ci/dynamic.yml\n@@ -5,7 +5,7 @@\n strict:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: dupes\n+    FALLOW_COMMAND: duplication\n     FALLOW_FAIL_ON_ISSUES: $STRICT\n only:\n   extends: .fallow\n"
         },
         {
           "path": "ci/inherited.yml",
@@ -27,21 +32,37 @@
         },
         {
           "path": "ci/mixed.yml",
-          "diff": "--- v3/ci/mixed.yml\n+++ v4/ci/mixed.yml\n@@ -1,11 +1,11 @@\n variables:\n-  FALLOW_COMMAND: dupes\n+  FALLOW_COMMAND: duplication\n clones:\n   extends: .fallow\n explicit:\n   extends: .fallow\n   variables:\n-    FALLOW_FAIL_ON_ISSUES: \"true\"\n+    FALLOW_FINDINGS_GATE: \"true\"\n audit:\n   extends: .fallow\n   variables:\n@@ -13,4 +13,4 @@\n disabled:\n   extends: .fallow\n   variables:\n-    FALLOW_FAIL_ON_ISSUES: \"false\"\n+    FALLOW_FINDINGS_GATE: \"false\"\n"
+          "diff": "--- v3/ci/mixed.yml\n+++ v4/ci/mixed.yml\n@@ -1,12 +1,12 @@\n variables:\n-  FALLOW_COMMAND: dupes\n+  FALLOW_COMMAND: duplication\n clones:\n   extends:\n     - .fallow\n explicit:\n   extends: .fallow\n   variables:\n-    FALLOW_FAIL_ON_ISSUES: \"true\"\n+    FALLOW_FINDINGS_GATE: \"true\"\n audit:\n   extends: .fallow\n   variables:\n@@ -14,4 +14,4 @@\n disabled:\n   extends: .fallow\n   variables:\n-    FALLOW_FAIL_ON_ISSUES: \"false\"\n+    FALLOW_FINDINGS_GATE: \"false\"\n"
         }
       ],
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
         "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
-        ".gitlab-ci.yml:7: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
-        ".gitlab-ci.yml:11: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
-        ".gitlab-ci.yml:14: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
+        ".gitlab-ci.yml:8: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
+        ".gitlab-ci.yml:12: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
+        ".gitlab-ci.yml:15: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
         ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
         ".github/workflows/check.yml:4: The v3 Action failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` to keep that behavior.",
         ".github/workflows/check.yml:7: The v3 Action failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` to keep that behavior.",
         ".github/workflows/check.yml:11: The v3 Action failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` to keep that behavior.",
+        ".github/workflows/check.yml:19: Check the dynamic inputs. The v3 Action failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` for those runs.",
+        ".github/workflows/check.yml:23: Check the dynamic inputs. The v3 Action failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` for those runs.",
+        ".github/workflows/check.yml:26: Check the dynamic inputs. The v3 Action failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` for those runs.",
+        ".github/workflows/check.yml:29: Check the dynamic inputs. The v3 Action failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` for those runs.",
+        ".github/workflows/check.yml:22: left unchanged. Check the expression in `fail-on-issues` and use `findings-gate`.",
+        ".github/workflows/check.yml:25: left unchanged. Check the expression in `command` and use `command`.",
+        ".github/workflows/check.yml:28: left unchanged. Check the expression in `only` and use `only-analyses`.",
+        ".github/workflows/check.yml:31: left unchanged. Check the expression in `skip` and use `skip-analyses`.",
+        "ci/dynamic.yml:4: Check the dynamic inputs. The v3 GitLab template failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` for those runs.",
+        "ci/dynamic.yml:8: Check the dynamic inputs. The v3 GitLab template failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` for those runs.",
+        "ci/dynamic.yml:13: Check the dynamic inputs. The v3 GitLab template failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` for those runs.",
+        "ci/dynamic.yml:17: Check the dynamic inputs. The v3 GitLab template failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` for those runs.",
+        "ci/dynamic.yml:4: left unchanged. Check the value of FALLOW_COMMAND and use FALLOW_COMMAND.",
+        "ci/dynamic.yml:9: left unchanged. Check the value of FALLOW_FAIL_ON_ISSUES and use FALLOW_FINDINGS_GATE.",
+        "ci/dynamic.yml:13: left unchanged. Check the value of FALLOW_ONLY and use FALLOW_ONLY_ANALYSES.",
+        "ci/dynamic.yml:17: left unchanged. Check the value of FALLOW_SKIP and use FALLOW_SKIP_ANALYSES.",
         "ci/mixed.yml:4: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
-        "ci/mixed.yml:8: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
+        "ci/mixed.yml:9: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
       ],
       "exit_code": 0,
@@ -65,11 +86,15 @@
         },
         {
           "path": ".gitlab-ci.yml",
-          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -4,12 +4,14 @@\n clones:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: \"dupes\"\n+    FALLOW_FAIL_ON_FINDINGS: \"true\"\n+    FALLOW_COMMAND: \"duplication\"\n explicit:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: \"dupes\"\n-    FALLOW_FAIL_ON_ISSUES: \"true\"\n+    FALLOW_FAIL_ON_FINDINGS: \"true\"\n+    FALLOW_COMMAND: \"duplication\"\n+    FALLOW_FINDINGS_GATE: \"true\"\n combined:\n   extends: .fallow\n audit:\n@@ -19,5 +21,5 @@\n disabled:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: dupes\n-    FALLOW_FAIL_ON_ISSUES: \"false\"\n+    FALLOW_COMMAND: duplication\n+    FALLOW_FINDINGS_GATE: \"false\"\n"
+          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -5,12 +5,14 @@\n clones:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: \"dupes\"\n+    FALLOW_FAIL_ON_FINDINGS: \"true\"\n+    FALLOW_COMMAND: \"duplication\"\n explicit:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: \"dupes\"\n-    FALLOW_FAIL_ON_ISSUES: \"true\"\n+    FALLOW_FAIL_ON_FINDINGS: \"true\"\n+    FALLOW_COMMAND: \"duplication\"\n+    FALLOW_FINDINGS_GATE: \"true\"\n combined:\n   extends: .fallow\n audit:\n@@ -20,5 +22,5 @@\n disabled:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: dupes\n-    FALLOW_FAIL_ON_ISSUES: \"false\"\n+    FALLOW_COMMAND: duplication\n+    FALLOW_FINDINGS_GATE: \"false\"\n"
         },
         {
           "path": ".github/workflows/check.yml",
-          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -3,16 +3,18 @@\n     steps:\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n+          fail-on-findings: true\n+          command: duplication\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n-          fail-on-issues: true\n+          fail-on-findings: true\n+          command: duplication\n+          findings-gate: true\n       - uses: fallow-rs/fallow@v3\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: audit\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n-          fail-on-issues: false\n+          command: duplication\n+          findings-gate: false\n"
+          "diff": "--- v3/.github/workflows/check.yml\n+++ v4/.github/workflows/check.yml\n@@ -3,22 +3,24 @@\n     steps:\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n+          fail-on-findings: true\n+          command: duplication\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n-          fail-on-issues: true\n+          fail-on-findings: true\n+          command: duplication\n+          findings-gate: true\n       - uses: fallow-rs/fallow@v3\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: audit\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n-          fail-on-issues: false\n+          command: duplication\n+          findings-gate: false\n       - uses: fallow-rs/fallow@v3\n         with:\n-          command: dupes\n+          command: duplication\n           fail-on-issues: ${{ inputs.strict }}\n       - uses: fallow-rs/fallow@v3\n         with:\n"
+        },
+        {
+          "path": "ci/dynamic.yml",
+          "diff": "--- v3/ci/dynamic.yml\n+++ v4/ci/dynamic.yml\n@@ -5,7 +5,7 @@\n strict:\n   extends: .fallow\n   variables:\n-    FALLOW_COMMAND: dupes\n+    FALLOW_COMMAND: duplication\n     FALLOW_FAIL_ON_ISSUES: $STRICT\n only:\n   extends: .fallow\n"
         },
         {
           "path": "ci/inherited.yml",
@@ -77,21 +102,37 @@
         },
         {
           "path": "ci/mixed.yml",
-          "diff": "--- v3/ci/mixed.yml\n+++ v4/ci/mixed.yml\n@@ -1,11 +1,14 @@\n variables:\n-  FALLOW_COMMAND: dupes\n+  FALLOW_COMMAND: duplication\n clones:\n+  variables:\n+    FALLOW_FAIL_ON_FINDINGS: \"true\"\n   extends: .fallow\n explicit:\n   extends: .fallow\n   variables:\n-    FALLOW_FAIL_ON_ISSUES: \"true\"\n+    FALLOW_FAIL_ON_FINDINGS: \"true\"\n+    FALLOW_FINDINGS_GATE: \"true\"\n audit:\n   extends: .fallow\n   variables:\n@@ -13,4 +16,4 @@\n disabled:\n   extends: .fallow\n   variables:\n-    FALLOW_FAIL_ON_ISSUES: \"false\"\n+    FALLOW_FINDINGS_GATE: \"false\"\n"
+          "diff": "--- v3/ci/mixed.yml\n+++ v4/ci/mixed.yml\n@@ -1,12 +1,15 @@\n variables:\n-  FALLOW_COMMAND: dupes\n+  FALLOW_COMMAND: duplication\n clones:\n+  variables:\n+    FALLOW_FAIL_ON_FINDINGS: \"true\"\n   extends:\n     - .fallow\n explicit:\n   extends: .fallow\n   variables:\n-    FALLOW_FAIL_ON_ISSUES: \"true\"\n+    FALLOW_FAIL_ON_FINDINGS: \"true\"\n+    FALLOW_FINDINGS_GATE: \"true\"\n audit:\n   extends: .fallow\n   variables:\n@@ -14,4 +17,4 @@\n disabled:\n   extends: .fallow\n   variables:\n-    FALLOW_FAIL_ON_ISSUES: \"false\"\n+    FALLOW_FINDINGS_GATE: \"false\"\n"
         }
       ],
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
         "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
-        ".gitlab-ci.yml:7: Added `FALLOW_FAIL_ON_FINDINGS: \"true\"` to fail on any clone group. This also promotes `invalid-suppression-marker` warnings to errors.",
-        ".gitlab-ci.yml:11: Added `FALLOW_FAIL_ON_FINDINGS: \"true\"` to fail on any clone group. This also promotes `invalid-suppression-marker` warnings to errors.",
-        ".gitlab-ci.yml:14: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
+        ".gitlab-ci.yml:8: Added `FALLOW_FAIL_ON_FINDINGS: \"true\"` to fail on any clone group. This also promotes `invalid-suppression-marker` and `stale-suppression` warnings to errors.",
+        ".gitlab-ci.yml:12: Added `FALLOW_FAIL_ON_FINDINGS: \"true\"` to fail on any clone group. This also promotes `invalid-suppression-marker` and `stale-suppression` warnings to errors.",
+        ".gitlab-ci.yml:15: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
         ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
-        ".github/workflows/check.yml:4: Added `fail-on-findings: true` to fail on any clone group. This also promotes `invalid-suppression-marker` warnings to errors.",
-        ".github/workflows/check.yml:7: Added `fail-on-findings: true` to fail on any clone group. This also promotes `invalid-suppression-marker` warnings to errors.",
+        ".github/workflows/check.yml:4: Added `fail-on-findings: true` to fail on any clone group. This also promotes `invalid-suppression-marker` and `stale-suppression` warnings to errors.",
+        ".github/workflows/check.yml:7: Added `fail-on-findings: true` to fail on any clone group. This also promotes `invalid-suppression-marker` and `stale-suppression` warnings to errors.",
         ".github/workflows/check.yml:11: The v3 Action failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` to keep that behavior.",
-        "ci/mixed.yml:4: Added `FALLOW_FAIL_ON_FINDINGS: \"true\"` to fail on any clone group. This also promotes `invalid-suppression-marker` warnings to errors.",
-        "ci/mixed.yml:8: Added `FALLOW_FAIL_ON_FINDINGS: \"true\"` to fail on any clone group. This also promotes `invalid-suppression-marker` warnings to errors.",
+        ".github/workflows/check.yml:19: Check the dynamic inputs. The v3 Action failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` for those runs.",
+        ".github/workflows/check.yml:23: Check the dynamic inputs. The v3 Action failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` for those runs.",
+        ".github/workflows/check.yml:26: Check the dynamic inputs. The v3 Action failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` for those runs.",
+        ".github/workflows/check.yml:29: Check the dynamic inputs. The v3 Action failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` for those runs.",
+        ".github/workflows/check.yml:22: left unchanged. Check the expression in `fail-on-issues` and use `findings-gate`.",
+        ".github/workflows/check.yml:25: left unchanged. Check the expression in `command` and use `command`.",
+        ".github/workflows/check.yml:28: left unchanged. Check the expression in `only` and use `only-analyses`.",
+        ".github/workflows/check.yml:31: left unchanged. Check the expression in `skip` and use `skip-analyses`.",
+        "ci/dynamic.yml:4: Check the dynamic inputs. The v3 GitLab template failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` for those runs.",
+        "ci/dynamic.yml:8: Check the dynamic inputs. The v3 GitLab template failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` for those runs.",
+        "ci/dynamic.yml:13: Check the dynamic inputs. The v3 GitLab template failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` for those runs.",
+        "ci/dynamic.yml:17: Check the dynamic inputs. The v3 GitLab template failed on any clone group when it checked duplication with the gate on. In v4 a group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` for those runs.",
+        "ci/dynamic.yml:4: left unchanged. Check the value of FALLOW_COMMAND and use FALLOW_COMMAND.",
+        "ci/dynamic.yml:9: left unchanged. Check the value of FALLOW_FAIL_ON_ISSUES and use FALLOW_FINDINGS_GATE.",
+        "ci/dynamic.yml:13: left unchanged. Check the value of FALLOW_ONLY and use FALLOW_ONLY_ANALYSES.",
+        "ci/dynamic.yml:17: left unchanged. Check the value of FALLOW_SKIP and use FALLOW_SKIP_ANALYSES.",
+        "ci/mixed.yml:4: Added `FALLOW_FAIL_ON_FINDINGS: \"true\"` to fail on any clone group. This also promotes `invalid-suppression-marker` and `stale-suppression` warnings to errors.",
+        "ci/mixed.yml:9: Added `FALLOW_FAIL_ON_FINDINGS: \"true\"` to fail on any clone group. This also promotes `invalid-suppression-marker` and `stale-suppression` warnings to errors.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
       ],
       "exit_code": 0,

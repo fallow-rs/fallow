@@ -217,8 +217,11 @@ Start the run when the user asks for better tests or for mutation testing. In ea
 `rules.code-duplication` defaults to `warn`. Each group uses the highest
 severity of its files. The `duplication-findings` gate counts groups at
 `error` after the baseline and suppressions. Use `--fail-on-findings` to
-promote warnings. If the rule is off or excluded, both duplication gates
-report `skipped`. Audit uses `introduced-clone-group` for the verdict.
+promote warnings. If the rule is `off` or excluded, Fallow hides its
+findings. The findings gate and any configured threshold gate report
+`skipped`. Audit uses `introduced-clone-group` for its verdict. The rule
+does not change audit, the health score or `--trace`. Use
+`duplication.ignore` to exclude files from detection.
 
 ```bash
 fallow duplication --format json --quiet

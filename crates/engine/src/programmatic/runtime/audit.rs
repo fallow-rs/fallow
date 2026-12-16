@@ -933,6 +933,7 @@ fn run_dead_code_and_duplication_with_project_artifacts(
         input.resolved,
         input.session,
         super::duplication::DuplicationRunReport {
+            command: fallow_config::CommandKind::Audit,
             report: project.duplication,
             ignored_clone_groups: project.ignored_clone_groups,
             default_ignore_skips: project.default_ignore_skips,

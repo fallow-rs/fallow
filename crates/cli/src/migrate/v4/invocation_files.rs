@@ -727,13 +727,9 @@ fn action_inputs(
                 notes.push((line,format!("The Action is pinned to `{pin}`. Use `fallow-rs/fallow@v3` or version 3.59 or newer, then repeat the migration")));
                 continue;
             }
-            groups.clone_steps.extend(CloneStep::new(
-                source,
-                step.get("with"),
-                None,
-                line,
-                Kind::Workflow,
-            ));
+            groups
+                .clone_steps
+                .extend(CloneStep::action(source, step.get("with"), line, pin));
             if let Some(inputs) = step.get("with") {
                 groups.inputs.push(mapping_lines(source, inputs));
             }
@@ -754,6 +750,23 @@ fn action_inputs(
     (groups, after)
 }
 
+/// A block list starts below the key. Add job variables next to the key
+/// so the new mapping stays outside the list.
+fn fallow_template_key(parent: support::yaml::YamlNode<'_>) -> Option<support::yaml::YamlNode<'_>> {
+    let value = parent.get("extends")?;
+    if value.as_str() != Some(".fallow")
+        && !value
+            .as_sequence()
+            .is_some_and(|mut items| items.any(|name| name.as_str() == Some(".fallow")))
+    {
+        return None;
+    }
+    parent
+        .as_mapping()?
+        .iter()
+        .find_map(|(key, _)| (key.as_str() == Some("extends")).then_some(key))
+}
+
 fn gitlab_variables(source: &str, root: support::yaml::YamlNode<'_>) -> CiLines {
     let mut groups = CiLines::default();
     let jobs = root.as_mapping().into_iter().flat_map(|map| map.values());
@@ -765,17 +778,19 @@ fn gitlab_variables(source: &str, root: support::yaml::YamlNode<'_>) -> CiLines 
             .requests
             .scripts(parent, &["script", "before_script", "after_script"]);
         let vars = parent.get("variables");
-        let template = parent.get("extends").filter(|node| {
-            node.as_str() == Some(".fallow")
-                || node
-                    .as_sequence()
-                    .is_some_and(|mut items| items.any(|name| name.as_str() == Some(".fallow")))
+        let selection = vars.and_then(|v| {
+            [
+                "FALLOW_COMMAND",
+                "FALLOW_FAIL_ON_ISSUES",
+                "FALLOW_ONLY",
+                "FALLOW_SKIP",
+            ]
+            .into_iter()
+            .find_map(|key| v.get(key))
         });
-        let command = vars.and_then(|v| v.get("FALLOW_COMMAND"));
-        let fail = vars.and_then(|v| v.get("FALLOW_FAIL_ON_ISSUES"));
         // Global variables are defaults for all jobs. A promotion there
         // would also change jobs that override the command or disable the gate.
-        let anchor = command.or(fail).or(template);
+        let anchor = selection.or_else(|| fallow_template_key(parent));
         if !global && anchor.is_some() {
             has_job = true;
         }

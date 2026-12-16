@@ -103,7 +103,7 @@ impl DuplicationRequest for PreparedDuplication<'_> {
                 delta_slot,
             } => {
                 let detector = &crate::duplication::with_stale_marker_check(self.config, config);
-                let mut analysis = match (shared_parse, changed.as_deref()) {
+                match (shared_parse, changed.as_deref()) {
                     (Some(tokens), focus) => {
                         crate::duplication::find_duplication_sharing_parse_with_delta(
                             &crate::duplication::SharedParseDuplicationRequest {
@@ -132,9 +132,7 @@ impl DuplicationRequest for PreparedDuplication<'_> {
                         detector,
                         cache,
                     ),
-                };
-                crate::effective_severity::apply_clone_severities(&mut analysis.report, config);
-                analysis
+                }
             }
         }
     }
@@ -151,13 +149,11 @@ pub struct CrossReferenceDuplication<'a> {
 impl DuplicationRequest for CrossReferenceDuplication<'_> {
     type Output = crate::duplication::DuplicationReport;
     fn execute(self) -> Self::Output {
-        let mut report = crate::duplication::find_duplication(
+        crate::duplication::find_duplication(
             &self.config.root,
             self.files,
             &self.config.duplication,
-        );
-        crate::effective_severity::apply_clone_severities(&mut report, self.config);
-        report
+        )
     }
 }
 
@@ -212,7 +208,8 @@ fn run_duplication_inner(
     resolved.ensure_not_cancelled("config load and file discovery")?;
     let session = load_duplication_session(options, resolved, run)?;
     super::dead_code::resolve_package_map_before_analysis(resolved, &session)?;
-    let mut result = run_duplication_with_session(options, resolved, &session, None, start)?;
+    let mut result =
+        run_duplication_with_session(options, resolved, &session, run.command(), start)?;
     if standalone {
         result.output.workspace_diagnostics.extend(
             crate::ignore_list_notes::duplication_ignore_diagnostics(
@@ -228,17 +225,13 @@ pub(super) fn run_duplication_with_session(
     options: &DuplicationOptions,
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
-    changed_files: Option<&FxHashSet<std::path::PathBuf>>,
+    command: fallow_config::CommandKind,
     start: Instant,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     resolved.ensure_not_cancelled("duplication detection")?;
     let duplication_config = build_duplication_config(options, &session.config().duplication);
-    let resolved_changed_files = if changed_files.is_some() {
-        None
-    } else {
-        changed_files_for_run(resolved)?
-    };
-    let global_files = changed_files.or(resolved_changed_files.as_ref());
+    let changed_files = changed_files_for_run(resolved)?;
+    let global_files = changed_files.as_ref();
     let change_scope =
         resolved.change_scope(global_files, session.config(), session.workspaces())?;
     let cache_dir = (!resolved.no_cache()).then_some(session.config().cache_dir.as_path());
@@ -261,6 +254,7 @@ pub(super) fn run_duplication_with_session(
         resolved,
         session,
         DuplicationRunReport {
+            command,
             report: analysis.report,
             ignored_clone_groups: analysis.ignored_clone_groups,
             default_ignore_skips: analysis.default_ignore_skips,
@@ -273,7 +267,9 @@ pub(super) fn run_duplication_with_session(
 
 /// The detector result that one duplication run reports.
 pub(super) struct DuplicationRunReport {
-    /// The clone groups after every filter.
+    /// Audit applies its own rule to the detected groups.
+    pub command: fallow_config::CommandKind,
+    /// The clone groups before the rule and baseline filters.
     pub report: crate::duplication::DuplicationReport,
     /// The clone groups that `duplication.ignoredClones` hid.
     pub ignored_clone_groups: Vec<crate::duplication::IgnoredCloneGroup>,
@@ -292,7 +288,8 @@ pub(super) fn run_duplication_report_with_session(
     start: Instant,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     let mut report = run_report.report;
-    // The baseline compares with the whole detector result, before the scope
+    crate::duplication::apply_clone_severities(&mut report, session.config(), run_report.command);
+    // The baseline compares with the enabled groups, before the scope
     // and `top` narrow the report, as in `fallow duplication`.
     let duplication_config = build_duplication_config(options, &session.config().duplication);
     let baseline_staleness = apply_run_duplication_baseline(
@@ -316,9 +313,12 @@ pub(super) fn run_duplication_report_with_session(
     let clones = crate::duplication::measure_clones(
         &mut report,
         session.config(),
-        options.selection.selected(),
-        duplication_config.threshold,
-        options.analysis.gates.fail_on_findings,
+        crate::duplication::CloneGatePolicy {
+            command: run_report.command,
+            selected: options.selection.selected(),
+            threshold: duplication_config.threshold,
+            promote: options.analysis.gates.fail_on_findings,
+        },
         &mut workspace_diagnostics,
     );
     if let Some(top) = options.top {
@@ -332,19 +332,7 @@ pub(super) fn run_duplication_report_with_session(
         &report,
         options.include_fragments.unwrap_or(true),
     );
-    let clone_fingerprints = payload
-        .clone_groups
-        .iter()
-        .map(|group| group.fingerprint.as_str())
-        .collect::<Vec<_>>();
-    let next_steps = build_duplication_next_steps(DuplicationNextStepsInput {
-        suggestions_enabled: suggestions_enabled(),
-        clone_fingerprints: &clone_fingerprints,
-        offer_setup: setup_pointer_applicable(root),
-        impact_digest: None,
-        audit_changed: audit_changed_applicable(root),
-        baseline_recheck: None,
-    });
+    let next_steps = duplication_next_steps(root, &payload);
     let gates = super::gates::duplication_gate_outcomes(
         &super::gates::DuplicationGateInputs {
             clones,
@@ -392,6 +380,25 @@ pub(super) fn run_duplication_report_with_session(
         threshold: duplication_config.threshold,
         ignored_clone_groups: run_report.ignored_clone_groups,
         telemetry_analysis_run_id: None,
+    })
+}
+
+fn duplication_next_steps(
+    root: &std::path::Path,
+    payload: &DuplicationReportPayload<EngineCloneMetadata>,
+) -> Vec<fallow_types::output::NextStep> {
+    let clone_fingerprints = payload
+        .clone_groups
+        .iter()
+        .map(|group| group.fingerprint.as_str())
+        .collect::<Vec<_>>();
+    build_duplication_next_steps(DuplicationNextStepsInput {
+        suggestions_enabled: suggestions_enabled(),
+        clone_fingerprints: &clone_fingerprints,
+        offer_setup: setup_pointer_applicable(root),
+        impact_digest: None,
+        audit_changed: audit_changed_applicable(root),
+        baseline_recheck: None,
     })
 }
 

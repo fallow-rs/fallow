@@ -124,9 +124,12 @@ pub(super) fn measure_clones(
     let clones = fallow_engine::duplication::measure_clones(
         report,
         config,
-        opts.overrides.rules.selected(),
-        config.duplication.threshold,
-        opts.flags.contains(DuplicationFlags::FAIL_ON_FINDINGS),
+        fallow_engine::duplication::CloneGatePolicy {
+            command: opts.run.run().command(),
+            selected: opts.overrides.rules.selected(),
+            threshold: config.duplication.threshold,
+            promote: opts.flags.contains(DuplicationFlags::FAIL_ON_FINDINGS),
+        },
         diagnostics,
     );
     if let Some(n) = opts.top {

@@ -216,7 +216,7 @@ pub(super) fn config_entry_message(kind: &WorkspaceDiagnosticKind) -> String {
             reason,
         } => super::override_glob_text::override_glob_message(pattern, files, rules, reason),
         WorkspaceDiagnosticKind::DuplicationThresholdSkipped => {
-            "Fallow did not check duplication.threshold because rules.code-duplication is off."
+            "Fallow did not check the duplication threshold because rules.code-duplication is off."
                 .to_owned()
         }
         WorkspaceDiagnosticKind::RequestedRuleOff { rule, flag } => format!(

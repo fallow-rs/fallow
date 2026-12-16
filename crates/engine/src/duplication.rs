@@ -70,8 +70,13 @@ pub(crate) fn refresh_scoped_report(report: &mut DuplicationReport, root: &Path)
 /// has no measurement, even when the report still has marker findings.
 #[derive(Clone, Copy)]
 pub enum CloneMeasurement {
+    /// Audit uses its own verdict and has no standalone clone gates.
+    Audit,
     /// The rule is off or excluded.
-    Skipped,
+    Skipped {
+        /// Only a configured threshold has a gate to skip.
+        has_threshold: bool,
+    },
     /// The run checked clone groups.
     Checked {
         /// Groups at error severity after warning promotion.
@@ -95,34 +100,54 @@ pub(crate) fn clones_disabled(config: &fallow_config::ResolvedConfig) -> bool {
         })
 }
 
+/// Settings that control the clone gates for one run.
+#[derive(Clone, Copy)]
+pub struct CloneGatePolicy {
+    /// Audit uses its own verdict.
+    pub command: fallow_config::CommandKind,
+    /// Rules selected for the duplication section.
+    pub selected: fallow_types::rules::RuleSet,
+    /// Maximum percentage of duplicated lines, if set.
+    pub threshold: Option<f64>,
+    /// Promote warnings to errors.
+    pub promote: bool,
+}
+
 /// Apply the gate policy after baseline and scope filters and before `--top`.
 pub fn measure_clones(
     report: &mut DuplicationReport,
     config: &fallow_config::ResolvedConfig,
-    selected: fallow_types::rules::RuleSet,
-    threshold: Option<f64>,
-    promote: bool,
+    policy: CloneGatePolicy,
     diagnostics: &mut Vec<fallow_config::WorkspaceDiagnostic>,
 ) -> CloneMeasurement {
     use fallow_config::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
     use fallow_types::output_dead_code::EffectiveSeverity;
-    filter_rules(report, selected, &config.root);
+    let CloneGatePolicy {
+        command,
+        selected,
+        threshold,
+        promote,
+    } = policy;
     apply_duplication_marker_severities(report, config, promote);
-    if clones_disabled(config) {
-        if threshold.is_some() {
-            diagnostics.push(
-                WorkspaceDiagnostic::new(
-                    &config.root,
-                    config.root.clone(),
-                    WorkspaceDiagnosticKind::DuplicationThresholdSkipped,
-                )
-                .into_root_relative(&config.root),
-            );
-        }
-        return CloneMeasurement::Skipped;
+    if command == fallow_config::CommandKind::Audit {
+        return CloneMeasurement::Audit;
     }
-    if !selected.contains(fallow_types::rules::Rule::CodeDuplication) {
-        return CloneMeasurement::Skipped;
+    filter_rules(report, selected, &config.root);
+    let disabled = clones_disabled(config);
+    if disabled && threshold.is_some() {
+        diagnostics.push(
+            WorkspaceDiagnostic::new(
+                &config.root,
+                config.root.clone(),
+                WorkspaceDiagnosticKind::DuplicationThresholdSkipped,
+            )
+            .into_root_relative(&config.root),
+        );
+    }
+    if disabled || !selected.contains(fallow_types::rules::Rule::CodeDuplication) {
+        return CloneMeasurement::Skipped {
+            has_threshold: threshold.is_some(),
+        };
     }
     let mut errors = 0;
     for group in &mut report.clone_groups {

@@ -1114,7 +1114,7 @@ export function process(input: string) {
         ("clone_fingerprints", "dup:aedfe2d4:2"),
         ("normalized_clone_fingerprints", "dup:6b4b42b6:2"),
     ] {
-        fs::write(&path, r#"{"entry":["src/index.ts"],"duplicates":{"mode":"weak","minTokens":10,"minLines":3,"ignoredClones":["dup:6b4b42b6:2"]},"baselines":{"dupes":"dup.json"}}"#).unwrap();
+        fs::write(&path, r#"{"entry":["src/index.ts"],"rules":{"code-duplication":"off"},"duplicates":{"mode":"weak","minTokens":10,"minLines":3,"ignoredClones":["dup:6b4b42b6:2"]},"baselines":{"dupes":"dup.json"}}"#).unwrap();
         fs::write(&baseline, serde_json::json!({(field):[key]}).to_string()).unwrap();
         let result =
             run_fallow_raw(&["migrate", "v4", "--write", "--root", root.to_str().unwrap()]);

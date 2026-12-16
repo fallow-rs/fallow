@@ -118,8 +118,39 @@ fn combined_health(root: &Path, score: bool) -> serde_json::Value {
 #[test]
 fn bare_command_and_api_combined_runner_report_the_same_health() {
     let project = create_project();
-    let root = project.path();
+    check_combined_health(project.path());
+}
 
+#[test]
+fn hidden_clone_groups_still_contribute_to_health_and_trace() {
+    let project = create_project();
+    let root = project.path();
+    for pattern in ["src/first.ts", "src/**"] {
+        let config = serde_json::json!({
+            "duplication":{"ignore":["generated/**"]},
+            "overrides":[{"files":[pattern],"rules":{"code-duplication":"off"}}]
+        });
+        write_file(&root.join(".fallowrc.json"), &config.to_string());
+        let report = check_combined_health(root);
+        let groups = report["duplication"]["findings"].as_array().unwrap();
+        assert_eq!(groups.is_empty(), pattern == "src/**");
+    }
+    let trace = parse_json(&run_fallow_raw(&[
+        "duplication",
+        "--trace",
+        "src/first.ts:3",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+        "--no-cache",
+    ]));
+    assert_eq!(trace["matched_instance"]["file"], "src/first.ts");
+    assert!(!trace["clone_groups"].as_array().unwrap().is_empty());
+}
+
+fn check_combined_health(root: &Path) -> serde_json::Value {
     let cli = run_fallow_raw(&[
         "--root",
         root.to_str().unwrap(),
@@ -128,7 +159,8 @@ fn bare_command_and_api_combined_runner_report_the_same_health() {
         "--quiet",
         "--no-cache",
     ]);
-    let cli_health = health_section(parse_json(&cli));
+    let report = parse_json(&cli);
+    let cli_health = health_section(report.clone());
 
     let api_health = combined_health(root, false);
     assert_eq!(
@@ -163,6 +195,7 @@ fn bare_command_and_api_combined_runner_report_the_same_health() {
             "health_score{field} of the combined API must match standalone fallow health"
         );
     }
+    report
 }
 
 /// Three files share one clone and `duplication.minOccurrences` is 3. The

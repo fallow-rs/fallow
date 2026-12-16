@@ -657,6 +657,11 @@ impl EditorAnalysisSession {
             &mut output.dead_code.results,
             self.inner.config(),
         );
+        fallow_engine::duplication::apply_clone_severities(
+            &mut output.duplication,
+            self.inner.config(),
+            fallow_config::CommandKind::Duplication,
+        );
         output
     }
 

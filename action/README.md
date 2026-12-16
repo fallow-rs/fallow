@@ -77,6 +77,12 @@ is `true`. Clone groups use the same severity as the CLI. Set
 `fail-on-findings: true` to pass `--fail-on-findings` and promote all
 warnings. The default is `false`.
 
+Set `rules.code-duplication` to `off` to hide clone findings and skip
+the findings gate and any configured duplication threshold gate.
+Audit uses `introduced-clone-group` for its verdict. The setting does
+not change audit, the health score or `--trace`. Use `duplication.ignore`
+to exclude files from detection.
+
 For `command: audit`, `fail-on-findings: true` fails the verdict on counted
 warnings. Each finding keeps its severity. With `fail-on-findings: false`, the Action passes
 no flag, so `audit.failOnFindings: true` in the config still applies.

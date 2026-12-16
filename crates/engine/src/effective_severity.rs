@@ -386,11 +386,16 @@ pub fn clone_group_severity(
     })
 }
 
-/// Remove disabled groups before a baseline or display limit can count them.
+/// Filter a copy of the detection output for a surface that reports
+/// `code-duplication`. Audit judges all groups with `introduced-clone-group`.
 pub fn apply_clone_severities(
     report: &mut crate::duplication::DuplicationReport,
     config: &ResolvedConfig,
+    command: fallow_config::CommandKind,
 ) {
+    if command == fallow_config::CommandKind::Audit {
+        return;
+    }
     let before = report.clone_groups.len();
     let resolve = |group: &mut crate::duplication::CloneGroup| {
         let severity = clone_group_severity(config, group, |rules| rules.code_duplication);

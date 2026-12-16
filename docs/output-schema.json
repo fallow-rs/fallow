@@ -3100,7 +3100,7 @@
               "type": "null"
             }
           ],
-          "description": "The duplication-findings gate counts clone groups at error severity.\nThe flags `--fail-on-findings` and `--ci` promote warnings to errors.\nIf the rule is off or excluded, both duplication gates are skipped.\nA failed gate stops the build only when `enforced` is true."
+          "description": "The duplication-findings gate counts clone groups at error severity.\nThe flags `--fail-on-findings` and `--ci` promote warnings to errors.\nIf the rule is off or excluded, the findings gate and any configured threshold gate are skipped.\nA failed gate stops the build only when `enforced` is true."
         },
         "request_outcomes": {
           "anyOf": [

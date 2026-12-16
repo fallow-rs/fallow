@@ -18048,7 +18048,7 @@ baseline_staleness?: (BaselineStaleness | null)
 /**
  * The duplication-findings gate counts clone groups at error severity.
  * The flags `--fail-on-findings` and `--ci` promote warnings to errors.
- * If the rule is off or excluded, both duplication gates are skipped.
+ * If the rule is off or excluded, the findings gate and any configured threshold gate are skipped.
  * A failed gate stops the build only when `enforced` is true.
  */
 gate_outcomes?: (GateOutcomes | null)

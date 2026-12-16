@@ -58,6 +58,39 @@ fn worsened() {
 }
 
 #[test]
+fn introduced_clones_use_the_audit_rule_even_when_duplication_is_off() {
+    let run = fixture();
+    for config in [
+        json!({"rules":{"code-duplication":"off","introduced-clone-group":"error"}}),
+        json!({
+            "rules":{"introduced-clone-group":"error"},
+            "overrides":[{"files":["src/b.ts"],"rules":{"code-duplication":"off"}}]
+        }),
+    ] {
+        std::fs::write(run.root.join(".fallowrc.json"), config.to_string()).unwrap();
+        let report = compare(
+            &run,
+            &[
+                "audit",
+                "--explain",
+                "--base",
+                &run.base,
+                "--only-analyses",
+                "duplication",
+            ],
+            "audit",
+            json!({"base":run.base, "only_analyses":["duplication"]}),
+        );
+        assert_eq!(report["exit_code"], 1);
+        assert_eq!(report["gate_outcomes"]["audit-verdict"]["status"], "fail");
+        assert_eq!(report["attribution"]["duplication_introduced"], 1);
+        let finding = &report["duplication"]["findings"][0];
+        assert_eq!(finding["details"]["introduced"], true);
+        assert_eq!(finding["severity"], "error");
+    }
+}
+
+#[test]
 fn only_analyses() {
     audit(
         &["--only-analyses", "health"],

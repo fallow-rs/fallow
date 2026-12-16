@@ -425,13 +425,11 @@ pub use fallow_output::duplication_threshold_outcome;
 fn add_clone_gates(gates: &mut GateOutcomes, measurement: crate::duplication::CloneMeasurement) {
     use crate::duplication::CloneMeasurement;
     match measurement {
-        CloneMeasurement::Skipped => {
-            for name in [
-                GateName::DuplicationThreshold,
-                GateName::DuplicationFindings,
-            ] {
-                gates.insert(name, GateOutcome::new(GateStatus::Skipped, false));
-            }
+        CloneMeasurement::Audit => {}
+        CloneMeasurement::Skipped { has_threshold } => {
+            let skipped = || GateOutcome::new(GateStatus::Skipped, false);
+            gates.insert(GateName::DuplicationFindings, skipped());
+            gates.insert_if(GateName::DuplicationThreshold, has_threshold.then(skipped));
         }
         CloneMeasurement::Checked {
             errors,

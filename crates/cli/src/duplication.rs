@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use fallow_config::{OutputFormat, ResolvedConfig};
 use fallow_engine::change_scope::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
+use fallow_engine::duplication::apply_clone_severities;
 use fallow_types::duplication::{DefaultIgnoreSkips, DuplicationReport};
 
 use self::baseline_file::apply_duplication_baseline;
@@ -380,10 +381,7 @@ fn execute_duplication_inner(
             },
             &config.root,
         );
-        // The trace view ran the full duplication analysis; record its find-state
-        // for telemetry before the focused early-return so the Duplication workflow's
-        // findings_present stays populated regardless of the output view (issue
-        // #1650). A trace error (exit 2) is a failed run and is left unset.
+        // Count the detected groups for telemetry only when the trace succeeds.
         let code = run_clone_trace(
             &report,
             &config.root,
@@ -401,9 +399,9 @@ fn execute_duplication_inner(
         .flags
         .contains(DuplicationFlags::RETAIN_UNFILTERED_REPORT)
         .then(|| report.clone());
-    // A global ref narrows detection itself, so the baseline sees the scoped
-    // report and records the scope. The package map scopes only the report
-    // below: the baseline compares the full report and nothing is hidden.
+    apply_clone_severities(&mut report, &config, opts.run.run().command());
+    // A global ref narrows detection. A package map narrows only the
+    // report, so the baseline sees every enabled group in that case.
     save_duplication_baseline(&report, &config, opts)?;
     let baseline_staleness =
         apply_duplication_baseline(&mut report, &config, opts, effective_changed_files)?;
