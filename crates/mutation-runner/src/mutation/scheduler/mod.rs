@@ -57,6 +57,7 @@ pub mod modes;
 mod retry_set;
 mod split;
 pub mod targets;
+mod verdict;
 mod window;
 mod worker_checks;
 use adopt::{Proven, TestIndex};
@@ -1714,15 +1715,13 @@ fn record_first_runs(
 /// changed the status, and on a large project each one cost as much as the
 /// first run. A dropped test keeps the retry: a new companion can run it.
 fn retry_of(target_full: bool, job: &Job, attempt: &Attempt) -> Retry {
-    if attempt.host_retry.is_some()
-        && !attempt.flags.contains(AttemptFlags::NO_RESULT)
-        && attempt.status != MutantStatus::Killed
-    {
-        return Retry::None;
-    }
+    // Isolation resolves the worker failure. A timeout in that worker
+    // still needs its own confirmation (#6597).
     match attempt.status {
         MutantStatus::Survived
-            if job.flags.contains(JobFlags::STATIC_MUTANT) && attempt.dropped_tests.is_empty() =>
+            if attempt.host_retry.is_some()
+                || (job.flags.contains(JobFlags::STATIC_MUTANT)
+                    && attempt.dropped_tests.is_empty()) =>
         {
             Retry::None
         }

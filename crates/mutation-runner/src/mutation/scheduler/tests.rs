@@ -3872,8 +3872,12 @@ mod adopt_tests;
 mod concurrency_tests;
 #[path = "dry_store_tests.rs"]
 mod dry_store_tests;
+#[path = "evidence_tests.rs"]
+mod evidence_tests;
 #[path = "ignore_static_tests.rs"]
 mod ignore_static_tests;
+#[path = "isolate_batch_tests.rs"]
+mod isolate_batch_tests;
 #[path = "kill_order_tests.rs"]
 mod kill_order_tests;
 #[path = "listed_files_tests.rs"]
@@ -3884,11 +3888,10 @@ mod load_resilience_tests;
 mod load_window_tests;
 #[path = "matrix_tests.rs"]
 mod matrix_tests;
-#[path = "overlay_tests.rs"]
-mod overlay_tests;
-
 #[path = "overlay_bail_tests.rs"]
 mod overlay_bail_tests;
+#[path = "overlay_tests.rs"]
+mod overlay_tests;
 #[path = "partial_kill_tests.rs"]
 mod partial_kill_tests;
 #[path = "reach_select_tests.rs"]
@@ -3911,11 +3914,7 @@ mod time_cap_tests;
 mod timeout_cause_tests;
 #[path = "timeout_check_tests.rs"]
 mod timeout_check_tests;
+#[path = "verdict_model.rs"]
+mod verdict_model;
 #[path = "worker_checks_tests.rs"]
 mod worker_checks_tests;
-
-#[path = "isolate_batch_tests.rs"]
-mod isolate_batch_tests;
-
-#[path = "evidence_tests.rs"]
-mod evidence_tests;

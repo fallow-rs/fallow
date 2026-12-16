@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicUsize;
 use super::*;
 
 /// A `RunResult` where `killer` fails with `failure_kind: "error"`.
-fn error_kill(run: &RunRequest, killer: &str, duration_ms: f64) -> Response {
+pub(super) fn error_kill(run: &RunRequest, killer: &str, duration_ms: f64) -> Response {
     let tests = run
         .test_ids
         .iter()
