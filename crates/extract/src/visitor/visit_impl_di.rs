@@ -11,6 +11,33 @@ use super::{
 };
 
 impl ModuleInfoExtractor {
+    /// The Svelte API returns its type argument directly. Other generic
+    /// functions can return a wrapper or an unrelated value.
+    pub(super) fn svelte_context_type(&self, init: &Expression<'_>) -> Option<String> {
+        let Expression::CallExpression(call) = init else {
+            return None;
+        };
+        if call.arguments.len() != 1 || !self.is_module_scope() {
+            return None;
+        }
+        let [ty] = call.type_arguments.as_ref()?.params.as_slice() else {
+            return None;
+        };
+        let Expression::Identifier(callee) = &call.callee else {
+            return None;
+        };
+        let name = callee.name.as_str();
+        if !self.imports.iter().any(|import| {
+            !import.is_type_only
+                && import.local_name == name
+                && import.source == "svelte"
+                && matches!(&import.imported_name, super::ImportedName::Named(api) if api == "getContext")
+        }) {
+            return None;
+        }
+        super::extract_type_reference_name(ty)
+    }
+
     /// Classify a call as a framework DI provide / inject site, gating each
     /// named-callee form on its import provenance. The app-level
     /// `*.provide(KEY, value)` member form is FN-preferring (no provenance gate),

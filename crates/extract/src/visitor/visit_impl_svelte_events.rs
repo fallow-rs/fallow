@@ -30,7 +30,7 @@ pub struct MarkupContext {
 
 impl MarkupContext {
     /// The script context for `name`, when no template local shadows it.
-    fn script_for(&self, name: &str) -> Option<&ScriptBindingContext> {
+    pub(super) fn script_for(&self, name: &str) -> Option<&ScriptBindingContext> {
         let script = self.script.as_deref()?;
         (!self.locals.iter().any(|local| local == name)).then_some(script)
     }

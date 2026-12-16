@@ -8,6 +8,8 @@ use semantic_attachment::{
 };
 #[path = "parse_mock_api.rs"]
 mod mock_api;
+#[path = "parse_svelte_context.rs"]
+mod svelte_context;
 use mock_api::compute_mock_api_reference_spans;
 #[path = "parse_jsdoc_visibility.rs"]
 mod jsdoc_visibility;
@@ -1406,6 +1408,7 @@ pub struct SemanticUsage {
     pub(crate) unresolved_type_names: Vec<String>,
     pub declaration_merges: Vec<fallow_types::extract::DeclarationMergeFact>,
     mock_api_reference_spans: MockApiReferenceSpans,
+    svelte_context_sites: Vec<fallow_types::extract::SvelteContextSite>,
     module_binding_reference_spans: rustc_hash::FxHashSet<Span>,
     /// The sink callee roots that resolve to a declared non-import binding.
     local_sink_callee_roots: rustc_hash::FxHashSet<Span>,
@@ -1682,6 +1685,7 @@ fn compute_semantic_usage_with_candidates(
         unresolved_type_names,
         declaration_merges: declaration_merge_facts(&semantic),
         mock_api_reference_spans,
+        svelte_context_sites: svelte_context::collect(&semantic, imports),
         module_binding_reference_spans,
         local_sink_callee_roots: local_callee_roots(&semantic, candidates.sink_callee_roots),
         local_callee_use_sites: local_callee_use_sites(&semantic, imports, &candidates.callee_uses),

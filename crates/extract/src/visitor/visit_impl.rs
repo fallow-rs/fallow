@@ -1490,7 +1490,10 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 member: expr.property.name.to_string(),
             });
         }
-        if let Some(type_name) = self.asserted_receiver_type_name(&expr.object) {
+        if let Some(type_name) = self
+            .asserted_receiver_type_name(&expr.object)
+            .or_else(|| self.svelte_context_type(&expr.object))
+        {
             self.member_accesses.push(MemberAccess {
                 object: type_name,
                 member: expr.property.name.to_string(),

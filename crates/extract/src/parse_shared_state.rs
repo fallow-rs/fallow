@@ -44,6 +44,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
             cjs_roots: extractor.has_cjs_facts() && extractor.cjs_shadowed_root_spans.is_empty(),
         },
     );
+    extractor.svelte_context_sites = std::mem::take(&mut semantic_usage.svelte_context_sites);
     extractor.mark_local_sink_callees(&semantic_usage.local_sink_callee_roots);
     extractor.split_local_callee_uses(&semantic_usage.local_callee_use_sites);
     extractor.resolve_computed_enum_key_uses(&semantic_usage.module_binding_reference_spans);

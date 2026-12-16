@@ -18,6 +18,8 @@ use crate::{MemberAccess, ModuleInfo};
 /// the visitor needs to read a call in markup the same way as in script.
 #[derive(Debug, Default, Clone)]
 pub struct ScriptBindingContext {
+    /// Instance-script locals initialized by a direct call to an imported function.
+    pub(crate) factory_bindings: FxHashMap<String, String>,
     /// Svelte `createEventDispatcher()` bindings.
     pub(crate) event_dispatch_bindings: FxHashSet<String>,
     /// Vue emit bindings: the `defineEmits()` return binding and `$emit`.
