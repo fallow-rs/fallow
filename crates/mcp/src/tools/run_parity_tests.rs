@@ -76,6 +76,12 @@ fn tool_call(
             decision_surface::decision_surface_options_from_params(&parse(params)?, None, env)
                 .analysis
         }
+        TypedTool::Security => {
+            super::super::security::analysis_from_params(&parse(params)?, None, env)
+        }
+        TypedTool::ImpactClosure => {
+            super::super::impact::analysis_from_params(&parse(params)?, None, env)
+        }
         TypedTool::ProjectInfo => {
             project_info::project_info_options_from_params(&parse(params)?, None, env).analysis
         }
@@ -252,6 +258,12 @@ fn cli_argv(tool: TypedTool, params: &Value) -> Option<Result<Vec<String>, Strin
         }
         TypedTool::Audit => {
             parse(params).and_then(|params| super::super::build_audit_args(&params))
+        }
+        TypedTool::Security => {
+            parse(params).and_then(|params| super::super::build_security_candidates_args(&params))
+        }
+        TypedTool::ImpactClosure => {
+            parse(params).and_then(|params| super::super::build_impact_closure_args(&params))
         }
         TypedTool::ProjectInfo => {
             parse(params).map(|params| super::super::build_project_info_args(&params))
@@ -492,6 +504,7 @@ const fn has_production_param(tool: TypedTool) -> bool {
         TypedTool::FindDuplication
             | TypedTool::TraceClone
             | TypedTool::ProjectInfo
+            | TypedTool::Security
             | TypedTool::ListBoundaries
             | TypedTool::DecisionSurface
             | TypedTool::MutationPlan
@@ -529,6 +542,7 @@ fn reference_override(
         | TypedTool::FeatureFlags
         | TypedTool::TraceExport
         | TypedTool::TraceFile
+        | TypedTool::ImpactClosure
         | TypedTool::TraceDependency
         | TypedTool::Combined => param.or(env),
         TypedTool::FindDuplication
@@ -536,7 +550,7 @@ fn reference_override(
         | TypedTool::ProjectInfo
         | TypedTool::ListBoundaries => env,
         TypedTool::TraceImportPath | TypedTool::TraceError => param,
-        TypedTool::DecisionSurface | TypedTool::MutationPlan => None,
+        TypedTool::DecisionSurface | TypedTool::MutationPlan | TypedTool::Security => None,
         TypedTool::Audit => own_param.filter(|&on| on).or(param).or(env),
     }
 }
@@ -684,7 +698,7 @@ fn typed_production_matches_the_resolver() {
 fn required_params(tool: TypedTool) -> Value {
     match tool {
         TypedTool::TraceExport => serde_json::json!({ "file": "src/a.ts", "export_name": "a" }),
-        TypedTool::TraceFile => serde_json::json!({ "file": "src/a.ts" }),
+        TypedTool::TraceFile | TypedTool::ImpactClosure => serde_json::json!({ "file": "src/a.ts" }),
         TypedTool::TraceImportPath => serde_json::json!({ "from": "src/a.ts", "to": "src/b.ts" }),
         TypedTool::TraceError => serde_json::json!({ "trace": "Error: x" }),
         TypedTool::TraceDependency => serde_json::json!({ "package_name": "react" }),

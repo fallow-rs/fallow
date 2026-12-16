@@ -7,6 +7,9 @@
     )
 )]
 
+mod reports;
+pub use reports::{impact_closure, project, security};
+
 use fallow_engine::programmatic as api;
 use fallow_engine::programmatic::CombinedFlags;
 use fallow_engine::programmatic::ComplexityFlags;
@@ -1856,7 +1859,7 @@ mod tests {
     /// not recorded in the table, or a stale table entry, fails here. Mirrors
     /// the include_str source-scan the schemars-alias guards use.
     fn scanned_function_exports() -> std::collections::BTreeSet<String> {
-        let source = include_str!("lib.rs");
+        let source = concat!(include_str!("lib.rs"), "\n", include_str!("reports.rs"));
         let mut scanned = std::collections::BTreeSet::new();
         let mut lines = source.lines();
         while let Some(line) = lines.next() {
@@ -1900,12 +1903,6 @@ mod tests {
         use std::collections::BTreeSet;
 
         let scanned: BTreeSet<String> = scanned_function_exports();
-        assert_eq!(
-            scanned.len(),
-            5,
-            "expected five #[napi(js_name = ...)] function exports, scanned {scanned:?}"
-        );
-
         let table: BTreeSet<String> = fallow_types::mcp_manifest::CAPABILITY_PARITY
             .iter()
             .filter_map(|row| row.napi_export)

@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import Ajv from "ajv";
 import { checkAuditBudget } from "./tests/audit-budget.mjs";
-import { analyze, audit, similarCode } from "./loader.mjs";
+import { analyze, audit, impactClosure, project, security, similarCode } from "./loader.mjs";
 import { checkConfigPaths, checkStatePaths } from "./tests/config-paths.mjs";
 
 const require = createRequire(import.meta.url);
@@ -41,7 +41,7 @@ execFileSync(
     stdio: "pipe",
   },
 );
-console.log("  [PASS] similar-code declarations compile");
+console.log("  [PASS] Node declarations compile");
 
 function makeFixture() {
   const root = mkdtempSync(join(tmpdir(), "fallow-node-"));
@@ -559,6 +559,44 @@ for (const kind of [
       : await analyze({ kind, root: fixture });
   assert.equal(report.kind, kind === "flags" ? "feature-flags" : kind);
   assert.ok(validator(report), JSON.stringify(validator.errors));
+}
+{
+  const fixture = join(napiRoot, "../../tests/fixtures/security-client-server-leak");
+  const file = "src/direct-client.tsx";
+  const options = { root: fixture, noCache: true, files: [file], failOnFindings: true };
+  const full = await security(options);
+  const counts = await security({ ...options, summary: true });
+  assert.equal(full.findings.length, 1);
+  assert.equal(full.exit_code, 1);
+  assert.equal(counts.summary.security_findings, full.findings.length);
+  assert.equal("findings" in counts, false);
+  assert.deepEqual(counts.gate_outcomes, full.gate_outcomes);
+  assert.equal(counts.exit_code, full.exit_code);
+  const advisory = await security({ ...options, reportOnly: true });
+  assert.deepEqual(advisory.gate_outcomes["security-advisory"], {
+    status: "fail",
+    enforced: false,
+  });
+  assert.equal(advisory.exit_code, 0);
+  const info = await project({ root: fixture, sections: ["files"] });
+  assert.equal(info.file_count, info.files.length);
+  assert.ok(info.files.includes(file));
+  assert.equal("entry_points" in info, false);
+  const entries = await project({ root: fixture, sections: ["entry_points", "plugins"] });
+  assert.equal(entries.entry_point_count, entries.entry_points.length);
+  assert.ok(Array.isArray(entries.plugins));
+  assert.equal("files" in entries, false);
+  const closure = await impactClosure({ root: fixture, noCache: true, file });
+  assert.equal(closure.seed, file);
+  for (const report of [full, counts, closure]) {
+    assert.ok(validator(report), JSON.stringify(validator.errors));
+  }
+  await assert.rejects(project({ files: true }), /files/);
+  await assert.rejects(security({ paths: [file] }), /paths/);
+  await assert.rejects(security({ files: [" "] }), /files/);
+  await assert.rejects(security({ gate: "newly-reachable" }), /changedSince/);
+  await assert.rejects(impactClosure({ path: file }), /file/);
+  await assert.rejects(impactClosure({ file: " " }), /file/);
 }
 assert.equal((await analyze({ root })).kind, "combined");
 for (const key of ["cycles", "boundaries", "policy"]) {

@@ -1,4 +1,4 @@
-import type { ArchitectureGroupedOutput, ArchitectureGroupedOutputSummary, CheckGroupedOutput, CheckGroupedOutputSummary, AuditOutput, AuditOutputSummary, CombinedOutput, CombinedOutputSummary, FallowOutput } from "./output-contract";
+import type { ArchitectureGroupedOutput, ArchitectureGroupedOutputSummary, CheckGroupedOutput, CheckGroupedOutputSummary, AuditOutput, AuditOutputSummary, CombinedOutput, CombinedOutputSummary, FallowOutput, ImpactClosureTrace, ListBoundariesOutput, WorkspacesOutput } from "./output-contract";
 export type { SimilarCodeAction, SimilarCodeDiagnostic, SimilarCodeGeneration, SimilarCodeSkip } from "./output-contract";
 
 export interface AnalysisOptions {
@@ -301,3 +301,40 @@ export interface InspectOptions extends TypeAwareAnalysisOptions {
 export function guard(options: GuardOptions): Promise<GuardReport>;
 export function inspect(options: InspectOptions): Promise<Report<"inspect_target">>;
 export function similarCode(options?: SimilarCodeOptions): Promise<SimilarCodeReport>;
+
+export interface SecurityOptions extends AnalysisOptions, Pick<ReportOptions, "findingsGate" | "failOnFindings" | "reportOnly"> {
+  files?: string[];
+  onlyRules?: string[];
+  skipRules?: string[];
+  candidates?: boolean;
+  surface?: boolean;
+  gate?: "new" | "newly-reachable";
+  /** Return counts and gate outcomes without individual findings. */
+  summary?: boolean;
+}
+
+export interface ProjectOptions extends AnalysisOptions {
+  /** Omit to include files, entry points, plugins, and workspace information. */
+  sections?: ("files" | "entry_points" | "plugins" | "boundaries")[];
+}
+
+export interface ProjectReport extends Pick<WorkspacesOutput, "protocol_version" | "schema_version" | "type_aware" | "exit_code"> {
+  kind?: "list-boundaries";
+  boundaries?: ListBoundariesOutput["boundaries"];
+  files?: string[];
+  file_count?: number;
+  entry_points?: { path: string; source: string; script?: string }[];
+  entry_point_count?: number;
+  plugins?: { name: string }[];
+  workspace_count?: number;
+  workspaces?: WorkspacesOutput["workspaces"];
+  workspace_diagnostics?: WorkspacesOutput["workspace_diagnostics"];
+}
+
+export interface ImpactClosureOptions extends AnalysisOptions {
+  file: string;
+}
+
+export function security<S extends boolean = false>(options?: SecurityOptions & { summary?: S }): Promise<AnalysisReport<"security", S>>;
+export function project(options?: ProjectOptions): Promise<ProjectReport>;
+export function impactClosure(options: ImpactClosureOptions): Promise<ImpactClosureTrace & { kind: "trace" }>;

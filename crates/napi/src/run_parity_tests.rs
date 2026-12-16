@@ -44,7 +44,19 @@ fn analysis_of(
     let root = Some(input.root.clone());
     let threads = Some(1);
     if function != "analyze" {
-        return None;
+        let entry = match function {
+            "project" => ProgrammaticEntry::List,
+            "security" => ProgrammaticEntry::Security,
+            "impactClosure" => ProgrammaticEntry::DeadCode,
+            _ => return None,
+        };
+        let common = CommonOptionsInput {
+            root,
+            threads,
+            production: input.bool("production"),
+            ..Default::default()
+        };
+        return Some(map_common_options(common, env).map(|analysis| (analysis, entry)));
     }
     let result = match input.options["kind"].as_str()? {
         "dead-code" => DeadCodeOptions {

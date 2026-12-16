@@ -168,6 +168,17 @@ fn inspect() {
 }
 
 #[test]
+fn project_info() {
+    let report = compare(
+        &fixture(),
+        &["project", "info"],
+        "project",
+        json!({"view":"info"}),
+    );
+    assert_eq!(report["file_count"], 4);
+}
+
+#[test]
 fn suppressions() {
     let run = fixture();
     for file in ["src/a.ts", "src/b.ts"] {
@@ -239,6 +250,9 @@ fn security() {
     assert!(counts.get("findings").is_none());
     assert_eq!(counts["exit_code"], full["exit_code"]);
     assert_eq!(counts["gate_outcomes"], full["gate_outcomes"]);
+    assert_eq!(counts["exit_code"], 8);
+    assert_eq!(counts["gate_outcomes"]["security"]["status"], "fail");
+    assert_eq!(counts["gate_outcomes"]["security"]["enforced"], true);
 }
 
 #[test]

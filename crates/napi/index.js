@@ -589,4 +589,7 @@ if (!nativeBinding) {
 module.exports = nativeBinding
 module.exports.analyze = nativeBinding.analyze
 module.exports.audit = nativeBinding.audit
+module.exports.impactClosure = nativeBinding.impactClosure
+module.exports.project = nativeBinding.project
+module.exports.security = nativeBinding.security
 module.exports.similarCode = nativeBinding.similarCode

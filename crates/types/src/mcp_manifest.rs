@@ -868,11 +868,9 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
     CapabilityParityRow {
         capability: "project info",
         api_runner: Some("run_project_info"),
-        napi_export: None,
+        napi_export: Some("project"),
         mcp_tool: Some("project"),
-        omission_note: Some(
-            "Project discovery (files, entry points, plugins). No napi export; introspection is CLI, MCP, and api only.",
-        ),
+        omission_note: None,
     },
     CapabilityParityRow {
         capability: "boundary listing",
@@ -1020,9 +1018,9 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
     CapabilityParityRow {
         capability: "security candidates",
         api_runner: Some("run_security"),
-        napi_export: None,
+        napi_export: Some("security"),
         mcp_tool: Some("security"),
-        omission_note: Some("The Node addon has no security analysis."),
+        omission_note: None,
     },
     CapabilityParityRow {
         capability: "semantic similar-code inspection",
@@ -1152,10 +1150,10 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
     CapabilityParityRow {
         capability: "reverse-dependency closure",
         api_runner: None,
-        napi_export: None,
+        napi_export: Some("impactClosure"),
         mcp_tool: Some("inspect"),
         omission_note: Some(
-            "The inspection module computes the closure for MCP. Node exposes file and symbol targets.",
+            "The inspection module runs this trace without a separate API entry point.",
         ),
     },
 ];

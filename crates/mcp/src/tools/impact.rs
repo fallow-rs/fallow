@@ -19,18 +19,32 @@ pub(super) fn run_impact_closure_report(
     use super::embedded::*;
     use fallow_engine::programmatic as api;
     validate_impact_closure(params).map_err(invalid)?;
-    let opts = analysis(
-        super::api_runtime::shared_params!(params),
-        params.production,
-        params.workspace.as_deref(),
-        token,
-    );
+    let analysis = analysis_from_params(params, token, api::run::EnvSnapshot::capture());
     api::inspect::run_focused_trace(
-        &opts,
+        &analysis,
         &params.file,
         api::inspect::FocusedTrace::Closure,
-        &fallow_type_aware::InspectCompanion(&opts, None),
+        &fallow_type_aware::InspectCompanion(&analysis, None),
     )
+}
+
+pub(super) fn analysis_from_params(
+    params: &ImpactClosureParams,
+    token: super::embedded::Token,
+    env: fallow_engine::programmatic::run::EnvSnapshot,
+) -> fallow_engine::programmatic::AnalysisOptions {
+    use super::run_inputs::{ToolProduction, TypedTool, typed_call};
+    let mut analysis = typed_call(
+        TypedTool::ImpactClosure,
+        super::api_runtime::shared_params!(params),
+        ToolProduction::global(params.production),
+        env,
+        token,
+    )
+    .analysis;
+    analysis.workspace =
+        super::api_runtime::workspace_patterns_from_param(params.workspace.as_deref());
+    analysis
 }
 
 fn validate_impact_closure(params: &ImpactClosureParams) -> Result<(), String> {

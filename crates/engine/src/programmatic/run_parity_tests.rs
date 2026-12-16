@@ -66,6 +66,7 @@ fn entry(name: &str, options: &ApiOptions) -> Option<ProgrammaticEntry> {
         "mutation" => ProgrammaticEntry::Mutation,
         "similar-code" => ProgrammaticEntry::SimilarCode,
         "list" => ProgrammaticEntry::List,
+        "security" => ProgrammaticEntry::Security,
         "combined" => ProgrammaticEntry::Combined {
             dead_code: options.dead_code.unwrap_or(true),
             duplication: options.duplication.unwrap_or(true),

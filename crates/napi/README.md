@@ -36,7 +36,10 @@ The ES module entry also has a default export with all functions.
 - `audit(options?)` compares changes with a Git base.
   Set `view: "brief"` for a review brief.
 - `guard({ files: ["src/new.ts"] })` lists the architecture rules for a path, even if the file does not exist.
+- `impactClosure({ file: "src/index.ts" })` lists the files that depend on the specified file, directly or indirectly.
 - `inspect({ target: { type: "file", file: "src/index.ts" } })` collects evidence for one file. Use `type: "symbol"` with `exportName` for one export.
+- `project(options?)` lists files, entry points, plugins, and workspaces. To select sections, pass `sections` with one or more of `"files"`, `"entry_points"`, `"plugins"`, and `"boundaries"`.
+- `security(options?)` returns findings and gate outcomes. Use `files` to limit the report to specific files. Set `summary: true` to get counts and gate outcomes without individual findings.
 - `similarCode(options?)` finds candidates for review.
 
 For all `analyze` kinds and both `audit` views, set `summary: true` to

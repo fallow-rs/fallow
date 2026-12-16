@@ -45,6 +45,8 @@ pub enum ProgrammaticEntry {
     Health,
     /// The feature flags runner.
     FeatureFlags,
+    /// The security runner.
+    Security,
     /// The project info and the boundary list runners.
     List,
     /// The import path trace.
@@ -107,6 +109,7 @@ impl ProgrammaticEntry {
             Self::Duplication => CommandKind::Duplication,
             Self::Health => CommandKind::Health,
             Self::FeatureFlags => CommandKind::Flags,
+            Self::Security => CommandKind::Security,
             Self::List => CommandKind::List,
             Self::TracePath => CommandKind::TracePath,
             Self::TraceChain => CommandKind::TraceChain,
@@ -151,6 +154,7 @@ impl ProgrammaticEntry {
             },
             Self::DeadCode
             | Self::FeatureFlags
+            | Self::Security
             | Self::List
             | Self::TracePath
             | Self::TraceChain
