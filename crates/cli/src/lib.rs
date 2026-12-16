@@ -414,6 +414,11 @@ fn dispatch_before_analysis(
         return Some(cli_startup::reject_global_option(cli, fmt, message));
     }
 
+    // The installed gate reads a byte protocol. No run notice may follow it.
+    if let Some(Command::Hooks(gate)) = &cli.command {
+        return Some(cli_hooks::run_gate(*gate));
+    }
+
     if let Some(code) = run_schema_command_if_requested(cli, fmt.json_style) {
         return Some(code);
     }
@@ -444,12 +449,6 @@ fn run_command() -> ExitCode {
     }
     if let Some(code) = dispatch_before_analysis(&mut cli, &fmt, rejected_option.as_deref()) {
         return code;
-    }
-    // The installed gate reads a byte protocol. No run notice may follow it.
-    if matches!(cli.command, Some(Command::Hooks(_)))
-        && let Some(Command::Hooks(gate)) = cli.command.take()
-    {
-        return cli_hooks::run_gate(gate);
     }
     if is_impact_statusline(&cli) {
         let (root, _) = match validate_inputs(&cli, fmt.output, fmt.json_style) {

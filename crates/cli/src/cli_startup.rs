@@ -640,12 +640,10 @@ fn check_command_path(
     let Some(message) = removed_command(argv, start, help) else {
         return Ok(());
     };
-    if name == "config" {
-        let mut config = root
-            .find_subcommand("config")
-            .unwrap()
-            .clone()
-            .bin_name("fallow config");
+    if name == "config"
+        && let Some(group) = root.find_subcommand(name)
+    {
+        let mut config = group.clone().bin_name("fallow config");
         return Err(clap::Error::raw(
             clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand,
             format!("{}\n{message}\n", config.render_help()),

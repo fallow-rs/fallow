@@ -202,11 +202,7 @@ impl Row {
 /// Return the number of v4 words to replace and the equivalent v3 words.
 /// Prefer the longest match. For equal paths, table order makes
 /// `list --workspaces` the canonical v3 form of `project workspaces`.
-#[allow(
-    dead_code,
-    reason = "The v3.59 parser uses this side of the shared table"
-)]
-pub(crate) fn reverse(words: &[&str]) -> Option<(usize, Vec<&'static str>)> {
+pub fn reverse(words: &[&str]) -> Option<(usize, Vec<&'static str>)> {
     let words = words.split(|word| *word == "--").next()?;
     let mut best = None;
     for row in ROWS {
