@@ -421,7 +421,10 @@ pub(super) struct ThresholdOverrideStateTracker {
     states: Vec<fallow_output::ThresholdOverrideState>,
     inline_seen: FxHashSet<(PathBuf, u32, ThresholdOverrideDimension)>,
     inline_states: Vec<fallow_output::InlineThresholdOverrideState>,
-    inline_problems: Vec<fallow_output::InlineThresholdOverrideProblem>,
+    inline_problems: Vec<(
+        PathBuf,
+        fallow_types::inline_threshold::InlineThresholdProblem,
+    )>,
 }
 
 /// The rows of the config entries and of the comments.
@@ -429,7 +432,7 @@ pub(super) struct ThresholdOverrideStateTracker {
 pub(super) struct ThresholdOverrideRows {
     pub(super) config: Vec<fallow_output::ThresholdOverrideState>,
     pub(super) inline: Vec<fallow_output::InlineThresholdOverrideState>,
-    pub(super) inline_problems: Vec<fallow_output::InlineThresholdOverrideProblem>,
+    pub(super) threshold_findings: Vec<fallow_output::InvalidThresholdOverrideFinding>,
     /// True when the run judged every config entry: it analyzed the whole
     /// project outside production mode, so a `no_match` row means that the
     /// entry matches no file or function of the project.
@@ -878,24 +881,22 @@ impl ThresholdOverrideStateTracker {
         if comments.is_empty() {
             return;
         }
-        for problem in &comments.problems {
-            self.inline_problems
-                .push(fallow_output::InlineThresholdOverrideProblem {
-                    path: path.to_path_buf(),
-                    line: problem.line,
-                    problem: problem.kind,
-                    token: problem.token.clone(),
-                });
-        }
+        self.inline_problems.extend(
+            comments
+                .problems
+                .iter()
+                .map(|problem| (path.to_path_buf(), problem.clone())),
+        );
         if !resolver.inline_enabled() {
             for entry in &comments.entries {
-                self.inline_problems
-                    .push(fallow_output::InlineThresholdOverrideProblem {
-                        path: path.to_path_buf(),
+                self.inline_problems.push((
+                    path.to_path_buf(),
+                    fallow_types::inline_threshold::InlineThresholdProblem {
                         line: entry.comment_line,
-                        problem: fallow_output::InlineThresholdProblemKind::Disabled,
+                        kind: fallow_output::InlineThresholdProblemKind::Disabled,
                         token: None,
-                    });
+                    },
+                ));
             }
             return;
         }
@@ -1080,7 +1081,10 @@ impl ThresholdOverrideStateTracker {
     }
 
     /// The config rows and the comment rows, each in a stable order.
-    pub(super) fn into_rows(mut self) -> ThresholdOverrideRows {
+    pub(super) fn into_rows(
+        mut self,
+        severity: impl Fn(&Path, u32) -> Option<fallow_types::output_dead_code::EffectiveSeverity>,
+    ) -> ThresholdOverrideRows {
         let mut inline = std::mem::take(&mut self.inline_states);
         sort_rows(&mut inline, |a, b| {
             a.path
@@ -1088,14 +1092,25 @@ impl ThresholdOverrideStateTracker {
                 .then(a.comment_line.cmp(&b.comment_line))
                 .then(a.dimension.cmp(&b.dimension))
         });
-        let mut inline_problems = std::mem::take(&mut self.inline_problems);
-        sort_rows(&mut inline_problems, |a, b| {
+        let mut threshold_findings: Vec<_> = std::mem::take(&mut self.inline_problems)
+            .into_iter()
+            .filter_map(|(path, problem)| {
+                Some(fallow_output::InvalidThresholdOverrideFinding {
+                    effective_severity: severity(&path, problem.line)?,
+                    path,
+                    line: problem.line,
+                    problem: problem.kind,
+                    token: problem.token,
+                })
+            })
+            .collect();
+        sort_rows(&mut threshold_findings, |a, b| {
             a.path.cmp(&b.path).then(a.line.cmp(&b.line))
         });
         ThresholdOverrideRows {
             config: self.into_states(),
             inline,
-            inline_problems,
+            threshold_findings,
             judged: false,
         }
     }

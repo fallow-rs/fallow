@@ -15,6 +15,7 @@ use fallow_types::finding_meta::rule_for_result_key;
 use fallow_types::output_dead_code::caveat_labels_for_tokens;
 use fallow_types::rules::Rule;
 use fallow_types::suppress::RangeMarkerProblemKind;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::report::ci::pr_comment::MutationSurface;
@@ -1583,6 +1584,18 @@ fn collect_health(env: &Value, out: &mut Vec<Annotation>) {
             title,
             message,
         );
+    }
+    for row in arr(env, "threshold_findings") {
+        if let Ok(finding) = fallow_output::InvalidThresholdOverrideFinding::deserialize(row) {
+            push(
+                out,
+                Rule::InvalidThresholdOverride.report_id(),
+                gate_level(row, AnnotationLevel::Warning),
+                (s(row, "path"), Anchor::line_only(row)),
+                "Invalid threshold override".to_owned(),
+                finding.description(),
+            );
+        }
     }
     collect_runtime_coverage(env, out);
     collect_coverage_intelligence(env, out);

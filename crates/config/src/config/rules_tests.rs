@@ -64,6 +64,7 @@ fn rules_default_severities() {
     assert_eq!(rules.feature_flags, Severity::Off);
     assert_eq!(rules.stale_suppressions, Severity::Warn);
     assert_eq!(rules.invalid_suppression_marker, Severity::Warn);
+    assert_eq!(rules.invalid_threshold_override, Severity::Warn);
     assert_eq!(rules.unused_catalog_entries, Severity::Warn);
     assert_eq!(rules.empty_catalog_groups, Severity::Warn);
     assert_eq!(rules.unresolved_catalog_references, Severity::Warn);
@@ -401,6 +402,7 @@ fn apply_partial_all_fields_set() {
         feature_flags: Some(Severity::Off),
         stale_suppressions: Some(Severity::Off),
         invalid_suppression_marker: Some(Severity::Off),
+        invalid_threshold_override: Some(Severity::Off),
         require_suppression_reason: Some(Severity::Off),
         unused_catalog_entries: Some(Severity::Off),
         empty_catalog_groups: Some(Severity::Off),

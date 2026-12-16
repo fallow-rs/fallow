@@ -1120,6 +1120,12 @@
     },
     {
       "section": "rules",
+      "row": "invalid-threshold-override",
+      "column": "Description",
+      "seed": "Invalid inline health threshold override"
+    },
+    {
+      "section": "rules",
       "row": "jquery-html",
       "column": "Description",
       "seed": "Catalogue security candidate for CWE-79"

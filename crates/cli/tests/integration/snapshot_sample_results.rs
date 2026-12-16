@@ -374,7 +374,7 @@ pub(super) fn sample_health_report(root: &Path) -> HealthReport {
         coverage_gaps: None,
         threshold_overrides: vec![],
         inline_threshold_overrides: vec![],
-        inline_threshold_override_problems: vec![],
+        threshold_findings: vec![],
         prop_drilling_chains: vec![],
         hotspots: vec![],
         hotspot_summary: None,

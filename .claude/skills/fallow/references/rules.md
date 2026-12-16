@@ -71,6 +71,7 @@ The `generated:rules` table below is regenerated from `fallow schema` by scripts
 | `duplicate-prop-shape` | `--only-rules duplicate-prop-shape` | - | `// fallow-ignore-next-line duplicate-prop-shape` | Three or more React/Preact components across two or more files declare an identical prop-name set (a missing shared Props type); Opt-in: set rules.duplicate-prop-shape to warn or error to enable. Defaults to off. |
 | `route-collision` | `--only-rules route-collision` | - | `// fallow-ignore-file route-collision` | Two or more Next.js App Router route files resolve to the same URL |
 | `dynamic-segment-name-conflict` | `--only-rules dynamic-segment-name-conflict` | - | `// fallow-ignore-file dynamic-segment-name-conflict` | Sibling Next.js dynamic route segments use different slug names at the same position |
+| `invalid-threshold-override` | `--only-rules invalid-threshold-override` | - | - | Invalid inline health threshold override |
 | `high-cyclomatic-complexity` | `--only-rules high-cyclomatic-complexity` | - | `// fallow-ignore-next-line high-cyclomatic-complexity` | Function has high cyclomatic complexity |
 | `high-cognitive-complexity` | `--only-rules high-cognitive-complexity` | - | `// fallow-ignore-next-line high-cognitive-complexity` | Function has high cognitive complexity |
 | `high-crap-score` | `--only-rules high-crap-score` | - | `// fallow-ignore-next-line high-crap-score` | Function has a high CRAP score (complexity combined with low coverage) |

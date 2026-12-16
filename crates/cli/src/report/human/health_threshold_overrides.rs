@@ -72,19 +72,16 @@ fn render_states(lines: &mut Vec<String>, states: &[InlineThresholdOverrideState
 }
 
 fn render_problems(lines: &mut Vec<String>, report: &HealthReport, root: &Path) {
-    let problems = &report.inline_threshold_override_problems;
+    let problems = &report.threshold_findings;
     if problems.is_empty() {
         return;
     }
     lines.push(format!(
         "{} {}",
         "\u{25cf}".yellow(),
-        format!(
-            "Threshold override comments with a problem ({})",
-            problems.len()
-        )
-        .yellow()
-        .bold()
+        format!("Invalid threshold overrides ({})", problems.len())
+            .yellow()
+            .bold()
     ));
     for problem in problems.iter().take(MAX_FLAT_ITEMS) {
         let token = problem
@@ -92,7 +89,12 @@ fn render_problems(lines: &mut Vec<String>, report: &HealthReport, root: &Path) 
             .as_deref()
             .map_or(String::new(), |token| format!(" `{token}`:"));
         lines.push(format!(
-            "    {}:{}{token} {}",
+            "    {} invalid-threshold-override {}:{}{token} {}",
+            if problem.blocks() {
+                "error".red()
+            } else {
+                "warn".yellow()
+            },
             format_display_path(&problem.path, root),
             problem.line,
             problem.problem.description()

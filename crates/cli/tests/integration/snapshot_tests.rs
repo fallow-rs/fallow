@@ -668,6 +668,7 @@ fn mixed_severity_rules() -> RulesConfig {
         feature_flags: fallow_config::Severity::Off,
         stale_suppressions: fallow_config::Severity::Warn,
         invalid_suppression_marker: fallow_config::Severity::Warn,
+        invalid_threshold_override: fallow_config::Severity::Warn,
         require_suppression_reason: fallow_config::Severity::Warn,
         unused_catalog_entries: fallow_config::Severity::Warn,
         empty_catalog_groups: fallow_config::Severity::Warn,
@@ -2882,10 +2883,6 @@ fn codeclimate_health_with_coverage_intelligence_snapshot() {
 /// Build an empty health report (no findings).
 fn empty_health_report() -> HealthReport {
     HealthReport {
-        sections: None,
-        crap_unmatched: None,
-        mutation: None,
-        findings: vec![],
         summary: HealthSummary {
             files_analyzed: 50,
             functions_analyzed: 200,
@@ -2911,31 +2908,7 @@ fn empty_health_report() -> HealthReport {
             severity_moderate_count: 0,
             baseline_staleness: None,
         },
-        vital_signs: None,
-        health_score: None,
-        file_scores: vec![],
-        coverage_gaps: None,
-        threshold_overrides: vec![],
-        inline_threshold_overrides: vec![],
-        inline_threshold_override_problems: vec![],
-        prop_drilling_chains: vec![],
-        hotspots: vec![],
-        hotspot_summary: None,
-        change_coupling: None,
-        shallow_directories: None,
-        large_functions: vec![],
-        large_functions_omitted: None,
-        targets: vec![],
-        target_thresholds: None,
-        health_trend: None,
-        runtime_coverage: None,
-        coverage_intelligence: None,
-        actions_meta: None,
-        framework_health: None,
-        css_analytics: None,
-        styling_health: None,
-        styling_findings: vec![],
-        render_fan_in_top: rustc_hash::FxHashMap::default(),
+        ..HealthReport::default()
     }
 }
 

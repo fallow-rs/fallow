@@ -399,6 +399,8 @@ pub struct HealthAnalysisResult<GroupResolver = ()> {
     pub elapsed: Duration,
     /// Per-phase timings, when the run measured them.
     pub timings: Option<HealthTimings>,
+    /// Invalid threshold comments at error level before list limits.
+    pub blocking_threshold_overrides: usize,
     /// True when the coverage gaps section produced findings.
     pub coverage_gaps_has_findings: bool,
     /// True when a coverage gap resolves to `error` for its path, with
@@ -440,6 +442,7 @@ impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
             workspace_diagnostics: self.workspace_diagnostics,
             elapsed: self.elapsed,
             timings: self.timings,
+            blocking_threshold_overrides: self.blocking_threshold_overrides,
             coverage_gaps_has_findings: self.coverage_gaps_has_findings,
             coverage_gaps_has_error_findings: self.coverage_gaps_has_error_findings,
             should_fail_on_coverage_gaps: self.should_fail_on_coverage_gaps,
@@ -485,6 +488,7 @@ mod tests {
             workspace_diagnostics: Vec::new(),
             elapsed: Duration::from_millis(7),
             timings: None,
+            blocking_threshold_overrides: 0,
             coverage_gaps_has_findings: true,
             coverage_gaps_has_error_findings: true,
             should_fail_on_coverage_gaps: true,

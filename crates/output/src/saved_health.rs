@@ -19,6 +19,8 @@ struct SavedHealthReport {
     #[serde(default)]
     findings: Vec<SavedHealthFinding>,
     #[serde(default)]
+    threshold_findings: Vec<crate::InvalidThresholdOverrideFinding>,
+    #[serde(default)]
     summary: SavedHealthSummary,
     #[serde(default)]
     coverage_gaps: Option<SavedCoverageGaps>,
@@ -243,6 +245,7 @@ impl From<SavedHealthReport> for HealthReport {
     fn from(saved: SavedHealthReport) -> Self {
         Self {
             findings: saved.findings.into_iter().map(Into::into).collect(),
+            threshold_findings: saved.threshold_findings,
             summary: saved.summary.into(),
             coverage_gaps: saved.coverage_gaps.map(Into::into),
             runtime_coverage: saved.runtime_coverage.map(Into::into),

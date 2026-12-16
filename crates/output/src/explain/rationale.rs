@@ -113,6 +113,10 @@ const RULE_RATIONALES: &[(&str, &str)] = &[
         "No test reaches this export. Behavior changes can break production callers without failing any test.",
     ),
     (
+        "fallow/invalid-threshold-override",
+        "An invalid comment leaves the original thresholds in effect for the next function.",
+    ),
+    (
         "fallow/invalid-suppression-marker",
         "An invalid marker can leave a clone visible or change the range that a suppression covers.",
     ),

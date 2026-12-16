@@ -72,17 +72,7 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
         return;
     }
 
-    let has_findings = !report.findings.is_empty()
-        || !report.styling_findings.is_empty()
-        || report.coverage_gaps.as_ref().is_some_and(|gaps| {
-            gaps.summary.untested_files > 0
-                || gaps.summary.untested_exports > 0
-                || !gaps.mocked_seams.is_empty()
-        })
-        || report
-            .runtime_coverage
-            .as_ref()
-            .is_some_and(|coverage| !coverage.findings.is_empty());
+    let has_findings = super::health_status::has_findings(report);
     print_explain_tip_if_tty(show_explain_tip && has_findings, quiet);
 
     let mut lines = build_health_human_lines_with_explain(

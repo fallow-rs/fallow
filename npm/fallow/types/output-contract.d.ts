@@ -2619,11 +2619,6 @@ export type ThresholdOverrideStatus = ("active" | "stale" | "insufficient" | "no
  */
 export type ThresholdOverrideDimension = ("complexity" | "crap")
 /**
- * What is wrong with one inline threshold override comment. A comment with a
- * problem has no effect.
- */
-export type InlineThresholdProblemKind = ("missing_reason" | "missing_threshold" | "invalid_key" | "invalid_value" | "disabled")
-/**
  * Why the coverage map gave no measured coverage for a function.
  */
 export type CrapUnmatchedReason = ("file_not_in_map" | "function_not_in_map" | "template_inherited")
@@ -2854,6 +2849,19 @@ attribution?: {
 }
 details: HealthFindingDetails
 } | {
+rule: "invalid-threshold-override"
+finding_id: string
+location: FindingLocation
+severity: string
+/**
+ * @maxItems 0
+ */
+actions: []
+attribution?: {
+
+}
+details: InvalidThresholdOverrideFindingDetails
+} | {
 rule: ("css-token-drift" | "css-duplicate-block" | "css-selector-complexity" | "css-dead-surface" | "css-broken-reference")
 finding_id: string
 location: FindingLocation
@@ -2966,6 +2974,11 @@ export type WorsenedMetricKind = ("cyclomatic" | "cognitive" | "crap" | "line_co
  * Audit-mode reason why a complexity finding does not gate the verdict.
  */
 export type AuditGateExemption = "test-file"
+/**
+ * What is wrong with one inline threshold override comment. A comment with a
+ * problem has no effect.
+ */
+export type InlineThresholdProblemKind = ("missing_reason" | "missing_threshold" | "invalid_key" | "invalid_value" | "disabled")
 /**
  * Effective configured severity for a styling finding.
  */
@@ -10472,11 +10485,6 @@ threshold_overrides?: ThresholdOverrideState[]
  */
 inline_threshold_overrides?: InlineThresholdOverrideState[]
 /**
- * `fallow-override-threshold-next-line` comments with a problem. Such a
- * comment has no effect.
- */
-inline_threshold_override_problems?: InlineThresholdOverrideProblem[]
-/**
  * Functions whose estimated CRAP score reaches the threshold, but that
  * the coverage map does not match. Present only when a coverage map is
  * loaded and `health.crapCoverage` is `measured` or the
@@ -10888,25 +10896,6 @@ metrics?: (ThresholdOverrideMetrics | null)
  * The reason after ` -- ` in the comment.
  */
 reason: string
-}
-/**
- * One `fallow-override-threshold-next-line` comment with a problem. The
- * comment has no effect.
- */
-export interface InlineThresholdOverrideProblem {
-/**
- * File that holds the comment.
- */
-path: string
-/**
- * 1-based line of the comment.
- */
-line: number
-problem: InlineThresholdProblemKind
-/**
- * The token with the problem, when one token has it.
- */
-token?: (string | null)
 }
 /**
  * A function with an estimated CRAP score at or above the threshold that
@@ -14900,6 +14889,26 @@ base: number
 head: number
 }
 /**
+ * One `fallow-override-threshold-next-line` comment with a problem. The
+ * comment has no effect.
+ */
+export interface InvalidThresholdOverrideFindingDetails {
+/**
+ * File that holds the comment.
+ */
+path: string
+/**
+ * 1-based line of the comment.
+ */
+line: number
+effective_severity: EffectiveSeverity
+problem: InlineThresholdProblemKind
+/**
+ * The token with the problem, when one token has it.
+ */
+token?: (string | null)
+}
+/**
  * One advisory styling finding: the graduation of a descriptive css candidate
  * into a first-class, severity-aware, suppressible finding surfaced in
  * `fallow audit`. The styling domain's OWN finding type (not borrowed into the
@@ -17619,11 +17628,6 @@ threshold_overrides?: ThresholdOverrideState[]
  * `threshold_overrides`. Absent when the project has no such comment.
  */
 inline_threshold_overrides?: InlineThresholdOverrideState[]
-/**
- * `fallow-override-threshold-next-line` comments with a problem. Such a
- * comment has no effect.
- */
-inline_threshold_override_problems?: InlineThresholdOverrideProblem[]
 /**
  * Functions whose estimated CRAP score reaches the threshold, but that
  * the coverage map does not match. Present only when a coverage map is
@@ -22797,11 +22801,6 @@ threshold_overrides?: ThresholdOverrideState[]
  * `threshold_overrides`. Absent when the project has no such comment.
  */
 inline_threshold_overrides?: InlineThresholdOverrideState[]
-/**
- * `fallow-override-threshold-next-line` comments with a problem. Such a
- * comment has no effect.
- */
-inline_threshold_override_problems?: InlineThresholdOverrideProblem[]
 /**
  * Functions whose estimated CRAP score reaches the threshold, but that
  * the coverage map does not match. Present only when a coverage map is
@@ -31462,6 +31461,26 @@ introduced?: (AuditIntroduced | null)
  * resolve for its path.
  */
 effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * One `fallow-override-threshold-next-line` comment with a problem. The
+ * comment has no effect.
+ */
+export interface InvalidThresholdOverrideFinding {
+/**
+ * File that holds the comment.
+ */
+path: string
+/**
+ * 1-based line of the comment.
+ */
+line: number
+effective_severity: EffectiveSeverity
+problem: InlineThresholdProblemKind
+/**
+ * The token with the problem, when one token has it.
+ */
+token?: (string | null)
 }
 
 /**

@@ -951,6 +951,10 @@ rules! {
         selector: None, shared_mcp: false, lsp: false,
         suppress: None,
     }
+    InvalidThresholdOverride = 315, "invalid-threshold-override", "Invalid Threshold Override", "health" {
+        selector: None, shared_mcp: false, lsp: false,
+        suppress: None,
+    }
     SharedState = 207, "shared-state", "Shared-state inventory", "architecture" {
         selector: Some(Selector::SharedState), shared_mcp: false, lsp: false,
         suppress: Line,
@@ -1358,7 +1362,8 @@ pub const RULE_GROUPS: &[(&str, RuleSet)] = &[
         "suppressions",
         Selector::StaleSuppressions
             .rules()
-            .with(Rule::InvalidSuppressionMarker),
+            .with(Rule::InvalidSuppressionMarker)
+            .with(Rule::InvalidThresholdOverride),
     ),
 ];
 

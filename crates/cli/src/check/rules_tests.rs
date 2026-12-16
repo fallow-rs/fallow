@@ -276,6 +276,7 @@ fn apply_rules_all_off_clears_everything() {
         feature_flags: Severity::Off,
         stale_suppressions: Severity::Off,
         invalid_suppression_marker: Severity::Off,
+        invalid_threshold_override: Severity::Off,
         require_suppression_reason: Severity::Off,
         unused_catalog_entries: Severity::Off,
         empty_catalog_groups: Severity::Off,

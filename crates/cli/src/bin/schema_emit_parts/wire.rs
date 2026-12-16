@@ -160,6 +160,7 @@ fn finding_schemas(defs: &mut Definitions) -> Result<(), String> {
         ],
         &[
             ("findings", "complexity"),
+            ("threshold_findings", "invalid-threshold-override"),
             ("styling_findings", "styling"),
             ("prop_drilling_chains", "prop-drilling"),
         ],

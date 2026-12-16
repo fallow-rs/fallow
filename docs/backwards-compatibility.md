@@ -53,6 +53,8 @@ above the analysis root gets `config_above_root` and `config_root`. See the
 
 `rules.suppressions` also sets `invalid-suppression-marker`. A job that sets `rules.invalid-suppression-marker: error` or gates on all findings can fail for a range marker that v3 reported as a note.
 
+`fallow health` reports invalid `fallow-override-threshold-next-line` comments in `findings` instead of `inline_threshold_override_problems`. The `invalid-threshold-override` rule belongs to `suppressions` and defaults to `warn`. A job that sets `rules.invalid-threshold-override: error` or gates on all findings can fail where v3 printed a note.
+
 `fallow schema rules` prints the version 2 document packaged as
 `fallow/rule-registry.json`. Its top-level fields are `schema_version`,
 `source` and `rules`. It lists indexed rules first, then unindexed rules

@@ -159,6 +159,7 @@ pub const NON_CORE_KINDS: &[Rule] = &[
     Rule::FeatureFlag,
     Rule::CodeDuplication,
     Rule::InvalidSuppressionMarker,
+    Rule::InvalidThresholdOverride,
     Rule::CssTokenDrift,
     Rule::CssDuplicateBlock,
     Rule::CssSelectorComplexity,

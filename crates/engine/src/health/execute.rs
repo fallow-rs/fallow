@@ -212,6 +212,7 @@ fn apply_selection(options: &HealthOptions<'_>, config: &mut fallow_config::Reso
         HighCognitiveComplexity=>complexity_cognitive,
         HighCrapScore=>complexity_crap,
         LongFile=>complexity_file_lines,
+        InvalidThresholdOverride=>invalid_threshold_override,
         UntestedFile=>untested_file,
         UntestedExport=>untested_export,
         CssTokenDrift=>css_token_drift,

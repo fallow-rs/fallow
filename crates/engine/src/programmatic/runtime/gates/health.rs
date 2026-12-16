@@ -379,6 +379,8 @@ pub fn blocking_findings_count<R>(result: &HealthAnalysisResult<R>) -> usize {
             .iter()
             .filter(|finding| finding.blocks())
             .count()
+        // Invalid comments have no complexity band. Only the default gate counts them.
+        + result.blocking_threshold_overrides
 }
 
 fn has_failing_runtime_coverage<R>(result: &HealthAnalysisResult<R>) -> bool {

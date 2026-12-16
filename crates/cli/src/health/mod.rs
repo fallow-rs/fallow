@@ -107,10 +107,11 @@ fn build_health_group_resolver(
 /// telemetry the other commands record; lives in the CLI because the telemetry
 /// sinks are process-global CLI state.
 fn record_health_telemetry(report: &fallow_output::HealthReport, coverage_gaps_has_findings: bool) {
-    if coverage_gaps_has_findings && report.findings.is_empty() {
+    let count = report.findings.len() + report.threshold_findings.len();
+    if coverage_gaps_has_findings && count == 0 {
         crate::run_facts::observe(|facts| facts.note_findings_present(true));
     } else {
-        crate::run_facts::observe(|facts| facts.note_result_count(report.findings.len()));
+        crate::run_facts::observe(|facts| facts.note_result_count(count));
     }
     crate::run_facts::observe(|facts| {
         facts.note_analysis_scale(
@@ -1215,6 +1216,7 @@ mod tests {
             elapsed: Duration::default(),
             timings: None,
             type_aware_meta: None,
+            blocking_threshold_overrides: 0,
             coverage_gaps_has_findings: false,
             coverage_gaps_has_error_findings: false,
             should_fail_on_coverage_gaps: false,
@@ -1411,6 +1413,7 @@ mod tests {
             elapsed: Duration::default(),
             timings: None,
             type_aware_meta: None,
+            blocking_threshold_overrides: 0,
             coverage_gaps_has_findings: false,
             coverage_gaps_has_error_findings: false,
             should_fail_on_coverage_gaps: false,
