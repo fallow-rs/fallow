@@ -1,12 +1,7 @@
 import { escapeMarkdownMultiline } from "./markdown-utils.js";
 import type { FindingSeverity, HealthReport, HealthScorePenalties } from "./types.js";
 import { appendTypeAwareArgs, type TypeAwareArgsOptions } from "./type-aware-utils.js";
-import {
-  appendAllowRemoteExtends,
-  appendCommonScopeArgs,
-  type BuiltCliArgs,
-  type SkippedCliCapability,
-} from "./cli-args-utils.js";
+import { appendAllowRemoteExtends, appendCommonScopeArgs } from "./cli-args-utils.js";
 
 /**
  * Options for {@link buildHealthArgs}. Kept as a plain data object (no config
@@ -30,8 +25,7 @@ export interface HealthArgsOptions {
   /**
    * Monorepo workspace scope (a package name). When a non-empty string,
    * forwarded as `--workspace <name>` so the Health view honors the selected
-   * workspace. NOT version-gated: `--workspace` is a long-standing global CLI
-   * flag. Mirrors the workspace forwarding in `buildAnalysisArgs`.
+   * workspace. Mirrors the workspace forwarding in `buildAnalysisArgs`.
    */
   readonly workspace?: string;
   /**
@@ -40,13 +34,11 @@ export interface HealthArgsOptions {
    */
   readonly complexityBreakdown?: boolean;
   /**
-   * `true` forwards `--allow-remote-extends` (version-gated), so the Health
+   * `true` forwards `--allow-remote-extends`, so the Health
    * view reads a config with an `https://` extends entry.
    */
   readonly allowRemoteExtends: boolean;
   readonly typeAware?: TypeAwareArgsOptions;
-  /** Version of the exact CLI binary this argv will be passed to. */
-  readonly cliVersion: string | null;
 }
 
 /**
@@ -59,9 +51,8 @@ export interface HealthArgsOptions {
  * `--hotspots` controls that visible section. The combined sidebar run keeps
  * `--skip-analyses health`; this is a separate, lazy spawn.
  */
-export const buildHealthArgs = (options: HealthArgsOptions): BuiltCliArgs => {
+export const buildHealthArgs = (options: HealthArgsOptions): string[] => {
   const args = ["health", "--format", "json", "--quiet", "--score", "--complexity", "--targets"];
-  const skipped: SkippedCliCapability[] = [];
 
   if (options.hotspots) {
     args.push("--hotspots");
@@ -79,25 +70,10 @@ export const buildHealthArgs = (options: HealthArgsOptions): BuiltCliArgs => {
     args.push("--production");
   }
 
-  const skippedRemote = appendAllowRemoteExtends(
-    args,
-    options.allowRemoteExtends,
-    options.cliVersion,
-  );
-  if (skippedRemote) {
-    skipped.push(skippedRemote);
-  }
-
+  appendAllowRemoteExtends(args, options.allowRemoteExtends);
   appendCommonScopeArgs(args, options);
-
-  const skippedTypeAware = appendTypeAwareArgs(args, options.typeAware, options.cliVersion, [
-    "--type-coupling",
-  ]);
-  if (skippedTypeAware) {
-    skipped.push(skippedTypeAware);
-  }
-
-  return { args, skipped };
+  appendTypeAwareArgs(args, options.typeAware, ["--type-coupling"]);
+  return args;
 };
 
 /**
@@ -106,25 +82,6 @@ export const buildHealthArgs = (options: HealthArgsOptions): BuiltCliArgs => {
  * canonical implementation in `markdown-utils.ts`.
  */
 export const escapeHealthMarkdown = escapeMarkdownMultiline;
-
-/**
- * Detect a clap "unrecognized subcommand" error for `health`, raised when the
- * resolved CLI predates the `fallow health` command. Lets the caller degrade to
- * a one-line "update fallow" warning instead of surfacing a raw stderr blob and
- * re-spawning on every Health-view reveal. Handles modern clap (`unrecognized
- * subcommand 'health'`) and the legacy phrasing (`The subcommand 'health'
- * wasn't recognized`). Unrelated errors return false so genuine failures stay
- * loud. Mirrors {@link parseUnknownSubcommand} in `security-utils.ts`.
- */
-export const parseUnknownHealthSubcommand = (message: string): boolean => {
-  if (/unrecognized subcommand '?health'?/i.test(message)) {
-    return true;
-  }
-  if (/subcommand '?health'? (?:wasn't|was not) recognized/i.test(message)) {
-    return true;
-  }
-  return false;
-};
 
 /**
  * Format the score label shown in the Score tree row and status bar, e.g.

@@ -9,6 +9,7 @@ import {
 import { runBaselineCommand } from "./baselineCommand.js";
 import { shouldAcceptLspAnalysisComplete } from "./analysisNotification.js";
 import { startClient, stopClient, restartClient } from "./client.js";
+import { selectBinaries } from "./binarySession.js";
 import { cancelReleaseRetry } from "./download.js";
 import { enableFeature } from "./enableFeature.js";
 import { openSettingsSearch } from "./openSettings.js";
@@ -163,10 +164,38 @@ export interface ExtensionApi {
   readonly runSecurityAnalysis: typeof runSecurityAnalysis;
 }
 
-export const activate = async (context: vscode.ExtensionContext): Promise<ExtensionApi> => {
+export const activate = async (
+  context: vscode.ExtensionContext,
+): Promise<ExtensionApi | undefined> => {
   configureBundledTypeAwareCompanion(context.extensionPath);
   outputChannel = vscode.window.createOutputChannel("Fallow", { log: true });
   context.subscriptions.push(outputChannel);
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("fallow.showOutput", () => {
+      outputChannel.show();
+    }),
+  );
+
+  const selected = await selectBinaries(context, outputChannel);
+  if (!selected) {
+    // A managed release retry can offer Restart even when activation stopped.
+    context.subscriptions.push(
+      vscode.commands.registerCommand("fallow.restart", () =>
+        vscode.commands.executeCommand("workbench.action.reloadWindow"),
+      ),
+    );
+    // Contributed commands remain visible in menus. Point them to the
+    // activation diagnostic without starting features or repeating the toast.
+    for (const { command } of context.extension.packageJSON.contributes.commands) {
+      if (command !== "fallow.showOutput" && command !== "fallow.restart") {
+        context.subscriptions.push(
+          vscode.commands.registerCommand(command, () => outputChannel.show()),
+        );
+      }
+    }
+    return undefined;
+  }
 
   // One status bar item carries the analysis, health, audit, license,
   // workspace and findings-visibility state. Its click menu runs the existing
@@ -308,7 +337,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     }
     workspaceVisibilityProbed = true;
     void (async (): Promise<void> => {
-      const output = await runWorkspaces(context, false, outputChannel, true);
+      const output = await runWorkspaces(false, outputChannel, true);
       applyWorkspaceVisibility(context, output);
     })();
   };
@@ -500,7 +529,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // git-churn hotspot walk, and opening the editor never starts health work
   // (#902).
   //
-  // A null report is a completed run (no workspace, empty output, older CLI),
+  // A null report is a completed run (no workspace, empty output),
   // so a later reveal does not spawn again or repeat the toast. A transient
   // failure makes `runHealthAnalysis` throw, and a later reveal tries again.
   const healthLoader = createLazyView<HealthOutput | null>({
@@ -511,7 +540,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     reloadStaleWhen: ({ revealed }) => revealed,
     run: async () => ({
       kind: "loaded",
-      value: await runHealthAnalysis(context, outputChannel),
+      value: await runHealthAnalysis(context),
     }),
     apply: applyHealth,
     reset: () => applyHealth(null),
@@ -542,7 +571,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // nothing and the dead-code sidebar latency path stays untouched (#902).
   //
   // `fallow.hasAnalyzedSecurity` paints the "No security candidates found"
-  // all-clear. Only a completed scan sets it. A failed scan or an older CLI
+  // all-clear. Only a completed scan sets it. A failed scan
   // leaves the view and the welcome as they are: a false clean bill is the
   // worst failure of a security surface. A non-retryable failure counts as a
   // completed attempt, so a later reveal does not warn again.
@@ -559,7 +588,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
           cancellable: false,
         },
         async () => {
-          const result = await runSecurityAnalysis(context, outputChannel);
+          const result = await runSecurityAnalysis(context);
           if (result.ok) {
             return { kind: "loaded", value: result.data };
           }
@@ -746,7 +775,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
           title: "Fallow: Loading runtime coverage...",
           cancellable: false,
         },
-        () => runCoverageAnalysis(context, outputChannel),
+        () => runCoverageAnalysis(),
       );
       // A null report means cancelled, no path or failure. The run showed its
       // own toast, and the view keeps its content.
@@ -826,7 +855,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     vscode.commands.registerCommand("fallow.selectWorkspace", async () => {
       await showWorkspacePicker(
         context,
-        (forceRefresh) => runWorkspaces(context, forceRefresh, outputChannel),
+        (forceRefresh) => runWorkspaces(forceRefresh, outputChannel),
         onWorkspaceScopeChange,
       );
     }),
@@ -890,7 +919,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
       },
       async () => {
         try {
-          const audit = await runAudit(context, outputChannel);
+          const audit = await runAudit(context);
           // A null result with no error means the run was skipped (already in
           // flight or no workspace). Prefer restoring the prior verdict; with no
           // prior verdict, reset to the idle "click to audit" state rather than
@@ -986,12 +1015,6 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     }),
   );
 
-  context.subscriptions.push(
-    vscode.commands.registerCommand("fallow.showOutput", () => {
-      outputChannel.show();
-    }),
-  );
-
   // Open the Fallow sidebar (used by walkthrough completion event)
   context.subscriptions.push(
     vscode.commands.registerCommand("fallow.openSidebar", () => {
@@ -1019,22 +1042,22 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // All are one-shot CLI invocations; none touch the analysis path.
   context.subscriptions.push(
     vscode.commands.registerCommand("fallow.license.activate", () =>
-      activateLicenseCommand(context, outputChannel),
+      activateLicenseCommand(outputChannel),
     ),
   );
   context.subscriptions.push(
     vscode.commands.registerCommand("fallow.license.status", () =>
-      licenseStatusCommand(context, outputChannel),
+      licenseStatusCommand(outputChannel),
     ),
   );
   context.subscriptions.push(
     vscode.commands.registerCommand("fallow.license.refresh", () =>
-      refreshLicenseCommand(context, outputChannel),
+      refreshLicenseCommand(outputChannel),
     ),
   );
   context.subscriptions.push(
     vscode.commands.registerCommand("fallow.license.deactivate", () =>
-      deactivateLicenseCommand(context, outputChannel),
+      deactivateLicenseCommand(outputChannel),
     ),
   );
 
@@ -1176,7 +1199,13 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // so it is registered on every client instance (including post-restart ones),
   // not once on the initial client; see client.ts. Otherwise a config-change
   // restart would freeze the status bar.
-  const client = await startClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
+  const client = await startClient(
+    context,
+    outputChannel,
+    diagnosticFilter,
+    onAnalysisComplete,
+    selected,
+  );
   if (client) {
     context.subscriptions.push({ dispose: () => void stopClient(outputChannel) });
   }
@@ -1185,7 +1214,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // default false). Fire-and-forget so it never blocks activation or sidebar
   // reveal (#902); the indicator updates asynchronously when it resolves.
   if (licenseIndicatorEnabled && getLicenseRefreshOnStartup()) {
-    void refreshLicenseStatus(context, outputChannel);
+    void refreshLicenseStatus(outputChannel);
   }
 
   // Show walkthrough on first install

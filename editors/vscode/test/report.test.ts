@@ -22,10 +22,18 @@ it("counts only visible rules in the combined check view", () => {
   expect(visibleRuleCounts(result.check)).toEqual({ by_rule: { "boundary-violation": 1 } });
 });
 
-it("accepts the old duplication section only in a v3 report", () => {
-  const section = { clone_groups: [] };
-  expect(parseReport(JSON.stringify({ dupes: section }))).toEqual({ duplication: section });
+it("rejects reports without the v4 envelope or with retired sections", () => {
+  expect(() => parseReport('{"dupes":{}}')).toThrow("report version");
   expect(() =>
     parseReport(JSON.stringify({ protocol_version: 1, schema_version: 1, dupes: null })),
   ).toThrow("duplication");
+  expect(() =>
+    parseReport(
+      JSON.stringify({
+        protocol_version: 1,
+        schema_version: 1,
+        dead_code: { summary: { total_issues: 0 } },
+      }),
+    ),
+  ).toThrow("total_findings");
 });

@@ -1,3 +1,4 @@
+import valid from "semver/functions/valid";
 import { execFile } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
@@ -610,7 +611,6 @@ const execFileAsync = promisify(execFile);
  *  every LSP restart. */
 export const getBinaryVersion = async (binaryPath: string): Promise<string | null> => {
   try {
-    // execFile is safe because there is no shell and the path is from our own storage dir.
     const { stdout: output } = await execFileAsync(binaryPath, ["--version"], {
       timeout: 5000,
       encoding: "utf-8",
@@ -623,8 +623,8 @@ export const getBinaryVersion = async (binaryPath: string): Promise<string | nul
     // any of those could win the old loose match and produce a bogus
     // version-mismatch warning. Require the binary-name prefix, and return null
     // (treated as "unknown") when no fallow version line is present.
-    const match = output.match(/^fallow(?:-lsp|-mcp)?\s+v?(\d+\.\d+\.\d+)/m);
-    return match?.[1] ?? null;
+    const version = /^fallow(?:-lsp|-mcp)?[ \t]+v?([0-9]\S*)[ \t]*$/m.exec(output)?.[1];
+    return version && valid(version) ? version : null;
   } catch {
     return null;
   }
@@ -728,7 +728,7 @@ const ensureManagedBinaryTrusted = (
   return false;
 };
 
-export const getExtensionVersion = (): string | null => {
+const getExtensionVersion = (): string | null => {
   const version = vscode.extensions.getExtension(EXTENSION_ID)?.packageJSON?.version as
     | string
     | undefined;
@@ -748,11 +748,17 @@ const fetchReleaseForExtension = async (signal?: AbortSignal): Promise<GithubRel
   return JSON.parse(releaseJson) as GithubRelease;
 };
 
+interface InstalledBinaryOptions {
+  readonly autoDownload: boolean;
+  readonly versions: Map<string, string>;
+}
+
 export const matchesExtensionVersion = async (
   dir: string,
   binaryPath: string,
   label: string,
   outputChannel?: vscode.OutputChannel,
+  options?: InstalledBinaryOptions,
 ): Promise<boolean> => {
   const extensionVersion = getExtensionVersion();
   if (!extensionVersion) {
@@ -768,11 +774,13 @@ export const matchesExtensionVersion = async (
   const markerVersion = readVersionMarker(dir);
   const binaryVersion = await getBinaryVersion(binaryPath);
 
-  if (binaryVersion === extensionVersion) {
-    return true;
-  }
-
-  if (!binaryVersion && markerVersion === extensionVersion) {
+  if (
+    binaryVersion === extensionVersion ||
+    (!binaryVersion && markerVersion === extensionVersion)
+  ) {
+    // A matching shared marker avoids a download after a timeout. Activation
+    // must retry the probe before trusting this executable's version.
+    if (binaryVersion) options?.versions.set(binaryPath, binaryVersion);
     return true;
   }
 
@@ -822,13 +830,23 @@ const getManagedBinaryPath = async (
   binaryName: string,
   label: string,
   outputChannel?: vscode.OutputChannel,
+  options?: InstalledBinaryOptions,
 ): Promise<string | null> => {
   const binaryPath = getTrustedManagedBinaryPath(context, binaryName, label, outputChannel);
   if (!binaryPath) {
     return null;
   }
 
-  if (!(await matchesExtensionVersion(getInstallDir(context), binaryPath, label, outputChannel))) {
+  if (options?.autoDownload === false) return binaryPath;
+  if (
+    !(await matchesExtensionVersion(
+      getInstallDir(context),
+      binaryPath,
+      label,
+      outputChannel,
+      options,
+    ))
+  ) {
     return null;
   }
 
@@ -844,6 +862,7 @@ const RELEASE_RETRY_DELAYS_MS = [5, 15, 30, 60].map((minutes) => minutes * 60 * 
 let releaseRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let releaseRetryAttempt = 0;
 let releaseGapAnnounced = false;
+let pendingReleaseNotice: string | null = null;
 
 /** Stops a pending background retry and forgets the session state; called from `deactivate`. */
 export const cancelReleaseRetry = (): void => {
@@ -853,6 +872,7 @@ export const cancelReleaseRetry = (): void => {
   }
   releaseRetryAttempt = 0;
   releaseGapAnnounced = false;
+  pendingReleaseNotice = null;
 };
 
 /**
@@ -967,26 +987,32 @@ const fallBackToInstalledBinary = (
     `Fallow: release v${extensionVersion} is not published yet; using the installed ${label} binary at ${stalePath} until it is.`,
   );
   const scheduled = scheduleReleaseRetry(context, outputChannel);
-  // Commands resolve the CLI on every invocation; the toast is shown once per
-  // session, the output channel keeps the per-call record.
-  if (!releaseGapAnnounced) {
-    releaseGapAnnounced = true;
-    void vscode.window.showInformationMessage(
-      `Fallow: release v${extensionVersion} is not published yet. Using the installed binaries until it is${scheduled ? "; the extension retries in the background" : ""}.`,
-    );
-  }
+  pendingReleaseNotice = `Fallow: release v${extensionVersion} is not published yet. Using the installed binaries until it is${scheduled || releaseRetryTimer ? "; the extension retries in the background" : ""}.`;
   return stalePath;
+};
+
+// A verified installation may still be too old. Announce continued use only
+// once both executables have passed the activation check.
+export const announceReleaseGap = (): void => {
+  if (!releaseGapAnnounced && pendingReleaseNotice) {
+    releaseGapAnnounced = true;
+    void vscode.window.showInformationMessage(pendingReleaseNotice);
+  }
 };
 
 export const getInstalledBinaryPath = (
   context: vscode.ExtensionContext,
   outputChannel?: vscode.OutputChannel,
-): Promise<string | null> => getManagedBinaryPath(context, LSP_BINARY_NAME, "LSP", outputChannel);
+  options?: InstalledBinaryOptions,
+): Promise<string | null> =>
+  getManagedBinaryPath(context, LSP_BINARY_NAME, "LSP", outputChannel, options);
 
 export const getInstalledCliPath = (
   context: vscode.ExtensionContext,
   outputChannel?: vscode.OutputChannel,
-): Promise<string | null> => getManagedBinaryPath(context, CLI_BINARY_NAME, "CLI", outputChannel);
+  options?: InstalledBinaryOptions,
+): Promise<string | null> =>
+  getManagedBinaryPath(context, CLI_BINARY_NAME, "CLI", outputChannel, options);
 
 /** Download a single binary asset from a GitHub release. Returns the dest path or null. */
 const downloadAsset = async (

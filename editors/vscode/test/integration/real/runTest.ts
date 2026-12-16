@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -70,7 +71,7 @@ const createWorkspace = (binary: string): string => {
     if (lspBinary) {
       fs.symlinkSync(lspBinary, lspPath);
     } else {
-      writeExecutable(lspPath, '#!/bin/sh\nexec "$FALLOW_BIN" lsp-server\n');
+      writeExecutable(lspPath, '#!/bin/sh\nexec "$FALLOW_BIN" lsp-server "$@"\n');
     }
   }
   fs.writeFileSync(
@@ -93,6 +94,16 @@ const createWorkspace = (binary: string): string => {
 
 const main = async (): Promise<void> => {
   const binary = requiredCurrentBinary();
+  // The v4 branch can still carry the v3 Cargo version until release.
+  const schema = JSON.parse(
+    execFileSync(binary, ["schema", "--format", "json", "--quiet"], {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    }),
+  );
+  if (!schema.rules?.some((rule: { id: string }) => rule.id === "unused-file")) {
+    throw new Error("The contract smoke requires a v4 source build");
+  }
   const workspaceDir = createWorkspace(binary);
   const extensionsDir = path.join(workspaceDir, ".vscode-test", "extensions");
   const userDataDir = path.join(workspaceDir, ".vscode-test", "user-data");
@@ -103,6 +114,7 @@ const main = async (): Promise<void> => {
       extensionDevelopmentPath,
       extensionTestsEnv: {
         FALLOW_BIN: binary,
+        FALLOW_TEST_SOURCE_VERSION: schema.version,
         ...(configuredExtensionPath ? { FALLOW_EXTENSION_PATH: extensionDevelopmentPath } : {}),
       },
       extensionTestsPath,

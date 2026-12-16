@@ -11,9 +11,7 @@ import {
 } from "vscode-languageclient/node";
 import { DocumentDiagnosticRequest, Trace } from "vscode-languageserver-protocol";
 import {
-  getLspPath,
   getTraceLevel,
-  getAutoDownload,
   getRules,
   getChangedSince,
   getPackageBaselines,
@@ -35,14 +33,8 @@ import {
   getMutedDiagnosticCategories,
 } from "./config.js";
 import { typeAwareTimeoutEnv } from "./analysisBackoff.js";
-import { showBinarySkewToastOnce } from "./binary-skew.js";
-import {
-  findBinaryInPath,
-  findLocalLspBinary,
-  resolveConfiguredBinaryPath,
-  type ResolvedLspBinary,
-} from "./binary-utils.js";
-import { compareVersions } from "./cli-args-utils.js";
+import { selectBinaries } from "./binarySession.js";
+import type { ResolvedLspBinary } from "./binary-utils.js";
 import type { DiagnosticFilter } from "./diagnosticFilter.js";
 import type { LspInitializationOptions } from "./generated/lsp-initialization-options.js";
 import type { AnalysisCompleteParams } from "./statusBar-utils.js";
@@ -51,9 +43,6 @@ import {
   resetDiagnosticCategories,
   setDiagnosticCategories,
 } from "./diagnosticFilter.js";
-import { downloadBinary, getBinaryVersion, getInstalledBinaryPath } from "./download.js";
-import { openSettingsSearch } from "./openSettings.js";
-import { TYPE_AWARE_MIN_CLI_VERSION } from "./type-aware-utils.js";
 import { fallowChildEnvironment } from "./typeAwareCompanion.js";
 import { getWorkspaceRoot } from "./workspaceRoot.js";
 
@@ -65,14 +54,7 @@ let client: LanguageClient | null = null;
 // Chaining every restart onto this queue makes them strictly sequential.
 let restartQueue: Promise<LanguageClient | null> = Promise.resolve(null);
 
-export const createInitializationOptions = (
-  lspVersion?: string | null,
-): LspInitializationOptions => {
-  const configuredTypeAware = getTypeAwareSettings();
-  const typeAwareSupported =
-    !configuredTypeAware.enabled ||
-    lspVersion === undefined ||
-    (lspVersion !== null && compareVersions(lspVersion, TYPE_AWARE_MIN_CLI_VERSION) >= 0);
+export const createInitializationOptions = (): LspInitializationOptions => {
   return {
     rules: getRules(),
     changedSince: getChangedSince(),
@@ -80,9 +62,7 @@ export const createInitializationOptions = (
     configPath: getResolvedConfigPath(),
     allowRemoteExtends: getAllowRemoteExtends(),
     production: getProductionOverride(),
-    typeAware: typeAwareSupported
-      ? configuredTypeAware
-      : { ...configuredTypeAware, enabled: false },
+    typeAware: getTypeAwareSettings(),
     // `fallow.health.inlineComplexity` is rendered by the extension's own
     // ComplexityLensProvider (so the lens can toggle the per-line breakdown), so
     // it is NOT forwarded to the LSP. The LSP complexity lens stays opt-in for
@@ -101,101 +81,6 @@ export const createInitializationOptions = (
       ignoreSymlinks: getDuplicationIgnoreSymlinksOverride(),
     },
   };
-};
-
-const warnIfVersionMismatch = async (
-  binaryPath: string,
-  outputChannel?: vscode.OutputChannel,
-): Promise<void> => {
-  const extensionVersion = vscode.extensions.getExtension("fallow-rs.fallow-vscode")?.packageJSON
-    ?.version as string | undefined;
-  if (!extensionVersion) return;
-
-  const binaryVersion = await getBinaryVersion(binaryPath);
-  if (binaryVersion && binaryVersion !== extensionVersion) {
-    const msg = `Fallow: binary in PATH is v${binaryVersion}, extension is v${extensionVersion}. Update the binary or remove it from PATH to use the managed auto-download.`;
-    outputChannel?.appendLine(msg);
-    // Shared once-per-session guard so the LSP-skew and CLI-skew toasts (same
-    // root cause) don't stack into two dismissible warnings.
-    showBinarySkewToastOnce(msg);
-  }
-};
-
-/** Wrap a bare, directly-spawnable binary path as a zero-arg LSP invocation. */
-const bareLsp = (command: string): ResolvedLspBinary => ({ command, args: [] });
-
-const resolveBinaryPath = async (
-  context: vscode.ExtensionContext,
-  outputChannel?: vscode.OutputChannel,
-): Promise<ResolvedLspBinary | null> => {
-  const configPath = getLspPath();
-  if (configPath) {
-    // Honor `fallow.lspPath` as the user typed it, tolerating a missing Windows
-    // extension and a directory pointing at the install folder, so a manually
-    // set path actually resolves instead of silently failing existsSync.
-    const resolved = resolveConfiguredBinaryPath(configPath, "fallow-lsp");
-    if (resolved) {
-      outputChannel?.appendLine(`Binary resolution: using fallow.lspPath setting: ${resolved}`);
-      return bareLsp(resolved);
-    }
-    void vscode.window.showWarningMessage(
-      `Fallow: configured LSP path "${configPath}" does not point to a fallow-lsp binary.`,
-    );
-    return null;
-  }
-
-  // The only branch that can produce the multicall `fallow lsp-server` form,
-  // when the workspace platform package ships the single bundled binary.
-  const local = findLocalLspBinary();
-  if (local) {
-    const suffix = local.args.length > 0 ? ` ${local.args.join(" ")}` : "";
-    outputChannel?.appendLine(
-      `Binary resolution: using local node_modules: ${local.command}${suffix}`,
-    );
-    return local;
-  }
-  outputChannel?.appendLine("Binary resolution: no local node_modules fallow-lsp found");
-
-  const inPath = findBinaryInPath("fallow-lsp");
-  if (inPath) {
-    outputChannel?.appendLine(`Binary resolution: using system PATH: ${inPath}`);
-    // Fire-and-forget: the skew toast must not block binary resolution on the
-    // up-to-5s `--version` spawn (the reason getBinaryVersion is async).
-    void warnIfVersionMismatch(inPath, outputChannel);
-    return bareLsp(inPath);
-  }
-  outputChannel?.appendLine("Binary resolution: fallow-lsp not found in PATH");
-
-  const installed = await getInstalledBinaryPath(context, outputChannel);
-  if (installed) {
-    outputChannel?.appendLine(
-      `Binary resolution: using previously downloaded binary: ${installed}`,
-    );
-    return bareLsp(installed);
-  }
-
-  if (getAutoDownload()) {
-    const downloaded = await downloadBinary(context, outputChannel);
-    return downloaded ? bareLsp(downloaded) : null;
-  }
-
-  const choice = await vscode.window.showErrorMessage(
-    "Fallow: fallow-lsp binary not found. Would you like to download it?",
-    "Download",
-    "Set Path",
-    "Cancel",
-  );
-
-  if (choice === "Download") {
-    const downloaded = await downloadBinary(context, outputChannel);
-    return downloaded ? bareLsp(downloaded) : null;
-  }
-
-  if (choice === "Set Path") {
-    void openSettingsSearch("fallow.lspPath");
-  }
-
-  return null;
 };
 
 export const loadDiagnosticCategories = async (
@@ -230,7 +115,7 @@ const REFRESH_DIAGNOSTICS_METHOD = "fallow/refreshDiagnostics";
  * Force VS Code to re-pull `textDocument/diagnostic` for every open document
  * by firing each open document's pull provider directly.
  *
- * This is the client-side fast path / fallback for older servers. It is gated
+ * This is the client-side fast path. It is gated
  * per document by `getProvider(document)`, which matches the document against
  * the pull registration's `documentSelector`; if that match returns nothing
  * (selector skew, a provider registered without our selector, timing) the fire
@@ -272,16 +157,13 @@ export const triggerPullDiagnosticRefresh = (lspClient: LanguageClient): void =>
  * re-renders open-file squiggles reliably when a mute toggle is undone
  * (discussion #287).
  *
- * Fire-and-forget: older fallow-lsp binaries do not implement the request and
- * reply `MethodNotFound`; the local re-pull above already ran, so the rejection
- * is swallowed.
+ * The local refresh still runs if the server is shutting down.
  */
 export const requestServerDiagnosticRefresh = async (lspClient: LanguageClient): Promise<void> => {
   try {
     await lspClient.sendRequest(REFRESH_DIAGNOSTICS_METHOD);
   } catch {
-    // Older server without the handler (MethodNotFound), or a client that is
-    // shutting down. The client-side re-pull is the fallback.
+    // The local refresh already ran.
   }
 };
 
@@ -290,8 +172,9 @@ export const startClient = async (
   outputChannel: vscode.LogOutputChannel,
   diagnosticFilter?: DiagnosticFilter,
   onAnalysisComplete?: (params: AnalysisCompleteParams) => void,
+  selected?: ResolvedLspBinary,
 ): Promise<LanguageClient | null> => {
-  const resolved = await resolveBinaryPath(context, outputChannel);
+  const resolved = selected ?? (await selectBinaries(context, outputChannel));
   if (!resolved) {
     return null;
   }
@@ -299,22 +182,6 @@ export const startClient = async (
   const invocation =
     resolved.args.length > 0 ? `${resolved.command} ${resolved.args.join(" ")}` : resolved.command;
   outputChannel.appendLine(`Using fallow-lsp binary: ${invocation}`);
-  const typeAware = getTypeAwareSettings();
-  const lspVersion = typeAware.enabled ? await getBinaryVersion(resolved.command) : undefined;
-  if (
-    typeAware.enabled &&
-    lspVersion !== undefined &&
-    (lspVersion === null || compareVersions(lspVersion, TYPE_AWARE_MIN_CLI_VERSION) < 0)
-  ) {
-    const detail =
-      lspVersion === null
-        ? "its version could not be verified"
-        : `v${lspVersion} predates v${TYPE_AWARE_MIN_CLI_VERSION}`;
-    const message = `Fallow: type-aware editor diagnostics are disabled because the resolved LSP ${detail}. Update the binary or enable fallow.autoDownload.`;
-    outputChannel.appendLine(message);
-    showBinarySkewToastOnce(message);
-  }
-
   const serverOptions: ServerOptions = {
     command: resolved.command,
     args: [...resolved.args],
@@ -347,7 +214,7 @@ export const startClient = async (
     ],
     outputChannel,
     traceOutputChannel: outputChannel,
-    initializationOptions: createInitializationOptions(lspVersion),
+    initializationOptions: createInitializationOptions(),
     // VS Code may receive fallow diagnostics via push and LSP 3.17 pull. The
     // middleware keeps diagnostic muting applied before VS Code stores either.
     middleware: diagnosticFilter
@@ -411,7 +278,7 @@ export const startClient = async (
       return nextClient.diagnostics;
     },
     refreshPullDiagnostics: () => {
-      // Fire the local providers first (fast, covers older servers), then ask
+      // Fire the local providers first, then ask
       // the server to re-drive `workspace/diagnostic/refresh` so the un-hide
       // re-renders open files even when the per-document `getProvider` match
       // above fired nothing (discussion #287).

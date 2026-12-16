@@ -1,16 +1,7 @@
 import { escapeMarkdownText } from "./markdown-utils.js";
 import type { AuditGate, AuditOutput, AuditVerdict, AuditWorsened } from "./types.js";
 import { appendTypeAwareArgs, type TypeAwareArgsOptions } from "./type-aware-utils.js";
-import {
-  appendAllowRemoteExtends,
-  appendCommonScopeArgs,
-  compareVersions,
-  type BuiltCliArgs,
-  type SkippedCliCapability,
-} from "./cli-args-utils.js";
-
-/** `fallow audit --worsened` first ships after v3.34.1. */
-export const AUDIT_WORSENED_MIN_CLI_VERSION = "3.34.2";
+import { appendAllowRemoteExtends, appendCommonScopeArgs } from "./cli-args-utils.js";
 
 interface AuditArgsOptions {
   /**
@@ -24,26 +15,23 @@ interface AuditArgsOptions {
   readonly configPath: string;
   readonly gate: AuditGate;
   /**
-   * Worsened-finding mode. A value forwards `--worsened <mode>` (version-gated);
+   * Worsened-finding mode. A value forwards `--worsened <mode>`;
    * `undefined` forwards nothing, so the run defers to `audit.worsened` in the
    * project config.
    */
   readonly worsened?: AuditWorsened;
   /**
    * Monorepo workspace scope (a package name). When non-empty, forwarded as
-   * `--workspace <name>` so the audit verdict reflects only that package. NOT
-   * version-gated: `--workspace` is a long-standing global CLI flag. Mirrors
+   * `--workspace <name>` so the audit verdict reflects only that package. Mirrors
    * the workspace forwarding in `buildAnalysisArgs`.
    */
   readonly workspace: string;
   /**
-   * `true` forwards `--allow-remote-extends` (version-gated), so the audit
+   * `true` forwards `--allow-remote-extends`, so the audit
    * reads a config with an `https://` extends entry.
    */
   readonly allowRemoteExtends: boolean;
   readonly typeAware?: TypeAwareArgsOptions;
-  /** Version of the exact CLI binary this argv will be passed to. */
-  readonly cliVersion: string | null;
 }
 
 /**
@@ -51,22 +39,15 @@ interface AuditArgsOptions {
  * config / VS Code access) so the flag-forwarding rules can be unit-tested.
  *
  * `audit` is the first positional (the subcommand selector) and must precede
- * every flag. The argv stays lean: only flags that shipped with the `audit`
- * command itself are emitted (`--format`, `--quiet`, `--changed-since`,
- * `--production`, `--config`, `--gate`), plus `--worsened` for a CLI that
- * supports it. Type-aware options are gated against
- * the resolved binary, and unknown versions use the shared tolerant executor.
- * Audit owns its own sub-pass selection, so no `--skip-analyses` is passed. The
- * sidebar's `--dupes-*` tuning knobs are intentionally not forwarded.
+ * every flag. Audit owns its own analysis selection.
  *
  * `--gate all` is appended only when explicitly requested. The CLI default is
  * `new-only`, so omitting the flag for the default keeps the argv minimal and
  * matches the established `buildAnalysisArgs` style (default values are no-ops
  * we simply omit).
  */
-export const buildAuditArgs = (options: AuditArgsOptions): BuiltCliArgs => {
+export const buildAuditArgs = (options: AuditArgsOptions): string[] => {
   const args = ["audit", "--format", "json", "--quiet"];
-  const skipped: SkippedCliCapability[] = [];
 
   appendCommonScopeArgs(args, options);
 
@@ -74,34 +55,18 @@ export const buildAuditArgs = (options: AuditArgsOptions): BuiltCliArgs => {
     args.push("--production");
   }
 
-  const skippedRemote = appendAllowRemoteExtends(
-    args,
-    options.allowRemoteExtends,
-    options.cliVersion,
-  );
-  if (skippedRemote) {
-    skipped.push(skippedRemote);
-  }
-
-  const skippedTypeAware = appendTypeAwareArgs(args, options.typeAware, options.cliVersion);
-  if (skippedTypeAware) {
-    skipped.push(skippedTypeAware);
-  }
+  appendAllowRemoteExtends(args, options.allowRemoteExtends);
+  appendTypeAwareArgs(args, options.typeAware);
 
   if (options.gate === "all") {
     args.push("--gate", "all");
   }
 
   if (options.worsened !== undefined) {
-    const { cliVersion } = options;
-    if (cliVersion !== null && compareVersions(cliVersion, AUDIT_WORSENED_MIN_CLI_VERSION) < 0) {
-      skipped.push({ flag: "--worsened", requires: AUDIT_WORSENED_MIN_CLI_VERSION, cliVersion });
-    } else {
-      args.push("--worsened", options.worsened);
-    }
+    args.push("--worsened", options.worsened);
   }
 
-  return { args, skipped };
+  return args;
 };
 
 /**
@@ -119,13 +84,8 @@ interface AuditVerdictPresentation {
 }
 
 const stylingGatingCount = (audit: AuditOutput): number => {
-  const legacy = audit as {
-    complexity?: { styling_findings?: { effective_severity: string; introduced?: boolean }[] };
-  };
   const findings =
-    audit.health?.findings.flatMap((row) => ("sub_kind" in row.details ? [row.details] : [])) ??
-    legacy.complexity?.styling_findings ??
-    [];
+    audit.health?.findings.flatMap((row) => ("sub_kind" in row.details ? [row.details] : [])) ?? [];
   const newOnly = audit.attribution.gate === "new-only";
   return findings.filter(
     (finding) =>

@@ -114,12 +114,12 @@ approved to `fallow fix --plan -`.
 | `fallow.coverage.capturePath` | `""` | Path to a local runtime-coverage capture (a file or directory) for the Runtime Coverage view. Relative paths resolve from the workspace root. Local-only and offline. Requires the fallow-cov sidecar (run `fallow coverage setup` first). Empty prompts you to pick a capture on first load. |
 | `fallow.coverage.top` | `0` | Show only the top N hot paths and findings in the Runtime Coverage view (mirrors the CLI's `--top`). `0` (the default) means no limit. |
 | `fallow.license.showStatusBar` | `true` | Show the license state on the Fallow status bar item when license material is present. Disable to remove it and skip the license status probe on activation. |
-| `fallow.license.refreshOnStartup` | `false` | Probe license status once when the extension activates. Off by default so the editor never shells out to fallow on startup unless you opt in; the indicator otherwise updates only when you run a Fallow license command. |
+| `fallow.license.refreshOnStartup` | `false` | Probe license status once when the extension activates. When off, the indicator updates only when you run a Fallow license command. |
 | `fallow.production` | `false` | Production mode: exclude test/dev files, only production scripts. |
-| `fallow.packageBaselines` | `true` | Apply the per-package refs of `workspaces.changedSince` from the Fallow config. Turn off to analyze every workspace package in full scope, mirroring the CLI's `--no-package-baselines`. `fallow.changedSince` takes precedence when set. Needs Fallow 3.31.0 or newer. |
+| `fallow.packageBaselines` | `true` | Apply the per-package refs of `workspaces.changedSince` from the Fallow config. Turn off to analyze every workspace package in full scope, mirroring the CLI's `--no-package-baselines`. `fallow.changedSince` takes precedence when set. |
 | `fallow.changedSince` | `""` | Git ref (tag, branch, or SHA) to scope the Problems panel and sidebar to files changed since that ref, mirroring the CLI's `--changed-since`. Run **Fallow: Set Baseline at HEAD** in a single-folder workspace to create and configure `fallow-baseline` safely. |
 | `fallow.audit.gate` | `"new-only"` | Which findings affect the audit verdict. `new-only` fails only on findings introduced by the current change set (runs an extra base-snapshot pass); `all` fails on every finding in changed files. Mirrors `fallow audit --gate`. |
-| `fallow.audit.worsened` | `"auto"` | How an inherited complexity finding that got worse affects the audit verdict. `auto` uses `audit.worsened` from the project config. `warn` makes the verdict at least warn, `error` counts the finding like an introduced finding, and `off` reports only growth of an exceeded metric as worsened. Mirrors `fallow audit --worsened`. Needs Fallow 3.34.2 or newer. An older CLI ignores the setting and writes a note to the output channel. |
+| `fallow.audit.worsened` | `"auto"` | How an inherited complexity finding that got worse affects the audit verdict. `auto` uses `audit.worsened` from the project config. `warn` makes the verdict at least warn, `error` counts the finding like an introduced finding, and `off` reports only growth of an exceeded metric as worsened. Mirrors `fallow audit --worsened`. |
 | `fallow.audit.statusBar.enabled` | `true` | Show the audit verdict (pass/warn/fail) for the current change set on the Fallow status bar item. Toggling takes effect immediately, no window reload needed. |
 | `fallow.audit.runOnSave` | `false` | Re-run the audit verdict automatically when a JS/TS file is saved. Off by default to avoid added latency; the **Fallow: Audit Changed Files** command and the status-bar item run it on demand. |
 | `fallow.typeAware.timeoutSeconds` | `0` | Wall clock in seconds allowed for one semantic request when `fallow.typeAware.enabled` is on, forwarded to the CLI as `FALLOW_TYPE_AWARE_TIMEOUT_SECS`. A semantic query scans the whole TypeScript program, so a very large program can need more than the 120-second default. `0` keeps the CLI default and any value already set in the environment. |
@@ -127,10 +127,14 @@ approved to `fallow fix --plan -`.
 
 ## Binary resolution
 
+The extension requires **Fallow 4.0.0 or newer** for both the CLI and the language server. At activation it checks each selected executable before starting analysis. A project that pins an older version can update it with `npm install -D fallow@latest`. For a custom installation, update both binaries or change `fallow.lspPath`. Reload the VS Code window after updating.
+
+With automatic downloads enabled, an unsupported global installation on `PATH` gives way to a managed binary. The extension always respects a custom path or project pin.
+
 The extension looks for the `fallow-lsp` binary in this order:
 
 1. `fallow.lspPath` setting (if configured)
-2. Local `node_modules/.bin/fallow-lsp`
+2. Workspace platform package (including `fallow lsp-server`) or local `node_modules/.bin/fallow-lsp`
 3. `fallow-lsp` in `PATH`
 4. Previously downloaded binary in extension storage
 5. Auto-download from GitHub releases (if `fallow.autoDownload` is enabled)
@@ -138,7 +142,7 @@ The extension looks for the `fallow-lsp` binary in this order:
 Tree views and fix commands also need the `fallow` CLI. The extension resolves it in this order:
 
 1. `fallow` next to the configured `fallow.lspPath` binary
-2. Local `node_modules/.bin/fallow`
+2. Workspace platform package or local `node_modules/.bin/fallow`
 3. `fallow` in `PATH`
 4. Previously downloaded CLI binary in extension storage
 5. Auto-download from GitHub releases (if `fallow.autoDownload` is enabled)

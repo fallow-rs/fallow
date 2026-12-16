@@ -4,18 +4,9 @@ import { join } from "node:path";
 import type * as vscode from "vscode";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-let mockFiles: ReadonlySet<string> = new Set();
-let mockLspPath = "";
-let mockAutoDownload = true;
-let mockLocalBinary: string | null = null;
 let mockPathBinary: string | null = null;
-let mockInstalledCli: string | null = null;
-let mockDownloadedCli: string | null = null;
-let mockExtensionVersion: string | null = null;
-let mockBinaryVersions: Readonly<Record<string, string | null>> = {};
 let mockConfigPathSetting = "";
 let mockResolvedConfigRoots: string[] = [];
-let mockComplexityBreakdownEnabled = false;
 let mockRules: Readonly<Record<string, boolean>> = {};
 let mockTypeAwareSettings: {
   enabled: boolean;
@@ -44,13 +35,6 @@ let mockActiveTextEditor:
       readonly selection: { readonly active: object };
     }
   | undefined;
-
-vi.mock("node:fs", () => ({
-  existsSync: (p: string) => mockFiles.has(p),
-  statSync: () => {
-    throw new Error("ENOENT");
-  },
-}));
 
 vi.mock("vscode", () => ({
   QuickPickItemKind: {
@@ -106,8 +90,6 @@ vi.mock("vscode", () => ({
 }));
 
 vi.mock("../src/config.js", () => ({
-  getLspPath: () => mockLspPath,
-  getAutoDownload: () => mockAutoDownload,
   getProductionOverride: () => mockProductionOverride,
   getTypeAwareSettings: () => mockTypeAwareSettings,
   getTypeAwareTimeoutSeconds: () => mockTypeAwareTimeoutSeconds,
@@ -125,7 +107,7 @@ vi.mock("../src/config.js", () => ({
   getDuplicationThresholdOverride: () => undefined,
   getHealthHotspots: () => true,
   getHealthTopFindings: () => 20,
-  getComplexityBreakdownEnabled: () => mockComplexityBreakdownEnabled,
+  getComplexityBreakdownEnabled: () => false,
   getComplexityDecorationCap: () => 200,
   getRules: () => mockRules,
   getChangedSince: () => mockChangedSince,
@@ -140,33 +122,17 @@ vi.mock("../src/config.js", () => ({
   getWorkspaceScope: () => "",
 }));
 
-// The real `resolveConfiguredBinaryPath` runs against the mocked node:fs.
-vi.mock("../src/binary-utils.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/binary-utils.js")>()),
-  getExecutableExtension: () => "",
-  findLocalBinary: (name: string) => (name === "fallow" ? mockLocalBinary : null),
-  findBinaryInPath: (name: string) => (name === "fallow" ? mockPathBinary : null),
-}));
-
-vi.mock("../src/download.js", () => ({
-  getInstalledCliPath: vi.fn(() => mockInstalledCli),
-  downloadCliBinary: vi.fn(async () => mockDownloadedCli),
-  getBinaryVersion: vi.fn(async (binaryPath: string) => mockBinaryVersions[binaryPath] ?? null),
-  getExtensionVersion: () => mockExtensionVersion,
+vi.mock("../src/binarySession.js", () => ({
+  getActiveCli: () => mockPathBinary,
 }));
 
 import { window as mockWindow, workspace as mockWorkspace } from "vscode";
-import { downloadCliBinary, getBinaryVersion, getInstalledCliPath } from "../src/download.js";
 import {
   execFallow,
   FallowExecError,
-  findCliBinary,
   buildInspectArgs,
   runInspectActiveFile,
-  resolveCliBinary,
-  resolveCliForRun,
   runAnalysis,
-  runAudit,
   runFix,
   applyFixes,
   runHealthAnalysis,
@@ -175,7 +141,6 @@ import {
   securityInputKey,
 } from "../src/commands.js";
 import { AnalysisFailureBackoff } from "../src/analysisBackoff.js";
-import { resetBinarySkewToast } from "../src/binary-skew.js";
 import { resetTypeAwareDegradationNotice } from "../src/typeAwareDegradation.js";
 import type { FallowCheckResult } from "../src/types.js";
 import { combinedReport } from "./reportFixtures.js";
@@ -188,7 +153,6 @@ const workspaceContext = {
 } as unknown as vscode.ExtensionContext;
 
 beforeEach(() => {
-  mockAutoDownload = true;
   mockConfigPathSetting = "";
   mockResolvedConfigRoots = [];
   mockRules = {};
@@ -197,81 +161,6 @@ beforeEach(() => {
   mockProductionOverride = undefined;
   mockChangedSince = "";
 });
-
-const legacyCheck = {
-  schema_version: 13,
-  version: "0.0.0-test",
-  elapsed_ms: 0,
-  total_findings: 0,
-  unused_files: [],
-  unused_exports: [],
-  unused_types: [],
-  private_type_leaks: [],
-  unused_dependencies: [],
-  unused_dev_dependencies: [],
-  unused_optional_dependencies: [],
-  unused_enum_members: [],
-  unused_class_members: [],
-  unresolved_imports: [],
-  unlisted_dependencies: [],
-  duplicate_exports: [],
-  type_only_dependencies: [],
-  test_only_dependencies: [],
-  circular_dependencies: [],
-  re_export_cycles: [],
-  package_cycles: [],
-  boundary_violations: [],
-  stale_suppressions: [],
-  unused_catalog_entries: [],
-  empty_catalog_groups: [],
-  unresolved_catalog_references: [],
-  unused_dependency_overrides: [],
-  misconfigured_dependency_overrides: [],
-  summary: {
-    total_findings: 0,
-    unused_files: 0,
-    unused_exports: 0,
-    unused_types: 0,
-    private_type_leaks: 0,
-    unused_dependencies: 0,
-    unused_enum_members: 0,
-    unused_class_members: 0,
-    unresolved_imports: 0,
-    unlisted_dependencies: 0,
-    duplicate_exports: 0,
-    type_only_dependencies: 0,
-    test_only_dependencies: 0,
-    circular_dependencies: 0,
-    re_export_cycles: 0,
-    package_cycles: 0,
-    boundary_violations: 0,
-    stale_suppressions: 0,
-    unused_catalog_entries: 0,
-    empty_catalog_groups: 0,
-    unresolved_catalog_references: 0,
-    unused_dependency_overrides: 0,
-    misconfigured_dependency_overrides: 0,
-  },
-};
-
-const legacyDuplication = {
-  clone_groups: [],
-  summary: { by_rule: {}, total_findings: 0 },
-  near_clone_groups: [],
-  clone_families: [],
-  stats: {
-    total_files: 1,
-    files_with_clones: 0,
-    total_lines: 1,
-    duplicated_lines: 0,
-    total_tokens: 1,
-    duplicated_tokens: 0,
-    clone_groups: 0,
-    clone_instances: 0,
-    duplication_percentage: 0,
-    clone_groups_below_min_occurrences: 0,
-  },
-};
 
 const setWorkspaceRoot = (root: string | null): void => {
   const workspace = mockWorkspace as {
@@ -400,200 +289,14 @@ describe("execFallow", () => {
   });
 });
 
-describe("findCliBinary", () => {
-  beforeEach(() => {
-    mockFiles = new Set();
-    mockLspPath = "";
-    mockAutoDownload = true;
-    mockLocalBinary = null;
-    mockPathBinary = null;
-    mockInstalledCli = null;
-    mockDownloadedCli = null;
-    vi.clearAllMocks();
-  });
-
-  it("uses the CLI sibling of a configured LSP path first", async () => {
-    mockLspPath = "/tools/fallow-lsp";
-    mockFiles = new Set(["/tools/fallow"]);
-    mockLocalBinary = "/workspace/node_modules/.bin/fallow";
-    mockPathBinary = "/usr/local/bin/fallow";
-    mockInstalledCli = "/storage/bin/fallow";
-
-    expect(await findCliBinary(context)).toBe("/tools/fallow");
-  });
-
-  it("prefers the workspace CLI before PATH and managed storage", async () => {
-    mockLocalBinary = "/workspace/node_modules/.bin/fallow";
-    mockPathBinary = "/usr/local/bin/fallow";
-    mockInstalledCli = "/storage/bin/fallow";
-
-    expect(await findCliBinary(context)).toBe("/workspace/node_modules/.bin/fallow");
-  });
-
-  it("uses the managed CLI after configured, workspace, and PATH lookups miss", async () => {
-    mockInstalledCli = "/storage/bin/fallow";
-
-    expect(await findCliBinary(context)).toBe("/storage/bin/fallow");
-  });
-});
-
-describe("resolveCliBinary", () => {
-  beforeEach(() => {
-    mockFiles = new Set();
-    mockLspPath = "";
-    mockAutoDownload = true;
-    mockLocalBinary = null;
-    mockPathBinary = null;
-    mockInstalledCli = null;
-    mockDownloadedCli = null;
-    vi.clearAllMocks();
-  });
-
-  it("downloads the managed CLI when every higher-priority location misses", async () => {
-    mockDownloadedCli = "/storage/bin/fallow";
-
-    await expect(resolveCliBinary(context)).resolves.toBe("/storage/bin/fallow");
-    expect(downloadCliBinary).toHaveBeenCalledWith(context, undefined);
-  });
-
-  it("does not download the CLI when auto-download is disabled", async () => {
-    mockAutoDownload = false;
-    mockDownloadedCli = "/storage/bin/fallow";
-
-    await expect(resolveCliBinary(context)).resolves.toBeNull();
-    expect(downloadCliBinary).not.toHaveBeenCalled();
-  });
-});
-
-describe("resolveCliForRun", () => {
-  beforeEach(() => {
-    mockFiles = new Set();
-    mockLspPath = "";
-    mockAutoDownload = true;
-    mockLocalBinary = null;
-    mockPathBinary = null;
-    mockInstalledCli = null;
-    mockDownloadedCli = null;
-    mockExtensionVersion = "2.88.1";
-    mockBinaryVersions = {};
-    mockComplexityBreakdownEnabled = false;
-    vi.clearAllMocks();
-  });
-
-  it("uses new CLI capabilities after a release retry replaces the same path", async () => {
-    const path = "/storage/bin/release-retry/fallow";
-    mockInstalledCli = path;
-    mockBinaryVersions = { [path]: "2.86.0" };
-    expect(await resolveCliForRun(context)).toEqual({ binary: path, version: "2.86.0" });
-
-    mockBinaryVersions = { [path]: "2.88.1" };
-    expect(await resolveCliForRun(context)).toEqual({ binary: path, version: "2.88.1" });
-  });
-
-  it("returns the version installed by the current download at the original path", async () => {
-    const path = "/storage/bin/upgraded/fallow";
-    mockPathBinary = path;
-    mockBinaryVersions = { [path]: "2.86.0" };
-    vi.mocked(downloadCliBinary).mockImplementationOnce(async () => {
-      mockBinaryVersions = { [path]: "2.88.1" };
-      return path;
-    });
-    expect(await resolveCliForRun(context)).toEqual({ binary: path, version: "2.88.1" });
-  });
-
-  it("reads the downloaded CLI version while a probe of the old executable is pending", async () => {
-    const managed = "/storage/bin/fallow";
-    const local = "/workspace/node_modules/.bin/fallow";
-    mockPathBinary = managed;
-    let finishOldProbe!: (version: string) => void;
-    vi.mocked(getBinaryVersion).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishOldProbe = resolve;
-        }),
-    );
-    const sidebar = resolveCliForRun(context);
-    await vi.waitFor(() => expect(getBinaryVersion).toHaveBeenCalledWith(managed));
-
-    mockPathBinary = local;
-    mockBinaryVersions = { [local]: "2.86.0" };
-    vi.mocked(downloadCliBinary).mockImplementationOnce(async () => {
-      mockBinaryVersions = { [managed]: "2.88.1" };
-      setImmediate(() => finishOldProbe("2.86.0"));
-      return managed;
-    });
-    const result = await resolveCliForRun(context);
-    await sidebar;
-    expect(result).toEqual({ binary: managed, version: "2.88.1" });
-  });
-
-  it("uses a resolved CLI at the extension version as-is, without downloading", async () => {
-    mockPathBinary = "/usr/local/bin/ok-fallow";
-    mockBinaryVersions = { "/usr/local/bin/ok-fallow": "2.88.1" };
-
-    await expect(resolveCliForRun(context)).resolves.toEqual({
-      binary: "/usr/local/bin/ok-fallow",
-      version: "2.88.1",
-    });
-    expect(getInstalledCliPath).not.toHaveBeenCalled();
-    expect(downloadCliBinary).not.toHaveBeenCalled();
-  });
-
-  it("switches a stale PATH CLI to the already-installed managed binary (no network)", async () => {
-    mockPathBinary = "/usr/local/bin/old-fallow";
-    mockInstalledCli = "/storage/bin/fallow";
-    mockBinaryVersions = {
-      "/usr/local/bin/old-fallow": "2.86.0",
-      "/storage/bin/fallow": "2.88.1",
-    };
-
-    await expect(resolveCliForRun(context)).resolves.toEqual({
-      binary: "/storage/bin/fallow",
-      version: "2.88.1",
-    });
-    expect(downloadCliBinary).not.toHaveBeenCalled();
-  });
-
-  it("keeps a stale CLI (degraded) when auto-download is disabled", async () => {
-    mockAutoDownload = false;
-    mockPathBinary = "/usr/local/bin/pinned-fallow";
-    mockBinaryVersions = { "/usr/local/bin/pinned-fallow": "2.86.0" };
-
-    await expect(resolveCliForRun(context)).resolves.toEqual({
-      binary: "/usr/local/bin/pinned-fallow",
-      version: "2.86.0",
-    });
-    expect(downloadCliBinary).not.toHaveBeenCalled();
-  });
-
-  it("does not force an upgrade when the resolved CLI version is unknown", async () => {
-    mockPathBinary = "/usr/local/bin/unknown-fallow";
-    mockBinaryVersions = { "/usr/local/bin/unknown-fallow": null };
-
-    await expect(resolveCliForRun(context)).resolves.toEqual({
-      binary: "/usr/local/bin/unknown-fallow",
-      version: null,
-    });
-    expect(downloadCliBinary).not.toHaveBeenCalled();
-  });
-});
-
 describe("runAnalysis retry backoff", () => {
   beforeEach(() => {
-    mockFiles = new Set();
-    mockLspPath = "";
-    mockAutoDownload = true;
-    mockLocalBinary = null;
     mockPathBinary = null;
-    mockInstalledCli = null;
-    mockDownloadedCli = null;
-    mockExtensionVersion = null;
-    mockBinaryVersions = {};
     setWorkspaceRoot(null);
     vi.clearAllMocks();
   });
 
-  describe("rule filtering for grouped v3 reports", () => {
+  describe("rule filtering for combined reports", () => {
     // Each rule toggle and the check result arrays that it controls.
     const TOGGLED_ARRAYS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
       ["unused-file", ["unused_files"]],
@@ -667,20 +370,21 @@ describe("runAnalysis retry backoff", () => {
     const countedSize = (keys: ReadonlyArray<string>): number =>
       keys.filter((key) => !UNCOUNTED_ARRAYS.has(key)).reduce((sum, key) => sum + sizeOf(key), 0);
     const fullCheck = {
-      ...legacyCheck,
-      deprecated_exports_in_use: [{ untouched: true }],
-      ...Object.fromEntries(
-        ARRAY_KEYS.map((key) => [
-          key,
-          Array.from({ length: sizeOf(key) }, (_, index) => ({ key, index })),
-        ]),
-      ),
+      summary: { by_rule: {} },
+      findings: [
+        { rule: "deprecated-export-in-use", details: { untouched: true }, actions: [], finding_id: "deprecated" },
+        ...TOGGLED_ARRAYS.flatMap(([rule, keys]) =>
+          keys.flatMap((key) => Array.from({ length: sizeOf(key) }, (_, index) => ({
+            rule, details: { key, index }, actions: [], finding_id: `${key}:${index}`,
+          }))),
+        ),
+      ],
     };
 
     const withAnalysisOutput = async (check: object, run: () => Promise<void>): Promise<void> => {
       const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-rules-"));
       const script = join(dir, "fallow-cli.js");
-      const output = JSON.stringify({ check });
+      const output = JSON.stringify({ protocol_version: 1, schema_version: 1, dead_code: check });
       try {
         await writeFile(
           script,
@@ -707,8 +411,7 @@ describe("runAnalysis retry backoff", () => {
         const check = await analyze();
         const total = countedSize(ARRAY_KEYS);
 
-        expect(check).toEqual({
-          ...fullCheck,
+        expect(check).toMatchObject({
           total_findings: total,
           summary: {
             total_findings: total,
@@ -747,39 +450,6 @@ describe("runAnalysis retry backoff", () => {
             misconfigured_dependency_overrides: sizeOf("misconfigured_dependency_overrides"),
           },
         });
-        expect(Object.keys(check?.summary ?? {})).toEqual([
-          "total_findings",
-          "unused_files",
-          "unused_exports",
-          "unused_types",
-          "private_type_leaks",
-          "deprecated_exports_in_use",
-          "unused_dependencies",
-          "unused_enum_members",
-          "unused_class_members",
-          "absent_component_props",
-          "constant_parameters",
-          "unresolved_imports",
-          "unlisted_dependencies",
-          "unlisted_binaries",
-          "duplicate_exports",
-          "type_only_dependencies",
-          "test_only_dependencies",
-          "dev_dependencies_in_production",
-          "circular_dependencies",
-          "re_export_cycles",
-          "package_cycles",
-          "boundary_violations",
-          "boundary_coverage_violations",
-          "boundary_call_violations",
-          "policy_violations",
-          "stale_suppressions",
-          "unused_catalog_entries",
-          "empty_catalog_groups",
-          "unresolved_catalog_references",
-          "unused_dependency_overrides",
-          "misconfigured_dependency_overrides",
-        ]);
       });
     });
 
@@ -797,27 +467,14 @@ describe("runAnalysis retry backoff", () => {
             kept: keys,
             total: countedSize(keys),
           });
-          expect(check?.deprecated_exports_in_use).toEqual([{ untouched: true }]);
+          expect(check?.deprecated_exports_in_use).toMatchObject([{ untouched: true }]);
         }
       });
     });
 
-    it("adds filtered arrays that an older CLI omits after the arrays it emits", async () => {
-      await withAnalysisOutput(legacyCheck, async () => {
-        mockRules = { "unused-store-member": true };
-        const check = await analyze();
-        const omitted = ARRAY_KEYS.filter((key) => !(key in legacyCheck));
-
-        expect(Object.keys(check ?? {})).toEqual([...Object.keys(legacyCheck), ...omitted]);
-        expect(check?.unused_store_members).toBeUndefined();
-        expect("unused_store_members" in (check ?? {})).toBe(true);
-        expect(check?.unused_server_actions).toEqual([]);
-        expect(check?.total_findings).toBe(0);
-      });
-    });
   });
 
-  it("keeps health excluded when the CLI rejects the analysis list in JSON", async () => {
+  it("surfaces a rejected analysis flag without retrying with v3 arguments", async () => {
     const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-skip-"));
     const script = join(dir, "fallow-cli.js");
     const logPath = join(dir, "spawn.log");
@@ -825,7 +482,7 @@ describe("runAnalysis retry backoff", () => {
       error: true,
       message: "error: unexpected argument '--skip-analyses' found",
     });
-    const output = JSON.stringify({ check: legacyCheck, dupes: legacyDuplication });
+    const output = JSON.stringify(combinedReport);
     try {
       await writeFile(
         script,
@@ -843,12 +500,10 @@ describe("runAnalysis retry backoff", () => {
       );
       await chmod(script, 0o755);
       mockPathBinary = script;
-      mockBinaryVersions = { [script]: "3.58.0" };
       setWorkspaceRoot(dir);
-      await runAnalysis(workspaceContext, undefined, { backoff: new AnalysisFailureBackoff() });
+      await expect(runAnalysis(workspaceContext, undefined, { backoff: new AnalysisFailureBackoff() })).rejects.toBeInstanceOf(FallowExecError);
       expect((await readSpawnLog(logPath)).map(({ args }) => args)).toEqual([
         ["--format", "json", "--quiet", "--skip-analyses", "health"],
-        ["--format", "json", "--quiet", "--skip", "health"],
       ]);
     } finally {
       setWorkspaceRoot(null);
@@ -1100,82 +755,6 @@ describe("runAnalysis retry backoff", () => {
   });
 });
 
-describe("runAudit type-aware compatibility", () => {
-  beforeEach(() => {
-    mockLspPath = "";
-    mockLocalBinary = null;
-    mockPathBinary = null;
-    mockInstalledCli = null;
-    mockDownloadedCli = null;
-    mockExtensionVersion = null;
-    mockBinaryVersions = {};
-    mockAutoDownload = false;
-    setWorkspaceRoot(null);
-    resetBinarySkewToast();
-    vi.clearAllMocks();
-  });
-
-  it("retries once without the complete type-aware flag group when version probing is unavailable", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-audit-old-cli-"));
-    const script = join(dir, "fallow-cli.js");
-    const logPath = join(dir, "spawn.log");
-    const output = JSON.stringify({ command: "audit", verdict: "pass" });
-
-    try {
-      await writeFile(
-        script,
-        [
-          "#!/usr/bin/env node",
-          "const fs = require('node:fs');",
-          `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: process.argv.slice(2) }) + '\\n');`,
-          "if (process.argv.includes('--type-aware')) {",
-          "  console.error(\"error: unexpected argument '--type-aware' found\");",
-          "  process.exit(2);",
-          "}",
-          `process.stdout.write(${JSON.stringify(output)});`,
-        ].join("\n"),
-        "utf8",
-      );
-      await chmod(script, 0o755);
-
-      mockPathBinary = script;
-      mockTypeAwareSettings = {
-        enabled: true,
-        projects: ["tsconfig.json"],
-        require: "complete",
-      };
-      setWorkspaceRoot(dir);
-
-      await expect(runAudit(workspaceContext)).resolves.toMatchObject({
-        command: "audit",
-        verdict: "pass",
-      });
-      const calls = await readSpawnLog(logPath);
-      expect(calls).toHaveLength(2);
-      expect(calls[0]?.args).toEqual(
-        expect.arrayContaining([
-          "--type-aware",
-          "--type-aware-project",
-          "tsconfig.json",
-          "--type-aware-require",
-          "complete",
-        ]),
-      );
-      expect(calls[1]?.args).not.toContain("--type-aware");
-      expect(calls[1]?.args).not.toContain("--type-aware-project");
-      expect(calls[1]?.args).not.toContain("--type-aware-require");
-      expect(mockWindow.showWarningMessage).toHaveBeenCalledTimes(1);
-      expect(mockWindow.showWarningMessage).toHaveBeenCalledWith(
-        expect.stringContaining("enable fallow.autoDownload"),
-      );
-    } finally {
-      mockAutoDownload = true;
-      setWorkspaceRoot(null);
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("applyFixes", () => {
   const preview = {
     dry_run: true,
@@ -1218,7 +797,6 @@ describe("applyFixes", () => {
     try {
       const script = await writeFixScript(dir, logPath, result, exitCode);
       mockPathBinary = script;
-      mockBinaryVersions = { [script]: "3.9.2" };
       setWorkspaceRoot(dir);
       await body(logPath);
     } finally {
@@ -1231,15 +809,7 @@ describe("applyFixes", () => {
     (await readFile(logPath, "utf8").catch(() => "")).split("\n").filter(Boolean).length;
 
   beforeEach(() => {
-    mockLspPath = "";
-    mockLocalBinary = null;
     mockPathBinary = null;
-    mockInstalledCli = null;
-    mockDownloadedCli = null;
-    mockExtensionVersion = null;
-    mockBinaryVersions = {};
-    mockAutoDownload = false;
-    resetBinarySkewToast();
     vi.clearAllMocks();
   });
 
@@ -1458,16 +1028,8 @@ describe("applyFixes", () => {
 
 describe("runFix type-aware integration", () => {
   beforeEach(() => {
-    mockLspPath = "";
-    mockLocalBinary = null;
     mockPathBinary = null;
-    mockInstalledCli = null;
-    mockDownloadedCli = null;
-    mockExtensionVersion = null;
-    mockBinaryVersions = {};
-    mockAutoDownload = false;
     setWorkspaceRoot(null);
-    resetBinarySkewToast();
     vi.clearAllMocks();
   });
 
@@ -1490,7 +1052,6 @@ describe("runFix type-aware integration", () => {
       await chmod(script, 0o755);
 
       mockPathBinary = script;
-      mockBinaryVersions = { [script]: "3.9.2" };
       mockTypeAwareSettings = {
         enabled: true,
         projects: ["tsconfig.app.json"],
@@ -1543,13 +1104,7 @@ describe("runHealthAnalysis no-workspace gate (#902)", () => {
 
 describe("runInspectActiveFile", () => {
   beforeEach(() => {
-    mockLspPath = "";
-    mockLocalBinary = null;
     mockPathBinary = null;
-    mockInstalledCli = null;
-    mockDownloadedCli = null;
-    mockExtensionVersion = null;
-    mockBinaryVersions = {};
     setWorkspaceRoot(null);
     setActiveEditor(null);
     vi.clearAllMocks();
@@ -1708,60 +1263,6 @@ describe("runInspectActiveFile", () => {
     }
   });
 
-  it("retries inspect with the managed CLI when the resolved CLI rejects the subcommand", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-inspect-managed-"));
-    const staleScript = join(dir, "stale-fallow.js");
-    const managedScript = join(dir, "managed-fallow.js");
-    const filePath = join(dir, "src", "extension.ts");
-    const logPath = join(dir, "spawn.log");
-    const outputChannel = {
-      appendLine: vi.fn(),
-      show: vi.fn(),
-    } as unknown as vscode.OutputChannel;
-
-    try {
-      await writeFile(
-        staleScript,
-        [
-          "#!/usr/bin/env node",
-          'process.stderr.write("error: unrecognized subcommand \\"inspect\\"\\n");',
-          "process.exit(2);",
-        ].join("\n"),
-        "utf8",
-      );
-      await writeFile(
-        managedScript,
-        [
-          "#!/usr/bin/env node",
-          'const fs = require("node:fs");',
-          `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ args: process.argv.slice(2) }) + "\\n");`,
-          'process.stdout.write(\'{"kind":"inspect_target","warnings":[]}\');',
-        ].join("\n"),
-        "utf8",
-      );
-      await chmod(staleScript, 0o755);
-      await chmod(managedScript, 0o755);
-
-      mockPathBinary = staleScript;
-      mockInstalledCli = managedScript;
-      setWorkspaceRoot(dir);
-      setActiveEditor(filePath);
-
-      const result = await runInspectActiveFile(workspaceContext, outputChannel);
-      const calls = await readSpawnLog(logPath);
-
-      expect(result?.kind).toBe("inspect_target");
-      expect(calls).toHaveLength(1);
-      expect(outputChannel.appendLine).toHaveBeenCalledWith(
-        "Fallow: resolved CLI does not support inspect; switched to the managed CLI.",
-      );
-    } finally {
-      setWorkspaceRoot(null);
-      setActiveEditor(null);
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
   it("saves a dirty active file before running inspect", async () => {
     const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-inspect-save-"));
     const script = join(dir, "fallow-cli.js");
@@ -1825,70 +1326,6 @@ describe("runInspectActiveFile", () => {
     } finally {
       setWorkspaceRoot(null);
       setActiveEditor(null);
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("runHealthAnalysis return type (envelope reachable)", () => {
-  beforeEach(() => {
-    mockLspPath = "";
-    mockLocalBinary = null;
-    mockPathBinary = null;
-    mockInstalledCli = null;
-    mockDownloadedCli = null;
-    mockExtensionVersion = null;
-    mockBinaryVersions = {};
-    mockComplexityBreakdownEnabled = false;
-    setWorkspaceRoot(null);
-    resetHealthNoWorkspaceWarning();
-    vi.clearAllMocks();
-  });
-
-  it("retries without complexity breakdown when an older CLI rejects the flag", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "fallow-vscode-health-old-cli-"));
-    const script = join(dir, "fallow-cli.js");
-    const logPath = join(dir, "spawn.log");
-    const output = JSON.stringify({
-      schema_version: 7,
-      version: "9.9.9-test",
-      elapsed_ms: 12,
-      findings: [],
-      summary: {},
-      next_steps: [],
-    });
-
-    try {
-      await writeFile(
-        script,
-        [
-          "#!/usr/bin/env node",
-          "const fs = require('node:fs');",
-          `fs.appendFileSync(${JSON.stringify(logPath)}, process.argv.slice(2).join(' ') + '\\n');`,
-          "if (process.argv.includes('--complexity-breakdown')) {",
-          "  console.error(\"error: unexpected argument '--complexity-breakdown' found\");",
-          "  process.exit(2);",
-          "}",
-          `process.stdout.write(${JSON.stringify(output)});`,
-        ].join("\n"),
-        "utf8",
-      );
-      await chmod(script, 0o755);
-
-      mockPathBinary = script;
-      mockComplexityBreakdownEnabled = true;
-      setWorkspaceRoot(dir);
-
-      const report = await runHealthAnalysis(workspaceContext);
-      expect(report?.version).toBe("9.9.9-test");
-
-      const calls = (await readFile(logPath, "utf8")).trim().split("\n");
-      expect(calls).toHaveLength(2);
-      expect(calls[0]).toContain("--complexity-breakdown");
-      expect(calls[1]).not.toContain("--complexity-breakdown");
-    } finally {
-      mockComplexityBreakdownEnabled = false;
-      setWorkspaceRoot(null);
       await rm(dir, { recursive: true, force: true });
     }
   });

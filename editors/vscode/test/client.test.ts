@@ -120,6 +120,7 @@ vi.mock("vscode-languageclient/node", () => ({
 }));
 
 vi.mock("../src/binary-utils.js", () => ({
+  findLocalBinary: () => "/mock/fallow",
   findLocalLspBinary: () =>
     mockBinaryResolution.localBinary
       ? { command: mockBinaryResolution.localBinary, args: [] }
@@ -130,8 +131,9 @@ vi.mock("../src/binary-utils.js", () => ({
 }));
 
 vi.mock("../src/download.js", () => ({
+  announceReleaseGap: vi.fn(),
   downloadBinary: vi.fn(async () => null),
-  getBinaryVersion: vi.fn(() => null),
+  getBinaryVersion: vi.fn(async () => "4.0.0"),
   getInstalledBinaryPath: vi.fn(() => mockBinaryResolution.installedBinary),
 }));
 
@@ -246,40 +248,14 @@ describe("createInitializationOptions", () => {
     });
   });
 
-  it("disables type-aware LSP settings for a known old binary", () => {
+  it("forwards type-aware LSP settings", () => {
     mockTypeAwareSettings = {
       enabled: true,
       projects: ["tsconfig.app.json"],
       require: "complete",
     };
 
-    expect(createInitializationOptions("3.9.1").typeAware).toEqual({
-      ...mockTypeAwareSettings,
-      enabled: false,
-    });
-  });
-
-  it("disables type-aware LSP settings when the selected binary cannot be verified", () => {
-    mockTypeAwareSettings = {
-      enabled: true,
-      projects: ["tsconfig.app.json"],
-      require: "complete",
-    };
-
-    expect(createInitializationOptions(null).typeAware).toEqual({
-      ...mockTypeAwareSettings,
-      enabled: false,
-    });
-  });
-
-  it("forwards type-aware LSP settings at the capability floor", () => {
-    mockTypeAwareSettings = {
-      enabled: true,
-      projects: ["tsconfig.app.json"],
-      require: "complete",
-    };
-
-    expect(createInitializationOptions("3.9.2").typeAware).toEqual(mockTypeAwareSettings);
+    expect(createInitializationOptions().typeAware).toEqual(mockTypeAwareSettings);
   });
 
   it("forwards the remote config trust opt-in to fallow-lsp", () => {

@@ -9,7 +9,7 @@ import type { FallowFixResult, FixAction } from "../src/types.js";
 
 describe("buildFixArgs", () => {
   it("builds dry-run arguments without production mode", () => {
-    expect(buildFixArgs(true, false, false, null).args).toEqual([
+    expect(buildFixArgs(true, false, false)).toEqual([
       "fix",
       "--dry-run",
       "--format",
@@ -19,18 +19,9 @@ describe("buildFixArgs", () => {
     ]);
   });
 
-  it("omits --no-production on older binaries for both steps", () => {
-    for (const dryRun of [true, false]) {
-      const { args, skipped } = buildFixArgs(dryRun, false, false, "2.89.0");
-      expect(args).not.toContain("--no-production");
-      expect(skipped).toEqual([
-        { flag: "--no-production", requires: "2.90.0", cliVersion: "2.89.0" },
-      ]);
-    }
-  });
 
   it("appends production mode when enabled", () => {
-    expect(buildFixArgs(false, true, false, null).args).toEqual([
+    expect(buildFixArgs(false, true, false)).toEqual([
       "fix",
       "--plan",
       "-",
@@ -42,18 +33,10 @@ describe("buildFixArgs", () => {
   });
 
   it("includes --allow-remote-extends when the setting is on", () => {
-    const { args, skipped } = buildFixArgs(true, false, true, null);
+    const args = buildFixArgs(true, false, true);
     expect(args).toContain("--allow-remote-extends");
-    expect(skipped).toEqual([]);
   });
 
-  it("skips --allow-remote-extends on a CLI that predates it", () => {
-    const { args, skipped } = buildFixArgs(true, false, true, "3.4.1");
-    expect(args).not.toContain("--allow-remote-extends");
-    expect(skipped).toEqual([
-      { flag: "--allow-remote-extends", requires: "3.4.2", cliVersion: "3.4.1" },
-    ]);
-  });
 });
 
 describe("createFixPreviewItems", () => {

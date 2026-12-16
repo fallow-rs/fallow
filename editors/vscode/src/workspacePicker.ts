@@ -73,7 +73,7 @@ export const getCachedWorkspacesOutput = (binaryPath: string): WorkspacesOutput 
  * Show the workspace state in the status bar item. A single-package repo (or
  * one whose workspaces could not be listed) gets no workspace entry, since
  * scoping is meaningless there. `null` keeps the entry (the list was not
- * probed, for example on an older CLI). Called after a lazy `fallow project workspaces`
+ * probed). Called after a lazy `fallow project workspaces`
  * probe (n2).
  */
 export const applyWorkspaceVisibility = (
