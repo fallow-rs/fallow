@@ -69,7 +69,7 @@ fn a_worker_failure_needs_an_isolated_retry_and_only_a_repeat_needs_a_control() 
             Killed,
             Some(MutantFailureKind::Assertion),
         ),
-        (RunStatus::Timeout, Control::Fail, Timeout, None),
+        (RunStatus::Timeout, Control::Pass, Timeout, None),
         (
             RunStatus::HostFailure,
             Control::Pass,
