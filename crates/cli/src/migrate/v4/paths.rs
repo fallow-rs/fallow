@@ -126,14 +126,65 @@ pub fn keep_argument(view: &Row, arg: &str) -> bool {
 pub fn preserved(row: &Row, child: Option<&str>) -> bool {
     match (row.old, child) {
         ("hooks", Some("gate-runtime")) => true,
-        ("config", Some(name)) => {
-            name == "help"
-                || ROWS
-                    .iter()
-                    .any(|entry| entry.new.strip_prefix("config ") == Some(name))
-        }
+        ("config", Some(name)) => !name.starts_with('-'),
         _ => false,
     }
+}
+
+/// The decision report accepts only its own limit and the global options
+/// of the standalone command. Both migration hosts use this set.
+pub fn decision_option(name: &str) -> bool {
+    if let Some(short) = name.strip_prefix('-').filter(|s| !s.starts_with('-')) {
+        let flags = short.trim_start_matches('q');
+        return !short.is_empty()
+            && (flags.is_empty() || flags == "h" || flags.starts_with(['r', 'c', 'f', 'w', 'o']));
+    }
+    matches!(
+        name,
+        "--help"
+            | "--max-decisions"
+            | "--fail-on-issues"
+            | "--root"
+            | "--config"
+            | "--allow-remote-extends"
+            | "--format"
+            | "--pretty"
+            | "--full-tables"
+            | "--quiet"
+            | "--changed-since"
+            | "--base"
+            | "--no-package-baselines"
+            | "--diff-file"
+            | "--diff-stdin"
+            | "--max-file-size"
+            | "--baseline-mode"
+            | "--parent-run"
+            | "--production"
+            | "--no-production"
+            | "--workspace"
+            | "--changed-workspaces"
+            | "--group-by"
+            | "--explain"
+            | "--explain-skipped"
+            | "--summary"
+            | "--ci"
+            | "--fail-on-findings"
+            | "--report-only"
+            | "--output-file"
+            | "--report-path-prefix"
+            | "--annotations-path-prefix"
+            | "--fail-on-stale-baseline"
+            | "--fail-on-parse-error"
+            | "--include-entry-exports"
+            | "--show-cascade"
+            | "--type-aware"
+            | "--no-type-aware"
+            | "--type-aware-project"
+            | "--type-aware-require"
+            | "--no-cache"
+            | "--threads"
+            | "--performance"
+    )
 }
 
 impl Row {

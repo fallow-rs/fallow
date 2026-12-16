@@ -459,6 +459,25 @@ fn renamed_names(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String
         return Ok(changes);
     };
     let tail = &tokens[index + 1..];
+    if row.kind == paths::Kind::PathToFlag {
+        let mut skip = false;
+        for (pos, arg) in tokens.iter().enumerate() {
+            if skip || pos == index || (help && pos + 1 == index) {
+                skip = false;
+                continue;
+            }
+            let flag = arg.text.split('=').next().unwrap_or_default();
+            if !paths::decision_option(flag) {
+                return Err(format!(
+                    "Replace `fallow {}` by hand. Check `{}` before you use `fallow {}`.",
+                    invocation_text(line, tokens),
+                    arg.text,
+                    row.new
+                ));
+            }
+            skip = takes_value(arg.text) || arg.text == "--max-decisions";
+        }
+    }
     let child = first_word(tail).map(|pos| tail[pos].text);
     if paths::preserved(row, child) || (help && token.text == "config") {
         return Ok(changes);
