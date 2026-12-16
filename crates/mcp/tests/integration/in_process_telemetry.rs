@@ -203,6 +203,75 @@ fn a_failed_in_process_call_gives_a_failed_event() {
     wait_for_spool(home.path(), &["trace_file"]);
     let spool = spool_text(home.path());
     assert!(spool.contains("\"outcome\":\"failed\""), "{spool}");
+    assert!(
+        spool.contains("\"failure_reason\":\"validation\""),
+        "{spool}"
+    );
+}
+
+#[test]
+fn over_limit_refusal_and_code_execute_record_truncation_and_outcome() {
+    let project = tempfile::tempdir().expect("project");
+    write_project(project.path());
+    let home = tempfile::tempdir().expect("home");
+    let mut server = McpServer::start_with(
+        home.path(),
+        Some("inspect"),
+        &crate::fallow_binary(),
+        &[("FALLOW_MCP_MAX_OUTPUT_BYTES", "64")],
+    );
+    server.call_raw(
+        "project_info",
+        &serde_json::json!({ "root": project.path() }),
+    );
+    server.wait_for_events("\"mcp_tool\": \"project_info\"", 1);
+    let stderr = server.stderr();
+    assert!(
+        stderr.contains("\"report_truncated\": true"),
+        "expected report_truncated: true on over-limit refusal: {stderr}"
+    );
+    assert!(
+        stderr.contains("\"truncation_reason\": \"size_limit\""),
+        "expected truncation_reason: size_limit on over-limit refusal: {stderr}"
+    );
+
+    server.call_raw(
+        "code_execute",
+        &serde_json::json!({
+            "root": project.path(),
+            "code": "({ fallow }) => fallow.projectInfo({})",
+            "max_output_bytes": 50,
+        }),
+    );
+    server.wait_for_events("\"mcp_tool\": \"code_execute\"", 1);
+    let stderr = server.stderr();
+    let code_execute_event = stderr
+        .split("\n{")
+        .find(|chunk| chunk.contains("\"mcp_tool\": \"code_execute\""))
+        .unwrap_or(&stderr);
+    assert!(
+        code_execute_event.contains("\"report_truncated\": true")
+            && code_execute_event.contains("\"truncation_reason\": \"size_limit\""),
+        "expected code_execute host output_limit truncation event: {stderr}"
+    );
+
+    server.call_raw(
+        "analyze",
+        &serde_json::json!({
+            "root": project.path(),
+            "issue_types": ["not-a-real-issue-type"],
+        }),
+    );
+    server.wait_for_events("\"mcp_tool\": \"analyze\"", 1);
+    let stderr = server.stderr();
+    let analyze_event = stderr
+        .split("\n{")
+        .find(|chunk| chunk.contains("\"mcp_tool\": \"analyze\""))
+        .unwrap_or(&stderr);
+    assert!(
+        analyze_event.contains("\"failure_reason\": \"validation\""),
+        "expected validation failure_reason for invalid analyze.issue_types: {stderr}"
+    );
 }
 
 /// A `fallow` wrapper that logs each argument list, so a test sees which
