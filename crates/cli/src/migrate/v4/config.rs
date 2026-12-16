@@ -42,11 +42,6 @@ pub(super) fn upgrade(
     }
     if preserve {
         pin_severities(config, effective)?;
-    } else {
-        notes.push(
-            "Rule defaults can change in v4. Use --preserve-v3-defaults to keep v3 defaults."
-                .into(),
-        );
     }
     super::config_names::to_v4(config)?;
     move_paths(config, notes)?;
