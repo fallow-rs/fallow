@@ -99,7 +99,7 @@ fn hash_discovered_symlinks(
                 .map(|(link_path, canonical_target)| {
                     (
                         root_relative_key(root, link_path),
-                        root_relative_key(&canonical_root, canonical_target),
+                        root_relative_key(&canonical_root, dunce::simplified(canonical_target)),
                     )
                 })
                 .collect()
@@ -531,6 +531,61 @@ mod tests {
             resolver_options_hash(&config_a, &[], &[], &symlinks),
             resolver_options_hash(&config_b, &[], &[], &symlinks),
             "resolve condition changes must invalidate the graph cache"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn known_and_unknown_discovered_symlinks_hash_identically_and_relocate() {
+        let dir_a = tempfile::tempdir().expect("create temp dir a");
+        let dir_b = tempfile::tempdir().expect("create temp dir b");
+        let setup = |root: &std::path::Path| {
+            std::fs::create_dir_all(root.join("src")).expect("create src");
+            let target = root.join("src/target.ts");
+            let link = root.join("src/link.ts");
+            std::fs::write(&target, "export const value = 1;\n").expect("write target");
+            std::os::unix::fs::symlink("target.ts", &link).expect("create symlink");
+            let config = fallow_config::FallowConfig::default().resolve(
+                root.to_path_buf(),
+                fallow_config::OutputFormat::Human,
+                1,
+                true,
+                true,
+                None,
+            );
+            let files = vec![
+                discover::DiscoveredFile {
+                    id: discover::FileId(0),
+                    path: target,
+                    size_bytes: 24,
+                },
+                discover::DiscoveredFile {
+                    id: discover::FileId(1),
+                    path: link.clone(),
+                    size_bytes: 24,
+                },
+            ];
+            let canonical_target = std::fs::canonicalize(&link).expect("canonicalize link");
+            let known =
+                fallow_types::discover::DiscoveredSymlinks::Known(vec![(link, canonical_target)]);
+            (config, files, known)
+        };
+
+        let (config_a, files_a, known_a) = setup(dir_a.path());
+        let (config_b, files_b, known_b) = setup(dir_b.path());
+        let unknown = fallow_types::discover::DiscoveredSymlinks::Unknown;
+
+        let hash_known_a = resolver_options_hash(&config_a, &[], &files_a, &known_a);
+        let hash_unknown_a = resolver_options_hash(&config_a, &[], &files_a, &unknown);
+        let hash_known_b = resolver_options_hash(&config_b, &[], &files_b, &known_b);
+
+        assert_eq!(
+            hash_known_a, hash_unknown_a,
+            "Known and Unknown symlink modes must produce the same resolver hash"
+        );
+        assert_eq!(
+            hash_known_a, hash_known_b,
+            "identical symlinked projects under different roots must hash identically"
         );
     }
 }
