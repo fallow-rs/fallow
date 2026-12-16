@@ -128,11 +128,16 @@ impl SourceSnapshots {
         }
         group.sort_by_key(|edit| (edit.start, edit.end));
         group.dedup();
-        if group
-            .windows(2)
-            .any(|pair| pair[0].conflicts_with(&pair[1], content, line_ending))
-        {
-            return QueueOutcome::Conflict;
+        // A deletion of a blank line can nest inside a longer deletion.
+        // Check every intersecting span, including those past the blank line.
+        for (index, edit) in group.iter().enumerate() {
+            if group[index + 1..]
+                .iter()
+                .take_while(|next| next.start < edit.end)
+                .any(|next| edit.conflicts_with(next, content, line_ending))
+            {
+                return QueueOutcome::Conflict;
+            }
         }
 
         let mut fresh = Vec::with_capacity(group.len());

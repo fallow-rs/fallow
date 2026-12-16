@@ -503,3 +503,6 @@ fn print_blocking_diagnostics(
 fn display(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
+
+#[cfg(test)]
+mod proptests;

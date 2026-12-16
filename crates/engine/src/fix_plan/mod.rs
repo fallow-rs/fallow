@@ -388,6 +388,9 @@ pub fn plan(opts: &PlanRequest<'_>) -> EditPlan {
     });
     plan.messages.extend(previews);
     let mut output = builder.finish();
+    if output.had_error {
+        return output;
+    }
     output.records = records;
     output.had_error = had_write_error || catalog.write_error;
     output.catalog = catalog;
