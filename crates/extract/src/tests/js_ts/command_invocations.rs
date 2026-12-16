@@ -150,3 +150,22 @@ fn program_calls_capture_leading_static_arguments() {
         ]
     );
 }
+
+#[test]
+fn interpolated_template_drops_trailing_partial_word() {
+    let found = commands(
+        "import { $ } from 'zx';\n\
+         await $`tsx src/${name}`;\n\
+         await $`node scripts/build${sfx}.js`;\n\
+         await $`node scripts/build.js ${arg}`;\n\
+         await $`tool${suffix} arg`;",
+    );
+    assert_eq!(
+        found,
+        vec![
+            shell("tsx "),
+            shell("node "),
+            shell("node scripts/build.js "),
+        ]
+    );
+}

@@ -308,3 +308,76 @@ spawnSync('tsx', ['scripts/task.ts']);
     );
     assert_eq!(sorted_unused_deps(&results), vec!["unused-ws-dep"]);
 }
+
+#[cfg_attr(miri, ignore)]
+#[test]
+fn interpolated_templates_and_non_module_runners_do_not_overcredit_index_files() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    write_file(
+        root,
+        "package.json",
+        r#"{
+  "name": "process-credits-precision",
+  "private": true,
+  "main": "src/index.ts",
+  "dependencies": {
+    "zx": "^8.0.0",
+    "tsx": "^4.0.0",
+    "vitest": "^3.0.0"
+  }
+}"#,
+    );
+    write_file(
+        root,
+        "src/index.ts",
+        r"
+import { execSync } from 'node:child_process';
+import { $ } from 'zx';
+
+export async function main(name: string, sfx: string) {
+  await $`tsx src/partial/${name}`;
+  await $`node scripts/build${sfx}.js`;
+  execSync('vitest run src/filter-dir');
+  execSync('node scripts/mod-dir');
+  execSync('node scripts/compiled.js');
+}
+main('a', 'b');
+",
+    );
+    write_file(
+        root,
+        "src/partial/index.ts",
+        "export const deadPartial = 1;\n",
+    );
+    write_file(root, "scripts/build.js", "console.log('dead build');\n");
+    write_file(
+        root,
+        "src/filter-dir/index.ts",
+        "export const deadFilterIndex = 1;\n",
+    );
+    write_file(
+        root,
+        "scripts/mod-dir/index.ts",
+        "console.log('live module dir');\n",
+    );
+    write_file(
+        root,
+        "scripts/compiled.ts",
+        "console.log('live swapped ts');\n",
+    );
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis succeeds");
+
+    assert_eq!(
+        sorted_unused_files(root, &results),
+        vec![
+            "scripts/build.js",
+            "src/filter-dir/index.ts",
+            "src/partial/index.ts",
+        ]
+    );
+    assert!(sorted_unused_deps(&results).is_empty());
+}

@@ -64,6 +64,8 @@ fn static_string(expr: &Expression<'_>) -> Option<(String, u32)> {
         }
         Expression::ParenthesizedExpression(paren) => static_string(&paren.expression),
         Expression::TSAsExpression(ts_as) => static_string(&ts_as.expression),
+        Expression::TSSatisfiesExpression(sat) => static_string(&sat.expression),
+        Expression::TSNonNullExpression(nn) => static_string(&nn.expression),
         _ => None,
     }
 }
@@ -194,11 +196,19 @@ impl ModuleInfoExtractor {
         let Some(head) = template_head(&expr.quasi) else {
             return;
         };
-        // `` $`tool${suffix}` `` builds the program name at runtime, so a head
-        // that ends inside the first word names no binary.
-        let ends_inside_first_word =
-            !expr.quasi.expressions.is_empty() && !head.trim_start().contains(char::is_whitespace);
-        if head.trim().is_empty() || ends_inside_first_word {
+        // `` $`tool${suffix}` `` builds the program name at runtime, and
+        // `` $`tsx src/${x}` `` / `` $`node scripts/build${sfx}.js` `` end
+        // mid-word on an interpolated argument. Drop any trailing partial word
+        // before the first interpolation so only complete tokens are recorded.
+        let head = if !expr.quasi.expressions.is_empty() && !head.ends_with(char::is_whitespace) {
+            let Some(last_ws) = head.rfind(char::is_whitespace) else {
+                return;
+            };
+            head[..=last_ws].to_string()
+        } else {
+            head
+        };
+        if head.trim().is_empty() {
             return;
         }
         self.command_invocations.push(CommandInvocation {

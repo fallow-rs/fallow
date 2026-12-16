@@ -1,40 +1,34 @@
 //! Module-graph edges and reachable-module dependency credits for static
 //! process-spawning calls (`child_process`, `execa`, `zx`, `Bun.spawn`, `Bun.$`).
 //!
-//! Script files named by static process invocations become side-effect dynamic
-//! import edges on the calling module rather than global entry points. That way
-//! a script file becomes reachable only when its caller is reachable, and an
-//! unreachable dead file cannot keep target scripts or packages alive.
+//! Script files named by static process invocations become out-of-thread
+//! side-effect dynamic import edges on the calling module rather than global
+//! entry points. That way a script file becomes reachable only when its caller
+//! is reachable, and an unreachable dead file cannot keep target scripts or
+//! packages alive.
 
 use std::borrow::Cow;
 use std::path::Path;
 
 use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use fallow_types::discover::{DiscoveredFile, FileId};
-use fallow_types::extract::{CommandInvocation, ImportInfo, ImportedName};
+use fallow_types::extract::{
+    CommandInvocation, ImportInfo, ImportLoadKind, ImportLoadKindOverrideFact, ImportedName,
+    SemanticFact,
+};
 use oxc_span::Span;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::discover::{probe_directory_index_where, probe_runnable_file_where};
 use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
 use crate::{extract, graph, scripts};
 
-/// Script file extensions tried when a process command omits the extension
-/// (for example `node scripts/build` -> `scripts/build.js`).
-const SCRIPT_PROBE_EXTENSIONS: &[&str] = &[".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"];
+/// Runnable extensions recognized when a direct `execFile("./scripts/run.mjs")`
+/// program call has no explicit `node` or `tsx` prefix.
+const DIRECT_SCRIPT_EXTENSIONS: &[&str] = &[".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"];
 
-/// Directory index files tried when a process command targets a directory
-/// (for example `node scripts/build` -> `scripts/build/index.js`).
-const SCRIPT_INDEX_NAMES: &[&str] = &[
-    "index.js",
-    "index.mjs",
-    "index.cjs",
-    "index.ts",
-    "index.mts",
-    "index.cts",
-];
-
-/// Add side-effect dynamic import edges from modules with static process calls
-/// to the discovered project script files those calls invoke.
+/// Add out-of-thread side-effect dynamic import edges from modules with static
+/// process calls to the discovered project script files those calls invoke.
 ///
 /// Only resolves concrete static paths that match an existing discovered file
 /// in the project; unresolved paths produce no edge and no `unresolved-import`.
@@ -78,28 +72,92 @@ pub fn synthesize_command_script_edges(
             .map(|dir| relative_prefix(&config.root, dir))
             .unwrap_or_default();
 
-        let mut seen_targets: FxHashSet<FileId> = FxHashSet::default();
-        for invocation in module.command_invocations() {
-            let cmd_str = command_string(invocation);
-            let analysis = scripts::analyze_command(cmd_str.as_ref(), ws_root, &empty_bin_map);
-            for raw in candidate_script_paths(invocation, &analysis) {
-                let Some(target_id) = resolve_script_target(
-                    raw,
-                    &ws_prefix,
-                    &module_dir_prefix,
-                    &config.root,
-                    &path_to_id,
-                ) else {
-                    continue;
-                };
-                if target_id == resolved_module.file_id || !seen_targets.insert(target_id) {
-                    continue;
-                }
-                resolved_module
-                    .resolved_dynamic_imports
-                    .push(command_script_edge(raw, invocation.span_start, target_id));
+        add_module_command_edges(
+            resolved_module,
+            module.command_invocations(),
+            ws_root,
+            &ws_prefix,
+            &module_dir_prefix,
+            &config.root,
+            &empty_bin_map,
+            &path_to_id,
+        );
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper threading precomputed root/workspace indexes"
+)]
+fn add_module_command_edges(
+    resolved_module: &mut ResolvedModule,
+    invocations: &[CommandInvocation],
+    ws_root: &Path,
+    ws_prefix: &str,
+    module_dir_prefix: &str,
+    root: &Path,
+    empty_bin_map: &FxHashMap<String, String>,
+    path_to_id: &FxHashMap<&Path, FileId>,
+) {
+    let mut seen_targets: FxHashSet<FileId> = FxHashSet::default();
+    let mut new_override_spans: Vec<u32> = Vec::new();
+    let mut seen_override_spans: FxHashSet<u32> = FxHashSet::default();
+
+    for invocation in invocations {
+        let cmd_str = command_string(invocation);
+        let analysis = scripts::analyze_command(cmd_str.as_ref(), ws_root, empty_bin_map);
+        for (raw, probe_dir_index) in candidate_script_paths(invocation, &analysis) {
+            let Some(target_id) = resolve_script_target(
+                raw,
+                probe_dir_index,
+                ws_prefix,
+                module_dir_prefix,
+                root,
+                path_to_id,
+            ) else {
+                continue;
+            };
+            if target_id == resolved_module.file_id || !seen_targets.insert(target_id) {
+                continue;
+            }
+            resolved_module
+                .resolved_dynamic_imports
+                .push(command_script_edge(raw, invocation.span_start, target_id));
+            if seen_override_spans.insert(invocation.span_start) {
+                new_override_spans.push(invocation.span_start);
             }
         }
+    }
+    append_out_of_thread_overrides(resolved_module, &new_override_spans);
+}
+
+fn append_out_of_thread_overrides(resolved_module: &mut ResolvedModule, spans: &[u32]) {
+    if spans.is_empty() {
+        return;
+    }
+    let missing: Vec<SemanticFact> = spans
+        .iter()
+        .copied()
+        .filter(|&span_start| {
+            !resolved_module.semantic_facts.iter().any(|fact| {
+                matches!(
+                    fact,
+                    SemanticFact::ImportLoadKindOverride(override_fact)
+                        if override_fact.span_start == span_start
+                )
+            })
+        })
+        .map(|span_start| {
+            SemanticFact::ImportLoadKindOverride(ImportLoadKindOverrideFact {
+                span_start,
+                kind: ImportLoadKind::OutOfThread,
+            })
+        })
+        .collect();
+    if !missing.is_empty() {
+        let mut facts = resolved_module.semantic_facts.to_vec();
+        facts.extend(missing);
+        resolved_module.semantic_facts = facts.into();
     }
 }
 
@@ -208,23 +266,32 @@ fn shell_quote_token(token: &str) -> String {
     quoted
 }
 
+/// Yield `(raw_path, probe_directory_index)` pairs from a command invocation.
+///
+/// Only module-runner arguments (`module_entry_files`, such as `node dir` or
+/// `tsx dir`) probe directory index files. File-filter arguments such as
+/// `vitest run src/lib` must not probe `src/lib/index.ts` (issue #5370).
 fn candidate_script_paths<'a>(
     invocation: &'a CommandInvocation,
     analysis: &'a scripts::ScriptAnalysis,
-) -> impl Iterator<Item = &'a str> {
+) -> impl Iterator<Item = (&'a str, bool)> {
     let direct_program = (!invocation.shell && looks_like_script_path(invocation.command.trim()))
-        .then_some(invocation.command.trim());
-    analysis
-        .entry_files
+        .then_some((invocation.command.trim(), false));
+    let entry_paths = analysis.entry_files.iter().map(|path| {
+        let probe_index = analysis.module_entry_files.contains(path);
+        (path.as_str(), probe_index)
+    });
+    let test_paths = analysis
+        .test_entry_files
         .iter()
-        .chain(&analysis.test_entry_files)
-        .map(String::as_str)
-        .chain(
-            analysis
-                .binary_config_files
-                .iter()
-                .map(|cfg| cfg.path.as_str()),
-        )
+        .map(|path| (path.as_str(), false));
+    let config_paths = analysis
+        .binary_config_files
+        .iter()
+        .map(|cfg| (cfg.path.as_str(), false));
+    entry_paths
+        .chain(test_paths)
+        .chain(config_paths)
         .chain(direct_program)
 }
 
@@ -232,16 +299,18 @@ fn looks_like_script_path(command: &str) -> bool {
     if command.is_empty() || command.contains("node_modules") {
         return false;
     }
-    command.starts_with("./")
-        || command.starts_with("../")
-        || (command.contains('/')
-            && SCRIPT_PROBE_EXTENSIONS
+    let normalized = command.replace('\\', "/");
+    normalized.starts_with("./")
+        || normalized.starts_with("../")
+        || (normalized.contains('/')
+            && DIRECT_SCRIPT_EXTENSIONS
                 .iter()
-                .any(|ext| command.ends_with(ext)))
+                .any(|ext| normalized.ends_with(ext)))
 }
 
 fn resolve_script_target(
     raw: &str,
+    probe_dir_index: bool,
     ws_prefix: &str,
     module_dir_prefix: &str,
     root: &Path,
@@ -250,16 +319,22 @@ fn resolve_script_target(
     if raw.is_empty() || raw.contains(['*', '?', '[', '{', '$', '`']) {
         return None;
     }
-    if let Some(id) = lookup_normalized(ws_prefix, raw, root, path_to_id) {
+    let normalized_raw = if raw.contains('\\') {
+        Cow::Owned(raw.replace('\\', "/"))
+    } else {
+        Cow::Borrowed(raw)
+    };
+    let raw = normalized_raw.as_ref();
+    if let Some(id) = lookup_normalized(ws_prefix, raw, probe_dir_index, root, path_to_id) {
         return Some(id);
     }
     if !ws_prefix.is_empty()
-        && let Some(id) = lookup_normalized("", raw, root, path_to_id)
+        && let Some(id) = lookup_normalized("", raw, probe_dir_index, root, path_to_id)
     {
         return Some(id);
     }
     if (raw.starts_with("./") || raw.starts_with("../")) && module_dir_prefix != ws_prefix {
-        return lookup_normalized(module_dir_prefix, raw, root, path_to_id);
+        return lookup_normalized(module_dir_prefix, raw, probe_dir_index, root, path_to_id);
     }
     None
 }
@@ -267,27 +342,18 @@ fn resolve_script_target(
 fn lookup_normalized(
     base_prefix: &str,
     raw: &str,
+    probe_dir_index: bool,
     root: &Path,
     path_to_id: &FxHashMap<&Path, FileId>,
 ) -> Option<FileId> {
     let rel = scripts::normalize_script_entry_pattern(base_prefix, raw)?;
-    let exact = root.join(&rel);
-    if let Some(&id) = path_to_id.get(exact.as_path()) {
-        return Some(id);
+    let resolved = root.join(&rel);
+    let is_discovered = |candidate: &Path| path_to_id.contains_key(candidate);
+    if let Some(found) = probe_runnable_file_where(&resolved, is_discovered) {
+        return path_to_id.get(found.as_path()).copied();
     }
-    if exact.extension().is_none() {
-        for ext in SCRIPT_PROBE_EXTENSIONS {
-            let candidate = root.join(format!("{rel}{ext}"));
-            if let Some(&id) = path_to_id.get(candidate.as_path()) {
-                return Some(id);
-            }
-        }
-        for index in SCRIPT_INDEX_NAMES {
-            let candidate = exact.join(index);
-            if let Some(&id) = path_to_id.get(candidate.as_path()) {
-                return Some(id);
-            }
-        }
+    if probe_dir_index && let Some(found) = probe_directory_index_where(&resolved, is_discovered) {
+        return path_to_id.get(found.as_path()).copied();
     }
     None
 }
