@@ -406,6 +406,7 @@ fn trusted_cache_location(
     let namespace_directory = |namespace: String| {
         canonical_cache_root
             .join("vectors")
+            .join("fallow-4")
             .join(format!("v{WIRE_PROTOCOL_VERSION}"))
             .join(namespace)
             .join(MODEL_REVISION)
@@ -1131,7 +1132,18 @@ mod tests {
         ensure_secure_parent(&location).unwrap();
         let mut old = encode_cache(&entries(&[(7, 0.25)]), &FxHashSet::default());
         old[..8].copy_from_slice(b"FSCVEC03");
-        std::fs::write(&location.path, old).unwrap();
+        let v3 = location
+            .root
+            .join("vectors")
+            .join(format!("v{WIRE_PROTOCOL_VERSION}"))
+            .join(project_namespace(
+                &dunce::canonicalize(&fixture.project_root).unwrap(),
+            ))
+            .join(MODEL_REVISION)
+            .join("vectors.bin");
+        std::fs::create_dir_all(v3.parent().unwrap()).unwrap();
+        std::fs::write(&v3, &old).unwrap();
+        std::fs::write(&location.path, &old).unwrap();
 
         let digest = SimilarCodeSourceDigest::new([7; 32]);
         let mut cache = fixture.load(false);
@@ -1140,6 +1152,7 @@ mod tests {
         assert!(cache.insert(digest, vector(0.5), false));
         assert_eq!(cache.save().durable_writes, 1);
         assert_eq!(fixture.load(false).get(&digest), Some(&entry(0.5, false)));
+        assert_eq!(std::fs::read(v3).unwrap(), old);
     }
 
     #[test]

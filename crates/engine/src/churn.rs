@@ -1597,7 +1597,7 @@ mod tests {
     fn churn_cache_rejects_old_versions_and_reuses_the_rebuild() {
         let dir = tempfile::tempdir().expect("cache directory");
         let target = CacheTarget::inside(dir.path());
-        let path = dir.path().join("churn.bin");
+        let write = |data: Vec<u8>| target.write_file("churn.bin", &data).unwrap();
         // Bitcode encodes struct fields in order. The 3.x version occupied one byte.
         for version in [4u8, 7, 11] {
             let old = (
@@ -1613,17 +1613,17 @@ mod tests {
                 Vec::<String>::new(),
                 Vec::<String>::new(),
             );
-            std::fs::write(&path, bitcode::encode(&old)).expect("cache fixture");
+            write(bitcode::encode(&old));
             assert!(load_churn_cache(dir.path(), "1y").is_none());
         }
         let state = parse_git_log_events_z(&[], dir.path(), 0);
-        let coverage = ChurnCoverage {
-            head_sha: "abc123".to_owned(),
-            ..ChurnCoverage::default()
-        };
-        save_churn_cache(target, "1y", &state, &coverage);
-        let warm = load_churn_cache(dir.path(), "1y").expect("warm cache");
-        assert_eq!(warm.last_indexed_sha, coverage.head_sha);
+        save_churn_cache(target, "1y", &state, &ChurnCoverage::default());
+        let mut stale = load_churn_cache(dir.path(), "1y").expect("current layout");
+        stale.version = 11;
+        write(bitcode::encode(&stale));
+        assert!(load_churn_cache(dir.path(), "1y").is_none());
+        save_churn_cache(target, "1y", &state, &ChurnCoverage::default());
+        assert!(load_churn_cache(dir.path(), "1y").is_some());
     }
 
     #[test]

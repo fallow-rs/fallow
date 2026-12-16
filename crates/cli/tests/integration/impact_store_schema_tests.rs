@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::common::{CommandOutput, run_fallow_raw_with_env};
 
-const FUTURE_SCHEMA: u32 = 999;
+const FUTURE_SCHEMA: u32 = u32::MAX;
 
 /// Isolated user config dirs for every platform the store path resolves on.
 fn isolated_env(home: &Path) -> Vec<(&'static str, String)> {

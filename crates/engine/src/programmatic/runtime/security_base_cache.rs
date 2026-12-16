@@ -141,7 +141,16 @@ mod tests {
             key.base_sha.as_str(),
             vec!["old.ts"],
         );
-        std::fs::write(file, bitcode::encode(&old)).unwrap();
+        std::fs::write(&file, bitcode::encode(&old)).unwrap();
+        assert!(load_cached_security_base_snapshot(&config, &key).is_none());
+        let stale = CachedSecurityKeySnapshot {
+            version: 2,
+            cli_version: env!("CARGO_PKG_VERSION").to_owned(),
+            key_hash: key.hash,
+            base_sha: key.base_sha.clone(),
+            reachable: vec!["old.ts".to_owned()],
+        };
+        std::fs::write(file, bitcode::encode(&stale)).unwrap();
         assert!(load_cached_security_base_snapshot(&config, &key).is_none());
         let snapshot = SecurityKeySnapshot {
             reachable: std::iter::once("new.ts".to_owned()).collect(),
