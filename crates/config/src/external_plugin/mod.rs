@@ -1109,6 +1109,37 @@ fn plugin_files_in_dir(dir: &Path) -> Vec<PathBuf> {
     plugin_files
 }
 
+/// Files that v3 found under `root` but the config in `base` does not load.
+/// Return config-relative names so the user can add them to `plugins`.
+/// Only inspect the file names. Migration can use this without loading plugins.
+#[must_use]
+pub fn unlisted_package_plugins(root: &Path, base: &Path, configured: &[String]) -> Vec<String> {
+    if root == base || !root.starts_with(base) || !is_within_root(root, base) {
+        return Vec::new();
+    }
+    let dir = root.join(".fallow").join(DEFAULT_PLUGINS_DIR_NAME);
+    let mut files = root_plugin_files(root);
+    if is_within_root(&dir, root) {
+        files.extend(plugin_files_in_dir(&dir));
+    }
+    files.sort();
+    files
+        .into_iter()
+        .filter(|file| is_within_root(file, root))
+        .filter(|file| {
+            !configured.iter().any(|entry| {
+                let path = fallow_io::path_guard::lexically_normalized(&base.join(entry));
+                path == *file || Some(path.as_path()) == file.parent()
+            })
+        })
+        .filter_map(|file| {
+            file.strip_prefix(base)
+                .ok()
+                .map(|s| s.to_string_lossy().replace('\\', "/"))
+        })
+        .collect()
+}
+
 /// Whether the loader reads `path` from one of its default plugin
 /// locations: a `fallow-plugin-*` file, or a file in a `.fallow/plugins/`
 /// directory. A file that the `plugins` config key names can have any name.

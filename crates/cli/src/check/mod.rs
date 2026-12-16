@@ -1423,6 +1423,7 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
     let _probes =
         crate::combined::report_probes::begin(&crate::combined::report_probes::ProbeRequest {
             root: opts.root,
+            plugin_base: opts.run.config().config_base(),
             // A trace view ends the run before the report; --performance still prints it.
             next_steps: if matches!(opts.output, OutputFormat::Json)
                 && crate::report::suggestions::suggestions_enabled()

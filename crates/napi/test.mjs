@@ -17,11 +17,13 @@ import { fileURLToPath } from "node:url";
 import Ajv from "ajv";
 import { checkAuditBudget } from "./tests/audit-budget.mjs";
 import { analyze, audit, similarCode } from "./loader.mjs";
+import { checkConfigPaths, checkStatePaths } from "./tests/config-paths.mjs";
 
 const require = createRequire(import.meta.url);
 const { typeAwareCommand } = require("./type-aware-command.js");
 
 assert.equal(typeof similarCode, "function");
+await checkConfigPaths();
 
 const napiRoot = dirname(fileURLToPath(import.meta.url));
 const napiCliRoot = dirname(require.resolve("@napi-rs/cli/package.json"));
@@ -942,6 +944,7 @@ try {
   const parityRoot = makeParityFixture();
   const binary = buildBinary("fallow");
   await checkAuditBudget(binary, buildBinary("fallow-mcp"), runCli);
+  await checkStatePaths(binary);
   const scopes = [
     { label: "no scope", napi: {}, cli: [] },
     {

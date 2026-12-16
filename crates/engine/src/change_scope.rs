@@ -149,6 +149,13 @@ fn resolve_packages(
     config: &ResolvedConfig,
     workspaces: &[WorkspaceInfo],
 ) -> Result<ResolvedPackages, PackageBaselineError> {
+    if config.config_root.is_some() && config.workspace_changed_since.contains_key(".") {
+        return Ok(stood_down(
+            "unknown-workspace",
+            "the selected package is the analysis root",
+            "Run from the config directory to compare its workspace packages.",
+        ));
+    }
     match PackageChangeScope::resolve(&config.root, &config.workspace_changed_since, workspaces) {
         Ok(packages) => Ok(ResolvedPackages {
             packages,

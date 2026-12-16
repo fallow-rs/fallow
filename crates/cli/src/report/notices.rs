@@ -43,7 +43,8 @@ const fn note_kind(kind: &WorkspaceDiagnosticKind) -> bool {
     kind.is_run_notice()
         && !matches!(
             kind,
-            WorkspaceDiagnosticKind::ConfigFileShadowed { .. }
+            WorkspaceDiagnosticKind::PluginFilesIgnored { .. }
+                | WorkspaceDiagnosticKind::ConfigFileShadowed { .. }
                 | WorkspaceDiagnosticKind::UnknownSecurityCategory { .. }
         )
 }

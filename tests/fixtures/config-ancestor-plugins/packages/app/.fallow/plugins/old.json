@@ -1,0 +1,1 @@
+{"name":"old-other","enablers":["demo-loader"],"entryPoints":["**/local-only.ts"]}

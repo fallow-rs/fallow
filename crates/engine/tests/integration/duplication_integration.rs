@@ -82,6 +82,7 @@ fn create_config(root: PathBuf) -> fallow_config::ResolvedConfig {
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)

@@ -316,7 +316,10 @@ impl ResolvedRun {
     /// The resources that the `plugins` config field names and that do not
     /// resolve.
     pub fn plugin_readiness(&self) -> Vec<fallow_config::ConfiguredPluginDiagnostic> {
-        fallow_config::diagnose_configured_external_plugins(self.root.value(), &self.file.plugins)
+        fallow_config::diagnose_configured_external_plugins(
+            self.file.config_base(self.root.value()),
+            &self.file.plugins,
+        )
     }
 
     /// Every external plugin that the project declares: the plugin files and
@@ -324,8 +327,10 @@ impl ResolvedRun {
     /// keeps a plugin whose globs fail the config glob check, so a command
     /// that checks plugins can report it. The analysis never uses this list.
     pub fn declared_external_plugins(&self) -> Vec<fallow_config::ExternalPluginDef> {
-        let mut plugins =
-            fallow_config::discover_external_plugins(self.root.value(), &self.file.plugins);
+        let mut plugins = fallow_config::discover_external_plugins(
+            self.file.config_base(self.root.value()),
+            &self.file.plugins,
+        );
         plugins.extend(self.file.framework.iter().cloned());
         plugins
     }

@@ -1,0 +1,46 @@
+{
+  "files": {
+    ".fallowrc.json": "{\"ignorePatterns\":[\"**/*.test.ts\"],\"baselines\":{\"health\":\"state/health.json\",\"dead_code\":\"state/dead.json\",\"duplication\":\"state/clones.json\"},\"cache\":{\"dir\":\"state/cache\"}}\n",
+    "package.json": "{\"scripts\":{\"check\":\"fallow --root packages/app\"}}\n",
+    "packages/app/package.json": "{}\n"
+  },
+  "root": "packages/app",
+  "default": {
+    "exit": 0,
+    "output": {
+      "kind": "migrate-v4",
+      "protocol_version": 1,
+      "schema_version": 1,
+      "dry_run": true,
+      "changes": [],
+      "notes": [
+        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory."
+      ],
+      "exit_code": 0,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      }
+    }
+  },
+  "preserve": {
+    "exit": 0,
+    "output": {
+      "kind": "migrate-v4",
+      "protocol_version": 1,
+      "schema_version": 1,
+      "dry_run": true,
+      "changes": [],
+      "notes": [
+        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory."
+      ],
+      "exit_code": 0,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      }
+    }
+  }
+}

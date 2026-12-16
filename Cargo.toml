@@ -528,6 +528,7 @@ paths = ["crates"]
 deny = [
     "FallowConfig::load",
     "FallowConfig::load_with_options",
+    "FallowConfig::load_for_root",
     "FallowConfig::find_and_load",
     "FallowConfig::find_and_load_with_options",
     "FallowConfig::find_config_path",

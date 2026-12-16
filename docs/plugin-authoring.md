@@ -4,7 +4,7 @@ Fallow supports external plugin definitions that let you add framework and tool 
 
 ## Quick Start
 
-Create a file named `fallow-plugin-<name>.jsonc` in your project root:
+Create a file named `fallow-plugin-<name>.jsonc` beside your config file. For example, use the following definition.
 
 ```jsonc
 {
@@ -20,7 +20,7 @@ Create a file named `fallow-plugin-<name>.jsonc` in your project root:
 }
 ```
 
-Fallow automatically discovers `fallow-plugin-*` files in your project root.
+Fallow discovers `fallow-plugin-*` files beside the config file. Without a config it searches the analysis root.
 
 ## Supported Formats
 
@@ -343,11 +343,21 @@ named `extends` or `implements` clause. The match follows project classes only.
 
 ## Discovery
 
-Fallow discovers external plugins in this order (first occurrence of a plugin name wins):
+In v4, the directory of the config file is the base for explicit paths
+and automatic discovery. If no config exists or the directory does not
+contain the analysis root, Fallow uses the analysis root as the base.
+
+For example, with a repository config, `--root packages/app` still loads
+the repository's plugins. No run with that config automatically loads
+`packages/app/.fallow/plugins/custom.json`. To load it, add that path to
+`plugins` in the repository config. The package run, `--explain` and
+`fallow migrate v4` name the files that need an explicit entry.
+
+Fallow uses the first definition of each plugin name in the following order.
 
 1. **Explicit paths** from the `plugins` config field
-2. **`.fallow/plugins/`** directory: all `*.jsonc`, `*.json`, `*.toml` files
-3. **Project root**: `fallow-plugin-*.{jsonc,json,toml}` files
+2. All `*.jsonc`, `*.json` and `*.toml` files in `.fallow/plugins/` under the base
+3. All `fallow-plugin-*.{jsonc,json,toml}` files in the base directory
 
 ### Using the `plugins` config field
 
@@ -378,7 +388,7 @@ my-project/
   package.json
 ```
 
-### Using project root
+### Using the base directory
 
 Name plugin files with the `fallow-plugin-` prefix:
 

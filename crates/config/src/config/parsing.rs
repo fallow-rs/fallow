@@ -1290,9 +1290,39 @@ impl FallowConfig {
         path: &Path,
         options: ConfigLoadOptions,
     ) -> Result<Self, miette::Report> {
+        Self::load_for_root(path, path.parent().unwrap_or(path), options)
+    }
+
+    /// Load the merged file for an analysis rooted at `root`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::load_with_options`].
+    pub fn load_for_root(
+        path: &Path,
+        root: &Path,
+        options: ConfigLoadOptions,
+    ) -> Result<Self, miette::Report> {
         let mut resolver = ExtendsResolver::new(options);
-        let merged = resolver.resolve_local(path, 0)?;
-        Self::from_merged(path, merged, &resolver.local_values)
+        let mut merged = resolver.resolve_local(path, 0)?;
+        let base = super::config_path_base(root, path);
+        let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+        if base == root {
+            super::path_base::normalize_anchors(&mut merged);
+            return Self::from_merged(path, merged, &resolver.local_values);
+        }
+        // Validate the authored document first. Projection must not hide a
+        // malformed glob or an unknown key in a rule outside this package.
+        let mut authored = merged.clone();
+        super::path_base::normalize_anchors(&mut authored);
+        let original = Self::from_merged(path, authored, &resolver.local_values)?;
+        let paths = super::path_base::project(&mut merged, base, &root, &original.outside_keys);
+        let mut config: Self = serde_json::from_value(merged)
+            .map_err(|_| miette::miette!("Invalid config after resolving project paths"))?;
+        config.outside_keys = original.outside_keys;
+        config.paths = paths;
+        config.check_merged_values()?;
+        Ok(config)
     }
 
     /// Return the merged keys before typed deserialization for config upgrades.
@@ -1583,79 +1613,6 @@ impl FallowConfig {
         }
     }
 
-    /// The config keys that name one file, with their values.
-    pub(super) fn file_path_keys(&self) -> [(Option<String>, &'static str); 5] {
-        let coverage = self
-            .health
-            .coverage
-            .as_ref()
-            .map(|path| path.to_string_lossy().into_owned());
-        [
-            (self.codeowners.clone(), "codeowners"),
-            (coverage, "health.coverage"),
-            (self.baselines.dead_code.clone(), "baselines.dead_code"),
-            (self.baselines.health.clone(), "baselines.health"),
-            (self.baselines.duplication.clone(), "baselines.duplication"),
-        ]
-    }
-
-    /// Check that each config key that names one file resolves inside the
-    /// project scope base of `root` (see [`crate::project_scope_base`]). A
-    /// relative path is taken from `root`, so a config of a monorepo package
-    /// can name `../../.github/CODEOWNERS`. An absolute path is allowed too.
-    /// A key whose path leaves the scope base, by text or through a link,
-    /// is refused. A path that does not exist yet passes, so a later read
-    /// can report it as missing. When `root` does not resolve, each key that
-    /// is set is refused. CLI flags and environment variables that override
-    /// these keys are not checked here.
-    ///
-    /// # Errors
-    ///
-    /// Returns one message for each refused key. A message names the key and
-    /// its value, never a resolved path outside `root`.
-    pub fn check_file_path_keys_inside(&self, root: &Path) -> Result<(), Vec<String>> {
-        let canonical_root = dunce::canonicalize(root).ok();
-        let base = crate::project_scope_base(root);
-        let given_base = canonical_root.as_deref().map_or_else(
-            || base.clone(),
-            |canonical_root| crate::project_read::base_as_given(root, canonical_root, &base),
-        );
-        let errors: Vec<String> = self
-            .file_path_keys()
-            .into_iter()
-            .filter_map(|(value, field)| value.map(|value| (value, field)))
-            .filter(|(value, _)| {
-                canonical_root.as_deref().is_none_or(|canonical_root| {
-                    crate::project_read::project_path_entry(
-                        &base,
-                        &given_base,
-                        canonical_root,
-                        Path::new(value),
-                    ) == crate::project_read::ProjectEntry::Outside
-                })
-            })
-            .map(|(value, field)| {
-                if self.outside_keys.covers(field) {
-                    format!(
-                        "{field}: a value from a config file outside the project ({}) resolves \
-                         to a location outside the project scope base. The text of a file \
-                         outside the project is not shown",
-                        self.outside_keys.file_list()
-                    )
-                } else {
-                    format!(
-                        "{field}: '{value}' resolves to a location outside the project scope base"
-                    )
-                }
-            })
-            .collect();
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
-    }
-
     /// Validate the top-level filesystem and specifier glob fields plus the
     /// per-override and threshold-override file globs.
     fn validate_top_level_globs(
@@ -1771,6 +1728,11 @@ impl FallowConfig {
             return;
         };
         for key in workspaces.changed_since.keys() {
+            // An authored key must name a child. A projected key can name
+            // this root itself, which the change scope reports as unavailable.
+            if key == "." && self.paths.config_root.is_some() {
+                continue;
+            }
             if let Err(e) =
                 super::glob_validation::validate_workspace_root_key(key, "workspaces.changedSince")
             {
@@ -1830,7 +1792,7 @@ impl FallowConfig {
                 if entry_present(&candidate) {
                     check_discovered_config(dir, &candidate)?;
                     warn_on_coexisting_configs(&candidate, &shadowed_config_names(dir, idx));
-                    match Self::load_with_options(&candidate, options) {
+                    match Self::load_for_root(&candidate, start, options) {
                         Ok(config) => return Ok(Some((config, candidate))),
                         Err(e) => {
                             // Most load errors already name the config file;

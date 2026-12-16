@@ -474,13 +474,14 @@ fn resolve_with(
         mut off,
         mut on,
     } = loaded;
-    let notices = super::notices::run_notices(&super::notices::NoticeInput {
+    let mut notices = super::notices::run_notices(&super::notices::NoticeInput {
         root: root.value(),
         env: &env,
         config_file: &config_file,
         fallback: fallback.as_ref(),
         audit_base_given: inputs.audit_base.is_some(),
     });
+    notices.extend(file.plugin_notice(root.value()));
     // Each session of the run carries the notices with the diagnostics of
     // workspace discovery, so every output of the run holds them.
     for entry in [off.as_mut(), on.as_mut()].into_iter().flatten() {

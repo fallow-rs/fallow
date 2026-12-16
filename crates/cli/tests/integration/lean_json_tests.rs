@@ -500,8 +500,16 @@ fn lean_dead_code_drops_empty_arrays_and_zero_counts() {
 
 #[test]
 fn lean_groups_workspace_diagnostics_by_kind() {
-    let full = dead_code_json(&[]);
-    let lean = dead_code_json(&["--lean"]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"ignoreDependencies":["absent-first-*","absent-second-*"]}"#,
+    )
+    .unwrap();
+    let config = path.to_str().unwrap();
+    let full = dead_code_json(&["--config", config]);
+    let lean = dead_code_json(&["--config", config, "--lean"]);
     let entries = full["workspace_diagnostics"]
         .as_array()
         .expect("basic-project has workspace diagnostics");

@@ -16,11 +16,6 @@
 //! finding in it (issue #6704). So the caller passes the exports that the
 //! run removes, and plans the config fix after the post-edit check.
 //!
-//! The `file` of a rule is relative to the analysis root, which is the base
-//! the analysis reads it against, with glob metacharacters escaped (issue
-//! #6703). A config file in a directory above the analysis root gets no rule
-//! (issue #6705): another run reads the same rule relative to another root.
-//!
 //! Either path refuses to act when the resolution lands inside a monorepo
 //! subpackage with a workspace root somewhere above (`pnpm-workspace.yaml`,
 //! `package.json#workspaces`, `turbo.json`, `lerna.json`); fragmenting
@@ -80,7 +75,13 @@ pub(super) fn apply_config_fixes(input: ConfigFixInput<'_, '_>) -> bool {
         plan,
         fixes,
     } = input;
-    let entries = ignore_export_entries(root, &results.duplicate_exports, removed_exports);
+    let base = match target {
+        Some(ResolvedConfigPlan::Edit { config_path }) => {
+            fallow_config::config_path_base(root, config_path)
+        }
+        _ => root.to_owned(),
+    };
+    let entries = ignore_export_entries(&base, &results.duplicate_exports, removed_exports);
     if entries.is_empty() {
         return false;
     }
@@ -96,13 +97,17 @@ pub(super) fn apply_config_fixes(input: ConfigFixInput<'_, '_>) -> bool {
     };
     match config_plan {
         ResolvedConfigPlan::Edit { config_path } => {
-            apply_edit(root, config_path, &entries, &mut write)
+            let start = write.fixes.len();
+            let failed = apply_edit(root, config_path, &entries, &mut write);
+            if base != root {
+                for fix in &mut write.fixes[start..] {
+                    fix["config_above_root"] = true.into();
+                    fix["config_root"] = display_workspace_path(root, &base).into();
+                }
+            }
+            failed
         }
         ResolvedConfigPlan::Create { target } => apply_create(root, target, &entries, &mut write),
-        ResolvedConfigPlan::BlockedAboveRoot { config_path } => {
-            emit_blocked_above_root(root, config_path, &mut write);
-            false
-        }
         ResolvedConfigPlan::BlockedMonorepo { workspace_root } => {
             emit_blocked_monorepo(root, workspace_root, &mut write);
             false
@@ -383,37 +388,6 @@ fn emit_blocked_config_link(
         "skipped": true,
         "skip_reason": "config_link_outside_scope",
         "description": "Skipped: the config file is a symbolic link that resolves outside the project scope base.",
-    }));
-}
-
-/// The skip entry for a config file in a directory above the analysis root.
-fn emit_blocked_above_root(
-    root: &Path,
-    config_path: &Path,
-    write: &mut ConfigWriteContext<'_, '_>,
-) {
-    let config_dir = config_path.parent().unwrap_or(config_path);
-    let config_dir_display = display_workspace_path(root, config_dir);
-    let file = match config_path.file_name() {
-        Some(name) => format!("{config_dir_display}/{}", name.to_string_lossy()),
-        None => config_dir_display.clone(),
-    };
-    if !matches!(write.output, OutputFormat::Json) {
-        write.plan.messages.push(format!(
-            "Skipped duplicate-export config fix: the config file {file} is above the analysis \
-             root, and fallow reads each path in it relative to the root of the run. A rule \
-             written from here would name other files for a run from the directory of that \
-             file. Run `fallow fix` from that directory (`{config_dir_display}`) instead."
-        ));
-    }
-    write.fixes.push(serde_json::json!({
-        "type": "add_ignore_exports",
-        "config_key": "ignoreExports",
-        "file": file,
-        "skipped": true,
-        "skip_reason": "config_above_root",
-        "config_root": config_dir_display,
-        "description": "Skipped: the config file is above the analysis root, so a rule written from this root would name other files for a run from the directory of the config file. Run `fallow fix` from that directory.",
     }));
 }
 

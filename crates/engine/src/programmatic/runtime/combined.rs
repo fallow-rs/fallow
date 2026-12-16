@@ -384,6 +384,7 @@ fn run_typed_combined(
             sections.duplication.as_ref(),
             sections.health.as_ref(),
             &sections.root,
+            run.config().config_base(&sections.root),
             sections.workspaces.as_deref(),
         );
 
@@ -895,6 +896,7 @@ fn combined_next_steps(
     >,
     health: Option<&fallow_output::runtime_output::HealthProgrammaticOutput>,
     root: &std::path::Path,
+    plugin_base: &std::path::Path,
     workspaces: Option<&[WorkspaceInfo]>,
 ) -> Vec<fallow_types::output::NextStep> {
     let clone_fingerprints = duplication
@@ -929,7 +931,8 @@ fn combined_next_steps(
                 .is_some_and(|health| !health.report.findings.is_empty()),
             OFFER_SETUP: setup_pointer_applicable(root),
             AUDIT_CHANGED: audit_changed,
-            HAS_EXTERNAL_PLUGINS: !fallow_config::discover_external_plugins(root, &[]).is_empty(),
+            HAS_EXTERNAL_PLUGINS: !fallow_config::discover_external_plugins(plugin_base, &[])
+                .is_empty(),
             HAS_UNUSED_FILES: dead_code.is_some_and(|dead_code| !dead_code
                 .output
                 .results

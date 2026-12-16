@@ -538,6 +538,7 @@ pub fn run_duplication(opts: &DuplicationOptions<'_>) -> ExitCode {
     let _probes =
         crate::combined::report_probes::begin(&crate::combined::report_probes::ProbeRequest {
             root: opts.root,
+            plugin_base: opts.root,
             next_steps: if matches!(opts.output, OutputFormat::Json)
                 && crate::report::suggestions::suggestions_enabled()
                 && opts.trace.is_none()

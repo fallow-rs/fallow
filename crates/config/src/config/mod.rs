@@ -27,6 +27,8 @@ pub use outside_root::{OutsideKeys, TrackedLinkProbe, set_tracked_link_probe};
 pub use outside_values::{outside_value_error, outside_value_files};
 mod override_effect;
 mod parsing;
+mod path_base;
+pub use path_base::{ConfigPaths, config_path_base};
 mod plugin_entry_filter;
 mod production_excluded_zones;
 mod resolution;
@@ -883,6 +885,11 @@ pub struct FallowConfig {
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[doc(hidden)]
     pub outside_keys: OutsideKeys,
+
+    /// Path diagnostics from the merged file, before analysis defaults.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub paths: ConfigPaths,
 }
 
 /// Evidence and request sources for the security analysis.

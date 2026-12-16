@@ -1,6 +1,7 @@
 mod action_outputs;
 mod config;
 mod config_names;
+mod config_paths;
 pub(super) mod files;
 mod gitlab_includes;
 mod health_gates;
@@ -111,6 +112,14 @@ fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<()
     Ok(())
 }
 
+fn config_format(path: &Path) -> ConfigFormat {
+    if path.extension().is_some_and(|ext| ext == "toml") {
+        ConfigFormat::Toml
+    } else {
+        ConfigFormat::Json
+    }
+}
+
 fn parse(source: &str, format: ConfigFormat) -> Result<Value, String> {
     let source = source.trim_start_matches('\u{feff}');
     match format {
@@ -189,6 +198,32 @@ fn plan_without_config(
     Ok(plan)
 }
 
+fn plan_below_config(
+    mut plan: Plan,
+    dir: &Path,
+    path: &Path,
+    preserve: bool,
+) -> Result<Plan, String> {
+    // A package run must neither edit its ancestor nor create a local
+    // config that shadows the shared file under --preserve-v3-defaults.
+    let name = path.file_name().ok_or("Missing config file name")?;
+    let path = dir.join(name);
+    let file = Edit::read(dir, &path)?;
+    let effective = config_paths::merged(dir, &path, &file.before)?;
+    let settings = config_paths::root_sensitive(&effective)?;
+    plan.notes
+        .push(config_paths::owner_note(&plan.root, &path, &settings));
+    plan.shared.remember(path, settings);
+    let gates = health_gates::HealthGateOptions::from_config(preserve, &effective);
+    invocation_files::add(
+        &mut plan,
+        &[],
+        &invocation_files::Disabled::default(),
+        gates,
+    )?;
+    Ok(plan)
+}
+
 fn plan(
     root: &Path,
     explicit: Option<&Path>,
@@ -203,12 +238,14 @@ fn plan(
     else {
         return plan_without_config(plan, regression, preserve);
     };
+    if let Some(dir) = path.parent().and_then(|dir| dunce::canonicalize(dir).ok())
+        && dir != root
+        && root.starts_with(&dir)
+    {
+        return plan_below_config(plan, &dir, &path, preserve);
+    }
     let mut file = Edit::read(&root, &path)?;
-    let format = if path.extension().is_some_and(|ext| ext == "toml") {
-        ConfigFormat::Toml
-    } else {
-        ConfigFormat::Json
-    };
+    let format = config_format(&path);
     let before = parse(&file.before, format)?;
     let (effective, coverage_parent) = effective_config(&mut plan, &path, &before)?;
     let mut after = before.clone();

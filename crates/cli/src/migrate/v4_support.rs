@@ -75,6 +75,12 @@ pub(super) fn validate_selection(names: &[&str], architecture: bool) -> Result<(
     resolve_rule_names(names.iter().copied(), surface).map(|_| ())
 }
 
+pub(super) use fallow_config::unlisted_package_plugins;
+
+pub(super) fn root_sensitive_paths(value: &Value) -> Vec<String> {
+    FallowConfig::root_sensitive_paths(value)
+}
+
 pub(super) fn effective_migration_input(
     root: &Path,
     path: &Path,

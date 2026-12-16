@@ -60,6 +60,7 @@ fn external_plugin_config(root: &std::path::Path) -> fallow_config::ResolvedConf
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root.to_path_buf(), OutputFormat::Human, 4, true, true, None)

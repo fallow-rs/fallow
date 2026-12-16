@@ -234,7 +234,7 @@ fn load_config_file_unchecked(
 ) -> Result<ConfigFile, ConfigLoadError> {
     if let Some(path) = config_path {
         let before = ConfigChainSnapshot::read(Some(path));
-        return FallowConfig::load_with_options(path, load_options)
+        return FallowConfig::load_for_root(path, root, load_options)
             .map(|config| ConfigFile {
                 config,
                 path: Some(path.to_path_buf()),

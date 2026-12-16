@@ -923,3 +923,188 @@ fn a_config_link_in_a_checkout_at_the_home_directory_is_refused() {
     );
     assert_ne!(loaded.code, 2, "{}", loaded.stderr);
 }
+
+#[test]
+fn issue_6708_automatic_plugins_use_the_config_directory() {
+    let top = crate::common::fixture_path("config-ancestor-plugins");
+    let app = top.join("packages/app");
+    for (root, expected) in [
+        (&top, "packages/app/local-only.ts"),
+        (&app, "local-only.ts"),
+    ] {
+        let inventory = crate::common::run_fallow_in_root(
+            "config plugins",
+            root,
+            &["--format", "json", "--quiet"],
+        );
+        let plugins = parse_json(&inventory);
+        assert_eq!(plugins["plugins"].as_array().unwrap().len(), 1);
+        assert_eq!(plugins["plugins"][0]["name"], "demo-loader");
+        let output = crate::common::run_fallow_in_root(
+            "dead-code",
+            root,
+            &[
+                "--format",
+                "json",
+                "--quiet",
+                "--explain",
+                "--no-cache",
+                "--report-only",
+            ],
+        );
+        assert_eq!(
+            output
+                .stderr
+                .matches("No run with this config loads")
+                .count(),
+            usize::from(root == &app)
+        );
+        if root == &app {
+            assert!(
+                output
+                    .stderr
+                    .contains("packages/app/fallow-plugin-local.json")
+            );
+            assert!(
+                output
+                    .stderr
+                    .contains("packages/app/.fallow/plugins/old.json")
+            );
+        }
+        let report = parse_json(&output);
+        let unused: Vec<_> = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["rule"] == "unused-file")
+            .map(|finding| &finding["location"]["path"])
+            .collect();
+        assert_eq!(unused, [expected], "{report}");
+        let warnings: Vec<_> = report["workspace_diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["kind"] == "plugin-files-ignored")
+            .collect();
+        assert_eq!(warnings.len(), usize::from(root == &app), "{report}");
+        if let Some(warning) = warnings.first() {
+            assert_eq!(
+                warning["files"],
+                serde_json::json!([
+                    "packages/app/.fallow/plugins/old.json",
+                    "packages/app/fallow-plugin-local.json"
+                ])
+            );
+        }
+    }
+}
+
+#[test]
+fn issue_6708_config_paths_select_the_same_files_from_both_roots() {
+    use crate::common::run_fallow_in_root;
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path();
+    let app = top.join("packages/app");
+    std::fs::create_dir_all(app.join("src/generated")).unwrap();
+    std::fs::create_dir(top.join(".git")).unwrap();
+    std::fs::write(
+        app.join("package.json"),
+        r#"{"name":"app","main":"index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(app.join("index.ts"), "export {};").unwrap();
+    std::fs::write(app.join("src/generated/a.ts"), "export const a = 1;").unwrap();
+    let config = top.join(".fallowrc.json");
+    for (glob, count) in [
+        ("packages/app/src/generated/**", 0),
+        ("/packages/app/src/generated/**", 0),
+        ("src/generated/**", 1),
+    ] {
+        std::fs::write(
+            &config,
+            serde_json::json!({"ignorePatterns":[glob]}).to_string(),
+        )
+        .unwrap();
+        for root in [top, &app] {
+            for explicit in [false, true] {
+                let mut args = vec![
+                    "--format",
+                    "json",
+                    "--quiet",
+                    "--explain",
+                    "--no-cache",
+                    "--report-only",
+                ];
+                if explicit {
+                    args.extend(["--config", config.to_str().unwrap()]);
+                }
+                let output = run_fallow_in_root("dead-code", root, &args);
+                assert_eq!(
+                    parse_json(&output)["summary"]["unused_files"],
+                    count,
+                    "{glob} {root:?}"
+                );
+                assert_eq!(
+                    output.stderr.contains("dropped glob \"src/generated/**\""),
+                    root == app && count == 1,
+                    "{}",
+                    output.stderr
+                );
+            }
+        }
+    }
+    let shared = top.join("presets/shared.json");
+    std::fs::create_dir(top.join("presets")).unwrap();
+    std::fs::write(&shared, r#"{"ignorePatterns":["src/generated/**"]}"#).unwrap();
+    let output = run_fallow_in_root(
+        "dead-code",
+        &app,
+        &[
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--report-only",
+            "--config",
+            shared.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(parse_json(&output)["summary"]["unused_files"], 0);
+}
+
+#[test]
+fn issue_6708_fix_writes_rules_that_work_from_either_root() {
+    use crate::common::{apply_fix_plan, run_fallow_in_root};
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path();
+    let app = top.join("packages/app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir(top.join(".git")).unwrap();
+    std::fs::write(top.join(".fallowrc.json"), "{}").unwrap();
+    std::fs::write(
+        app.join("package.json"),
+        r#"{"name":"app","main":"index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("index.ts"),
+        "import { x } from './a'; import { x as y } from './b'; console.log(x,y);",
+    )
+    .unwrap();
+    for file in ["a.ts", "b.ts"] {
+        std::fs::write(app.join(file), "export const x = 1;").unwrap();
+    }
+    let args = ["--format", "json", "--quiet"];
+    let result = apply_fix_plan(&app, &args);
+    let output = parse_json(&result);
+    assert_eq!(output["fixes"][0]["config_above_root"], true, "{output}");
+    let file = std::fs::read_to_string(top.join(".fallowrc.json")).unwrap();
+    assert!(
+        file.contains("packages/app/a.ts") && file.contains("packages/app/b.ts"),
+        "{file}"
+    );
+    for root in [top, &app] {
+        let after = run_fallow_in_root("dead-code", root, &args);
+        assert_eq!(parse_json(&after)["summary"]["duplicate_exports"], 0);
+    }
+}

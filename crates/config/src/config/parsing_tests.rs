@@ -1442,7 +1442,7 @@ fn find_and_load_walks_past_package_json_in_monorepo() {
     std::fs::create_dir(dir.path().join(".git")).unwrap();
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"entry": ["src/index.ts"]}"#,
+        r#"{"entry": ["packages/app/src/index.ts"]}"#,
     )
     .unwrap();
 
