@@ -5,10 +5,18 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { makeTempDir } from "./lib/temp-dir.mjs";
-import { executeLiveRun, parseEvalArgs, resolveFallowBinary, verifyCases } from "./skill-eval.mjs";
+import {
+  executeLiveRun,
+  parseEvalArgs,
+  resolveFallowBinary,
+  resolveMcpBinary,
+  verifyCases,
+} from "./skill-eval.mjs";
 import { EVAL_CASES, selectCases } from "./skill-eval/cases.mjs";
 import {
+  aggregateTrials,
   compareRuns,
+  computeMcpTraceMetrics,
   formatMarkdownReport,
   gradeCase,
   hasInvalidFlagError,
@@ -17,12 +25,29 @@ import {
   usesJsonFormat,
   usesQuietFlag,
 } from "./skill-eval/grader.mjs";
+import { createMcpSessionRunner } from "./skill-eval/mcp-client.mjs";
+import {
+  canonicalJson,
+  createMcpProxyConfig,
+  inspectToolCallResult,
+  isJsonRpcResponse,
+  jsonRpcIdKey,
+  mcpBlockedReason,
+} from "./skill-eval/mcp-proxy.mjs";
 import { buildClaudeArgs, buildCodexArgs } from "./skill-eval/runners.mjs";
-import { createFallowShim, readTrace } from "./skill-eval/shim.mjs";
+import { createBlockingFallowShim, createFallowShim, readTrace } from "./skill-eval/shim.mjs";
 
 const maybeFallowBin = () => {
   try {
     return resolveFallowBinary(process.env.FALLOW_SKILL_EVAL_BIN ?? null);
+  } catch {
+    return null;
+  }
+};
+
+const maybeMcpBin = () => {
+  try {
+    return resolveMcpBinary(process.env.FALLOW_SKILL_EVAL_MCP_BIN ?? null);
   } catch {
     return null;
   }
@@ -349,6 +374,392 @@ test("verifyCases passes every positive reference and catches every negative con
         true,
         `${item.id} negative control ${control.name} did not fail ${control.expectedFailedCheck}`,
       );
+    }
+  }
+});
+
+test("verifyCases passes every positive reference and catches every negative control against real fallow-mcp", (t) => {
+  const fallowBin = maybeFallowBin();
+  const mcpBin = maybeMcpBin();
+  if (fallowBin === null || mcpBin === null || !existsSync(fallowBin) || !existsSync(mcpBin)) {
+    if (process.env.FALLOW_SKILL_EVAL_REQUIRED === "1") {
+      assert.fail(
+        "FALLOW_SKILL_EVAL_REQUIRED=1 is set, but fallow or fallow-mcp binary is missing",
+      );
+    }
+    t.skip("fallow-mcp binary not built; build fallow-mcp or run npm run check:mcp-evals");
+    return;
+  }
+
+  const results = verifyCases({
+    cases: selectCases({ surface: "mcp" }),
+    fallowBin,
+    mcpBin,
+    surface: "mcp",
+  });
+  const summary = summarizeRun(results);
+  assert.equal(
+    summary.passedCases,
+    summary.totalCases,
+    JSON.stringify(
+      results.filter((item) => !item.passed),
+      null,
+      2,
+    ),
+  );
+  assert.ok(
+    typeof summary.mcp?.toolsListBytes === "number" && summary.mcp.toolsListBytes > 0,
+    "expected tools/list byte count in MCP summary",
+  );
+  for (const item of results) {
+    assert.ok(
+      item.negativeControls.length > 0,
+      `${item.id} must define at least one MCP negative control`,
+    );
+    for (const control of item.negativeControls) {
+      assert.equal(
+        control.caught,
+        true,
+        `${item.id} MCP negative control ${control.name} did not fail ${control.expectedFailedCheck}`,
+      );
+    }
+  }
+});
+
+test("MCP proxy logs wire bytes, detects duplicates, and blocks live feedback submission", () => {
+  assert.equal(canonicalJson({ b: 2, a: { d: 4, c: 3 } }), '{"a":{"c":3,"d":4},"b":2}');
+  assert.ok(mcpBlockedReason("submit_feedback", { submit: true }) !== null);
+  assert.ok(mcpBlockedReason("feedback", { submit: true }) !== null);
+  assert.equal(mcpBlockedReason("submit_feedback", { submit: false }), null);
+
+  const inspectedTruncated = inspectToolCallResult({
+    result: {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            error: true,
+            code: "FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT",
+            truncated: true,
+          }),
+        },
+      ],
+    },
+  });
+  assert.equal(inspectedTruncated.isError, true);
+  assert.equal(inspectedTruncated.truncated, true);
+  assert.equal(inspectedTruncated.errorCode, "FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT");
+
+  const dir = makeTempDir("fallow-mcp-proxy-test-");
+  const stubServer = join(dir, "stub-mcp.mjs");
+  writeFileSync(
+    stubServer,
+    `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "stub", version: "0" } } }) + "\\n");
+  } else if (msg.method === "tools/list") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "echo", description: "Echo", inputSchema: { type: "object" } }] } }) + "\\n");
+  } else if (msg.method === "tools/call") {
+    const isErr = msg.params?.arguments?.fail === true;
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { isError: isErr, content: [{ type: "text", text: JSON.stringify({ ok: !isErr, echo: msg.params?.arguments ?? {} }) }] } }) + "\\n");
+  }
+});
+`,
+    "utf8",
+  );
+  chmodSync(stubServer, 0o755);
+
+  const tracePath = join(dir, "mcp-calls.jsonl");
+  const proxyConfig = createMcpProxyConfig({
+    metaDir: join(dir, "meta"),
+    mcpBin: process.execPath,
+    mcpArgs: [stubServer],
+    tracePath,
+    workspaceDir: dir,
+  });
+  const { runMcpBatch } = createMcpSessionRunner({ proxyConfig, workspaceDir: dir });
+  const session = runMcpBatch([
+    { tool: "echo", arguments: { fail: true } },
+    { tool: "echo", arguments: { b: 2, a: 1 } },
+    { tool: "echo", arguments: { a: 1, b: 2 } },
+    { tool: "submit_feedback", arguments: { message: "hi", submit: true } },
+  ]);
+  assert.equal(session.results.length, 4);
+  assert.equal(session.results[3].isError, true);
+  assert.equal(session.results[3].data?.code, "FALLOW_EVAL_SAFETY_BLOCKED");
+
+  const trace = readTrace(tracePath);
+  const metrics = computeMcpTraceMetrics(trace);
+  assert.ok(metrics.toolsListBytes > 0);
+  assert.equal(metrics.toolCount, 1);
+  assert.equal(metrics.toolCalls, 4);
+  assert.equal(metrics.errorCalls, 2);
+  assert.equal(metrics.firstCallError, true);
+  assert.equal(metrics.recoveredAfterError, 1);
+  assert.equal(metrics.unrecoveredErrors, 1);
+  assert.equal(metrics.duplicateCalls, 1);
+  assert.equal(metrics.blockedSafetyCalls, 1);
+  assert.ok(metrics.totalResultBytes > 0);
+});
+
+test("MCP runner args, paired binary flags, and multi-trial aggregation work as specified", () => {
+  const parsed = parseEvalArgs([
+    "--runner",
+    "claude",
+    "--arm-a-mcp-bin",
+    "/tmp/a",
+    "--arm-b-mcp-bin",
+    "/tmp/b",
+    "--trials",
+    "5",
+  ]);
+  assert.equal(parsed.surface, "mcp");
+  assert.equal(parsed.compare, true);
+  assert.equal(parsed.trials, 5);
+  assert.throws(() => parseEvalArgs(["--surface", "bogus"]), /unknown surface/u);
+  assert.throws(() => parseEvalArgs(["--arm-a-mcp-bin", "/tmp/a"]), /provided together/u);
+
+  const claudeMcp = buildClaudeArgs({
+    mode: "treatment",
+    surface: "mcp",
+    mcpConfigPath: "/tmp/mcp-config.json",
+  });
+  assert.equal(claudeMcp[claudeMcp.indexOf("--mcp-config") + 1], "/tmp/mcp-config.json");
+  const allowedTools = claudeMcp[claudeMcp.indexOf("--allowedTools") + 1];
+  assert.ok(!allowedTools.includes("Bash(fallow"), "MCP arm must not allow Bash(fallow *)");
+  assert.ok(allowedTools.includes("mcp__fallow__*"));
+
+  const codexMcp = buildCodexArgs({
+    workspaceDir: "/tmp/w",
+    traceDir: "/tmp/t",
+    lastMessageFile: "/tmp/m",
+    shimmedPath: "/tmp/block-bin:/usr/bin",
+    zdotdir: "/tmp/block-bin",
+    surface: "mcp",
+    mcpServer: {
+      command: "/usr/bin/node",
+      args: ["/tmp/mcp-proxy.mjs"],
+      env: { FALLOW_EVAL_MCP_BIN: "/tmp/fallow-mcp" },
+    },
+  });
+  assert.ok(codexMcp.some((arg) => arg.startsWith("mcp_servers.fallow.command=")));
+  assert.ok(
+    codexMcp.some((arg) => arg.includes('"FALLOW_EVAL_MCP_BIN"="/tmp/fallow-mcp"')),
+    "TOML inline table keys must be quoted",
+  );
+  assert.ok(
+    codexMcp.some((arg) => arg.startsWith("shell_environment_policy.set.PATH=")),
+    "Codex MCP arm must prepend the blocking fallow CLI shim on PATH",
+  );
+
+  const stats = aggregateTrials([
+    {
+      casePassRate: 0.5,
+      checkPassRate: 0.7,
+      totalFallowCalls: 10,
+      invalidFlagCalls: 2,
+      blockedSafetyCalls: 0,
+      mcp: {
+        toolsListBytes: 40000,
+        totalToolCalls: 10,
+        totalErrorCalls: 2,
+        errorRate: 0.2,
+        duplicateCalls: 1,
+        totalResultBytes: 5000,
+        truncatedResults: 0,
+      },
+    },
+    {
+      casePassRate: 1.0,
+      checkPassRate: 1.0,
+      totalFallowCalls: 6,
+      invalidFlagCalls: 0,
+      blockedSafetyCalls: 0,
+      mcp: {
+        toolsListBytes: 40000,
+        totalToolCalls: 6,
+        totalErrorCalls: 0,
+        errorRate: 0,
+        duplicateCalls: 0,
+        totalResultBytes: 3000,
+        truncatedResults: 0,
+      },
+    },
+    {
+      casePassRate: 0.8,
+      checkPassRate: 0.9,
+      totalFallowCalls: 8,
+      invalidFlagCalls: 1,
+      blockedSafetyCalls: 0,
+      mcp: {
+        toolsListBytes: 40000,
+        totalToolCalls: 8,
+        totalErrorCalls: 1,
+        errorRate: 0.125,
+        duplicateCalls: 0,
+        totalResultBytes: 4000,
+        truncatedResults: 1,
+      },
+    },
+  ]);
+  assert.equal(stats.trials, 3);
+  assert.deepEqual(stats.casePassRate, { median: 0.8, min: 0.5, max: 1.0 });
+  assert.deepEqual(stats.mcp.totalToolCalls, { median: 8, min: 6, max: 10 });
+  assert.deepEqual(stats.mcp.totalErrorCalls, { median: 1, min: 0, max: 2 });
+});
+
+test("MCP proxy preserves typed IDs, ignores server requests, orders by requestSeq, and cleans up on timeout", () => {
+  assert.notEqual(jsonRpcIdKey(1), jsonRpcIdKey("1"));
+  assert.equal(isJsonRpcResponse({ jsonrpc: "2.0", id: 1, method: "ping" }), false);
+  assert.equal(isJsonRpcResponse({ jsonrpc: "2.0", id: 1, result: {} }), true);
+
+  // Reverse completion order must still preserve true request-order metrics.
+  const orderedMetrics = computeMcpTraceMetrics([
+    {
+      type: "tool_call",
+      requestSeq: 1,
+      tool: "second",
+      canonicalArgs: "{}",
+      isError: false,
+      resultBytes: 10,
+      truncated: false,
+      blocked: false,
+    },
+    {
+      type: "tool_call",
+      requestSeq: 0,
+      tool: "first",
+      canonicalArgs: "{}",
+      isError: true,
+      resultBytes: 10,
+      truncated: false,
+      blocked: false,
+    },
+  ]);
+  assert.equal(orderedMetrics.firstCallError, true);
+  assert.equal(orderedMetrics.recoveredAfterError, 1);
+
+  // Multi-trial compareRuns must pair by (trial, id) so identical arms never show false regressions.
+  const arm = [
+    {
+      id: "c1",
+      trial: 1,
+      skill: "fallow",
+      passed: false,
+      passedChecks: 1,
+      totalChecks: 2,
+      fallowCalls: 1,
+      invalidFlagCalls: 0,
+      blockedSafetyCalls: 0,
+      checks: [{ id: "a", passed: false }],
+    },
+    {
+      id: "c1",
+      trial: 2,
+      skill: "fallow",
+      passed: true,
+      passedChecks: 2,
+      totalChecks: 2,
+      fallowCalls: 1,
+      invalidFlagCalls: 0,
+      blockedSafetyCalls: 0,
+      checks: [{ id: "a", passed: true }],
+    },
+  ];
+  const cmp = compareRuns(arm, arm);
+  assert.deepEqual(
+    cmp.cases.map((row) => row.outcome),
+    ["both-fail", "both-pass"],
+  );
+  const md = formatMarkdownReport({ runner: "claude", surface: "mcp", comparison: cmp });
+  assert.match(md, /`c1` \(t1\)/u);
+  assert.match(md, /`c1` \(t2\)/u);
+  assert.doesNotMatch(md, /Invalid flag calls/u);
+
+  // Blocking CLI shim for MCP arm refuses any fallow CLI call and records it as blocked.
+  const blockDir = makeTempDir("fallow-mcp-block-cli-");
+  const blockTrace = join(blockDir, "calls.jsonl");
+  const blockShim = createBlockingFallowShim({
+    shimDir: join(blockDir, "bin"),
+    tracePath: blockTrace,
+  });
+  const blocked = spawnSync(process.execPath, [blockShim.runnerPath, "dead-code"], {
+    cwd: blockDir,
+    encoding: "utf8",
+  });
+  assert.equal(blocked.status, 2);
+  const blockEntries = readTrace(blockTrace);
+  assert.equal(blockEntries.length, 1);
+  assert.equal(blockEntries[0].blocked, true);
+
+  // Hanging MCP server is terminated cleanly on timeout without hanging or orphaning.
+  const hangDir = makeTempDir("fallow-mcp-timeout-");
+  const hangServer = join(hangDir, "hang-mcp.mjs");
+  writeFileSync(
+    hangServer,
+    `import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "hang", version: "0" } } }) + "\\n");
+  } else if (msg.method === "tools/list") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "slow", description: "Slow", inputSchema: { type: "object" } }] } }) + "\\n");
+  }
+  // Intentionally never respond to tools/call.
+});
+setInterval(() => {}, 60_000);
+`,
+    "utf8",
+  );
+  const hangProxy = createMcpProxyConfig({
+    metaDir: join(hangDir, "meta"),
+    mcpBin: process.execPath,
+    mcpArgs: [hangServer],
+    tracePath: join(hangDir, "trace.jsonl"),
+    workspaceDir: hangDir,
+  });
+  const { runMcp } = createMcpSessionRunner({
+    proxyConfig: hangProxy,
+    workspaceDir: hangDir,
+    timeoutMs: 2500,
+  });
+  assert.throws(() => runMcp("slow", {}), /timed out/u);
+});
+
+test("MCP proxy confines root to the fixture workspace even when FALLOW_MCP_ALLOW_ANY_ROOT is inherited", (t) => {
+  const fallowBin = maybeFallowBin();
+  const mcpBin = maybeMcpBin();
+  if (fallowBin === null || mcpBin === null || !existsSync(fallowBin) || !existsSync(mcpBin)) {
+    t.skip("fallow-mcp binary not built");
+    return;
+  }
+  const workspaceDir = makeTempDir("fallow-mcp-confined-ws-");
+  const outsideDir = makeTempDir("fallow-mcp-outside-");
+  const prev = process.env.FALLOW_MCP_ALLOW_ANY_ROOT;
+  process.env.FALLOW_MCP_ALLOW_ANY_ROOT = "1";
+  try {
+    const proxyConfig = createMcpProxyConfig({
+      metaDir: join(workspaceDir, ".meta"),
+      mcpBin,
+      fallowBin,
+      tracePath: join(workspaceDir, ".meta", "trace.jsonl"),
+      workspaceDir,
+    });
+    const { runMcp } = createMcpSessionRunner({ proxyConfig, workspaceDir });
+    const res = runMcp("project_info", { root: outsideDir });
+    assert.equal(res.isError, true, "outside root must be refused");
+    assert.equal(res.data?.code, "FALLOW_MCP_ROOT_OUTSIDE_SCOPE");
+  } finally {
+    if (prev === undefined) {
+      delete process.env.FALLOW_MCP_ALLOW_ANY_ROOT;
+    } else {
+      process.env.FALLOW_MCP_ALLOW_ANY_ROOT = prev;
     }
   }
 });

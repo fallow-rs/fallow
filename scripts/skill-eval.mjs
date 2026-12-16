@@ -11,46 +11,56 @@ import { parseOptions } from "./lib/options.mjs";
 import { EVAL_CASES, formatCallSummary, selectCases } from "./skill-eval/cases.mjs";
 import { createFixture, snapshotWorkspaceFiles, stageSkillCopy } from "./skill-eval/fixtures.mjs";
 import {
+  aggregateTrials,
   compareRuns,
   formatMarkdownReport,
   gradeCase,
   summarizeRun,
 } from "./skill-eval/grader.mjs";
+import { createMcpSessionRunner } from "./skill-eval/mcp-client.mjs";
+import { createMcpProxyConfig } from "./skill-eval/mcp-proxy.mjs";
 import { runWithClaude, runWithCodex, runWithCustomCommand } from "./skill-eval/runners.mjs";
-import { createFallowShim, readTrace } from "./skill-eval/shim.mjs";
+import { createBlockingFallowShim, createFallowShim, readTrace } from "./skill-eval/shim.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const VALID_RUNNERS = new Set(["verify", "codex", "claude", "command"]);
 const VALID_MODES = new Set(["treatment", "baseline"]);
+const VALID_SURFACES = new Set(["cli", "mcp"]);
 const VALID_FORMATS = new Set(["human", "json", "markdown"]);
 
 export const helpText = () => `Usage: node scripts/skill-eval.mjs [options]
 
-Behavioral evaluation harness for the released fallow and fallow-setup skills.
+Behavioral evaluation harness for the released fallow and fallow-setup skills
+across both the CLI and MCP surfaces.
 
 Options:
-  --verify-cases        Verify every case's reference sequence and negative controls
-                        against the real fallow binary (offline, no LLM calls)
-  --runner <name>       Runner backend: verify, codex, claude, or command (default: verify)
-  --runner-cmd <cmd>    External command when --runner command is selected
-  --mode <mode>         Run mode: treatment (with skill) or baseline (no skill)
-  --compare             Run both baseline and treatment and print the A/B delta
-  --skill <name>        Filter cases to one skill: fallow or fallow-setup
-  --case <id>           Filter to a single case id
-  --fallow-bin <path>   Path to the fallow binary (default: target/debug/fallow or PATH)
-  --model <model>       Optional model name forwarded to codex or claude
-  --format <fmt>        Output format: human, json, or markdown (default: human)
-  --report-out <path>   Write the full JSON report to this file
-  --timeout-ms <ms>     Per-case timeout in milliseconds for live runners (default: 180000)
-  --list                List all eval cases and exit 0
-  -h, --help            Print this help message
+  --verify-cases         Verify every case's reference sequence and negative controls
+                         against the real fallow / fallow-mcp binary (offline, no LLM calls)
+  --surface <name>       Evaluation surface: cli or mcp (default: cli)
+  --runner <name>        Runner backend: verify, codex, claude, or command (default: verify)
+  --runner-cmd <cmd>     External command when --runner command is selected
+  --mode <mode>          Run mode: treatment (with skill) or baseline (no skill)
+  --compare              Run both baseline and treatment (or arm A vs arm B MCP binaries)
+  --trials <n>           Number of repeated trials per arm for live runs (default: 1)
+  --skill <name>         Filter cases to one skill: fallow or fallow-setup
+  --case <id>            Filter to a single case id
+  --fallow-bin <path>    Path to the fallow binary (default: target/debug/fallow or PATH)
+  --mcp-bin <path>       Path to the fallow-mcp binary (default: target/debug/fallow-mcp or PATH)
+  --arm-a-mcp-bin <path> Arm A fallow-mcp binary for paired A/B comparison
+  --arm-b-mcp-bin <path> Arm B fallow-mcp binary for paired A/B comparison
+  --model <model>        Optional model name forwarded to codex or claude
+  --format <fmt>         Output format: human, json, or markdown (default: human)
+  --report-out <path>    Write the full JSON report to this file
+  --timeout-ms <ms>      Per-case timeout in milliseconds for live runners (default: 180000)
+  --list                 List all eval cases and exit 0
+  -h, --help             Print this help message
 `;
 
-export const resolveFallowBinary = (explicitPath = null, root = ROOT) => {
+const resolveNamedBinary = (binaryName, buildHint, explicitPath = null, root = ROOT) => {
   if (explicitPath) {
     const resolved = resolve(explicitPath);
     if (!existsSync(resolved)) {
-      throw new Error(`fallow binary not found at ${resolved}`);
+      throw new Error(`${binaryName} binary not found at ${resolved}`);
     }
     return resolved;
   }
@@ -59,22 +69,36 @@ export const resolveFallowBinary = (explicitPath = null, root = ROOT) => {
     ? resolve(process.env.CARGO_TARGET_DIR)
     : join(root, "target");
   for (const profile of ["debug", "release"]) {
-    const candidate = join(targetDir, profile, `fallow${suffix}`);
+    const candidate = join(targetDir, profile, `${binaryName}${suffix}`);
     if (existsSync(candidate)) {
       return candidate;
     }
   }
-  const probe = spawnSync(process.platform === "win32" ? "where" : "which", ["fallow"], {
+  const probe = spawnSync(process.platform === "win32" ? "where" : "which", [binaryName], {
     encoding: "utf8",
   });
   if (probe.status === 0) {
     const first = (probe.stdout ?? "").trim().split(/\r?\n/u)[0];
     if (first && existsSync(first)) return first;
   }
-  throw new Error(
-    "fallow binary not found. Build it with `cargo build -p fallow-cli --bin fallow` or pass --fallow-bin <path>.",
-  );
+  throw new Error(`${binaryName} binary not found. ${buildHint}`);
 };
+
+export const resolveFallowBinary = (explicitPath = null, root = ROOT) =>
+  resolveNamedBinary(
+    "fallow",
+    "Build it with `cargo build -p fallow-cli --bin fallow` or pass --fallow-bin <path>.",
+    explicitPath,
+    root,
+  );
+
+export const resolveMcpBinary = (explicitPath = null, root = ROOT) =>
+  resolveNamedBinary(
+    "fallow-mcp",
+    "Build it with `cargo build -p fallow-mcp --bin fallow-mcp` or pass --mcp-bin <path>.",
+    explicitPath,
+    root,
+  );
 
 const makeRealFallowRunner = (realBin, workspaceDir, tmpDir) => (args) => {
   const result = spawnSync(realBin, args, {
@@ -113,7 +137,11 @@ const makeShimmedFallowRunner = (shim, workspaceDir) => (args) => {
   };
 };
 
-const withEvalSandbox = (evalCase, { fallowBin, mode, repoRoot = ROOT }, fn) => {
+const withEvalSandbox = (
+  evalCase,
+  { fallowBin, mcpBin = null, surface = "cli", mode, repoRoot = ROOT, timeoutMs = 180_000 },
+  fn,
+) => {
   const sandboxRoot = realpathSync(mkdtempSync(join(tmpdir(), "fallow-skill-eval-")));
   try {
     const workspaceDir = join(sandboxRoot, "workspace");
@@ -134,14 +162,35 @@ const withEvalSandbox = (evalCase, { fallowBin, mode, repoRoot = ROOT }, fn) => 
       mode === "treatment"
         ? stageSkillCopy({ repoRoot, skillRoot, skillName: evalCase.skill })
         : null;
-    const shim = createFallowShim({
-      shimDir,
-      realBin: fallowBin,
-      tracePath,
-      tmpDir: fallowTmpDir,
-    });
+    const shim =
+      surface === "mcp"
+        ? createBlockingFallowShim({ shimDir, tracePath })
+        : createFallowShim({
+            shimDir,
+            realBin: fallowBin,
+            tracePath,
+            tmpDir: fallowTmpDir,
+          });
     const runRealFallow = makeRealFallowRunner(fallowBin, workspaceDir, fallowTmpDir);
     const runFallow = makeShimmedFallowRunner(shim, workspaceDir);
+
+    let mcpServer = null;
+    let mcpRunner = null;
+    if (surface === "mcp") {
+      mcpServer = createMcpProxyConfig({
+        metaDir,
+        mcpBin,
+        fallowBin,
+        tracePath,
+        workspaceDir,
+        extraEnv: evalCase.mcp?.extraEnv ?? {},
+      });
+      mcpRunner = createMcpSessionRunner({
+        proxyConfig: mcpServer,
+        workspaceDir,
+        timeoutMs,
+      });
+    }
 
     return fn({
       workspaceDir,
@@ -155,8 +204,11 @@ const withEvalSandbox = (evalCase, { fallowBin, mode, repoRoot = ROOT }, fn) => 
       skillDir: stagedSkill?.skillDir ?? null,
       skillPath: stagedSkill?.skillMdPath ?? null,
       shim,
+      mcpServer,
       runFallow,
       runRealFallow,
+      runMcp: mcpRunner?.runMcp ?? null,
+      runMcpBatch: mcpRunner?.runMcpBatch ?? null,
     });
   } finally {
     rmSync(sandboxRoot, { recursive: true, force: true });
@@ -164,40 +216,73 @@ const withEvalSandbox = (evalCase, { fallowBin, mode, repoRoot = ROOT }, fn) => 
 };
 
 /**
- * Verify every selected case offline against the real fallow binary:
+ * Verify every selected case offline against the real fallow / fallow-mcp binary:
  * - each case's `referenceRun` must pass every check;
  * - each case's `negativeControls` must fail the expected check.
  */
-export const verifyCases = ({ cases, fallowBin, repoRoot = ROOT }) => {
+export const verifyCases = ({
+  cases,
+  fallowBin,
+  mcpBin = null,
+  surface = "cli",
+  repoRoot = ROOT,
+}) => {
   const results = [];
-  for (const evalCase of cases) {
+  const runnable = cases.filter((item) =>
+    surface === "mcp" ? Boolean(item.mcp?.referenceRun) : Boolean(item.referenceRun),
+  );
+  for (const evalCase of runnable) {
+    const surfaceDef = surface === "mcp" ? evalCase.mcp : evalCase;
     const positive = withEvalSandbox(
       evalCase,
-      { fallowBin, mode: "treatment", repoRoot },
-      ({ workspaceDir, initialSnapshot, tracePath, runFallow, runRealFallow }) => {
-        const responseText = evalCase.referenceRun({ runFallow, workspaceDir });
+      { fallowBin, mcpBin, surface, mode: "treatment", repoRoot },
+      ({
+        workspaceDir,
+        initialSnapshot,
+        tracePath,
+        runFallow,
+        runRealFallow,
+        runMcp,
+        runMcpBatch,
+      }) => {
+        const responseText = surfaceDef.referenceRun({
+          runFallow,
+          runMcp,
+          runMcpBatch,
+          workspaceDir,
+        });
         const trace = readTrace(tracePath);
         return {
           ...gradeCase(evalCase, {
+            surface,
             trace,
             workspaceDir,
             initialSnapshot,
             responseText,
             runRealFallow,
           }),
-          calls: formatCallSummary(trace),
+          calls: formatCallSummary(trace, surface),
         };
       },
     );
 
-    const negativeControls = evalCase.negativeControls.map((control) =>
+    const negativeControls = (surfaceDef.negativeControls ?? []).map((control) =>
       withEvalSandbox(
         evalCase,
-        { fallowBin, mode: "baseline", repoRoot },
-        ({ workspaceDir, initialSnapshot, tracePath, runFallow, runRealFallow }) => {
-          const responseText = control.run({ runFallow, workspaceDir });
+        { fallowBin, mcpBin, surface, mode: "baseline", repoRoot },
+        ({
+          workspaceDir,
+          initialSnapshot,
+          tracePath,
+          runFallow,
+          runRealFallow,
+          runMcp,
+          runMcpBatch,
+        }) => {
+          const responseText = control.run({ runFallow, runMcp, runMcpBatch, workspaceDir });
           const trace = readTrace(tracePath);
           const graded = gradeCase(evalCase, {
+            surface,
             trace,
             workspaceDir,
             initialSnapshot,
@@ -233,8 +318,10 @@ export const executeLiveRun = ({
   cases,
   runner,
   runnerCmd = null,
+  surface = "cli",
   mode,
   fallowBin,
+  mcpBin = null,
   model = null,
   timeoutMs = 180_000,
   repoRoot = ROOT,
@@ -242,7 +329,7 @@ export const executeLiveRun = ({
   cases.map((evalCase) =>
     withEvalSandbox(
       evalCase,
-      { fallowBin, mode, repoRoot },
+      { fallowBin, mcpBin, surface, mode, repoRoot, timeoutMs },
       ({
         workspaceDir,
         initialSnapshot,
@@ -254,8 +341,10 @@ export const executeLiveRun = ({
         skillDir,
         skillPath,
         shim,
+        mcpServer,
         runRealFallow,
       }) => {
+        const liveEnv = surface === "mcp" ? { ...process.env, DO_NOT_TRACK: "1" } : shim.env;
         const execution =
           runner === "codex"
             ? runWithCodex({
@@ -268,7 +357,9 @@ export const executeLiveRun = ({
                 skillDir,
                 skillName: evalCase.skill,
                 mode,
+                surface,
                 shim,
+                mcpServer,
                 model,
                 timeoutMs,
               })
@@ -276,8 +367,10 @@ export const executeLiveRun = ({
               ? runWithClaude({
                   prompt: evalCase.prompt,
                   workspaceDir,
-                  env: shim.env,
+                  env: liveEnv,
                   mode,
+                  surface,
+                  mcpServer,
                   skillPath,
                   skillDir,
                   model,
@@ -289,17 +382,23 @@ export const executeLiveRun = ({
                   workspaceDir,
                   skillPath,
                   mode,
-                  env: shim.env,
+                  surface,
+                  mcpServer,
+                  tracePath,
+                  env: liveEnv,
                   timeoutMs,
                 });
 
         const trace = readTrace(tracePath);
         const graded = gradeCase(evalCase, {
+          surface,
           trace,
           workspaceDir,
           initialSnapshot,
           responseText: execution.responseText,
           runRealFallow,
+          usage: execution.usage ?? null,
+          turns: execution.turns ?? null,
           runnerResult: { exitCode: execution.exitCode, error: execution.error },
         });
 
@@ -311,19 +410,44 @@ export const executeLiveRun = ({
           runnerError: execution.error,
           usage: execution.usage ?? null,
           responsePreview: execution.responseText.slice(0, 600),
-          calls: formatCallSummary(trace),
+          calls: formatCallSummary(trace, surface),
         };
       },
     ),
   );
 
+const runTrials = (trials, runOnce) => {
+  const trialRuns = [];
+  for (let i = 0; i < trials; i += 1) {
+    const trial = i + 1;
+    const results = runOnce(i).map((item) => (trials > 1 ? { ...item, trial } : item));
+    trialRuns.push({
+      trial,
+      summary: summarizeRun(results),
+      results,
+    });
+  }
+  return {
+    trialRuns,
+    results: trialRuns.flatMap((entry) => entry.results),
+    trialStats: trials > 1 ? aggregateTrials(trialRuns.map((entry) => entry.summary)) : null,
+  };
+};
+
 const formatHumanReport = (report) => {
   if (report.comparison) {
     return formatMarkdownReport(report);
   }
+  const surfaceTag = report.surface && report.surface !== "cli" ? `, ${report.surface}` : "";
   const lines = [
-    `skill-eval (${report.runner}, ${report.mode}): ${report.summary.passedCases}/${report.summary.totalCases} cases passed (${report.summary.passedChecks}/${report.summary.totalChecks} checks)`,
+    `skill-eval (${report.runner}, ${report.mode}${surfaceTag}): ${report.summary.passedCases}/${report.summary.totalCases} cases passed (${report.summary.passedChecks}/${report.summary.totalChecks} checks)`,
   ];
+  if (report.summary.mcp) {
+    const mcp = report.summary.mcp;
+    lines.push(
+      `  mcp: ${mcp.totalToolCalls} calls, ${mcp.totalErrorCalls} errors, ${mcp.duplicateCalls} duplicates, ${mcp.totalResultBytes} result bytes, tools/list=${mcp.toolsListBytes ?? "n/a"} bytes`,
+    );
+  }
   for (const item of report.results) {
     const status = item.passed ? "PASS" : "FAIL";
     lines.push(
@@ -343,13 +467,18 @@ const formatHumanReport = (report) => {
 
 const SPEC = {
   "--verify-cases": { key: "verifyCases", type: "flag" },
+  "--surface": { key: "surface", type: "string" },
   "--runner": { key: "runner", type: "string" },
   "--runner-cmd": { key: "runnerCmd", type: "string" },
   "--mode": { key: "mode", type: "string" },
   "--compare": { key: "compare", type: "flag" },
+  "--trials": { key: "trials", type: "positiveInt" },
   "--skill": { key: "skill", type: "string" },
   "--case": { key: "caseId", type: "string" },
   "--fallow-bin": { key: "fallowBin", type: "string" },
+  "--mcp-bin": { key: "mcpBin", type: "string" },
+  "--arm-a-mcp-bin": { key: "armAMcpBin", type: "string" },
+  "--arm-b-mcp-bin": { key: "armBMcpBin", type: "string" },
   "--model": { key: "model", type: "string" },
   "--format": { key: "format", type: "string" },
   "--report-out": { key: "reportOut", type: "string" },
@@ -362,13 +491,18 @@ const SPEC = {
 export const parseEvalArgs = (argv) => {
   const options = parseOptions(argv, SPEC, {
     verifyCases: false,
+    surface: "cli",
     runner: "verify",
     runnerCmd: null,
     mode: "treatment",
     compare: false,
+    trials: 1,
     skill: null,
     caseId: null,
     fallowBin: null,
+    mcpBin: null,
+    armAMcpBin: null,
+    armBMcpBin: null,
     model: null,
     format: "human",
     reportOut: null,
@@ -379,6 +513,9 @@ export const parseEvalArgs = (argv) => {
 
   if (options.verifyCases) {
     options.runner = "verify";
+  }
+  if (!VALID_SURFACES.has(options.surface)) {
+    throw new Error(`unknown surface: ${options.surface}`);
   }
   if (!VALID_RUNNERS.has(options.runner)) {
     throw new Error(`unknown runner: ${options.runner}`);
@@ -391,6 +528,13 @@ export const parseEvalArgs = (argv) => {
   }
   if (options.runner === "command" && !options.runnerCmd) {
     throw new Error("--runner command requires --runner-cmd <cmd>");
+  }
+  if (Boolean(options.armAMcpBin) !== Boolean(options.armBMcpBin)) {
+    throw new Error("--arm-a-mcp-bin and --arm-b-mcp-bin must be provided together");
+  }
+  if (options.armAMcpBin && options.armBMcpBin) {
+    options.surface = "mcp";
+    options.compare = true;
   }
   if (options.compare && options.runner === "verify") {
     throw new Error("--compare requires a live runner (--runner codex|claude|command)");
@@ -405,72 +549,119 @@ export const main = (argv = process.argv.slice(2)) => {
     return 0;
   }
   if (options.list) {
-    for (const item of EVAL_CASES) {
+    const listed =
+      argv.includes("--surface") || argv.some((arg) => arg.startsWith("--surface="))
+        ? selectCases({ surface: options.surface })
+        : EVAL_CASES;
+    for (const item of listed) {
       process.stdout.write(`${item.id}\t${item.skill}\t${item.title}\n`);
     }
     return 0;
   }
 
-  const cases = selectCases({ skill: options.skill, caseId: options.caseId });
+  const cases = selectCases({
+    skill: options.skill,
+    caseId: options.caseId,
+    surface: options.surface,
+  });
   if (cases.length === 0) {
     throw new Error("no eval cases matched the provided filters");
   }
 
   const fallowBin = resolveFallowBinary(options.fallowBin);
+  const hasPairedMcpBins = Boolean(options.armAMcpBin && options.armBMcpBin);
+  const mcpBin =
+    options.surface === "mcp" && !hasPairedMcpBins ? resolveMcpBinary(options.mcpBin) : null;
+  const armAMcpBin = hasPairedMcpBins ? resolveMcpBinary(options.armAMcpBin) : mcpBin;
+  const armBMcpBin = hasPairedMcpBins ? resolveMcpBinary(options.armBMcpBin) : mcpBin;
   let report;
   let exitCode = 0;
 
   if (options.runner === "verify") {
-    const results = verifyCases({ cases, fallowBin });
+    const results = verifyCases({ cases, fallowBin, mcpBin, surface: options.surface });
     const summary = summarizeRun(results);
-    report = { runner: "verify", mode: "verify-cases", summary, results };
+    report = {
+      runner: "verify",
+      surface: options.surface,
+      mode: "verify-cases",
+      summary,
+      results,
+    };
     exitCode = summary.passedCases === summary.totalCases ? 0 : 1;
   } else if (options.compare) {
-    const baselineResults = executeLiveRun({
-      cases,
-      runner: options.runner,
-      runnerCmd: options.runnerCmd,
-      mode: "baseline",
-      fallowBin,
-      model: options.model,
-      timeoutMs: options.timeoutMs,
-    });
-    const treatmentResults = executeLiveRun({
-      cases,
-      runner: options.runner,
-      runnerCmd: options.runnerCmd,
-      mode: "treatment",
-      fallowBin,
-      model: options.model,
-      timeoutMs: options.timeoutMs,
-    });
-    const comparison = compareRuns(baselineResults, treatmentResults);
+    const armAMode = hasPairedMcpBins ? options.mode : "baseline";
+    const armBMode = hasPairedMcpBins ? options.mode : "treatment";
+    const baselineRun = runTrials(options.trials, () =>
+      executeLiveRun({
+        cases,
+        runner: options.runner,
+        runnerCmd: options.runnerCmd,
+        surface: options.surface,
+        mode: armAMode,
+        fallowBin,
+        mcpBin: armAMcpBin,
+        model: options.model,
+        timeoutMs: options.timeoutMs,
+      }),
+    );
+    const treatmentRun = runTrials(options.trials, () =>
+      executeLiveRun({
+        cases,
+        runner: options.runner,
+        runnerCmd: options.runnerCmd,
+        surface: options.surface,
+        mode: armBMode,
+        fallowBin,
+        mcpBin: armBMcpBin,
+        model: options.model,
+        timeoutMs: options.timeoutMs,
+      }),
+    );
+    const comparison = compareRuns(baselineRun.results, treatmentRun.results);
     report = {
       runner: options.runner,
+      surface: options.surface,
       mode: "compare",
+      trials: options.trials,
       model: options.model,
+      ...(hasPairedMcpBins ? { armALabel: "Arm A", armBLabel: "Arm B" } : {}),
       comparison,
-      baselineResults,
-      treatmentResults,
+      ...(options.trials > 1
+        ? {
+            trialStats: {
+              baseline: baselineRun.trialStats,
+              treatment: treatmentRun.trialStats,
+            },
+          }
+        : {}),
+      baselineResults: baselineRun.results,
+      treatmentResults: treatmentRun.results,
     };
     exitCode = comparison.treatment.passedCases === comparison.treatment.totalCases ? 0 : 1;
   } else {
-    const results = executeLiveRun({
-      cases,
-      runner: options.runner,
-      runnerCmd: options.runnerCmd,
-      mode: options.mode,
-      fallowBin,
-      model: options.model,
-      timeoutMs: options.timeoutMs,
-    });
-    const summary = summarizeRun(results);
+    const run = runTrials(options.trials, () =>
+      executeLiveRun({
+        cases,
+        runner: options.runner,
+        runnerCmd: options.runnerCmd,
+        surface: options.surface,
+        mode: options.mode,
+        fallowBin,
+        mcpBin,
+        model: options.model,
+        timeoutMs: options.timeoutMs,
+      }),
+    );
+    const summary = summarizeRun(run.results);
     report = {
       runner: options.runner,
+      surface: options.surface,
       mode: options.mode,
+      trials: options.trials,
       model: options.model,
       summary,
-      results,
+      ...(run.trialStats ? { trialStats: run.trialStats } : {}),
+      results: run.results,
     };
     exitCode = summary.passedCases === summary.totalCases ? 0 : 1;
   }
