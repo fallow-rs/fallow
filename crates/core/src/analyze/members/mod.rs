@@ -1348,7 +1348,7 @@ fn collect_typed_and_aux_member_accesses(
                 &mut delta.accessed_members,
             );
             propagate_factory_call_accesses(input.graph, indexes, &mut delta.accessed_members);
-            propagate_factory_fn_accesses(input.graph, indexes, &mut delta.accessed_members);
+            propagate_factory_fn_accesses(input, indexes, &mut delta.accessed_members);
             propagate_factory_return_object_accesses(
                 input.graph,
                 input.resolved_modules,

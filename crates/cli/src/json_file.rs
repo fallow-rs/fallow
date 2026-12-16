@@ -175,8 +175,7 @@ pub fn finish(code: ExitCode) -> ExitCode {
 mod tests {
     use super::*;
 
-    /// The state and the report sink are process-global, so these tests run
-    /// one at a time, also against the sink tests.
+    /// Serialize changes to the process-wide request and telemetry run ID.
     use crate::report::sink_test_guard;
 
     #[test]

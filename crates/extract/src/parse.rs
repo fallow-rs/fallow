@@ -3,11 +3,14 @@ use crate::visitor::VisitorFlags;
 mod semantic_attachment;
 pub use semantic_attachment::compute_semantic_usage_for_extractor_with_mode;
 use semantic_attachment::{
-    BindingReferenceFlags, collect_binding_reference_usage, imported_call_reference_spans,
+    BindingReferenceFlags, append_forward_only_import_binding_facts,
+    collect_binding_reference_usage, export_specifier_only_bindings, imported_call_reference_spans,
     local_callee_roots, local_callee_use_sites, module_binding_reference_spans, proof_scope_facts,
 };
 #[path = "parse_mock_api.rs"]
 mod mock_api;
+#[path = "parse_svelte_context.rs"]
+mod svelte_context;
 use mock_api::compute_mock_api_reference_spans;
 #[path = "parse_jsdoc_visibility.rs"]
 mod jsdoc_visibility;
@@ -453,6 +456,10 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
     info.module_flags = info.module_flags.with_value(
         fallow_types::extract::ModuleFlags::PARSE_PANICKED,
         degradation.panicked,
+    );
+    append_forward_only_import_binding_facts(
+        &mut info,
+        &semantic_usage.import_binding_usage.export_specifier_only,
     );
     info.unused_import_bindings = semantic_usage.import_binding_usage.unused;
     info.type_referenced_import_bindings = semantic_usage.import_binding_usage.type_referenced;
@@ -1373,6 +1380,9 @@ fn has_public_tag(comment_text: &str) -> bool {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ImportBindingUsage {
+    /// The bindings whose only references are local `export { x }`
+    /// specifiers. `append_forward_only_import_binding_facts` reads them.
+    pub export_specifier_only: Vec<String>,
     pub unused: Vec<String>,
     pub type_referenced: Vec<String>,
     pub value_referenced: Vec<String>,
@@ -1400,6 +1410,7 @@ pub struct SemanticUsage {
     pub(crate) unresolved_type_names: Vec<String>,
     pub declaration_merges: Vec<fallow_types::extract::DeclarationMergeFact>,
     mock_api_reference_spans: MockApiReferenceSpans,
+    svelte_context_sites: Vec<fallow_types::extract::SvelteContextSite>,
     module_binding_reference_spans: rustc_hash::FxHashSet<Span>,
     /// The sink callee roots that resolve to a declared non-import binding.
     local_sink_callee_roots: rustc_hash::FxHashSet<Span>,
@@ -1601,25 +1612,18 @@ fn sorted_names(names: rustc_hash::FxHashSet<String>) -> Vec<String> {
     names
 }
 
-fn compute_semantic_usage_with_candidates(
-    program: &Program<'_>,
+fn classify_import_usage(
+    semantic: &oxc_semantic::Semantic<'_>,
     imports: &[ImportInfo],
-    exports: &[ExportInfo],
     require_namespace_bindings: &[String],
     template_used: &rustc_hash::FxHashSet<String>,
-    candidates: SemanticReferenceCandidates<'_>,
-) -> SemanticUsage {
-    use oxc_semantic::SemanticBuilder;
+) -> (ImportBindingUsage, ImportEqualsClassification) {
     use rustc_hash::FxHashSet;
-
-    let semantic_ret = SemanticBuilder::new().with_build_nodes(true).build(program);
-    let semantic = semantic_ret.semantic;
-    let scoping = semantic.scoping();
-    let root_scope = scoping.root_scope_id();
-
     let binding_usage =
-        collect_binding_reference_usage(scoping, imports, require_namespace_bindings);
+        collect_binding_reference_usage(semantic, imports, require_namespace_bindings);
 
+    let export_specifier_only =
+        export_specifier_only_bindings(imports, &binding_usage, template_used);
     let mut unused = Vec::new();
     let mut type_referenced_bindings: FxHashSet<String> = FxHashSet::default();
     let mut value_referenced_bindings: FxHashSet<String> = FxHashSet::default();
@@ -1659,6 +1663,38 @@ fn compute_semantic_usage_with_candidates(
 
     let type_referenced_bindings = sorted_names(type_referenced_bindings);
     let value_referenced_bindings = sorted_names(value_referenced_bindings);
+    (
+        ImportBindingUsage {
+            export_specifier_only,
+            unused,
+            type_referenced: type_referenced_bindings,
+            value_referenced: value_referenced_bindings,
+        },
+        import_equals,
+    )
+}
+
+fn compute_semantic_usage_with_candidates(
+    program: &Program<'_>,
+    imports: &[ImportInfo],
+    exports: &[ExportInfo],
+    require_namespace_bindings: &[String],
+    template_used: &rustc_hash::FxHashSet<String>,
+    candidates: SemanticReferenceCandidates<'_>,
+) -> SemanticUsage {
+    use oxc_semantic::SemanticBuilder;
+
+    let semantic_ret = SemanticBuilder::new().with_build_nodes(true).build(program);
+    let semantic = semantic_ret.semantic;
+    let scoping = semantic.scoping();
+    let root_scope = scoping.root_scope_id();
+
+    let (import_binding_usage, import_equals) = classify_import_usage(
+        &semantic,
+        imports,
+        require_namespace_bindings,
+        template_used,
+    );
     let mock_api_reference_spans = compute_mock_api_reference_spans(&semantic, imports, root_scope);
     let module_binding_reference_spans =
         module_binding_reference_spans(&semantic, candidates.module_bindings);
@@ -1672,15 +1708,12 @@ fn compute_semantic_usage_with_candidates(
     let (auto_import_candidates, unresolved_type_names) = compute_root_unresolved_names(scoping);
     let flags = candidates.flags;
     SemanticUsage {
-        import_binding_usage: ImportBindingUsage {
-            unused,
-            type_referenced: type_referenced_bindings,
-            value_referenced: value_referenced_bindings,
-        },
+        import_binding_usage,
         auto_import_candidates,
         unresolved_type_names,
         declaration_merges: declaration_merge_facts(&semantic),
         mock_api_reference_spans,
+        svelte_context_sites: svelte_context::collect(&semantic, imports),
         module_binding_reference_spans,
         local_sink_callee_roots: local_callee_roots(&semantic, candidates.sink_callee_roots),
         local_callee_use_sites: local_callee_use_sites(&semantic, imports, &candidates.callee_uses),

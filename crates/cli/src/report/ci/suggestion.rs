@@ -189,17 +189,17 @@ mod tests {
         )
     }
 
-    /// The suggestion for a file `src/dead.ts` whose whole text is `line`.
+    /// The suggestion for the first line of `src/dead.ts`.
     fn suggestion_block_for_finding_line(
         provider: Provider,
         rule_id: &str,
-        line: &str,
+        source: &str,
     ) -> Option<String> {
         super::suggestion_block_for_finding_line(
             provider,
             rule_id,
             Path::new("src/dead.ts"),
-            line,
+            source,
             1,
         )
     }
@@ -210,7 +210,15 @@ mod tests {
             suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-export",
-                "export const value = 1;"
+                "export const value = 1;\nconst helper = 'a';"
+            ),
+            None
+        );
+        assert_eq!(
+            suggestion_block_for_finding_line(
+                Provider::Github,
+                "fallow/unused-export",
+                "export const value = 1;\nimport './setup';"
             )
             .as_deref(),
             Some("\n\n```suggestion\nconst value = 1;\n```")
@@ -223,7 +231,7 @@ mod tests {
             suggestion_block_for_finding_line(
                 Provider::Gitlab,
                 "fallow/unused-export",
-                "export default thing;"
+                "export default thing;\nexport {};"
             ),
             None,
             "an edit to `thing;` changes what the module does"
@@ -232,7 +240,7 @@ mod tests {
             suggestion_block_for_finding_line(
                 Provider::Gitlab,
                 "fallow/unused-export",
-                "export default function thing() {}"
+                "export default function thing() {}\nexport {};"
             )
             .as_deref(),
             Some("\n\n```suggestion:-0+0\nfunction thing() {}\n```")
@@ -245,7 +253,7 @@ mod tests {
             suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-type",
-                "export type Legacy = { id: string };"
+                "export type Legacy = { id: string };\nexport {};"
             )
             .as_deref(),
             Some("\n\n```suggestion\ntype Legacy = { id: string };\n```")
@@ -254,7 +262,7 @@ mod tests {
             suggestion_block_for_finding_line(
                 Provider::Gitlab,
                 "fallow/unused-type",
-                "export interface Legacy { id: string }"
+                "export interface Legacy { id: string }\nexport {};"
             )
             .as_deref(),
             Some("\n\n```suggestion:-0+0\ninterface Legacy { id: string }\n```")
@@ -465,7 +473,11 @@ mod tests {
                 "enum E {\n  Deprecated,\n  Kept = 2,\n}\n",
                 2,
             ),
-            ("fallow/unused-export", "export const value = 1;\n", 1),
+            (
+                "fallow/unused-export",
+                "export const value = 1;\nexport {};\n",
+                1,
+            ),
         ] {
             for provider in [Provider::Github, Provider::Gitlab] {
                 let body = suggestion_or_withheld_hint(
@@ -538,28 +550,17 @@ mod tests {
     /// withholds it.
     #[test]
     fn a_survived_mutant_gets_no_suggestion_block() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let source = dir.path().join("age.ts");
-        std::fs::write(&source, "export const isAdult = (age) => age >= 18;\n").expect("write");
-        let finding = |rule_id: &str| CiFinding {
-            rule_id: rule_id.to_owned(),
-            description: "Changing >= to > in isAdult made no test fail. Mutant 9f3c2a1b."
-                .to_owned(),
-            severity: "minor".to_owned(),
-            path: source.to_string_lossy().into_owned(),
-            line: 1,
-            end_line: None,
-            other_locations: Vec::new(),
-            fingerprint: "abc".to_owned(),
-            audit: None,
-        };
-        let survived = finding(crate::report::mutation_evidence::MUTATION_SURVIVED_RULE);
+        let source = "export const isAdult = (age) => age >= 18;\nexport {};\n";
+        let survived = finding(
+            crate::report::mutation_evidence::MUTATION_SURVIVED_RULE,
+            "Changing >= to > in isAdult made no test fail. Mutant 9f3c2a1b.",
+        );
         for provider in [Provider::Github, Provider::Gitlab] {
-            assert!(
-                suggestion_block(provider, &finding("fallow/unused-export")).is_some(),
-                "the control finding reads the line"
-            );
-            assert_eq!(suggestion_block(provider, &survived), None);
+            let block = |finding: &CiFinding| {
+                suggestion_or_withheld_hint(provider, finding, Path::new(&finding.path), source, 1)
+            };
+            assert!(block(&finding("fallow/unused-export", "Unused export")).is_some());
+            assert_eq!(block(&survived), None);
         }
         assert_eq!(fix_intent(&survived), None);
     }
@@ -570,7 +571,7 @@ mod tests {
     fn suggestion_block_skips_a_finding_path_outside_the_root() {
         let dir = tempfile::tempdir().expect("temp dir");
         let outside = dir.path().join("other.ts");
-        std::fs::write(&outside, "export const otherValue = 1;\n").expect("write");
+        std::fs::write(&outside, "export const otherValue = 1;\nexport {};\n").expect("write");
         let finding = CiFinding {
             rule_id: "fallow/unused-export".to_owned(),
             description: "Export 'otherValue' is never imported".to_owned(),
@@ -596,7 +597,7 @@ mod tests {
         let root = dir.path().join("project");
         std::fs::create_dir_all(root.join("src")).expect("mkdir");
         let outside = dir.path().join("other.ts");
-        std::fs::write(&outside, "export const otherValue = 1;\n").expect("write");
+        std::fs::write(&outside, "export const otherValue = 1;\nexport {};\n").expect("write");
         std::os::unix::fs::symlink(&outside, root.join("src/linked.ts")).expect("link");
         std::fs::write(root.join("src/own.ts"), "export const own = 1;\n").expect("write");
 

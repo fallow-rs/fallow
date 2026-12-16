@@ -7,7 +7,6 @@ use fallow_types::extract::ModuleInfo;
 use crate::EngineResult;
 use crate::core_backend;
 use crate::module_graph::RetainedModuleGraph;
-#[cfg(test)]
 use crate::results::{DeadCodeAnalysisArtifacts, SharedDeadCodeAnalysisArtifacts};
 use crate::run_beside::run_beside;
 use crate::session::{AnalysisSession, SharedParsedModules};
@@ -22,6 +21,8 @@ pub enum GraphChoice {
     WithTrace,
     /// Keep the graph without the trace provenance and the timings.
     GraphOnly,
+    /// Drop the graph, and collect the content hash of each parsed file.
+    HashesOnly,
 }
 
 /// The choice of a caller that passes the `retain_graph` flag.
@@ -62,13 +63,14 @@ impl GraphChoice {
         }
     }
 
-    /// Collect per-file content hashes when the module graph is kept.
+    /// Collect per-file content hashes when the module graph is kept, or
+    /// when the caller asks for the hashes alone.
     pub(crate) fn collect_file_hashes(
         self,
         modules: &[ModuleInfo],
         files: &[fallow_types::discover::DiscoveredFile],
     ) -> rustc_hash::FxHashMap<std::path::PathBuf, u64> {
-        if self.keeps_graph() {
+        if self.keeps_graph() || matches!(self, Self::HashesOnly) {
             collect_file_hashes(modules, files)
         } else {
             rustc_hash::FxHashMap::default()
@@ -92,6 +94,26 @@ impl AnalysisSession {
     ) -> EngineResult<DeadCodeAnalysisArtifacts> {
         self.analyze_dead_code_with_reuse_artifacts(false, GraphChoice::GraphOnly, false)
             .map(SharedDeadCodeAnalysisArtifacts::into_owned)
+    }
+
+    /// Both combined and dead-code-only project runs use the same retention policy.
+    pub(crate) fn project_dead_code(
+        &self,
+        options: &crate::project_analysis::ProjectAnalysisArtifactOptions,
+    ) -> EngineResult<DeadCodeAnalysisArtifacts> {
+        let graph = if options.retain_graph {
+            GraphChoice::WithTrace
+        } else if options.source_hashes == crate::project_analysis::SourceHashes::Always {
+            GraphChoice::HashesOnly
+        } else {
+            GraphChoice::Drop
+        };
+        self.analyze_dead_code_with_reuse_artifacts(
+            options.retain_complexity_artifacts,
+            graph,
+            options.retain_complexity_artifacts,
+        )
+        .map(SharedDeadCodeAnalysisArtifacts::into_owned)
     }
 
     /// Build the module graph of this session without the dead-code
@@ -515,7 +537,7 @@ mod tests {
     /// Dropping the graph also skips collecting per-file hashes, while
     /// keeping the graph (`GraphChoice::GraphOnly`) still collects them.
     #[test]
-    fn file_hashes_are_collected_only_when_graph_is_retained() {
+    fn graph_retention_collects_hashes_by_default() {
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
         std::fs::create_dir_all(root.join("src")).expect("create source directory");

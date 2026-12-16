@@ -848,6 +848,7 @@ impl ModuleGraph {
         let mut dedup = ReferenceDedup::default();
         let mut export_indices: FxHashMap<usize, ExportNameIndex> = FxHashMap::default();
         let mut whole_module_targets = super::re_exports::WholeModuleObservations::default();
+        let forward_only = super::narrowing::ForwardOnlyImportBindings::build(module_by_id);
         for edge in self.edges.iter() {
             let source_id = edge.source;
             let target_id = edge.target;
@@ -882,6 +883,7 @@ impl ModuleGraph {
                         entry_point_ids,
                         export_index,
                         effective_exports: &self.effective_exports,
+                        forward_only: &forward_only,
                         dedup: &mut dedup,
                         whole_module_targets: &mut whole_module_targets,
                     },

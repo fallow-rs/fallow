@@ -876,8 +876,7 @@ fn combined_json_input<'a>(
         root: opts.root,
         elapsed,
         explain: opts.flags.contains(CombinedFlags::EXPLAIN),
-        config_fixable: opts.config_path.is_some()
-            || fallow_engine::project_config::find_config_file(opts.root).is_some(),
+        config_fixable: crate::fix::is_config_fixable(opts.root, opts.config_path.as_ref()),
         gate_flags: CombinedGateFlags {
             fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
             fail_on_findings: opts.flags.contains(CombinedFlags::FAIL_ON_FINDINGS),

@@ -201,6 +201,73 @@ mod gated {
     }
 
     #[test]
+    fn runtime_coverage_gate_checks_all_new_findings_before_top() {
+        let harness = Harness::new();
+        let baseline = harness.tmp.path().join("health.json");
+        let mut save = harness.fallow();
+        save.env("FALLOW_STUB_MODE", "ok")
+            .args(harness.health_args())
+            .arg("--save-baseline")
+            .arg(&baseline);
+        let (stdout, stderr, code) = run_with(save);
+        assert_eq!(code, 0, "{stdout} {stderr}");
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&baseline).unwrap()).unwrap();
+        saved["health"]["runtime_coverage_findings"] =
+            serde_json::json!(["fallow:prod:src/covered.ts:covered"]);
+        fs::write(&baseline, saved.to_string()).unwrap();
+
+        for top in ["0", "1"] {
+            let mut cmd = harness.fallow();
+            cmd.env("FALLOW_STUB_MODE", "findings-from-static")
+                .args(harness.health_args())
+                .arg("--baseline")
+                .arg(&baseline)
+                .args(["--top", top]);
+            let (stdout, stderr, code) = run_with(cmd);
+            assert_eq!(code, 1, "--top {top}: {stdout} {stderr}");
+            let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(
+                json["gate_outcomes"]["health-runtime-coverage"]["status"],
+                "fail"
+            );
+            let findings = &json["runtime_coverage"]["findings"];
+            if top == "0" {
+                assert!(findings.is_null());
+            } else {
+                assert_eq!(findings.as_array().unwrap().len(), 1);
+                assert_eq!(findings[0]["function"], "indirectlyCovered");
+            }
+        }
+    }
+
+    #[test]
+    fn runtime_coverage_filters_hot_paths_by_diff_before_top() {
+        let harness = Harness::new();
+        let diff = harness.tmp.path().join("change.diff");
+        fs::write(
+            &diff,
+            "diff --git a/src/covered.ts b/src/covered.ts\n\
+             --- a/src/covered.ts\n+++ b/src/covered.ts\n\
+             @@ -6 +6 @@\n-  return \"\";\n+  return covered();\n",
+        )
+        .unwrap();
+        let mut cmd = harness.fallow();
+        cmd.env("FALLOW_STUB_MODE", "hot-from-static")
+            .args(harness.health_args())
+            .arg("--diff-file")
+            .arg(&diff)
+            .args(["--top", "1"]);
+        let (stdout, stderr, code) = run_with(cmd);
+        assert_eq!(code, 0, "{stderr}");
+        let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let runtime = &json["runtime_coverage"];
+        assert_eq!(runtime["verdict"], "hot-path-touched");
+        assert_eq!(runtime["hot_paths"][0]["function"], "indirectlyCovered");
+        assert!(runtime["hot_paths"][0]["optimization_target"].is_object());
+    }
+
+    #[test]
     fn license_missing_paid_shape_exits_3() {
         let harness = Harness::new();
         let mut cmd = harness.fallow();

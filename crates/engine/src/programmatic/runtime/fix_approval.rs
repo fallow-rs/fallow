@@ -267,6 +267,12 @@ pub(super) fn checked_results(
         .unused_exports
         .iter()
         .map(|finding| finding.export.path.as_path())
+        .chain(
+            results
+                .unused_types
+                .iter()
+                .map(|finding| finding.export.path.as_path()),
+        )
         .collect();
     let imports = graph
         .map(|graph| crate::module_graph::named_imports_of(graph, &export_paths))

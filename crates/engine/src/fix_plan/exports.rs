@@ -2,9 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_types::output_dead_code::{
-    MutationEvidence, ReachabilityCaveat, TestImporters, UnusedExportFinding,
-};
+use fallow_types::output_dead_code::{MutationEvidence, ReachabilityCaveat, TestImporters};
 use fallow_types::results::{AnalysisResults, UnusedExport};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -38,23 +36,53 @@ fn semantic_allows_export_fix(
         && decision.status == fallow_types::semantic::SemanticCompleteness::Complete
 }
 
+/// One unused value or type export, with the evidence that can withhold
+/// its removal.
+struct ExportCandidate<'a> {
+    export: &'a UnusedExport,
+    test_importers: Option<&'a TestImporters>,
+    /// The caveats of a finding whose removal the run must not apply.
+    caveats: Option<&'a [ReachabilityCaveat]>,
+    /// True when type-aware evidence does not confirm the removal.
+    semantic_blocker: bool,
+}
+
+/// The unused value exports of `results`, then its unused type exports. The
+/// removal of the `export` keyword is the same edit for both.
+fn export_candidates(results: &AnalysisResults) -> impl Iterator<Item = ExportCandidate<'_>> {
+    let blocks = |decision: Option<&fallow_types::semantic::SemanticCandidateDecision>| {
+        decision.is_some_and(|decision| !semantic_allows_export_fix(decision))
+    };
+    let values = results.unused_exports.iter().map(move |finding| {
+        let evidence = ExportEvidence::new(finding, finding.test_importers.as_ref());
+        ExportCandidate {
+            export: &finding.export,
+            test_importers: evidence.test_importers,
+            caveats: evidence.caveats,
+            semantic_blocker: blocks(finding.semantic.as_ref()),
+        }
+    });
+    let types = results.unused_types.iter().map(move |finding| {
+        let evidence = ExportEvidence::new(finding, finding.test_importers.as_ref());
+        ExportCandidate {
+            export: &finding.export,
+            test_importers: evidence.test_importers,
+            caveats: evidence.caveats,
+            semantic_blocker: blocks(finding.semantic.as_ref()),
+        }
+    });
+    values.chain(types)
+}
+
 /// Keep all declarations of each name with a test importer or a semantic blocker.
 /// This protects merged declarations and whole enums in a batch.
 pub(super) fn blocked_export_names(results: &AnalysisResults) -> FxHashSet<(&Path, &str)> {
-    results
-        .unused_exports
-        .iter()
-        .filter(|finding| {
-            finding.test_importers.is_some()
-                || finding
-                    .semantic
-                    .as_ref()
-                    .is_some_and(|decision| !semantic_allows_export_fix(decision))
-        })
-        .map(|finding| {
+    export_candidates(results)
+        .filter(|candidate| candidate.test_importers.is_some() || candidate.semantic_blocker)
+        .map(|candidate| {
             (
-                finding.export.path.as_path(),
-                finding.export.export_name.as_str(),
+                candidate.export.path.as_path(),
+                candidate.export.export_name.as_str(),
             )
         })
         .collect()
@@ -65,27 +93,28 @@ pub(super) fn blocked_export_names(results: &AnalysisResults) -> FxHashSet<(&Pat
 pub(super) struct ExportCandidates<'a> {
     /// Export removals to consider after the file checks.
     pub by_file: FxHashMap<PathBuf, Vec<&'a UnusedExport>>,
-    /// Findings that need individual refusal records.
-    pub test_imported: Vec<&'a UnusedExportFinding>,
+    /// Exports that need individual refusal records.
+    pub test_imported: Vec<&'a UnusedExport>,
     /// Caveats that withhold all export removals of a file.
     pub caveats_by_file: FxHashMap<PathBuf, Vec<ReachabilityCaveat>>,
 }
 
 impl<'a> ExportCandidates<'a> {
-    /// Collect all findings before the caller reads the source files.
+    /// Collect all findings before the caller reads the source files. The
+    /// unused type exports are candidates too: a type alias or an interface
+    /// loses its `export` keyword the same way as a value (issue #6707).
     pub fn collect(results: &'a AnalysisResults) -> Self {
         let blocked = blocked_export_names(results);
         let mut candidates = Self::default();
-        for finding in &results.unused_exports {
-            let export = &finding.export;
-            let evidence = ExportEvidence::new(finding, finding.test_importers.as_ref());
-            if let Some(caveats) = evidence.caveats {
+        for candidate in export_candidates(results) {
+            let export = candidate.export;
+            if let Some(caveats) = candidate.caveats {
                 candidates
                     .caveats_by_file
                     .insert(export.path.clone(), caveats.to_vec());
             }
-            if evidence.test_importers.is_some() {
-                candidates.test_imported.push(finding);
+            if candidate.test_importers.is_some() {
+                candidates.test_imported.push(export);
             } else if !blocked.contains(&(export.path.as_path(), export.export_name.as_str())) {
                 candidates
                     .by_file
@@ -127,6 +156,7 @@ fn document_candidates<'a>(
         .iter()
         .filter(|f| {
             f.export.path == path
+                && !blocked.contains(&(path, f.export.export_name.as_str()))
                 && ExportEvidence::new(*f, f.test_importers.as_ref()).allows_removal()
         })
         .map(|f| (&f.export, ExportKind::Type));
@@ -185,12 +215,19 @@ pub(super) fn document_edits(
             continue;
         }
         let group: Vec<_> = keyword_edits(&index, statement).collect();
-        if group.is_empty() || facts.check_edits(path, source, &group, removable).is_err() {
+        if group.is_empty() {
             continue;
         }
+        let Ok(marker) = facts.check_edits_keeping_module(path, source, &group, removable) else {
+            continue;
+        };
         if let Some(indices) = add_action(
             &mut edits,
-            group.into_iter().map(SourceEdit::from).collect(),
+            group
+                .into_iter()
+                .chain(marker)
+                .map(SourceEdit::from)
+                .collect(),
         ) {
             fixes.push(super::AppliedFix::Export {
                 export: export.clone(),
@@ -227,7 +264,7 @@ fn add_action(edits: &mut Vec<SourceEdit>, group: Vec<SourceEdit>) -> Option<Vec
 }
 
 /// Resolve a finding by name, line and column in the original source.
-fn resolve_export_statement<'a>(
+pub(crate) fn resolve_export_statement<'a>(
     index: &'a SourceEditIndex,
     export: &UnusedExport,
 ) -> Option<&'a ExportStatement> {
@@ -835,11 +872,10 @@ pub(super) struct WithheldEntrySink<'a, 'reader> {
 /// or a re-export that names one of them stays too.
 pub(super) fn withhold_test_imported_exports(
     sink: &mut WithheldEntrySink<'_, '_>,
-    findings: &[&fallow_types::output_dead_code::UnusedExportFinding],
+    exports: &[&UnusedExport],
 ) {
     let reason = SkipReason::TestImporters;
-    for finding in findings {
-        let export = &finding.export;
+    for export in exports {
         let relative = export.path.strip_prefix(sink.root).unwrap_or(&export.path);
         let relative_display = relative.to_string_lossy().replace('\\', "/");
         if sink.dry_run && !matches!(sink.output, OutputFormat::Json) {

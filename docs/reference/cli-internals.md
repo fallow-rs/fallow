@@ -711,8 +711,13 @@ incomparable scopes. A valid empty diff passes.
   analysis read, also after another fixer queued edits for the file. The fixer
   queues byte edits against that text, and `crates/engine/src/programmatic/runtime/fix_commit.rs`
   applies the planned edits of a file one time. An edit that overlaps a queued
-  edit is not applied and gets no fix record. The fixers of `package.json`,
+  edit stays out of the plan. An auto-fixable finding left without an edit gets a `no_safe_edit` skip record. The fixers of `package.json`,
   `pnpm-workspace.yaml` and the config file still stage whole files.
+- The planner computes `ignoreExports` after checking source edits. Only
+  duplicate exports left in at least two files need rules. Glob characters
+  in root-relative paths are escaped. A config above the analysis root gets
+  a `config_above_root` skip because another root would change the meaning
+  of those paths.
 - Post-edit check of `fallow fix`: before the plan writes, or before a
   preview prints its JSON, `SourceSnapshots::check_edits`
   (`crates/engine/src/fix_plan/snapshots/verify.rs`) applies the queued edits
@@ -733,9 +738,9 @@ incomparable scopes. A valid empty diff passes.
   checks; after that, each group of a failing half goes. It also drops each group that
   shares a line with a dropped group, because the fix entries are matched to
   a group by their path and line. A file of a parsed type that does not parse
-  before the edit keeps all its text. The JSON output lists no entry for a
-  dropped group, and a human format prints one `Kept <path>:<line>` line on
-  stderr. The source fixers keep their `Would remove` and `Removed` lines
+  before the edit keeps all its text. Each dropped entry carries `skipped: true`,
+  `applied: false`, `skip_reason: "post_edit_check"` and a reason in `help`.
+  Human output prints one `Kept <path>:<line>` line on stderr. The source fixers keep their `Would remove` and `Removed` lines
   (`FixPlan::preview`) and their `Would keep` and `Kept` lines
   (`FixPlan::note`) in the plan. The orchestrator prints them after the
   check in path and line order, without the edit lines of dropped edits.
@@ -745,11 +750,12 @@ incomparable scopes. A valid empty diff passes.
   name, such as `const Foo` and `type Foo`, do not merge, so the type keeps
   its `export`. The enum fixer removes a whole enum only
   when the enum itself is an unused export; another enum with all members
-  unused keeps an empty body. The language server quick fix and the CI suggestion blocks call
-  `fallow_engine::post_edit::check_edits`, which is the same rule for one
-  file. A guard before an edit (`KeptReExport`, `SharedDeclarationInUse`, the
-  enum value pins) stays: it gives a skip record or a safe edit, and the
-  post-edit check catches each shape that no guard knows.
+  unused keeps an empty body. When source edits remove the last import or
+  export, the planner appends `export {};` to keep the file a module and
+  sets `adds_module_marker: true` on its export removals. The language
+  server uses `SourceFacts::check_edits_keeping_module` to include the
+  insertion as a second edit. GitHub and GitLab omit the one-line suggestion
+  when this insertion is necessary.
   `fix_output_keeps_program_meaning` runs `fix --plan <FILE>` on each fixture with a
   planned source fix and checks the result.
 - `fallow project impact statusline` stays path-free, read-only, plain text, and

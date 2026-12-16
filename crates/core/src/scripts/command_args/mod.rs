@@ -3,12 +3,13 @@
 //! command wrapper runs.
 
 use super::{
-    NODE_RUNNERS, PackageManagerTarget, RunLocation, ScriptCatalog, argument_entries,
-    invoked_command, is_task_runner, looks_like_file_path, node_test, shell, tool_name, vite_plus,
-    wrapped_command_target,
+    NODE_RUNNERS, PackageManagerTarget, RunLocation, ScriptCatalog, SegmentTokens,
+    argument_entries, invoked_command, is_task_runner, looks_like_file_path, node_test, shell,
+    tool_name, vite_plus, wrapped_command_target,
 };
 
 mod tsc_projects;
+mod windows;
 
 /// Node runner flags that run code from the command line instead of a file.
 const NODE_INLINE_CODE_FLAGS: &[&str] = &["-e", "--eval", "-p", "--print"];
@@ -541,37 +542,37 @@ impl<'a> IgnoredCommandEntries<'a> {
 }
 
 /// Return the command that receives the path arguments of `binary` at `idx`
-/// in `tokens` (`vitest` for `vp test`), its file and config arguments, and
+/// in `seg` (`vitest` for `vp test`), its file and config arguments, and
 /// whether it runs the file arguments as modules.
 pub(super) fn command_path_args(
     binary: &str,
-    tokens: &[&str],
+    seg: &SegmentTokens<'_>,
     idx: usize,
 ) -> (String, (Vec<String>, Vec<String>), bool) {
-    let (command, (args, runs_modules)) = match vite_plus::subcommand_tool(tokens, idx) {
-        Some((Some(tool), sub_idx)) => (tool, binary_path_args(tool, tokens, sub_idx)),
+    let (command, (args, runs_modules)) = match vite_plus::subcommand_tool(seg.tokens, idx) {
+        Some((Some(tool), sub_idx)) => (tool, binary_path_args(tool, seg, sub_idx)),
         Some((None, _)) => (
             binary,
             (
                 (Vec::new(), Vec::new()),
-                argument_entries::runs_modules(binary, &tokens[idx + 1..]),
+                argument_entries::runs_modules(binary, &seg.tokens[idx + 1..]),
             ),
         ),
-        None => (binary, binary_path_args(binary, tokens, idx)),
+        None => (binary, binary_path_args(binary, seg, idx)),
     };
     (command.to_string(), args, runs_modules)
 }
 
-/// Return the file and config arguments of `binary` at `idx` in `tokens`,
+/// Return the file and config arguments of `binary` at `idx` in `seg`,
 /// and whether `binary` runs the file arguments as modules.
 fn binary_path_args(
     binary: &str,
-    tokens: &[&str],
+    seg: &SegmentTokens<'_>,
     idx: usize,
 ) -> ((Vec<String>, Vec<String>), bool) {
-    let args = &tokens[idx + 1..];
+    let args = &seg.tokens[idx + 1..];
     let (mut file_args, mut config_args) =
-        extract_args_for_binary(tokens, idx + 1, NODE_RUNNERS.contains(&binary));
+        extract_args_for_binary(seg, idx + 1, idx, NODE_RUNNERS.contains(&binary));
     config_args.extend(tsc_projects::take_project_configs(
         binary,
         args,
@@ -620,11 +621,12 @@ impl<'a> WrappedCommandArgs<'a> {
 /// A declared script call and a command in another location record their
 /// arguments when the segment parses the command itself.
 pub(super) fn wrapped_command_args<'a>(
-    tokens: &[&'a str],
+    seg: &SegmentTokens<'a>,
     command_start: usize,
     advance_package_manager: &impl Fn(&[&str], usize, &ScriptCatalog) -> Option<PackageManagerTarget>,
     catalog: &ScriptCatalog,
 ) -> WrappedCommandArgs<'a> {
+    let tokens = seg.tokens;
     let (child_idx, runs_here) =
         match wrapped_command_target(tokens, command_start, advance_package_manager, catalog) {
             Some(PackageManagerTarget::Binary(child_idx, location)) => {
@@ -642,7 +644,8 @@ pub(super) fn wrapped_command_args<'a>(
     if !runs_here {
         return WrappedCommandArgs::without_args(child);
     }
-    let (mut file_args, mut config_args) = extract_args_for_binary(tokens, command_start, false);
+    let (mut file_args, mut config_args) =
+        extract_args_for_binary(seg, command_start, child_idx, false);
     config_args.extend(tsc_projects::take_project_configs(
         child,
         &tokens[child_idx + 1..],
@@ -669,15 +672,23 @@ pub(super) fn wrapped_command_args<'a>(
 /// When `is_node_runner` is true, flags like `-e`/`--eval`/`-r`/`--require` that consume
 /// the next argument are skipped.
 fn extract_args_for_binary(
-    tokens: &[&str],
+    seg: &SegmentTokens<'_>,
     mut idx: usize,
+    binary_idx: usize,
     is_node_runner: bool,
 ) -> (Vec<String>, Vec<String>) {
     let mut file_args = Vec::new();
     let mut config_args = Vec::new();
+    let tokens = seg.tokens;
+    let mut windows = windows::WindowsCommand::from_binary(tokens[binary_idx]);
 
     while idx < tokens.len() {
         let token = tokens[idx];
+
+        if idx > binary_idx && windows.take_switch(seg, idx) {
+            idx += 1;
+            continue;
+        }
 
         if is_node_runner
             && matches!(

@@ -49,6 +49,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
             },
         },
     );
+    extractor.svelte_context_sites = std::mem::take(&mut semantic_usage.svelte_context_sites);
     extractor.mark_local_sink_callees(&semantic_usage.local_sink_callee_roots);
     extractor.split_local_callee_uses(&semantic_usage.local_callee_use_sites);
     extractor.resolve_computed_enum_key_uses(&semantic_usage.module_binding_reference_spans);
@@ -182,6 +183,7 @@ fallow_types::flag_set! {
         HAS_REFERENCES,
         HAS_TYPE_REFERENCES,
         HAS_VALUE_REFERENCES,
+        HAS_NON_EXPORT_SPECIFIER_REFERENCES,
     }
 }
 
@@ -200,7 +202,7 @@ impl BindingReferenceFlags {
 /// scopes. Duplicate spellings fail closed: any live binding keeps the shared
 /// edge classified instead of declaring it unused.
 pub(super) fn collect_binding_reference_usage<'a>(
-    scoping: &oxc_semantic::Scoping,
+    semantic: &oxc_semantic::Semantic<'_>,
     imports: &'a [ImportInfo],
     require_namespace_bindings: &'a [String],
 ) -> rustc_hash::FxHashMap<&'a str, BindingReferenceFlags> {
@@ -219,6 +221,8 @@ pub(super) fn collect_binding_reference_usage<'a>(
     if usage.is_empty() {
         return usage;
     }
+    let scoping = semantic.scoping();
+    let nodes = semantic.nodes();
     for symbol_id in scoping.symbol_ids() {
         let Some(flags) = usage.get_mut(scoping.symbol_name(symbol_id)) else {
             continue;
@@ -226,23 +230,107 @@ pub(super) fn collect_binding_reference_usage<'a>(
         flags.insert(BindingReferenceFlags::FOUND);
         for reference in scoping.get_resolved_references(symbol_id) {
             flags.record(reference);
+            if !matches!(
+                nodes.parent_kind(reference.node_id()),
+                AstKind::ExportSpecifier(_)
+            ) {
+                flags.insert(BindingReferenceFlags::HAS_NON_EXPORT_SPECIFIER_REFERENCES);
+            }
         }
     }
     let unresolved = scoping.root_unresolved_references();
-    if !unresolved.is_empty() {
-        for (name, flags) in &mut usage {
-            if !flags.contains(BindingReferenceFlags::FOUND) {
-                continue;
-            }
-            if let Some(reference_ids) = unresolved.get(*name) {
-                for reference_id in reference_ids {
-                    let reference = scoping.get_reference(*reference_id);
-                    flags.record(reference);
-                }
-            }
+    if unresolved.is_empty() {
+        return usage;
+    }
+    for (name, flags) in &mut usage {
+        if !flags.contains(BindingReferenceFlags::FOUND) {
+            continue;
+        }
+        let Some(reference_ids) = unresolved.get(*name) else {
+            continue;
+        };
+        for reference_id in reference_ids {
+            flags.record(scoping.get_reference(*reference_id));
+            flags.insert(BindingReferenceFlags::HAS_NON_EXPORT_SPECIFIER_REFERENCES);
         }
     }
     usage
+}
+
+/// The import bindings whose every reference is the local name of an
+/// `export { x }` specifier. A template that reads the binding excludes it.
+pub(super) fn export_specifier_only_bindings(
+    imports: &[ImportInfo],
+    binding_usage: &rustc_hash::FxHashMap<&str, BindingReferenceFlags>,
+    template_used: &rustc_hash::FxHashSet<String>,
+) -> Vec<String> {
+    imports
+        .iter()
+        .filter(|import| {
+            binding_usage.get(import.local_name()).is_some_and(|flags| {
+                flags.contains(BindingReferenceFlags::FOUND)
+                    && flags.contains(BindingReferenceFlags::HAS_REFERENCES)
+                    && !flags.contains(BindingReferenceFlags::HAS_NON_EXPORT_SPECIFIER_REFERENCES)
+            }) && !template_used.contains(import.local_name())
+        })
+        .map(|import| import.local_name().to_owned())
+        .collect()
+}
+
+/// Append a `ForwardOnlyImportBinding` fact for each import binding that the
+/// module only re-exports.
+///
+/// `export_specifier_only` holds the bindings whose every reference is a
+/// local `export { x }` specifier. A binding qualifies when the extractor
+/// recorded a re-export of the same import, so the graph still reaches the
+/// source export through the re-export edge.
+pub(super) fn append_forward_only_import_binding_facts(
+    info: &mut crate::ModuleInfo,
+    export_specifier_only: &[String],
+) {
+    use fallow_types::extract::{ForwardOnlyImportBindingFact, ImportedName, SemanticFact};
+
+    if export_specifier_only.is_empty() || info.re_exports.is_empty() {
+        return;
+    }
+    let forwarded: rustc_hash::FxHashSet<(&str, &str)> = info
+        .re_exports
+        .iter()
+        .map(|re_export| (re_export.source.as_str(), re_export.imported_name.as_str()))
+        .collect();
+    let names: rustc_hash::FxHashSet<&str> =
+        export_specifier_only.iter().map(String::as_str).collect();
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut duplicated = rustc_hash::FxHashSet::default();
+    for import in &info.imports {
+        if names.contains(import.local_name()) && !seen.insert(import.local_name()) {
+            duplicated.insert(import.local_name());
+        }
+    }
+    let facts: Vec<SemanticFact> = info
+        .imports
+        .iter()
+        .filter(|import| {
+            names.contains(import.local_name()) && !duplicated.contains(import.local_name())
+        })
+        .filter_map(|import| {
+            let imported_name = match import.imported_name() {
+                ImportedName::Named(name) => name,
+                ImportedName::Default => "default",
+                ImportedName::Namespace | ImportedName::SideEffect => return None,
+            };
+            forwarded
+                .contains(&(import.source.as_str(), imported_name))
+                .then(|| {
+                    SemanticFact::ForwardOnlyImportBinding(ForwardOnlyImportBindingFact {
+                        local_name: import.local_name().to_owned(),
+                    })
+                })
+        })
+        .collect();
+    if !facts.is_empty() {
+        info.semantic_facts = info.semantic_facts.iter().cloned().chain(facts).collect();
+    }
 }
 
 /// The facts that the proof type scope check reads: the candidate spans

@@ -238,6 +238,7 @@ impl ModuleInfoExtractor {
             .into_option(),
             sfc_facts: fallow_types::extract::SfcComponentFacts {
                 di_key_sites: self.di_key_sites,
+                svelte_context_sites: self.svelte_context_sites,
                 has_dynamic_provide: self
                     .flags
                     .contains(crate::visitor::VisitorFlags::HAS_DYNAMIC_PROVIDE),
@@ -534,6 +535,9 @@ impl ModuleInfoExtractor {
         });
         info.update_sfc_facts(|facts| {
             facts.di_key_sites.append(&mut self.di_key_sites);
+            facts
+                .svelte_context_sites
+                .append(&mut self.svelte_context_sites);
             facts.has_dynamic_provide |= self
                 .flags
                 .contains(crate::visitor::VisitorFlags::HAS_DYNAMIC_PROVIDE);

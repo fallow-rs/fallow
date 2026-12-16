@@ -81,6 +81,25 @@ impl ModuleInfoExtractor {
         self.markup.locals = locals.iter().map(|local| (*local).to_string()).collect();
     }
 
+    /// Only top-level initializers of imported calls can supply a factory
+    /// result to markup. A reassignment leaves the receiver unknown.
+    pub(crate) fn extend_template_factories(&self, context: &mut ScriptBindingContext) {
+        use fallow_types::extract::ImportBindingReferenceKind;
+        for reference in &self.import_binding_references {
+            if reference.kind == ImportBindingReferenceKind::InitializerCall
+                && reference.through.is_none()
+                && reference.member_path.is_empty()
+                && let Some(local) = reference.declared_name.as_deref()
+                && !self.identifier_write_values.contains_key(local)
+                && let Some(import) = self.imports.get(reference.import_index as usize)
+            {
+                context
+                    .factory_bindings
+                    .insert(local.to_string(), import.local_name().to_owned());
+            }
+        }
+    }
+
     /// Add the bindings of this script that its markup can call or read.
     pub(crate) fn extend_script_binding_context(&self, context: &mut ScriptBindingContext) {
         context

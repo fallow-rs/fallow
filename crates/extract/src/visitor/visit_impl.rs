@@ -829,6 +829,20 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             return;
         }
 
+        // `export {} from './x'` binds no name but still loads `./x`, like
+        // `import {} from './x'`. Without an import record no edge reaches
+        // the file, and it is reported as unused (issue #6695).
+        if decl.specifiers.is_empty() {
+            self.imports.push(
+                ImportInfo::new(
+                    decl.source.value.text().into_owned(),
+                    ImportedName::SideEffect,
+                    String::new(),
+                )
+                .with_spans(decl.span, decl.source.span, decl.span)
+                .with_type_only(decl.export_kind.is_type()),
+            );
+        }
         self.record_export_re_exports(decl, decl.export_kind.is_type());
         walk::walk_export_from_declaration(self, decl);
     }
@@ -1459,7 +1473,10 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 member: expr.property.name.to_string(),
             });
         }
-        if let Some(type_name) = self.asserted_receiver_type_name(&expr.object) {
+        if let Some(type_name) = self
+            .asserted_receiver_type_name(&expr.object)
+            .or_else(|| self.svelte_context_type(&expr.object))
+        {
             self.member_accesses.push(MemberAccess {
                 object: type_name,
                 member: expr.property.name.to_string(),

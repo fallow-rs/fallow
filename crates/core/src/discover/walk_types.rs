@@ -49,11 +49,8 @@ pub(super) fn record_source_entry_size(
 /// `.eslintrc.json`, ...) can be captured in one traversal instead of being
 /// re-discovered by a filesystem re-walk in `discover_config_files`.
 ///
-/// Derived live from the built-in plugin list, so it can never drift behind a
-/// new plugin's config patterns. Source-extension config basenames
-/// (`vite.config.{ts,js}`) are admitted too, but the walk visitor routes them
-/// back to the source channel by extension, so the config channel only ever
-/// collects genuinely non-source files.
+/// A source-extension config normally goes to the source channel. When
+/// `ignorePatterns` excludes it, the config channel can still carry it.
 fn config_candidate_basename_globs() -> &'static [String] {
     static GLOBS: OnceLock<Vec<String>> = OnceLock::new();
     GLOBS.get_or_init(|| {
@@ -82,6 +79,41 @@ fn config_candidate_basename_globs() -> &'static [String] {
     })
 }
 
+/// Only a full config pattern can admit an ignored source. A basename
+/// such as `main.ts` alone would also admit unrelated application files.
+pub(super) fn matches_plugin_config(relative: &Path) -> bool {
+    static BASENAMES: OnceLock<globset::GlobSet> = OnceLock::new();
+    static PATTERNS: OnceLock<globset::GlobSet> = OnceLock::new();
+    let names = BASENAMES.get_or_init(|| {
+        let mut builder = globset::GlobSetBuilder::new();
+        add_config_basenames(&mut builder);
+        builder.build().unwrap_or_default()
+    });
+    if !walk_admits_file(names, relative) {
+        return false;
+    }
+    PATTERNS
+        .get_or_init(|| {
+            let mut builder = globset::GlobSetBuilder::new();
+            for pattern in crate::plugins::registry::builtin_config_patterns() {
+                let nested = format!("**/{}", pattern.trim_start_matches("**/"));
+                if let Ok(glob) = fallow_config::compile_path_glob(&nested) {
+                    builder.add(glob);
+                }
+            }
+            builder.build().unwrap_or_default()
+        })
+        .is_match(relative)
+}
+
+fn add_config_basenames(builder: &mut globset::GlobSetBuilder) {
+    for name in config_candidate_basename_globs() {
+        if let Ok(glob) = fallow_config::compile_path_glob(name) {
+            builder.add(glob);
+        }
+    }
+}
+
 /// File-name globs that decide which files the walk yields. Always holds the
 /// known source extensions. When `capture_config` is set, it also holds the
 /// config-candidate basenames, so the walk yields them for the second
@@ -104,22 +136,11 @@ pub(super) fn walk_file_types(capture_config: bool) -> &'static globset::GlobSet
         &SOURCE_TYPES
     };
     cache.get_or_init(|| {
-        let file_name_glob = |glob: &str| {
-            globset::GlobBuilder::new(glob)
-                .literal_separator(true)
-                .build()
-        };
         let mut builder = globset::GlobSetBuilder::new();
         let source_glob = format!("*.{{{}}}", SOURCE_EXTENSIONS.join(","));
-        builder.add(file_name_glob(&source_glob).expect("valid glob"));
+        builder.add(fallow_config::compile_path_glob(&source_glob).expect("valid glob"));
         if capture_config {
-            for glob in config_candidate_basename_globs() {
-                // A plugin pattern that does not compile admits no config
-                // file. The filesystem fallback still covers production mode.
-                if let Ok(glob) = file_name_glob(glob) {
-                    builder.add(glob);
-                }
-            }
+            add_config_basenames(&mut builder);
         }
         builder.build().expect("valid types")
     })

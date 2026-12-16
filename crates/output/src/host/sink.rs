@@ -15,6 +15,7 @@
 use crate::exit_code::exit_invalid_input;
 use std::fmt;
 use std::io::{self, BufWriter, Write};
+#[cfg(not(any(test, feature = "testing")))]
 use std::sync::Mutex;
 
 struct SinkInner {
@@ -31,7 +32,7 @@ struct SinkInner {
     stdout: StdoutState,
     /// `Some` while [`capture`] collects report content. Takes precedence over
     /// the file sink and stdout.
-    capture: Option<String>,
+    capture: Option<Vec<u8>>,
 }
 
 /// Result of the stdout writes so far.
@@ -46,50 +47,65 @@ enum StdoutState {
     Failed(io::Error),
 }
 
-static SINK: Mutex<SinkInner> = Mutex::new(SinkInner {
+const EMPTY_SINK: SinkInner = SinkInner {
     file: None,
     error: None,
     wrote: false,
     stdout: StdoutState::Open,
     capture: None,
-});
+};
 
-fn lock() -> std::sync::MutexGuard<'static, SinkInner> {
-    SINK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+#[cfg(not(any(test, feature = "testing")))]
+fn with_sink<R>(f: impl FnOnce(&mut SinkInner) -> R) -> R {
+    static SINK: Mutex<SinkInner> = Mutex::new(EMPTY_SINK);
+    let mut inner = SINK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    f(&mut inner)
+}
+
+// Concurrent tests can print unrelated reports while a test captures or
+// redirects its own output. Give each test thread a separate writer (#6727).
+#[cfg(any(test, feature = "testing"))]
+fn with_sink<R>(f: impl FnOnce(&mut SinkInner) -> R) -> R {
+    thread_local! {
+        static SINK: std::cell::RefCell<SinkInner> = const { std::cell::RefCell::new(EMPTY_SINK) };
+    }
+    SINK.with_borrow_mut(f)
 }
 
 /// Redirect all subsequent report content to `file` (truncating it). Call once,
 /// before any rendering. Also resets any prior sticky write error.
 pub fn set_file_sink(file: std::fs::File) {
-    let mut inner = lock();
-    inner.file = Some(BufWriter::new(file));
-    inner.error = None;
-    inner.wrote = false;
+    with_sink(|inner| {
+        inner.file = Some(BufWriter::new(file));
+        inner.error = None;
+        inner.wrote = false;
+    });
 }
 
 /// Whether report content is currently being redirected to a file. Used to gate
 /// interactive terminal chrome that must not land in the file.
 pub fn is_redirected() -> bool {
-    lock().file.is_some()
+    with_sink(|inner| inner.file.is_some())
 }
 
 /// Whether any report content was written to the file sink. False when stdout
 /// was the target, or when a command errored before rendering anything.
 pub fn wrote() -> bool {
-    lock().wrote
+    with_sink(|inner| inner.wrote)
 }
 
 /// Flush the file sink and surface the first write error, if any. No-op (Ok)
 /// when writing to stdout. Call after rendering, before the confirmation.
 pub fn flush() -> io::Result<()> {
-    let mut inner = lock();
-    if let Some(error) = inner.error.take() {
-        return Err(error);
-    }
-    match inner.file.as_mut() {
-        Some(writer) => writer.flush(),
-        None => Ok(()),
-    }
+    with_sink(|inner| {
+        if let Some(error) = inner.error.take() {
+            return Err(error);
+        }
+        match inner.file.as_mut() {
+            Some(writer) => writer.flush(),
+            None => Ok(()),
+        }
+    })
 }
 
 /// Stream a line of report content directly to the active sink (capture
@@ -106,15 +122,20 @@ pub fn flush() -> io::Result<()> {
 pub fn write_streamed_line<E>(
     write: impl FnOnce(&mut dyn Write) -> Result<(), E>,
 ) -> Result<(), E> {
-    let mut inner = lock();
+    with_sink(|inner| write_streamed_line_to(inner, write))
+}
+
+fn write_streamed_line_to<E>(
+    inner: &mut SinkInner,
+    write: impl FnOnce(&mut dyn Write) -> Result<(), E>,
+) -> Result<(), E> {
     if let Some(buffer) = inner.capture.as_mut() {
-        let mut bytes = Vec::new();
-        write(&mut bytes)?;
-        bytes.push(b'\n');
-        match String::from_utf8(bytes) {
-            Ok(text) => buffer.push_str(&text),
-            Err(error) => buffer.push_str(&String::from_utf8_lossy(error.as_bytes())),
+        let start = buffer.len();
+        if let Err(error) = write(buffer) {
+            buffer.truncate(start);
+            return Err(error);
         }
+        buffer.push(b'\n');
         return Ok(());
     }
     if inner.error.is_some() {
@@ -150,7 +171,7 @@ pub fn write_streamed_line<E>(
     if !matches!(inner.stdout, StdoutState::Open) {
         return Ok(());
     }
-    let result = {
+    {
         let stdout = io::stdout();
         let mut retrying = RetryingStdoutWriter {
             handle: stdout.lock(),
@@ -164,9 +185,7 @@ pub fn write_streamed_line<E>(
             let _ = chunked.flush();
         }
         res
-    };
-    drop(inner);
-    result
+    }
 }
 
 const STREAM_CHUNK_CAPACITY: usize = 64 * 1024;
@@ -298,17 +317,20 @@ impl Write for RetryingStdoutWriter<'_> {
 /// Write a line of report content (a trailing newline is added). Routed to the
 /// file sink when redirected, else stdout. Backs the `outln!` macro.
 pub fn write_fmt_line(args: fmt::Arguments<'_>) {
-    let mut inner = lock();
+    with_sink(|inner| write_line_to(inner, args));
+}
+
+fn write_line_to(inner: &mut SinkInner, args: fmt::Arguments<'_>) {
     if let Some(buffer) = inner.capture.as_mut() {
-        buffer.push_str(&fmt::format(args));
-        buffer.push('\n');
+        buffer.extend_from_slice(fmt::format(args).as_bytes());
+        buffer.push(b'\n');
         return;
     }
     if inner.error.is_some() {
         return;
     }
     let Some(writer) = inner.file.as_mut() else {
-        write_stdout_line(&mut inner, args);
+        write_stdout_line(inner, args);
         return;
     };
     let result = writeln!(writer, "{args}");
@@ -323,27 +345,31 @@ pub fn write_fmt_line(args: fmt::Arguments<'_>) {
 /// writes the output of the `--format json` renderer of a command to its own
 /// file.
 pub fn capture<R>(render: impl FnOnce() -> R) -> (String, R) {
-    let previous = lock().capture.replace(String::new());
-    let value = render();
-    let mut inner = lock();
-    let text = inner.capture.take().unwrap_or_default();
-    inner.capture = previous;
-    drop(inner);
+    let (bytes, value) = capture_bytes(render);
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
     (text, value)
+}
+
+/// Collect raw report bytes, including the final newline, before UTF-8 conversion.
+pub fn capture_bytes<R>(render: impl FnOnce() -> R) -> (Vec<u8>, R) {
+    let previous = with_sink(|inner| inner.capture.replace(Vec::new()));
+    let value = render();
+    let bytes =
+        with_sink(|inner| std::mem::replace(&mut inner.capture, previous)).unwrap_or_default();
+    (bytes, value)
 }
 
 /// Write a line to stdout, also when `--output-file` is set. Backs the
 /// `stdoutln!` macro for command output that does not use the file sink.
 pub fn write_stdout_fmt_line(args: fmt::Arguments<'_>) {
-    let mut inner = lock();
-    write_stdout_line(&mut inner, args);
+    with_sink(|inner| write_stdout_line(inner, args));
 }
 
 /// Write `text` to stdout as it is, without an added newline. Like
 /// `stdoutln!`, it handles a non-blocking pipe and a closed reader.
 pub fn write_stdout_str(text: &str) {
-    let mut inner = lock();
-    write_stdout_bytes(&mut inner, text.as_bytes());
+    with_sink(|inner| write_stdout_bytes(inner, text.as_bytes()));
 }
 
 fn write_stdout_line(inner: &mut SinkInner, args: fmt::Arguments<'_>) {
@@ -450,15 +476,18 @@ fn wait_until_stdout_writable() -> io::Result<()> {
     reason = "report a failed stdout write on stderr"
 )]
 pub fn finish_stdout(code: std::process::ExitCode) -> std::process::ExitCode {
-    let mut inner = lock();
-    if !matches!(inner.stdout, StdoutState::Failed(_)) {
-        return code;
-    }
-    let StdoutState::Failed(error) = std::mem::replace(&mut inner.stdout, StdoutState::Closed)
-    else {
+    let error = with_sink(|inner| {
+        if !matches!(inner.stdout, StdoutState::Failed(_)) {
+            return None;
+        }
+        match std::mem::replace(&mut inner.stdout, StdoutState::Closed) {
+            StdoutState::Failed(error) => Some(error),
+            _ => None,
+        }
+    });
+    let Some(error) = error else {
         return code;
     };
-    drop(inner);
     eprintln!("Error: failed to write the report to stdout: {error}");
     exit_invalid_input()
 }
@@ -495,13 +524,11 @@ mod tests {
     use super::*;
     use std::io::Read;
 
-    // Serialize tests that change the process-wide sink.
-    static TEST_GUARD: Mutex<()> = Mutex::new(());
-
     fn reset() {
-        let mut inner = lock();
-        inner.file = None;
-        inner.error = None;
+        with_sink(|inner| {
+            inner.file = None;
+            inner.error = None;
+        });
     }
 
     /// A writer that accepts at most `chunk` bytes per call and returns
@@ -583,7 +610,6 @@ mod tests {
 
     #[test]
     fn redirects_content_to_file_and_reports_flush_state() {
-        let _g = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
         reset();
         assert!(!is_redirected());
 
@@ -611,7 +637,6 @@ mod tests {
 
     #[test]
     fn capture_collects_content_and_restores_the_sink() {
-        let _g = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
         reset();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("out.txt");
@@ -632,7 +657,6 @@ mod tests {
 
     #[test]
     fn write_streamed_line_supports_capture_and_file_sink() {
-        let _g = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
         reset();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("streamed.json");
@@ -655,7 +679,6 @@ mod tests {
 
     #[test]
     fn write_streamed_line_discards_unflushed_bytes_on_error() {
-        let _g = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
         reset();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("failed.json");

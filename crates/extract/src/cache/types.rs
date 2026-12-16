@@ -12,12 +12,12 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 559;
+pub(super) const CACHE_VERSION: u32 = 561;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
-pub const DUPLICATION_CACHE_VERSION: u32 = 37;
+pub const DUPLICATION_CACHE_VERSION: u32 = 38;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.
@@ -65,7 +65,7 @@ assert_cached_type_size!(super::conversion::FlagPayload, 32);
 assert_cached_type_size!(fallow_types::extract::SecurityFacts, 152);
 assert_cached_type_size!(fallow_types::extract::BoundaryFacts, 120);
 assert_cached_type_size!(fallow_types::extract::AngularFacts, 152);
-assert_cached_type_size!(fallow_types::extract::SfcComponentFacts, 136);
+assert_cached_type_size!(fallow_types::extract::SfcComponentFacts, 160);
 assert_cached_type_size!(fallow_types::extract::TemplateFacts, 96);
 assert_cached_type_size!(fallow_types::extract::RouteLoaderFacts, 32);
 assert_cached_type_size!(fallow_types::extract::ReactFacts, 96);

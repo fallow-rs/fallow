@@ -104,10 +104,7 @@ impl CombinedRequest for SessionProject<'_> {
                 .analyze_project_with_artifacts(config, self.artifacts);
         }
         Ok(ProjectAnalysisArtifacts {
-            dead_code: self.session.analyze_dead_code_with_artifacts(
-                self.artifacts.retain_complexity_artifacts,
-                self.artifacts.retain_graph,
-            )?,
+            dead_code: self.session.project_dead_code(&self.artifacts)?,
             duplication: crate::duplication::DuplicationReport::default(),
             ignored_clone_groups: Vec::new(),
             default_ignore_skips: crate::duplication::DefaultIgnoreSkips::default(),
@@ -792,6 +789,7 @@ fn analyze_project_artifacts_for_combined(
             retain_graph: retain_dead_code_artifacts,
             changed_files: run.changed_files.cloned(),
             collect_source_fingerprints: false,
+            source_hashes: crate::project_analysis::SourceHashes::WithGraph,
         },
     })
     .map_err(|err| {

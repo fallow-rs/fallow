@@ -29,7 +29,8 @@
   <a href="#in-your-terminal">Terminal</a> ·
   <a href="#in-pull-requests">Pull requests</a> ·
   <a href="#editors-and-integrations">Editors</a> ·
-  <a href="#with-coding-agents">Agents</a>
+  <a href="#with-coding-agents">Agents</a> ·
+  <a href="https://fallow.cloud">Fallow Cloud</a>
 </p>
 
 ---
@@ -246,6 +247,15 @@ Scripts and agents that call the CLI directly add `--format json --quiet`. Each 
 Do not run `fallow watch` in an agent loop, because it does not exit.
 
 Exit codes and the JSON error format are in [In pull requests](#in-pull-requests). The [agent skills guide](https://fallow.tools/docs/integrations/agent-skills/) has the details.
+
+## Production runtime coverage
+
+Static analysis shows what is reachable in code, not what runs in production. [Fallow Cloud](https://fallow.cloud) adds live production call counts and CPU profiles per deployment across Node, Bun, Deno, serverless, and browsers:
+
+- Confirm dead code has zero production calls over 7, 30, or 90 days before you delete it.
+- Feed production call counts and CPU hotspots to coding agents over hosted MCP, and verify speedups after deploy ([CPU feedback loop](https://fallow.tools/docs/cloud/agent-perf-loop/)).
+
+The static CLI stays free and open source under the MIT license. See [fallow.cloud](https://fallow.cloud) for production runtime coverage.
 
 ## Migrate existing config
 

@@ -14,6 +14,7 @@ fn fixable_codes_are_canonical_finding_codes() {
         );
     }
     assert!(finding_is_fixable("unused-export"));
+    assert!(finding_is_fixable("unused-type"));
     assert!(!finding_is_fixable("unused-file"));
 }
 

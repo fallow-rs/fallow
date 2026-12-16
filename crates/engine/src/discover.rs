@@ -990,7 +990,7 @@ fn extract_hidden_dir_paths(path: &str) -> Vec<String> {
     hidden
 }
 
-/// Discover source files and non-source config candidates in one traversal.
+/// Discover source files and config candidates outside the source set in one traversal.
 #[must_use]
 pub fn discover_files_and_config_candidates(
     config: &ResolvedConfig,

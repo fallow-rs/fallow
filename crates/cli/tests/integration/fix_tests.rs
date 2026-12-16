@@ -199,7 +199,7 @@ fn fix_removes_unused_exported_enum_declaration() {
     );
     assert_eq!(
         std::fs::read_to_string(root.join("src/enum.ts")).unwrap(),
-        "\n"
+        "\nexport {}\n"
     );
 
     let output = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
@@ -302,7 +302,7 @@ fn fix_removes_the_export_of_each_overload_signature() {
     );
     assert_eq!(
         std::fs::read_to_string(root.join("src/lib.ts")).unwrap(),
-        "function f(a: string): void;\nfunction f(a: number): void;\nfunction f(a: unknown) {}\n"
+        "function f(a: string): void;\nfunction f(a: number): void;\nfunction f(a: unknown) {}\nexport {};\n"
     );
 }
 

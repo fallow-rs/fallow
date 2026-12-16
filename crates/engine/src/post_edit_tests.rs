@@ -331,3 +331,24 @@ fn refuses_an_edit_that_turns_an_ambient_declaration_into_a_global_script() {
         Ok(())
     );
 }
+
+#[test]
+fn a_module_needs_an_import_or_export_statement_except_in_a_component_file() {
+    let is_module = |file: &str, source: &str| {
+        SourceFacts::collect(Path::new(file), source)
+            .expect("the source parses")
+            .is_module()
+    };
+    assert!(is_module("a.ts", "export const a = 1;\n"));
+    assert!(is_module("a.ts", "import './b';\nconst a = 1;\n"));
+    assert!(is_module("a.ts", "const a = 1;\nexport {};\n"));
+    assert!(is_module("a.ts", "import fs = require('fs');\n"));
+    assert!(!is_module("a.ts", "const a = 1;\nconsole.log(a);\n"));
+    assert!(!is_module("a.ts", "namespace N { export const a = 1; }\n"));
+    // A script block of a component file is a module without a statement.
+    assert!(is_module(
+        "a.vue",
+        "<script setup lang=\"ts\">\nconst a = 1;\n</script>\n"
+    ));
+    assert!(is_module("a.astro", "---\nconst a = 1;\n---\n<p>{a}</p>\n"));
+}

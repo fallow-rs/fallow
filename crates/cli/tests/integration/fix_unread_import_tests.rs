@@ -171,9 +171,12 @@ fn fix_removes_an_unread_binding_and_a_list_binding_of_one_import() {
         read(root, "src/barrel.ts"),
         "import { used } from './used';\n\nexport { used };\n"
     );
+    // Nothing imports the forwarded `a`, so the forward credits nothing and
+    // the same run also removes both exports in `a.ts` (#6694), leaving no
+    // module syntax until `fix` appends `export {}` (#6706).
     assert_eq!(
         read(root, "src/a.ts"),
-        "export function a() {}\nfunction x() {}\n"
+        "function a() {}\nfunction x() {}\nexport {}\n"
     );
 }
 

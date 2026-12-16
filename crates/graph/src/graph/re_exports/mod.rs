@@ -29,9 +29,10 @@ use fallow_types::discover::FileId;
 use super::types::{ReferencePathInterner, RoutedReferenceKey};
 use super::{EdgeTable, ModuleGraph};
 
+use fallow_types::extract::ModuleLoadMechanism;
 use propagate::{
-    EffectiveDeclarationRouteCache, ImportBindingUsageIndex, NamedPropagationScratch,
-    NamedReExportPropagation, NamedStarRefCache, StarReExportPropagation,
+    EffectiveDeclarationRouteCache, ForwardedImport, ImportBindingUsageIndex,
+    NamedPropagationScratch, NamedReExportPropagation, NamedStarRefCache, StarReExportPropagation,
     propagate_named_re_export, propagate_star_re_export,
 };
 
@@ -125,7 +126,7 @@ impl ReExportTuple {
 struct ReExportContext<'a> {
     open_star_barrels: &'a FxHashSet<FileId>,
     edges_by_target: &'a FxHashMap<FileId, Vec<usize>>,
-    binding_usage: &'a ImportBindingUsageIndex,
+    binding_usage: &'a ImportBindingUsageIndex<'a>,
     effective_exports: &'a super::effective_exports::EffectiveExportIndex,
     existing_refs: &'a mut FxHashSet<RoutedReferenceKey>,
     synthetic_stubs: &'a mut FxHashSet<(FileId, String, bool)>,
@@ -1000,6 +1001,9 @@ impl ModuleGraph {
             {
                 plan.enqueue_observers(entry.source);
             }
+            for forwarder in scratch.drain_credited_forwarders() {
+                plan.enqueue_observers(forwarder);
+            }
         }
 
         #[cfg(test)]
@@ -1112,6 +1116,20 @@ impl ModuleGraph {
                 imported_name: edges.arena.get(entry.imported_name),
                 exported_name: edges.arena.get(entry.exported_name),
                 is_type_only: entry.is_type_only,
+                forwarded_import: context
+                    .binding_usage
+                    .forwarded_import(
+                        entry.barrel,
+                        entry.source,
+                        edges.arena.get(entry.imported_name),
+                    )
+                    .map(|(import_span, kind)| ForwardedImport {
+                        import_span,
+                        kind,
+                        path: context
+                            .reference_paths
+                            .direct(entry.source, ModuleLoadMechanism::EsModule),
+                    }),
                 existing_refs: context.existing_refs,
                 declaration_routes: context.declaration_routes,
                 scratch: context.scratch,
@@ -1157,6 +1175,8 @@ impl ModuleGraph {
                     named_star_refs: &mut NamedStarRefCache::default(),
                 };
                 changed |= Self::propagate_re_export_entry(modules, edges, entry, &mut context);
+                // The full scan visits every entry again after a change.
+                scratch.drain_credited_forwarders().for_each(drop);
             }
             if !changed {
                 break;

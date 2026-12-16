@@ -166,6 +166,11 @@ fn utf16_len(text: &str) -> u32 {
 /// Apply `edits` to `lines` the way an LSP client does.
 fn apply(lines: &[String], edits: &[TextEdit]) -> Result<Vec<String>, TestCaseError> {
     let mut result = lines.to_vec();
+    // Each range is a position in the document before the edits, so the
+    // edits apply from the last position to the first.
+    let mut edits: Vec<&TextEdit> = edits.iter().collect();
+    edits
+        .sort_by_key(|edit| std::cmp::Reverse((edit.range.start.line, edit.range.start.character)));
     for edit in edits {
         let Range { start, end } = edit.range;
         prop_assert_eq!(start.line, end.line, "the edit spans more than one line");
@@ -264,7 +269,17 @@ fn check_file(case: &Case, disk_prefix: &str) -> Result<(), TestCaseError> {
     let edited = apply(&case.lines, edits)?;
     let mut expected = case.lines.clone();
     expected[case.target] = expected[case.target].replacen("export ", "", 1);
-    prop_assert_eq!(edited, expected);
+    // When the removal takes away the last import or export of the file,
+    // the quick fix also appends `export {}` on a line of its own.
+    let edited = edited.join("\n");
+    let expected = expected.join("\n");
+    let appended = edited.strip_prefix(expected.as_str());
+    prop_assert!(
+        matches!(appended, Some("" | "\nexport {}" | "\nexport {};")),
+        "the edits give {:?} instead of {:?}",
+        edited,
+        expected
+    );
 
     // A U+FEFF at the start of the file is a byte order mark. The analysis
     // gives the columns of the text after the mark, so the byte column of

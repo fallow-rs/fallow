@@ -2,7 +2,7 @@
 
 **Keep TypeScript and JavaScript codebases clean without reading every line.**
 
-One command catches dead code, duplication, architecture rule violations, import cycles, complexity hotspots, styling drift, and tests that miss bugs (`fallow mutation`). It runs in seconds with no TypeScript compiler and no config to start, gates pull requests on new problems only, and feeds exact findings and auto-fixes to your terminal, editor, and coding agents. Fallow Cloud optionally adds production coverage to show which functions actually run in production.
+One command catches dead code, duplication, architecture rule violations, import cycles, complexity hotspots, styling drift, and tests that miss bugs (`fallow mutation`). It runs in seconds with no TypeScript compiler and no config to start, gates pull requests on new problems only, and feeds exact findings and auto-fixes to your terminal, editor, and coding agents. [Fallow Cloud](https://fallow.cloud) optionally adds production coverage to show which functions actually run in production.
 
 [![CI](https://github.com/fallow-rs/fallow/actions/workflows/ci.yml/badge.svg)](https://github.com/fallow-rs/fallow/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/fallow.svg)](https://npmx.dev/package/fallow)
@@ -48,7 +48,7 @@ Every issue carries an `actions[]` array with an `auto_fixable` flag, so scripts
 - Design-system styling drift for CSS and CSS-in-JS (Sass/Less, CSS Modules, Tailwind, styled-components, Emotion, and more)
 - A changed-file PR gate with per-finding attribution (`fallow audit`)
 - Optional TypeScript checker evidence for exact symbol use, affected files, targeted tests, cross-file private type leaks, and public-signature coupling (`--type-aware`)
-- Optional production coverage with Fallow Cloud: hot paths, cold code, runtime-weighted health (licensed; a single local coverage capture is free)
+- Optional production coverage with [Fallow Cloud](https://fallow.cloud): hot paths, cold code, CPU profiles, and runtime-weighted health
 
 ### Optional TypeScript semantic evidence
 
@@ -132,6 +132,7 @@ To create a config manually, use a file like this in your project root:
 ## Documentation
 
 - [fallow.tools/docs](https://fallow.tools/docs/)
+- [Fallow Cloud](https://fallow.cloud) (production runtime coverage and [CPU feedback for coding agents](https://fallow.tools/docs/cloud/agent-perf-loop/))
 - [GitHub repository](https://github.com/fallow-rs/fallow)
 - [Plugin authoring guide](https://github.com/fallow-rs/fallow/blob/main/docs/plugin-authoring.md)
 

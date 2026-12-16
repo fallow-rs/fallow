@@ -46,7 +46,7 @@ pub struct CodeActionInput<'a> {
     range: &'a Range,
     file_lines: &'a [&'a str],
     source: &'a str,
-    absent_prop_source: Option<&'a str>,
+    current_source: Option<&'a str>,
 }
 
 impl<'a> CodeActionInput<'a> {
@@ -67,13 +67,16 @@ impl<'a> CodeActionInput<'a> {
             range,
             file_lines: document.lines,
             source: document.source,
-            absent_prop_source: None,
+            current_source: None,
         }
     }
-    /// Enable candidate actions only after request-boundary document freshness checks.
+    /// Enable the actions that put a line of the last run onto the document:
+    /// the suppress actions for candidates and security findings. The caller
+    /// passes the source only when the buffer has the content that the run
+    /// read, so the line of a finding is the line in the buffer.
     #[must_use]
-    pub const fn with_current_absent_prop_source(mut self, source: &'a str) -> Self {
-        self.absent_prop_source = Some(source);
+    pub const fn with_current_source(mut self, source: &'a str) -> Self {
+        self.current_source = Some(source);
         self
     }
 }
@@ -88,7 +91,7 @@ pub fn build_code_action_response(input: CodeActionInput<'_>) -> Option<CodeActi
         range,
         file_lines,
         source,
-        absent_prop_source,
+        current_source,
     } = input;
     let mut document = RemoveExportActionInput::new(results, file_path, uri, range, source);
     document.root = root.unwrap_or(file_path);
@@ -98,7 +101,7 @@ pub fn build_code_action_response(input: CodeActionInput<'_>) -> Option<CodeActi
         actions.extend(quick_fix::catalog_actions(document, root));
     }
 
-    if let Some(source) = absent_prop_source {
+    if let Some(source) = current_source {
         actions.extend(build_suppress_absent_prop_actions(
             results, file_path, uri, range, source,
         ));
@@ -116,11 +119,10 @@ pub fn build_code_action_response(input: CodeActionInput<'_>) -> Option<CodeActi
         actions.extend(build_suppress_low_signal_test_actions(
             results, file_path, uri, range, source,
         ));
+        actions.extend(build_suppress_security_actions(
+            SuppressSecurityActionInput::new(results, file_path, uri, range, file_lines),
+        ));
     }
-
-    actions.extend(build_suppress_security_actions(
-        SuppressSecurityActionInput::new(results, file_path, uri, range, file_lines),
-    ));
 
     (!actions.is_empty()).then_some(actions)
 }

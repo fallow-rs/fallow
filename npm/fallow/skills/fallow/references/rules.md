@@ -13,7 +13,7 @@ The `generated:rules` table below is regenerated from `fallow schema` by scripts
 |---|---|---|---|---|
 | `unused-file` | `--only-rules unused-file` | - | `// fallow-ignore-file unused-file` | Files unreachable from entry points |
 | `unused-export` | `--only-rules unused-export` | yes | `// fallow-ignore-next-line unused-export` | Symbols never imported elsewhere |
-| `unused-type` | `--only-rules unused-type` | - | `// fallow-ignore-next-line unused-type` | Type aliases and interfaces |
+| `unused-type` | `--only-rules unused-type` | yes | `// fallow-ignore-next-line unused-type` | Type aliases and interfaces |
 | `private-type-leak` | `--only-rules private-type-leak` | - | `// fallow-ignore-next-line private-type-leak` | Opt-in API hygiene check (default `off`) for exported signatures whose type references a same-file private type |
 | `deprecated-export-in-use` | `--only-rules deprecated-export-in-use` | - | `// fallow-ignore-next-line deprecated-export-in-use` | A reachable file uses an export marked @deprecated |
 | `unused-dependency` | `--only-rules unused-dependency` | yes | - | Packages in `dependencies` never imported. In monorepos, internal workspace package names (e.g., `@repo/ui`) declared in another workspace's `package.json` but never imported are reported here too. |

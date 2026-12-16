@@ -137,10 +137,7 @@ impl AnalysisSession {
             .collect_source_fingerprints
             .then(|| self.source_fingerprints());
         Ok(ProjectAnalysisArtifacts {
-            dead_code: self.analyze_dead_code_with_artifacts(
-                options.retain_complexity_artifacts,
-                options.retain_graph,
-            )?,
+            dead_code: self.project_dead_code(&options)?,
             duplication: duplication.report,
             ignored_clone_groups: duplication.ignored_clone_groups,
             default_ignore_skips: duplication.default_ignore_skips,

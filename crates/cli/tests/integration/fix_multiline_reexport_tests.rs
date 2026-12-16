@@ -149,10 +149,12 @@ fn fix_removes_only_the_unused_names_of_a_multi_line_re_export() {
         vec![
             removal("src/barrel.ts", 3, "a"),
             removal("src/barrel.ts", 6, "b"),
+            removal("src/barrel.ts", 10, "Dropped"),
             removal("src/barrel.ts", 12, "d"),
             removal("src/mod.ts", 1, "a"),
             removal("src/mod.ts", 2, "b"),
             removal("src/more.ts", 1, "d"),
+            removal("src/types.ts", 2, "Dropped"),
         ]
     );
 
@@ -167,16 +169,13 @@ fn fix_removes_only_the_unused_names_of_a_multi_line_re_export() {
             "} from './mod';\n",
             "export type {\n",
             "  Kept,\n",
-            "  Dropped,\n",
             "} from './types';\n",
             "import './more';\n",
         )
     );
-    // `fix` does not remove unused type exports, so the type list and its
-    // source stay as they are.
     assert_eq!(
         read(root, "src/types.ts"),
-        "export type Kept = number;\nexport type Dropped = string;\n"
+        "export type Kept = number;\ntype Dropped = string;\n"
     );
 }
 
@@ -346,7 +345,7 @@ fn fix_keeps_the_module_load_and_the_code_after_a_removed_re_export() {
         read(root, "src/barrel.ts"),
         "import './mod'; console.log(1);\n"
     );
-    assert_eq!(read(root, "src/mod.ts"), "function a() {}\n");
+    assert_eq!(read(root, "src/mod.ts"), "function a() {}\nexport {}\n");
 }
 
 #[test]
