@@ -18,6 +18,7 @@ use crate::project_analysis::{
 };
 use crate::project_config::{DuplicationScope, resolve_with_env_from};
 use crate::results::DuplicationAnalysis;
+use crate::session_graph::GraphChoice;
 use crate::{EngineResult, duplicates};
 
 /// The files that duplication analyzes for one session.
@@ -139,11 +140,21 @@ impl AnalysisSession {
         let source_fingerprints = options
             .collect_source_fingerprints
             .then(|| self.source_fingerprints());
+        let graph = if options.retain_graph {
+            GraphChoice::WithTrace
+        } else if options.collect_file_hashes {
+            GraphChoice::HashesOnly
+        } else {
+            GraphChoice::Drop
+        };
         Ok(ProjectAnalysisArtifacts {
-            dead_code: self.analyze_dead_code_with_artifacts(
-                options.retain_complexity_artifacts,
-                options.retain_graph,
-            )?,
+            dead_code: self
+                .analyze_dead_code_with_reuse_artifacts(
+                    options.retain_complexity_artifacts,
+                    graph,
+                    options.retain_complexity_artifacts,
+                )?
+                .into_owned(),
             duplication: duplication.report,
             ignored_clone_groups: duplication.ignored_clone_groups,
             changed_files: options.changed_files,

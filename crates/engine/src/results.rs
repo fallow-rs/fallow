@@ -125,8 +125,8 @@ pub struct DeadCodeAnalysisArtifacts {
     /// Which configs name which files and dependency names, for the trace
     /// output. Populated when traces are retained (`GraphChoice::WithTrace`).
     pub trace_provenance: trace::TraceProvenance,
-    /// Per-file source content hashes for cache invalidation. Populated when
-    /// the module graph is retained.
+    /// The content hash of each parsed file. Populated when the module graph
+    /// is retained, or when the caller asked for the hashes.
     pub file_hashes: FxHashMap<PathBuf, u64>,
 }
 

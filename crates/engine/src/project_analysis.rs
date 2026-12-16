@@ -22,4 +22,7 @@ pub struct ProjectAnalysisArtifactOptions {
     pub changed_files: Option<FxHashSet<PathBuf>>,
     /// Collect source metadata fingerprints for follow-up cache decisions.
     pub collect_source_fingerprints: bool,
+    /// Collect the content hash of each parsed file, also when the module
+    /// graph is dropped.
+    pub collect_file_hashes: bool,
 }
