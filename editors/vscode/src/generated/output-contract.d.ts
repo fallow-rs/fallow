@@ -18478,12 +18478,10 @@ grouped_by?: (GroupByMode | null)
  */
 total_findings?: (number | null)
 /**
- * The verdict of every gate this run armed, keyed by name, absent when
- * it armed none. `duplication` has no default exit rule: a run with no armed
- * gate always exits 0, so an absent object means that the run passed.
- * `--fail-on-findings` and `--ci` arm `duplication-findings`, which fails
- * on any clone group. A gate fails the build when `status` is `fail` and
- * `enforced` is true. See [`crate::GateOutcomes`].
+ * The duplication-findings gate counts clone groups at error severity.
+ * The flags `--fail-on-findings` and `--ci` promote warnings to errors.
+ * If the rule is off or excluded, the findings gate and any configured threshold gate are skipped.
+ * A failed gate stops the build only when `enforced` is true.
  */
 gate_outcomes?: (GateOutcomes | null)
 /**

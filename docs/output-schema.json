@@ -56872,7 +56872,7 @@
               "type": "null"
             }
           ],
-          "description": "The verdict of every gate this run armed, keyed by name, absent when\nit armed none. `duplication` has no default exit rule: a run with no armed\ngate always exits 0, so an absent object means that the run passed.\n`--fail-on-findings` and `--ci` arm `duplication-findings`, which fails\non any clone group. A gate fails the build when `status` is `fail` and\n`enforced` is true. See [`crate::GateOutcomes`]."
+          "description": "The duplication-findings gate counts clone groups at error severity.\nThe flags `--fail-on-findings` and `--ci` promote warnings to errors.\nIf the rule is off or excluded, the findings gate and any configured threshold gate are skipped.\nA failed gate stops the build only when `enforced` is true."
         },
         "request_outcomes": {
           "anyOf": [
