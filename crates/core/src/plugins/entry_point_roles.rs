@@ -60,6 +60,7 @@ pub(super) const RUNTIME_ENTRY_POINT_PLUGINS: &[&str] = &[
     "sanity",
     "sentry",
     "solid-start",
+    "strapi",
     "supabase",
     "sveltekit",
     "tanstack-router",

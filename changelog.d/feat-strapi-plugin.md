@@ -1,0 +1,3 @@
+### Added
+
+- **Add a built-in `strapi` plugin for Strapi v5 projects.** The plugin activates on `@strapi/strapi` and marks the convention files that Strapi loads by path as entry points: `config/*`, `config/env/*/*`, `src/index`, `src/api/*/{routes,controllers,services,content-types,policies,middlewares}/**`, `src/extensions/**`, `src/middlewares/**`, `src/policies/**`, `src/admin/app.*`, `src/admin/vite.config.*` and `database/migrations/**`, and treats the packages Strapi loads from `package.json` (`@strapi/plugin-users-permissions`, `@strapi/plugin-cloud`, and the `better-sqlite3`, `mysql2` and `pg` database clients) as tooling dependencies. (Closes [#6752](https://github.com/fallow-rs/fallow/issues/6752))

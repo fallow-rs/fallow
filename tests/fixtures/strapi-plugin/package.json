@@ -1,0 +1,12 @@
+{
+  "name": "strapi-plugin-fixture",
+  "private": true,
+  "dependencies": {
+    "@strapi/strapi": "5.0.0",
+    "@strapi/plugin-users-permissions": "5.0.0",
+    "@strapi/plugin-cloud": "5.0.0",
+    "better-sqlite3": "11.0.0",
+    "mysql2": "3.0.0",
+    "pg": "8.0.0"
+  }
+}
