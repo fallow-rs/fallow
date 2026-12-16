@@ -44,8 +44,12 @@ enum Resolution {
     /// values with a path character are files.
     Prefixed,
     /// The tool tries the prefix-expanded name first and the plain name second
-    /// (jest-resolve), so both candidates are credited.
+    /// (jest-resolve), so both candidates are credited. Scoped values stay
+    /// verbatim.
     PrefixedThenBare,
+    /// Scope-aware prefix-then-bare resolution (`load-plugin` in unified/remark):
+    /// `@scope/lint` tries `@scope/remark-lint` first and then `@scope/lint`.
+    ScopedPrefixedThenBare,
     /// The value is resolved through Babel's `standardizeName` for presets.
     BabelPreset,
     /// The value is resolved through Babel's `standardizeName` for plugins.
@@ -163,7 +167,9 @@ fn parse(source: &str) -> Result<Catalogue, String> {
             return Err(format!("flag-credit entry {label} has a blank builtin"));
         }
         match entry.resolution {
-            Resolution::Prefixed | Resolution::PrefixedThenBare => {
+            Resolution::Prefixed
+            | Resolution::PrefixedThenBare
+            | Resolution::ScopedPrefixedThenBare => {
                 if entry.prefix.as_deref().is_none_or(|p| p.trim().is_empty()) {
                     return Err(format!(
                         "flag-credit entry {label} needs a non-empty prefix for its resolution"
@@ -269,66 +275,62 @@ fn credit_value(rule: &FlagRule, value: &str, out: &mut Vec<String>) {
         return;
     }
     // Handle Babel's `module:<pkg>` prefix before rejecting `:` (URLs / node:).
-    match rule.resolution {
-        Resolution::BabelPreset => {
-            if let Some(package) = fallow_extract::resolve_babel_preset_name(value) {
-                push_unique(out, package);
-            }
-            return;
-        }
-        Resolution::BabelPlugin => {
-            if let Some(package) = fallow_extract::resolve_babel_plugin_name(value) {
-                push_unique(out, package);
-            }
-            return;
-        }
-        _ => {}
+    if credit_babel_value(rule.resolution, value, out) {
+        return;
     }
     // A colon marks node: built-ins, Windows drive paths, and URLs, none of
     // which are npm packages.
-    if value.contains(':') {
+    if value.contains(':') || rule.builtins.iter().any(|builtin| builtin == value) {
         return;
     }
-    if rule.builtins.iter().any(|builtin| builtin == value) {
-        return;
-    }
+    credit_non_babel_value(rule, value, out);
+}
 
+fn credit_babel_value(resolution: Resolution, value: &str, out: &mut Vec<String>) -> bool {
+    let resolved = match resolution {
+        Resolution::BabelPreset => fallow_extract::resolve_babel_preset_name(value),
+        Resolution::BabelPlugin => fallow_extract::resolve_babel_plugin_name(value),
+        _ => return false,
+    };
+    if let Some(package) = resolved {
+        push_unique(out, package);
+    }
+    true
+}
+
+fn credit_non_babel_value(rule: &FlagRule, value: &str, out: &mut Vec<String>) {
     let prefix = rule.prefix.as_deref();
     match rule.resolution {
-        Resolution::Prefixed => {
-            if let Some(prefix) = prefix
-                && let Some(package) = prefixed_package(value, prefix)
-            {
-                push_unique(out, package);
-            }
-        }
+        Resolution::Prefixed => credit_prefixed(value, prefix, out),
         Resolution::PrefixedThenBare => {
-            if value.starts_with('@') {
+            if !value.starts_with('@') {
                 // jest-resolve's prefix expansion is not scope-aware; a scoped
                 // value only ever resolves to the scoped package itself.
-                if let Some(package) = verbatim_package(value) {
-                    push_unique(out, package);
-                }
-                return;
+                credit_prefixed(value, prefix, out);
             }
-            if let Some(prefix) = prefix
-                && let Some(package) = prefixed_package(value, prefix)
-            {
-                push_unique(out, package);
-            }
-            if let Some(package) = verbatim_package(value) {
-                push_unique(out, package);
-            }
+            credit_verbatim(value, out);
         }
-        Resolution::RollupPlugin => {
-            credit_rollup_plugin(value, out);
+        Resolution::ScopedPrefixedThenBare => {
+            credit_prefixed(value, prefix, out);
+            credit_verbatim(value, out);
         }
-        Resolution::Verbatim => {
-            if let Some(package) = verbatim_package(value) {
-                push_unique(out, package);
-            }
-        }
+        Resolution::RollupPlugin => credit_rollup_plugin(value, out),
+        Resolution::Verbatim => credit_verbatim(value, out),
         Resolution::BabelPreset | Resolution::BabelPlugin => unreachable!(),
+    }
+}
+
+fn credit_prefixed(value: &str, prefix: Option<&str>, out: &mut Vec<String>) {
+    if let Some(prefix) = prefix
+        && let Some(package) = prefixed_package(value, prefix)
+    {
+        push_unique(out, package);
+    }
+}
+
+fn credit_verbatim(value: &str, out: &mut Vec<String>) {
+    if let Some(package) = verbatim_package(value) {
+        push_unique(out, package);
     }
 }
 
@@ -338,7 +340,7 @@ fn credit_value(rule: &FlagRule, value: &str, out: &mut Vec<String>) {
 /// for bare plugin shorthands. Scoped names, subpath specifiers, and
 /// already-prefixed `rollup-plugin-*` names credit verbatim.
 fn credit_rollup_plugin(value: &str, out: &mut Vec<String>) {
-    if value.starts_with(['.', '/', '\\']) {
+    if value.starts_with(['.', '/', '\\', '{']) || value.contains(['{', '}', '(', ')']) {
         return;
     }
     if value.starts_with('@') || value.contains('/') {
@@ -705,6 +707,13 @@ mod tests {
             ]
         );
         assert!(credits("rollup", "src/index.js --plugin ./local-plugin.js").is_empty());
+        assert!(
+            flag_referenced_packages(
+                "rollup",
+                &["src/index.js", "-p", "{transform(c){return c}}"]
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -712,9 +721,30 @@ mod tests {
         assert_eq!(
             credits(
                 "remark",
-                "README.md --use toc=heading:contents -u @scope/remark-custom --use ./local.js"
+                "README.md --use toc=heading:contents -u @scope/lint -u @scope/remark-custom --use ./local.js"
             ),
-            vec!["remark-toc", "toc", "@scope/remark-custom"]
+            vec![
+                "remark-toc",
+                "toc",
+                "@scope/remark-lint",
+                "@scope/lint",
+                "@scope/remark-custom",
+            ]
+        );
+    }
+
+    #[test]
+    fn postcss_short_flags_and_babel_node_are_credited() {
+        assert_eq!(
+            credits("postcss", "src/a.css -p sugarss -s postcss-scss -t midas"),
+            vec!["sugarss", "postcss-scss", "midas"]
+        );
+        assert_eq!(
+            credits(
+                "babel-node",
+                "--presets @babel/env --plugins @babel/transform-runtime src/index.js"
+            ),
+            vec!["@babel/preset-env", "@babel/plugin-transform-runtime"]
         );
     }
 

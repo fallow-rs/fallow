@@ -8,38 +8,62 @@ use super::{strip_surrounding_quotes, tool_name};
 
 /// Extract package names passed to package-runner `-p` / `--package` flags.
 ///
-/// Only scans tokens after the standalone runner (`npx`, `pnpx`, `bunx`, `vpx`,
-/// `nubx`) or after the exec/dlx subcommand (`exec`, `dlx`, `x`) so earlier
-/// manager flags such as `npm -p` are not mistaken for package names.
+/// Handles both standalone runners (`npx`, `pnpx`, `bunx`, `vpx`, `nubx`) and
+/// package-manager exec/dlx forms (`npm exec`, `pnpm dlx`, `yarn dlx`, `bun x`,
+/// `vp exec`, `nub exec`). For `npm`, `-p` means `--parseable`, so only
+/// `--package` is credited. For `pnpm`, `--package` may appear either before or
+/// after `dlx` (for example `pnpm --package=yo dlx yo`).
 pub(super) fn collect_runner_package_flags(prefix_tokens: &[&str], out: &mut Vec<String>) {
     let Some(&head) = prefix_tokens.first() else {
         return;
     };
     let head = tool_name(head);
-    let mut i = match head {
-        "npx" | "pnpx" | "bunx" | "vpx" | "nubx" => 1,
-        "npm" | "pnpm" | "yarn" | "bun" | "vp" | "nub" => {
+    let (scan_start, short_flag_start) = match head {
+        "npx" | "pnpx" | "bunx" | "vpx" | "nubx" => (1, Some(1)),
+        "npm" => {
+            if !prefix_tokens[1..]
+                .iter()
+                .any(|token| matches!(*token, "exec" | "x"))
+            {
+                return;
+            }
+            // In npm, `-p` is `--parseable`; only `--package` specifies a package.
+            (1, None)
+        }
+        "pnpm" => {
+            let Some(sub_pos) = prefix_tokens[1..]
+                .iter()
+                .position(|token| matches!(*token, "exec" | "dlx"))
+            else {
+                return;
+            };
+            // pnpm documents `--package=<pkg>` before `dlx` as well as `-p`/`--package` after it.
+            (1, Some(sub_pos + 2))
+        }
+        "yarn" | "bun" | "vp" | "nub" => {
             let Some(sub_pos) = prefix_tokens[1..]
                 .iter()
                 .position(|token| matches!(*token, "exec" | "dlx" | "x"))
             else {
                 return;
             };
-            sub_pos + 2
+            (sub_pos + 2, Some(sub_pos + 2))
         }
         _ => return,
     };
+    let mut i = scan_start;
     while i < prefix_tokens.len() {
         let token = prefix_tokens[i];
         if token == "--" {
             break;
         }
-        let raw_value = if matches!(token, "-p" | "--package") {
+        let allow_short = short_flag_start.is_some_and(|start| i >= start);
+        let raw_value = if token == "--package" || (allow_short && token == "-p") {
             i += 2;
             prefix_tokens.get(i - 1).copied()
         } else if let Some(val) = token
             .strip_prefix("--package=")
-            .or_else(|| token.strip_prefix("-p="))
+            .or_else(|| allow_short.then(|| token.strip_prefix("-p=")).flatten())
         {
             i += 1;
             Some(val)
@@ -114,7 +138,17 @@ mod tests {
                 vec!["@scope/cli"],
             ),
             (
-                "npm exec -p tsx@4 -- tsx scripts/run.ts",
+                "pnpm --package=yo --package=generator-webapp dlx yo webapp",
+                "yo",
+                vec!["yo", "generator-webapp"],
+            ),
+            (
+                "npm exec --package tsx@4 -- tsx scripts/run.ts",
+                "tsx",
+                vec!["tsx"],
+            ),
+            (
+                "npm --package=tsx@4 exec -- tsx scripts/run.ts",
                 "tsx",
                 vec!["tsx"],
             ),
@@ -156,11 +190,18 @@ mod tests {
     }
 
     #[test]
-    fn pre_subcommand_npm_parseable_flag_is_not_credited() {
-        let cmds = parse_script("npm -p exec eslint src");
-        assert!(
-            cmds.iter().all(|cmd| cmd.flag_packages.is_empty()),
-            "pre-subcommand -p must not be credited as a package: {cmds:?}"
-        );
+    fn npm_parseable_flag_is_not_credited_before_or_after_exec() {
+        for script in ["npm -p exec eslint src", "npm exec -p eslint src"] {
+            let cmds = parse_script(script);
+            assert_eq!(
+                cmds.first().map(|cmd| cmd.binary.as_str()),
+                Some("eslint"),
+                "npm -p is --parseable, not --package, in `{script}`: {cmds:?}"
+            );
+            assert!(
+                cmds.iter().all(|cmd| cmd.flag_packages.is_empty()),
+                "npm -p must not be credited as a package in `{script}`: {cmds:?}"
+            );
+        }
     }
 }

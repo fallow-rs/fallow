@@ -198,7 +198,7 @@ postcss-cli loads each `--use` value as a plugin package verbatim
 
 [[flag-credit]]
 binaries = ["postcss"]
-flags = ["--parser", "--syntax", "--stringifier"]
+flags = ["--parser", "-p", "--syntax", "-s", "--stringifier", "-t"]
 resolution = "verbatim"
 notes = """
 postcss-cli loads custom parsers, syntaxes, and stringifiers verbatim
@@ -208,22 +208,22 @@ postcss-cli loads custom parsers, syntaxes, and stringifiers verbatim
 # ── babel ─────────────────────────────────────────────────────────────────
 
 [[flag-credit]]
-binaries = ["babel"]
+binaries = ["babel", "babel-node"]
 flags = ["--presets"]
 resolution = "babel-preset"
 notes = """
-@babel/cli resolves comma-separated `--presets` values through Babel's
-`standardizeName` (`@babel/env` -> `@babel/preset-env`, `react` ->
+@babel/cli and @babel/node resolve comma-separated `--presets` values through
+Babel's `standardizeName` (`@babel/env` -> `@babel/preset-env`, `react` ->
 `babel-preset-react`, `module:foo` -> `foo`).
 """
 
 [[flag-credit]]
-binaries = ["babel"]
+binaries = ["babel", "babel-node"]
 flags = ["--plugins"]
 resolution = "babel-plugin"
 notes = """
-@babel/cli resolves comma-separated `--plugins` values through Babel's
-`standardizeName` (`@babel/transform-runtime` ->
+@babel/cli and @babel/node resolve comma-separated `--plugins` values through
+Babel's `standardizeName` (`@babel/transform-runtime` ->
 `@babel/plugin-transform-runtime`).
 """
 
@@ -297,9 +297,10 @@ Rollup CLI resolves short plugin names against `@rollup/plugin-<name>`,
 [[flag-credit]]
 binaries = ["remark"]
 flags = ["--use", "-u"]
-resolution = "prefixed-then-bare"
+resolution = "scoped-prefixed-then-bare"
 prefix = "remark"
 notes = """
-remark-cli loads `--use` plugins by trying `remark-<name>` and then the bare
-package name, and accepts `=<options>` suffixes.
+remark-cli loads `--use` plugins via load-plugin by trying `remark-<name>` (or
+`@scope/remark-<name>` for scoped shorthands) and then the bare package name,
+and accepts `=<options>` suffixes.
 """
