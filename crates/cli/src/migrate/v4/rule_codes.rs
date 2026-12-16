@@ -65,6 +65,45 @@ pub(super) fn correct_rules(
 pub(super) fn pin_severities(config: &mut Value, effective: &Value) -> Result<(), String> {
     let rules = super::config::section(config, "rules")?;
     let explicit = explicit_v4_rules(rules, &effective["rules"])?;
+    for (code, severity) in implicit_defaults(&explicit)? {
+        rules.entry(code).or_insert(severity);
+    }
+    Ok(())
+}
+
+pub(super) fn note_lower_defaults(rules: &Value, notes: &mut Vec<String>) -> Result<(), String> {
+    let explicit = explicit_v4_rules(&Object::new(), rules)?;
+    // The v3 bridge and v4 must compare against the same target defaults.
+    let v4: Object = serde_json::from_str(include_str!("v4-defaults.json"))
+        .map_err(|error| error.to_string())?;
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    for (code, severity) in implicit_defaults(&explicit)? {
+        match (severity.as_str(), v4.get(&code).and_then(Value::as_str)) {
+            (Some("error"), Some("warn" | "off")) => errors.push(code),
+            (Some("warn"), Some("off")) => warnings.push(code),
+            _ => {}
+        }
+    }
+    if !errors.is_empty() {
+        errors.sort_unstable();
+        notes.push(format!(
+            "V4 lowers the default severity for {}. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults.",
+            errors.join(", ")
+        ));
+    }
+    if !warnings.is_empty() {
+        warnings.sort_unstable();
+        notes.push(format!(
+            "V4 disables {} by default. Set the severity to warn or use --preserve-v3-defaults to keep these warnings.",
+            warnings.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+fn implicit_defaults(explicit: &Value) -> Result<Object, String> {
+    let mut implicit = Object::new();
     // The target binary can have different rule defaults.
     let defaults: Object = serde_json::from_str(include_str!("v3-defaults.json"))
         .map_err(|error| error.to_string())?;
@@ -88,9 +127,9 @@ pub(super) fn pin_severities(config: &mut Value, effective: &Value) -> Result<()
             if explicit.get(target).is_none()
                 && !group_member_codes(target).any(|member| explicit.get(member).is_some())
             {
-                rules.entry(target).or_insert_with(|| severity.clone());
+                implicit.entry(target).or_insert_with(|| severity.clone());
             }
         }
     }
-    Ok(())
+    Ok(implicit)
 }

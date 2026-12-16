@@ -76,3 +76,20 @@ fn manifest_names_select_exactly_one_rule() {
         );
     }
 }
+
+#[test]
+fn migration_v4_defaults_match_the_rule_registry() {
+    let snapshot: serde_json::Value =
+        serde_json::from_str(include_str!("../migrate/v4/v4-defaults.json")).unwrap();
+    let defaults: serde_json::Value = super::rules_schema()
+        .into_iter()
+        .filter(|row| row["default_severity"].is_string())
+        .map(|row| {
+            (
+                row["id"].as_str().unwrap().to_owned(),
+                row["default_severity"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(snapshot, defaults);
+}

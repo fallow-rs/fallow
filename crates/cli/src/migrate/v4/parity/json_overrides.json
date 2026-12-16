@@ -48,7 +48,7 @@
         "Migrated security.categories.exclude to per-code `\"off\"` entries under `rules`.",
         "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` plus the included sink codes).",
         "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
-        "Rule defaults can change in v4. Use --preserve-v3-defaults to keep v3 defaults.",
+        "V4 lowers the default severity for boundary-call-violation, boundary-coverage, boundary-violation, duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4.",
         "src/index.ts: 1 suppression comment to update."
       ],

@@ -175,6 +175,8 @@ fn plan_without_config(
         plan.notes.push(promoted::DEPRECATED_NOTE.into());
         let content = serde_json::to_string_pretty(&defaults).map_err(|e| e.to_string())?;
         plan.create(PathBuf::from(".fallowrc.json"), format!("{content}\n"))?;
+    } else {
+        rule_codes::note_lower_defaults(&Value::Null, &mut plan.notes)?;
     }
     add_regressions(&mut plan, regression)?;
     invocation_files::add(
@@ -238,6 +240,9 @@ fn plan(
         }
         let original = merged.clone();
         config::upgrade(&mut merged, &original, preserve, &mut Vec::new())?;
+    }
+    if !preserve {
+        rule_codes::note_lower_defaults(&merged["rules"], &mut plan.notes)?;
     }
     // The resolver has already applied the parent configs.
     merged

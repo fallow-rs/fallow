@@ -68,3 +68,43 @@ fn shared_migration_uses_the_adapter_for_branch_specific_apis() {
         }
     }
 }
+
+#[test]
+fn downgrade_note_uses_project_rules_after_inheritance_and_renames() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("base.json"),
+        r#"{"rules":{"complexity":"error","unused-enum-member":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{
+            "extends":"./base.json",
+            "rules":{"duplicate-exports":"off","route-collision":"warn"},
+            "overrides":[{"files":["tests/**"],"rules":{"unresolved-import":"off"}}]
+        }"#,
+    )
+    .unwrap();
+
+    let preview = plan(root, None, None, false).unwrap();
+    let note = preview
+        .notes
+        .iter()
+        .find(|note| note.contains("unresolved-import"))
+        .unwrap();
+    for code in [
+        "high-cyclomatic-complexity",
+        "long-file",
+        "unused-enum-member",
+        "duplicate-export",
+        "route-collision",
+    ] {
+        assert!(!note.contains(code), "{note}");
+    }
+    preview.apply().unwrap();
+    let second = plan(root, None, None, false).unwrap();
+    assert!(second.changes().is_empty());
+    assert!(second.notes.contains(note));
+}
