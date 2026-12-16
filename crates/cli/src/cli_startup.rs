@@ -181,9 +181,9 @@ fn validate_input_flags(
     // `prune` applies the same policy every audit applies and defaults to cwd.
     if matches!(
         &cli.command,
-        Some(Command::Cache {
+        Some(Command::Config(crate::cli_args::ConfigCli::Cache {
             subcommand: crate::CacheCli::Clear { .. }
-        })
+        }))
     ) && cli.root.is_none()
     {
         return Err(validation_failure(
@@ -1220,9 +1220,9 @@ fn global_filter_error(cli: &Cli) -> Option<&'static str> {
     if (!cli.only.is_empty() || !cli.skip.is_empty()) && cli.command.is_some() {
         if matches!(
             cli.command,
-            Some(Command::Baselines {
+            Some(Command::Config(crate::cli_args::ConfigCli::Baselines {
                 subcommand: crate::cli_args::BaselinesCli::Prune { .. }
-            })
+            }))
         ) && !cli.only.is_empty()
             && cli.skip.is_empty()
         {

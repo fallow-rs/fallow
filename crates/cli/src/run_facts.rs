@@ -397,9 +397,9 @@ pub fn telemetry_workflow_for_command(
             | Command::Hooks(_)
             | Command::Setup(crate::cli_args::SetupCli::Hooks { .. })
             | Command::Setup(crate::cli_args::SetupCli::Agent { .. })
-            | Command::PluginCheck
-            | Command::RulePack { .. }
-            | Command::Config(_)
+            | Command::Config(crate::cli_args::ConfigCli::Plugins)
+            | Command::Config(crate::cli_args::ConfigCli::RulePack { .. })
+            | Command::Config(crate::cli_args::ConfigCli::Show(_))
             | Command::Setup(crate::cli_args::SetupCli::Recommend)
             | Command::Setup(crate::cli_args::SetupCli::CiTemplate { .. })
             | Command::Migrate(_)
@@ -408,8 +408,8 @@ pub fn telemetry_workflow_for_command(
             | Command::Schema(crate::schema::SchemaArgs {
                 target: Some(_), ..
             })
-            | Command::Cache { .. }
-            | Command::Baselines { .. },
+            | Command::Config(crate::cli_args::ConfigCli::Cache { .. })
+            | Command::Config(crate::cli_args::ConfigCli::Baselines { .. }),
         ) => telemetry::Workflow::Setup,
     }
 }

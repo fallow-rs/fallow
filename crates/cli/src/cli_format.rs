@@ -193,10 +193,13 @@ fn resolve_command_output(cli: &Cli, selected: OutputFormat) -> OutputFormat {
     match cli.command.as_ref() {
         Some(
             Command::Schema(_)
-            | Command::RulePack {
+            | Command::Config(crate::cli_args::ConfigCli::RulePack {
                 subcommand: RulePackCli::Schema,
-            }
-            | Command::Config(crate::cli_args::ConfigArgs { path: false, .. }),
+            })
+            | Command::Config(crate::cli_args::ConfigCli::Show(crate::cli_args::ConfigArgs {
+                path: false,
+                ..
+            })),
         ) => OutputFormat::Json,
         Some(Command::Runtime(command)) if command.force_json() => OutputFormat::Json,
         _ => selected,
@@ -212,11 +215,11 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
     match cli.command.as_ref() {
         Some(
             Command::Schema(_)
-            | Command::RulePack {
+            | Command::Config(crate::cli_args::ConfigCli::RulePack {
                 subcommand: RulePackCli::Schema,
-            },
+            }),
         ) => true,
-        Some(Command::Config(args)) => !args.path,
+        Some(Command::Config(crate::cli_args::ConfigCli::Show(args))) => !args.path,
         Some(Command::Migrate(args)) if args.upgrade.is_none() => false,
         Some(Command::Runtime(command)) => command
             .payload_json()

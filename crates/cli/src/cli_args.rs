@@ -147,38 +147,12 @@ pub enum Command {
     /// `fallow hooks install --target git`.
     Init(Box<InitArgs>),
 
-    /// Dry-run external plugins and report what each activates and seeds.
-    PluginCheck,
-
-    /// Manage declarative rule packs (policy-as-code).
-    RulePack {
-        #[command(subcommand)]
-        subcommand: RulePackCli,
-    },
-
     /// Show which architecture rules apply to files before editing them.
     Guard {
         /// File paths to check (root-relative or absolute; files do not need to exist yet).
         #[arg(required = true, num_args = 1..)]
         files: Vec<String>,
     },
-
-    /// Show the resolved config and which config file was loaded.
-    ///
-    /// Searches upward from the project root for `.fallowrc.json`,
-    /// `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`, resolves `extends`,
-    /// and prints the final config as JSON. Pass `--path` to print only the
-    /// config file path (exits with code 3 if no config file exists). The
-    /// default view always exits 0, printing effective defaults on zero-config
-    /// projects.
-    ///
-    /// Within one directory, precedence is `.fallowrc.json`, then
-    /// `.fallowrc.jsonc`, then `fallow.toml`, then `.fallow.toml`, walking up
-    /// to the workspace root. Both `.fallowrc.json` and `.fallowrc.jsonc`
-    /// accept comments and trailing commas. If two config files exist in the
-    /// same directory, Fallow loads the higher-precedence file and warns on
-    /// stderr about the ignored file.
-    Config(ConfigArgs),
 
     /// List discovered entry points, files, plugins, boundaries, workspaces,
     /// startup import weight, and the tests that a diff affects.
@@ -263,18 +237,6 @@ pub enum Command {
     /// `--dead-code-baseline`, `--health-baseline`, and `--duplication-baseline`
     /// instead because each analysis uses its own baseline format.
     Audit(Box<AuditArgs>),
-
-    /// Maintain reusable audit base-snapshot caches.
-    Cache {
-        #[command(subcommand)]
-        subcommand: CacheCli,
-    },
-
-    /// Maintain committed baseline files configured in the project.
-    Baselines {
-        #[command(subcommand)]
-        subcommand: BaselinesCli,
-    },
 
     /// List the top structural decisions introduced by a change, each framed as
     /// a review question with a suggested reviewer domain.
@@ -388,6 +350,51 @@ pub enum Command {
 
     #[command(hide = true, subcommand)]
     Hooks(crate::cli_hooks::GateCli),
+
+    /// Show configuration and manage plugins, rule packs, baselines and caches.
+    #[command(subcommand)]
+    Config(ConfigCli),
+}
+
+#[derive(Subcommand)]
+pub enum ConfigCli {
+    /// Show the resolved config and which config file was loaded.
+    ///
+    /// Searches upward from the project root for `.fallowrc.json`,
+    /// `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`, resolves `extends`,
+    /// and prints the final config as JSON. Pass `--path` to print only the
+    /// config file path (exits with code 3 if no config file exists). The
+    /// default view always exits 0, printing effective defaults on zero-config
+    /// projects.
+    ///
+    /// Within one directory, precedence is `.fallowrc.json`, then
+    /// `.fallowrc.jsonc`, then `fallow.toml`, then `.fallow.toml`, walking up
+    /// to the workspace root. Both `.fallowrc.json` and `.fallowrc.jsonc`
+    /// accept comments and trailing commas. If two config files exist in the
+    /// same directory, Fallow loads the higher-precedence file and warns on
+    /// stderr about the ignored file.
+    Show(ConfigArgs),
+
+    /// Dry-run external plugins and report what each activates and seeds.
+    Plugins,
+
+    /// Manage declarative rule packs (policy-as-code).
+    RulePack {
+        #[command(subcommand)]
+        subcommand: RulePackCli,
+    },
+
+    /// Maintain committed baseline files configured in the project.
+    Baselines {
+        #[command(subcommand)]
+        subcommand: BaselinesCli,
+    },
+
+    /// Maintain reusable audit base-snapshot caches.
+    Cache {
+        #[command(subcommand)]
+        subcommand: CacheCli,
+    },
 }
 
 #[derive(Subcommand)]

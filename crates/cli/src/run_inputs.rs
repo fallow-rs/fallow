@@ -157,9 +157,9 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
         // A baseline file names its analysis, so the run executes each
         // analysis also when the config turns it off. Prune then runs only
         // the analyses of its target files.
-        Command::Baselines {
+        Command::Config(crate::cli_args::ConfigCli::Baselines {
             subcommand: BaselinesCli::Prune { .. },
-        } => CommandRoute::new(
+        }) => CommandRoute::new(
             Kind::BaselinesPrune,
             every_analysis_named("baselines prune"),
             Full,
@@ -187,7 +187,9 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
             };
             CommandRoute::single(kind, DeadCode, production)
         }
-        Command::Config(args) if args.resolved => config_view_route(args),
+        Command::Config(crate::cli_args::ConfigCli::Show(args)) if args.resolved => {
+            config_view_route(args)
+        }
         _ => return None,
     };
     Some(route)
@@ -240,12 +242,12 @@ const fn config_only_kind(command: &Command) -> Option<CommandKind> {
         Command::Security(_) => CommandKind::Security,
         Command::Runtime(cmd) => return cmd.kind(),
         Command::Guard { .. } => CommandKind::Guard,
-        Command::RulePack {
+        Command::Config(crate::cli_args::ConfigCli::RulePack {
             subcommand: RulePackCli::List | RulePackCli::Test { .. },
-        } => CommandKind::RulePack,
+        }) => CommandKind::RulePack,
         Command::Mutation { .. } => CommandKind::Mutation,
         Command::SimilarCode { .. } => CommandKind::SimilarCode,
-        Command::PluginCheck => CommandKind::PluginCheck,
+        Command::Config(crate::cli_args::ConfigCli::Plugins) => CommandKind::PluginCheck,
         Command::Doctor => CommandKind::Doctor,
         _ => return None,
     };
@@ -270,7 +272,7 @@ const fn per_analysis_flags(cli: &Cli) -> [bool; 3] {
             args.production_health,
             args.production_duplication,
         ],
-        Some(Command::Config(args)) => [
+        Some(Command::Config(crate::cli_args::ConfigCli::Show(args))) => [
             args.production_dead_code,
             args.production_health,
             args.production_duplication,

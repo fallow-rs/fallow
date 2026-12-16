@@ -176,13 +176,19 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             dispatch_agent_command(dispatch, subcommand)
         }
         Command::Connect(command) => crate::ext_dispatch::dispatch_connect(command, dispatch),
-        Command::PluginCheck => plugin_check::run_plugin_check(dispatch),
-        Command::RulePack { subcommand } => dispatch_rule_pack_command(dispatch, subcommand),
+        Command::Config(crate::cli_args::ConfigCli::Plugins) => {
+            plugin_check::run_plugin_check(dispatch)
+        }
+        Command::Config(crate::cli_args::ConfigCli::RulePack { subcommand }) => {
+            dispatch_rule_pack_command(dispatch, subcommand)
+        }
         Command::Guard { files } => dispatch_guard_command(dispatch, &files),
         Command::Setup(crate::cli_args::SetupCli::CiTemplate { subcommand }) => {
             dispatch_ci_template_command(subcommand)
         }
-        Command::Config(args) => config::run_config_command(dispatch, &args),
+        Command::Config(crate::cli_args::ConfigCli::Show(args)) => {
+            config::run_config_command(dispatch, &args)
+        }
         Command::Setup(crate::cli_args::SetupCli::Recommend) => {
             onboarding::run_recommend(root, output, dispatch.json_style)
         }
@@ -218,8 +224,12 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             explain::run_explain(&rule.join(" "), output, dispatch.json_style)
         }
         Command::Audit(args) => dispatch_audit_command(*args, dispatch),
-        Command::Cache { subcommand } => cache::run(dispatch, &subcommand),
-        Command::Baselines { subcommand } => dispatch_baselines_command(dispatch, &subcommand),
+        Command::Config(crate::cli_args::ConfigCli::Cache { subcommand }) => {
+            cache::run(dispatch, &subcommand)
+        }
+        Command::Config(crate::cli_args::ConfigCli::Baselines { subcommand }) => {
+            dispatch_baselines_command(dispatch, &subcommand)
+        }
         Command::DecisionSurface { max_decisions } => {
             dispatch_decision_surface(dispatch, max_decisions)
         }
