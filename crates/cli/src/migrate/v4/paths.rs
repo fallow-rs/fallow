@@ -156,6 +156,7 @@ impl Row {
     reason = "The v3.59 parser uses this side of the shared table"
 )]
 pub(crate) fn reverse(words: &[&str]) -> Option<(usize, Vec<&'static str>)> {
+    let words = words.split(|word| *word == "--").next()?;
     let mut best = None;
     for row in ROWS {
         let count = row.new.split_ascii_whitespace().count();
@@ -200,6 +201,17 @@ mod tests {
         assert!(reverse(&["rule-pack-schema"]).is_none());
         assert!(reverse(&["project", "workspaces-extra"]).is_none());
         assert!(reverse(&["hooks", "gate-runtime", "probe"]).is_none());
+    }
+
+    #[test]
+    fn reverse_skips_gate_runtime_and_paths_after_the_separator() {
+        assert!(reverse(&["hooks", "gate-runtime"]).is_none());
+        assert!(reverse(&["--", "project", "workspaces"]).is_none());
+        assert!(reverse(&["project", "--", "info"]).is_none());
+        assert_eq!(
+            reverse(&["config", "cache", "--", "clear"]),
+            Some((2, vec!["audit-cache"]))
+        );
     }
 
     fn check_path(old: &str, new: &str, child: Option<(&str, &str)>) {

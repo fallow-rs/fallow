@@ -93,12 +93,21 @@ exit 1
 /// probe can let a commit through without a report.
 #[test]
 fn gate_runtime_keeps_the_installed_protocol_silent() {
+    let root = tempfile::tempdir().unwrap();
     for (operation, input, expected) in [
         ("probe", "", "fallow-gate-json-v1\n"),
+        ("input", "{}", "\0\0"),
         ("report", r#"{"verdict":"fail"}"#, "fail\0false\0\0"),
     ] {
         let mut child = Command::new(crate::common::fallow_bin())
             .args(["hooks", "gate-runtime", operation])
+            .current_dir(root.path())
+            .env("HOME", root.path())
+            .env("CLAUDE_CONFIG_DIR", root.path())
+            .env("CLAUDECODE", "1")
+            .env_remove("CI")
+            .env_remove("GITHUB_ACTIONS")
+            .env_remove("FALLOW_CLAUDE_CODE_HINT")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

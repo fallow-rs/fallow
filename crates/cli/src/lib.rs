@@ -445,6 +445,12 @@ fn run_command() -> ExitCode {
     if let Some(code) = dispatch_before_analysis(&mut cli, &fmt, rejected_option.as_deref()) {
         return code;
     }
+    // The installed gate reads a byte protocol. No run notice may follow it.
+    if matches!(cli.command, Some(Command::Hooks(_)))
+        && let Some(Command::Hooks(gate)) = cli.command.take()
+    {
+        return cli_hooks::run_gate(gate);
+    }
     if is_impact_statusline(&cli) {
         let (root, _) = match validate_inputs(&cli, fmt.output, fmt.json_style) {
             Ok(validated) => validated,

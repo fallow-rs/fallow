@@ -638,7 +638,9 @@ fn parse_host_args(
     let mut tokens = argv.iter().map(|arg| arg.to_string_lossy().into_owned());
     let (first, help) = command_token(&mut tokens).unzip();
     let start = argv.len() - tokens.len() - usize::from(first.is_some());
-    if let Some(message) = removed_command(&argv, start, help == Some(true)) {
+    if first.is_some()
+        && let Some(message) = removed_command(&argv, start, help == Some(true))
+    {
         return Err(clap::Error::raw(
             clap::error::ErrorKind::InvalidSubcommand,
             message,
@@ -1465,6 +1467,27 @@ mod tests {
         );
         let paths = ["fallow", "--", "path", "example"];
         assert!(parse_host_args(paths.map(Into::into).to_vec(), &commands).is_err());
+    }
+
+    #[test]
+    fn retired_words_in_paths_are_not_commands() {
+        for name in ["hooks", "list", "impact", "agent", "workspaces", "check"] {
+            for prefix in ["fallow --", "fallow --format json --"] {
+                let args = prefix
+                    .split_whitespace()
+                    .chain([name])
+                    .map(Into::into)
+                    .collect();
+                let parsed = parse_host_args(args, &[]).unwrap();
+                assert!(parsed.cli.command.is_none());
+                assert_eq!(parsed.cli.path.as_deref(), Some(Path::new(name)));
+            }
+        }
+        for args in ["fallow dead-code -- list", "fallow project info hooks"] {
+            let parsed =
+                parse_host_args(args.split_whitespace().map(Into::into).collect(), &[]).unwrap();
+            assert!(parsed.cli.command.is_some());
+        }
     }
 
     #[test]
