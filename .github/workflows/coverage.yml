@@ -87,13 +87,57 @@ jobs:
           tool: cargo-llvm-cov
 
       - name: Build CLI binary for e2e tests
-        run: cargo build -p fallow-cli
+        run: |
+          echo "Disk space before CLI build:"
+          df -h "$GITHUB_WORKSPACE"
+          cargo build -p fallow-cli
+          echo "Disk space after CLI build:"
+          df -h "$GITHUB_WORKSPACE"
 
       - name: Run tests with coverage
         env:
           FALLOW_BIN: ${{ github.workspace }}/target/debug/fallow
+          # Pool raw profiles in 8 files per binary signature instead of one file per PID.
+          # Without pooling, spawned test processes exhaust runner disk space.
+          LLVM_PROFILE_FILE_NAME: fallow-%8m.profraw
         run: |
           mkdir -p coverage
+          echo "Disk space before coverage run:"
+          df -h "$GITHUB_WORKSPACE"
+
+          min_avail_file=$(mktemp)
+          cleanup_disk_monitor() {
+            status=$?
+            if [ -n "${disk_mon_pid:-}" ]; then
+              kill "$disk_mon_pid" 2>/dev/null || true
+              wait "$disk_mon_pid" 2>/dev/null || true
+            fi
+            echo "Disk space after coverage run:"
+            df -h "$GITHUB_WORKSPACE" || true
+            if [ -s "$min_avail_file" ]; then
+              awk 'NR == 1 || $1 < min { min = $1 } END { if (NR > 0) printf "Minimum free disk space during coverage run: %.2f GiB\n", min / 1048576 }' "$min_avail_file" || true
+            fi
+            rm -f "$min_avail_file" || true
+            if [ -d target/llvm-cov-target ]; then
+              find target/llvm-cov-target -maxdepth 1 -name '*.profraw' -exec du -k {} + 2>/dev/null | \
+                awk '{sum += $1; count += 1} END { if (count > 0) printf "Raw profile files: %d (%.1f MiB total)\n", count, sum / 1024 }' || true
+            fi
+            return "$status"
+          }
+          trap cleanup_disk_monitor EXIT
+
+          (
+            sleep_pid=""
+            trap 'if [ -n "$sleep_pid" ]; then kill "$sleep_pid" 2>/dev/null || true; fi; exit 0' TERM
+            while true; do
+              df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}' >> "$min_avail_file" 2>/dev/null || true
+              sleep 15 &
+              sleep_pid=$!
+              wait "$sleep_pid" 2>/dev/null || true
+            done
+          ) </dev/null >/dev/null 2>&1 &
+          disk_mon_pid=$!
+
           cargo llvm-cov --workspace --lcov --output-path coverage/lcov.info
 
       - name: Compute coverage
