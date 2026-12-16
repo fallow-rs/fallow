@@ -460,15 +460,11 @@ fn is_audit(tokens: &[Token<'_>]) -> bool {
     first_subcommand(tokens).is_some_and(|index| tokens[index].text == "audit")
 }
 
-fn explicit_audit_policy(tokens: &[Token<'_>]) -> bool {
-    tokens.iter().any(|token| {
-        matches!(
-            token.text,
-            "--fail-on-warnings"
-                | "--no-fail-on-warnings"
-                | "--fail-on-findings"
-                | "--no-fail-on-findings"
-        )
+fn explicit_audit_policy(tokens: &[Token<'_>]) -> Option<bool> {
+    tokens.iter().find_map(|token| match token.text {
+        "--fail-on-warnings" | "--fail-on-findings" => Some(true),
+        "--no-fail-on-warnings" | "--no-fail-on-findings" => Some(false),
+        _ => None,
     })
 }
 
@@ -492,15 +488,20 @@ fn ci_output_flags(tokens: &[Token<'_>]) -> &'static str {
 
 fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change> {
     let audit = is_audit(tokens);
-    let keep_verdict = audit && (preserve || explicit_audit_policy(tokens));
+    let policy = explicit_audit_policy(tokens);
+    // Version 3.59 keeps the v3 verdict for `--ci`. Pin the warning policy
+    // once, even if the command also contains `--fail-on-issues`.
+    let drop_issues =
+        audit && (preserve || policy.is_some() || tokens.iter().any(|token| token.text == "--ci"));
     let mut changes = Vec::new();
     for token in tokens {
         let (flag, rest) = token
             .text
             .split_at(token.text.find('=').unwrap_or(token.text.len()));
         let replacement = match flag {
-            "--fail-on-issues" if keep_verdict => "",
-            "--ci" if keep_verdict => ci_output_flags(tokens),
+            "--fail-on-issues" if drop_issues => "",
+            "--ci" if audit && (preserve || policy == Some(false)) => ci_output_flags(tokens),
+            "--ci" if audit && policy.is_none() => "--ci --fail-on-findings",
             "--fail-on-issues" => "--fail-on-findings",
             "--fail-on-warnings" if audit => "--fail-on-findings",
             "--no-fail-on-warnings" if audit => "--no-fail-on-findings",
@@ -798,8 +799,7 @@ fn variable_launcher_with_old_flags(line: &str, tokens: &[Token<'_>], preserve: 
     };
     let args = options_part(&tokens[launcher + 1..]);
     command_position(&tokens[..launcher])
-        && ((is_audit(args) && args.iter().any(|arg| arg.text == "--ci"))
-            || invocation_changes(line, args, preserve).is_ok_and(|changes| !changes.is_empty()))
+        && invocation_changes(line, args, preserve).is_ok_and(|changes| !changes.is_empty())
 }
 
 /// Whether a package-manager call passes old Fallow flags after `--`, as in
@@ -827,7 +827,7 @@ fn forwards_old_flags(tokens: &[Token<'_>]) -> bool {
 }
 
 fn audit_notices(options: &[Token<'_>], preserve: bool, notices: &mut Vec<String>) {
-    if preserve || !is_audit(options) || explicit_audit_policy(options) {
+    if preserve || !is_audit(options) || explicit_audit_policy(options).is_some() {
         return;
     }
     for arg in options {
@@ -1055,6 +1055,36 @@ mod tests {
             let rewrite = rewrite_command(line);
             assert_eq!(rewrite.text, None, "{line}");
             assert_eq!(rewrite.skipped.len(), 1, "{line}");
+        }
+    }
+
+    #[test]
+    fn audit_ci_pins_the_verdict_once_on_both_versions() {
+        for (old, new) in [
+            ("fallow audit --ci", "fallow audit --ci --fail-on-findings"),
+            (
+                "fallow --ci audit --format json",
+                "fallow --ci --fail-on-findings audit --format json",
+            ),
+            (
+                "fallow audit --fail-on-issues --ci",
+                "fallow audit --ci --fail-on-findings",
+            ),
+            (
+                "fallow audit --ci --fail-on-warnings",
+                "fallow audit --ci --fail-on-findings",
+            ),
+            (
+                "fallow audit --ci --no-fail-on-warnings",
+                "fallow audit --format sarif --quiet --no-fail-on-findings",
+            ),
+        ] {
+            let first = super::rewrite_command_for_migration(old, false);
+            assert_eq!(first.text.as_deref(), Some(new));
+            assert_eq!(
+                super::rewrite_command_for_migration(new, false),
+                Rewrite::default()
+            );
         }
     }
 

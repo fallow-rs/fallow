@@ -195,6 +195,8 @@ With `--no-findings-gate`, a failed verdict has `enforced: false`.
 Run `fallow migrate v4` to update config files and scripts. In v3,
 `fallow audit` ignored the warning policy of `--fail-on-issues` and `--ci`.
 The migration warns that these commands can now fail on counted warnings.
+By default it adds `--fail-on-findings` to `audit --ci` so that 3.59 and v4
+use the same verdict. The `--ci` flag keeps its output defaults.
 With `--preserve-v3-defaults`, it removes `--fail-on-issues` from audit
 and replaces `--ci` with `--format sarif --quiet`.
 

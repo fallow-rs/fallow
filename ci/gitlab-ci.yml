@@ -106,7 +106,9 @@ variables:
   FALLOW_CONFIG: ""             # Path to .fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml
   FALLOW_PRODUCTION: ""                # "true"/"false" enables production for every analysis. Empty uses the config file.
   FALLOW_REPORT_ONLY: "false"    # Pass --report-only. Input and execution errors still fail.
-  FALLOW_FAIL_ON_FINDINGS: "false" # Pass --fail-on-findings. For audit, fail on counted warnings.
+  # "true" passes --fail-on-findings. For audit, this fails the verdict on counted warnings.
+  # "false" passes no flag, so audit.failOnFindings: true in the config still applies.
+  FALLOW_FAIL_ON_FINDINGS: "false"
   FALLOW_FINDINGS_GATE: "true" # Set false to disable the default findings gates. Other gates stay active.
   FALLOW_MIN_SEVERITY: ""       # Minimum severity for complexity findings. Use moderate, high or critical.
   FALLOW_MIN_SCORE: ""          # Minimum health score from 0 to 100. If you also set FALLOW_MIN_SEVERITY, either gate can fail the job.
