@@ -31,7 +31,7 @@ use crate::semantic::{
     SemanticCandidateDecision, SemanticCandidateDecisionKind, SemanticCompleteness,
 };
 
-/// Shared note for the `duplicate-exports` fix action. This const is the
+/// Shared note for the `duplicate-export` fix action. This const is the
 /// single source of truth: `crates/cli/src/report/shared.rs` aliases it for
 /// the human report.
 pub const NAMESPACE_BARREL_HINT: &str = "If every location is the sole `index.*` of its directory, this is likely an intentional namespace-barrel API. Prefer adding these files to `ignoreExports` over removing exports.";
@@ -43,7 +43,7 @@ pub const IGNORE_EXPORTS_VALUE_SCHEMA: &str =
     "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json#/properties/ignoreExports";
 
 /// JSON Schema fragment URL for the `ignoreCatalogReferences` rule items
-/// referenced by `add-to-config` actions on `unresolved-catalog-references`.
+/// referenced by `add-to-config` actions on `unresolved-catalog-reference`.
 const IGNORE_CATALOG_REFERENCES_VALUE_SCHEMA: &str = "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json#/properties/ignoreCatalogReferences/items";
 
 /// JSON Schema fragment URL for the `ignoreDependencyOverrides` rule items

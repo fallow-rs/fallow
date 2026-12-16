@@ -9,7 +9,7 @@ use super::*;
 pub enum SuppressionOrigin {
     /// A `// fallow-ignore-next-line` or `// fallow-ignore-file` comment.
     Comment {
-        /// The rule token from the comment (e.g., "unused-exports"), or None for blanket.
+        /// The rule token from the comment (e.g., "unused-export"), or None for blanket.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finding_kind: Option<String>,
         /// Human-authored reason after `--`, when present.

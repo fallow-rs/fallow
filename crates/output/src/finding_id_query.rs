@@ -44,7 +44,7 @@ pub enum FindingIdQueryReason {
     /// therefore never gets a conclusive answer.
     Production,
     /// `--include-entry-exports` or the `includeEntryExports` config key. It
-    /// changes which exports `unused-exports` reports.
+    /// changes which exports `unused-export` reports.
     IncludeEntryExports,
     /// `--baseline`: the run hides the findings the baseline lists.
     Baseline,

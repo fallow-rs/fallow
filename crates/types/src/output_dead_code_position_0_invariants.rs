@@ -432,7 +432,7 @@ fn duplicate_exports_position_0_is_add_to_config_not_remove_duplicate() {
     );
 }
 
-/// Invariant: a duplicate-exports finding with empty `locations`
+/// Invariant: a duplicate-export finding with empty `locations`
 /// degenerate input drops the `add-to-config` action entirely, so
 /// position 0 falls through to `remove-duplicate`. Documents the
 /// degenerate-case contract.

@@ -2209,7 +2209,7 @@ export type EffectiveSeverity = ("error" | "warn")
  *
  * Current per-instance flips:
  *
- * - `remove-catalog-entry` (`unused-catalog-entries`): `true` only when the
+ * - `remove-catalog-entry` (`unused-catalog-entry`): `true` only when the
  *   finding's `hardcoded_consumers` array is empty and the source is
  *   `pnpm-workspace.yaml`. When a workspace package still pins a hardcoded
  *   version of the same package, `fallow fix` skips the entry to avoid
@@ -2222,7 +2222,7 @@ export type EffectiveSeverity = ("error" | "warn")
  *   not remove a dependency that another workspace imports). On findings
  *   without cross-workspace consumers the action stays `remove-dependency`
  *   with `auto_fixable: true`.
- * - `add-to-config` for `ignoreExports` (`duplicate-exports`): `true` when
+ * - `add-to-config` for `ignoreExports` (`duplicate-export`): `true` when
  *   `fallow fix` can safely apply the action without further user setup.
  *   That is: a fallow config file exists on disk, OR no config exists AND
  *   the working directory is NOT inside a monorepo subpackage (in which
@@ -2248,7 +2248,7 @@ export type EffectiveSeverity = ("error" | "warn")
  *   always `false`. The action is present on a finding in a generated file,
  *   and on an unused export in a shadcn/ui folder that `components.json`
  *   names.
- * - `update-catalog-reference` (`unresolved-catalog-references`): always
+ * - `update-catalog-reference` (`unresolved-catalog-reference`): always
  *   `false` today (the catalog-switching applier is not wired in yet); the
  *   field is non-singleton so that future enablement does not require a
  *   schema change.
@@ -2409,7 +2409,7 @@ export type EffectLayerKind = ("top_level" | "static_member")
 export type SuppressionOrigin = ({
 type: "comment"
 /**
- * The rule token from the comment (e.g., "unused-exports"), or None for blanket.
+ * The rule token from the comment (e.g., "unused-export"), or None for blanket.
  */
 finding_kind?: (string | null)
 /**
@@ -6419,7 +6419,7 @@ description: string
  */
 comment: string
 /**
- * Present on multi-location rules (e.g., `duplicate_exports`) to
+ * Present on multi-location rules (e.g., `duplicate-export`) to
  * indicate the comment must be applied at each location.
  */
 scope?: (SuppressLineScope | null)
