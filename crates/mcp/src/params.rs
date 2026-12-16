@@ -1803,14 +1803,14 @@ pub struct FixApplyParams {
 }
 
 /// Reject removed parameters before deserialization can ignore them.
-pub fn removed_parameter(
+pub fn removed_parameter_entry(
     args: &serde_json::Map<String, serde_json::Value>,
-) -> Option<&'static str> {
+) -> Option<(&'static str, &'static str)> {
     if args.contains_key("issue_types") {
-        return Some("Use only_rules instead of issue_types");
+        return Some(("issue_types", "Use only_rules instead of issue_types"));
     }
     if args.contains_key("issue_type") {
-        return Some("Use rule instead of issue_type");
+        return Some(("issue_type", "Use rule instead of issue_type"));
     }
     None
 }

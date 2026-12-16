@@ -5,6 +5,16 @@ use schemars::JsonSchema;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
+#[cfg(test)]
+#[path = "routes_tests.rs"]
+mod tests;
+#[path = "routes_validation.rs"]
+mod validation;
+
+pub use validation::unknown_tool_message;
+
+use validation::compact;
+
 pub type Arguments = serde_json::Map<String, Value>;
 type Schema = fn() -> Value;
 
@@ -208,38 +218,71 @@ impl Group {
         result
     }
 
-    fn validate_selection(&self, kind: &str, args: &Arguments) -> Result<(), String> {
-        if kind == "architecture"
-            && ["cycles", "boundaries", "policy"]
-                .iter()
-                .any(|key| args.contains_key(*key))
-        {
-            return Err("Use only_rules with cycles, boundaries or policy-violation.".into());
+    fn validate_selection(
+        &self,
+        kind: &str,
+        args: &Arguments,
+    ) -> Result<(), validation::ValidationError> {
+        if kind == "architecture" {
+            let legacy: Vec<&str> = ["cycles", "boundaries", "policy"]
+                .into_iter()
+                .filter(|key| args.contains_key(*key))
+                .collect();
+            if !legacy.is_empty() {
+                return Err(validation::ValidationError::new(
+                    "Use only_rules with cycles, boundaries or policy-violation.",
+                    legacy.join(", "),
+                ));
+            }
         }
         if kind == "combined" || matches!((self.name, kind), ("audit", "report" | "brief")) {
-            let list = |key: &str| {
-                args.get(key)
-                    .map(|v| serde_json::from_value::<Vec<String>>(v.clone()))
-                    .transpose()
-                    .map_err(|e| e.to_string())
+            let list = |key: &str| match args.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => serde_json::from_value::<Vec<String>>(v.clone())
+                    .map(Some)
+                    .map_err(|_| {
+                        validation::ValidationError::new(
+                            format!("Parameter '{key}' must be an array of strings."),
+                            key,
+                        )
+                    }),
             };
+            let only = list("only_analyses")?;
+            let skip = list("skip_analyses")?;
             fallow_types::mcp_manifest::analysis_selection::<AnalysisKind>(
-                list("only_analyses")?.as_deref(),
-                list("skip_analyses")?.as_deref(),
+                only.as_deref(),
+                skip.as_deref(),
                 self.name == "audit",
-            )?;
-        } else if matches!(kind, "dead-code" | "architecture")
-            && (args.contains_key("only_analyses") || args.contains_key("skip_analyses"))
-        {
-            return Err("Use only_rules or skip_rules here. The only_analyses and skip_analyses parameters require kind = combined.".into());
+            )
+            .map_err(|message| {
+                let context = match (only.is_some(), skip.is_some()) {
+                    (true, true) => "only_analyses, skip_analyses",
+                    (true, false) => "only_analyses",
+                    (false, true) => "skip_analyses",
+                    (false, false) => "arguments",
+                };
+                validation::ValidationError::new(message, context)
+            })?;
+        } else if matches!(kind, "dead-code" | "architecture") {
+            let bad: Vec<&str> = ["only_analyses", "skip_analyses"]
+                .into_iter()
+                .filter(|key| args.contains_key(*key))
+                .collect();
+            if !bad.is_empty() {
+                return Err(validation::ValidationError::new(
+                    "Use only_rules or skip_rules here. The only_analyses and skip_analyses parameters require kind = combined.",
+                    bad.join(", "),
+                ));
+            }
         }
         if matches!(kind, "dead-code" | "architecture")
-            && args.contains_key("only_rules")
-            && args.contains_key("skip_rules")
+            && args.get("only_rules").is_some_and(|v| !v.is_null())
+            && args.get("skip_rules").is_some_and(|v| !v.is_null())
         {
-            return Err(
-                "Use only_rules or skip_rules. These parameters exclude each other.".into(),
-            );
+            return Err(validation::ValidationError::new(
+                "Use only_rules or skip_rules. These parameters exclude each other.",
+                "only_rules, skip_rules",
+            ));
         }
         Ok(())
     }
@@ -270,105 +313,7 @@ impl Group {
     }
 
     pub fn validate(&self, args: &Arguments) -> Result<&'static str, String> {
-        let requested = if self.key.is_empty() {
-            Some("")
-        } else if let Some(value) = args.get(self.key) {
-            value.as_str()
-        } else if self.needs_choice() {
-            None
-        } else {
-            Some(self.variants[0].0)
-        };
-        let Some((kind, schema)) = self
-            .variants
-            .iter()
-            .find(|(value, _)| Some(*value) == requested)
-        else {
-            let choices = self
-                .variants
-                .iter()
-                .map(|(value, _)| *value)
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(format!(
-                "{} requires {}. Choose one of {choices}.",
-                self.name, self.key
-            ));
-        };
-        check_legacy_fields(args)?;
-        self.validate_selection(kind, args)?;
-        for field in args.keys() {
-            if field == self.key && !self.key.is_empty()
-                || schema["properties"].get(field).is_some()
-            {
-                continue;
-            }
-            let kinds = self
-                .variants
-                .iter()
-                .filter_map(|(name, s)| s["properties"].get(field).map(|_| *name))
-                .collect::<Vec<_>>();
-            if kinds.is_empty() {
-                return Err(format!("Unknown parameter '{field}' for {}.", self.name));
-            }
-            return Err(format!(
-                "Parameter '{field}' requires {} = {}.",
-                self.key,
-                kinds.join(" or ")
-            ));
-        }
-        if let Some(value) = args.get("report_only")
-            && !value.is_boolean()
-        {
-            return Err("report_only must be a boolean".into());
-        }
-        if self.name == "fix_apply" && !args.get("plan").is_some_and(Value::is_object) {
-            return Err("Pass the complete fix_preview report as plan.".into());
-        }
-        Ok(kind)
-    }
-}
-
-fn check_legacy_fields(args: &Arguments) -> Result<(), String> {
-    for (old, replacement) in [
-        ("only", "only_analyses"),
-        ("skip", "skip_analyses"),
-        ("select", "only_rules"),
-        ("deselect", "skip_rules"),
-    ] {
-        if args.contains_key(old) {
-            return Err(format!("Unknown parameter '{old}'. Use '{replacement}'."));
-        }
-    }
-    if args.contains_key("boundary_violations") {
-        return Err(
-            "Unknown parameter boundary_violations. Use only_rules with kind = architecture."
-                .into(),
-        );
-    }
-    if let Some(hint) = crate::params::removed_parameter(args) {
-        return Err(hint.into());
-    }
-    Ok(())
-}
-
-/// Keep constraints and references. The guide carries the long descriptions.
-fn compact(value: &mut Value) {
-    match value {
-        Value::Object(object) => {
-            for key in ["description", "title", "$schema"] {
-                object.remove(key);
-            }
-            for child in object.values_mut() {
-                compact(child);
-            }
-        }
-        Value::Array(values) => {
-            for child in values {
-                compact(child);
-            }
-        }
-        _ => {}
+        self.validate_route_args(args).map_err(|err| err.message)
     }
 }
 

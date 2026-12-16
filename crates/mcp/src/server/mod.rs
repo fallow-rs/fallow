@@ -203,10 +203,12 @@ impl FallowMcp {
         router
     }
     async fn dispatch(&self, name: &str, mut args: Arguments) -> Result<CallToolResult, McpError> {
-        let group = group(name).ok_or_else(|| McpError::invalid_params("Unknown tool", None))?;
-        let kind = match group.validate(&args) {
+        let group = group(name).ok_or_else(|| {
+            McpError::invalid_params(crate::routes::unknown_tool_message(name), None)
+        })?;
+        let kind = match group.validate_detailed(&args) {
             Ok(kind) => kind,
-            Err(error) => return Ok(invalid(error)),
+            Err(error) => return Ok(invalid_for_tool(name, error.message, error.context)),
         };
         if !group.key.is_empty() {
             args.remove(group.key);
@@ -219,17 +221,27 @@ impl FallowMcp {
                         Some(guide) => {
                             CallToolResult::structured(crate::resources::tool_guide_payload(guide))
                         }
-                        None => invalid(format!("Unknown tool '{tool}'.")),
+                        None => invalid_for_tool(
+                            "explain",
+                            crate::routes::unknown_tool_message(&tool),
+                            "tool",
+                        ),
                     });
                 }
-                _ => return Ok(invalid("Set exactly one of rule or tool.")),
+                _ => {
+                    return Ok(invalid_for_tool(
+                        "explain",
+                        "Set exactly one of rule or tool.",
+                        "rule, tool",
+                    ));
+                }
             }
         }
         macro_rules! invoke {
             ($handler:ident) => {{
                 let params = match serde_json::from_value(serde_json::Value::Object(args)) {
                     Ok(params) => params,
-                    Err(error) => return Ok(invalid(error.to_string())),
+                    Err(error) => return Ok(invalid_for_tool(name, error.to_string(), name)),
                 };
                 self.$handler(Parameters(params)).await
             }};
@@ -549,8 +561,24 @@ pub fn invalid(message: impl Into<String>) -> CallToolResult {
         crate::tools::typed_validation_error_body(
             message,
             "FALLOW_MCP_INVALID_ARGUMENT",
-            "Check the tool guide.",
+            "Call explain with a tool name to inspect valid parameters.",
             "arguments",
+        ),
+    )])
+}
+
+pub fn invalid_for_tool(
+    tool: &str,
+    message: impl Into<String>,
+    context: impl AsRef<str>,
+) -> CallToolResult {
+    let help = format!("Call explain with tool = \"{tool}\" to see valid parameters and examples.");
+    CallToolResult::error(vec![ContentBlock::text(
+        crate::tools::typed_validation_error_body(
+            message,
+            "FALLOW_MCP_INVALID_ARGUMENT",
+            &help,
+            context.as_ref(),
         ),
     )])
 }
@@ -767,20 +795,28 @@ impl ServerHandler for FallowMcp {
             return Err(error);
         }
         let tool = request.name.clone();
-        let args_ref = request.arguments.as_ref();
-        if let Some(group) = group(&request.name) {
-            let empty = Arguments::new();
-            let args = args_ref.unwrap_or(&empty);
-            if let Err(error) = group.validate(args) {
-                let op = group.requested_kind(args);
-                return track_call(
-                    &self.binary,
-                    &tool,
-                    op,
-                    std::future::ready(Ok(invalid(error).into())),
-                )
-                .await;
-            }
+        let Some(group) = group(&request.name) else {
+            return Err(McpError::invalid_params(
+                format!(
+                    "tool not found. {}",
+                    crate::routes::unknown_tool_message(&request.name)
+                ),
+                None,
+            ));
+        };
+        let empty = Arguments::new();
+        let args = request.arguments.as_ref().unwrap_or(&empty);
+        if let Err(error) = group.validate_detailed(args) {
+            let op = group.requested_kind(args);
+            return track_call(
+                &self.binary,
+                &tool,
+                op,
+                std::future::ready(Ok(
+                    invalid_for_tool(&tool, error.message, error.context).into()
+                )),
+            )
+            .await;
         }
         let operation = operation(&request);
         let scope = match self.check_project_paths(&request, &context).await {
