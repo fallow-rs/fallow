@@ -33,7 +33,7 @@ done
 # The default gate counts warnings in the report without failing the job.
 echo '{"rules":{"unused-export":"warn"}}' > "$work/rules.json"
 INPUT_COMMAND=dead-code INPUT_ONLY_RULES=unused-export INPUT_CONFIG="$work/rules.json" \
-  INPUT_REPORT_ONLY=false INPUT_FAIL_ON_FINDINGS=true bash action/scripts/analyze.sh
+  INPUT_REPORT_ONLY=false INPUT_FINDINGS_GATE=true bash action/scripts/analyze.sh
 jq -e '.exit_code == 0 and .summary.total_findings > 0 and
   .summary.total_findings == (.findings | length) and
   all(.findings[]; .rule == "unused-export" and .severity == "warn")' "$file" >/dev/null
@@ -60,7 +60,7 @@ mkdir "$work/empty"
 echo '{"name":"empty"}' > "$work/empty/package.json"
 status=0
 INPUT_ROOT="$work/empty" INPUT_COMMAND=duplication INPUT_REPORT_ONLY=false \
-  INPUT_FAIL_ON_FINDINGS=false INPUT_FAIL_ON_EMPTY_ANALYSIS=true \
+  INPUT_FINDINGS_GATE=false INPUT_FAIL_ON_EMPTY_ANALYSIS=true \
   bash action/scripts/analyze.sh || status=$?
 test "$status" = 1
 jq -e '.exit_code == 1 and .gate_outcomes["empty-analysis"].enforced' "$file" >/dev/null
@@ -69,28 +69,30 @@ jq -e '.exit_code == 1 and .gate_outcomes["empty-analysis"].enforced' "$file" >/
 for command in duplication ""; do
   status=0
   INPUT_COMMAND="$command" INPUT_ONLY_ANALYSES=duplication INPUT_ROOT=tests/fixtures/duplicate-code \
-    INPUT_REPORT_ONLY=false INPUT_FAIL_ON_FINDINGS=true bash action/scripts/analyze.sh || status=$?
+    INPUT_REPORT_ONLY=false INPUT_FINDINGS_GATE=true bash action/scripts/analyze.sh || status=$?
   test "$status" = 1
   jq -e '.exit_code == 1 and .gate_outcomes["duplication-findings"].enforced' "$file" >/dev/null
 done
 
 status=0
 INPUT_COMMAND=duplication INPUT_ROOT=tests/fixtures/duplicate-code INPUT_ARGS="--threshold 0" \
-  INPUT_REPORT_ONLY=false INPUT_FAIL_ON_FINDINGS=false bash action/scripts/analyze.sh || status=$?
+  INPUT_REPORT_ONLY=false INPUT_FINDINGS_GATE=false bash action/scripts/analyze.sh || status=$?
 test "$status" = 1
 jq -e '.exit_code == 1 and .gate_outcomes["duplication-threshold"].enforced' "$file" >/dev/null
 
 # Disabling the default findings gate must leave an explicit security gate active.
+status=0
 security_root=tests/fixtures/security-dangerous-html
 INPUT_COMMAND=security INPUT_ROOT="$security_root" INPUT_REPORT_ONLY=false \
-  INPUT_FAIL_ON_FINDINGS=false INPUT_ARGS="--candidates --fail-on-findings" \
-  bash action/scripts/analyze.sh
-jq -e '.exit_code == 0 and (.gate_outcomes["security-advisory"] |
-  .status == "fail" and .enforced == false)' "$file" >/dev/null
+  INPUT_FAIL_ON_FINDINGS=true INPUT_ARGS="--candidates" \
+  bash action/scripts/analyze.sh || status=$?
+test "$status" = 1
+jq -e '.exit_code == 1 and (.gate_outcomes["security-advisory"] |
+  .status == "fail" and .enforced)' "$file" >/dev/null
 
 status=0
 INPUT_COMMAND=security INPUT_ROOT="$security_root" INPUT_REPORT_ONLY=false \
-  INPUT_FAIL_ON_FINDINGS=false INPUT_SECURITY_GATE=new INPUT_ARGS="--candidates --diff-stdin" \
+  INPUT_FINDINGS_GATE=false INPUT_SECURITY_GATE=new INPUT_ARGS="--candidates --diff-stdin" \
   bash action/scripts/analyze.sh <<'DIFF' || status=$?
 diff --git a/src/component.tsx b/src/component.tsx
 --- a/src/component.tsx

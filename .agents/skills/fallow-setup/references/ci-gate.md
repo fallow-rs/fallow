@@ -22,7 +22,7 @@ Start with the changed-code gate. `fallow audit` uses `--gate new-only` by defau
     command: audit
 ```
 
-The Action installs the Fallow version that `package.json` names. To start in report-only mode, add `fail-on-findings: false`. Remove it when the team accepts the gate.
+The Action installs the Fallow version that `package.json` names. To start in report-only mode, add `report-only: true`. Remove it when the team accepts the gate.
 
 ## GitLab CI
 

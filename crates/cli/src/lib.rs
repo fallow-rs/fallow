@@ -833,6 +833,22 @@ fn dispatch_and_finalize(
     let output = dispatch.output;
     let quiet = dispatch.quiet;
 
+    gates::set_no_findings_gate(cli.no_findings_gate);
+    if matches!(output, fallow_config::OutputFormat::Json)
+        && let Ok(findings) = std::env::var("FALLOW_CI_FINDINGS")
+    {
+        exit_codes::set_ci_gates(exit_codes::CiGates {
+            findings: findings != "false",
+            empty_analysis: std::env::var("FALLOW_CI_EMPTY_ANALYSIS").as_deref() == Ok("true"),
+        });
+    }
+    if gates::findings_gate_disabled() && dispatch.fail_on_findings {
+        return Err(emit_input_error(
+            "Do not combine --no-findings-gate or findings-gate=false with --fail-on-findings or --ci.",
+            output,
+        ));
+    }
+
     // Set up the report-file sink before dispatch so rendering lands in the file;
     // progress and the confirmation stay on stderr. `fallow mutation` opens the
     // file itself after the run, so the file never makes the worktree dirty.
@@ -853,14 +869,6 @@ fn dispatch_and_finalize(
     }
 
     gates::set_report_only(cli.report_only);
-    if matches!(output, fallow_config::OutputFormat::Json)
-        && let Ok(findings) = std::env::var("FALLOW_CI_FINDINGS")
-    {
-        exit_codes::set_ci_gates(exit_codes::CiGates {
-            findings: findings != "false",
-            empty_analysis: std::env::var("FALLOW_CI_EMPTY_ANALYSIS").as_deref() == Ok("true"),
-        });
-    }
     let exit_code = match command {
         None => dispatch_bare_command(dispatch),
         Some(cmd) => dispatch_subcommand(cmd, dispatch),

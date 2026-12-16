@@ -49,10 +49,14 @@ inputs:
     description: 'Pass --report-only. Publish findings and gate results without failing on them. Input and execution errors still fail the job.'
     required: false
     default: 'false'
-  fail-on-findings:
+  findings-gate:
     description: 'Enforce the default findings gates. Warnings stay advisory. Set false to disable these gates. Other gates stay active.'
     required: false
     default: 'true'
+  fail-on-findings:
+    description: 'Pass --fail-on-findings to promote warnings and fail on any clone group or security candidate. Audit uses --fail-on-warnings.'
+    required: false
+    default: 'false'
   changed-since:
     description: 'Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files that changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. A shallow checkout works: the action fetches the base commit when it needs it.'
     required: false
@@ -324,8 +328,8 @@ inputs:
     required: false
     default: ''
   fail-on-issues:
-    description: 'Use fail-on-findings.'
-    deprecationMessage: 'Fallow v4 removed fail-on-issues. Use fail-on-findings.'
+    description: 'Use findings-gate.'
+    deprecationMessage: 'Fallow v4 removed fail-on-issues. Use findings-gate.'
     required: false
     default: ''
   include-entry-exports:
@@ -747,6 +751,7 @@ runs:
         INPUT_MIN_SCORE: ${{ inputs.min-score }}
         INPUT_FAIL_ON_EMPTY_ANALYSIS: ${{ inputs.fail-on-empty-analysis }}
         INPUT_REPORT_ONLY: ${{ inputs.report-only }}
+        INPUT_FINDINGS_GATE: ${{ inputs.findings-gate }}
         INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         INPUT_SAVE_SNAPSHOT: ${{ inputs.save-snapshot }}
         INPUT_TREND: ${{ inputs.trend }}

@@ -357,15 +357,13 @@ fn combined_formats_share_the_default_gate_and_the_explicit_opt_out() {
     let project = orphan_project(2);
     let root = root_arg(&project);
     for format in COMBINED_FORMATS {
-        for report_only in [false, true] {
+        for flag in [None, Some("--report-only"), Some("--no-findings-gate")] {
             let mut args = vec!["--root", root, "--format", format, "--quiet"];
-            if report_only {
-                args.push("--report-only");
-            }
+            args.extend(flag);
             let output = run(&args);
             assert_eq!(
                 output.code,
-                i32::from(!report_only),
+                i32::from(flag.is_none()),
                 "{args:?}: {}",
                 output.stderr
             );
@@ -375,7 +373,7 @@ fn combined_formats_share_the_default_gate_and_the_explicit_opt_out() {
                 assert_eq!(json["exit_code"], output.code);
                 let entry = gate(&json, "error-severity-findings");
                 assert_eq!(entry["status"], "fail");
-                assert_eq!(entry["enforced"], !report_only);
+                assert_eq!(entry["enforced"], flag.is_none());
                 assert_eq!(entry["observed"], 2.0);
             }
         }
@@ -517,20 +515,9 @@ fn combined_baseline_flags_before_a_subcommand_are_rejected() {
 /// reading of the same counts.
 #[test]
 fn the_regression_entry_agrees_with_the_regression_object_and_the_exit_code() {
-    let project = orphan_project(1);
+    let (project, baseline) = regressed_orphan_project();
     let root = project.path();
-    let baseline = root.join("regression.json");
     let baseline_arg = baseline.to_str().expect("utf8");
-    save_regression_baseline(root, baseline_arg);
-
-    for index in 1..5 {
-        std::fs::write(
-            root.join(format!("src/orphan{index}.ts")),
-            format!("export const orphan{index} = (): number => {index};\n"),
-        )
-        .expect("more orphans");
-    }
-
     let output = run(&[
         "dead-code",
         "--root",
@@ -538,6 +525,7 @@ fn the_regression_entry_agrees_with_the_regression_object_and_the_exit_code() {
         "--format",
         "json",
         "--quiet",
+        "--no-findings-gate",
         "--fail-on-regression",
         "--tolerance",
         "0",
@@ -545,6 +533,10 @@ fn the_regression_entry_agrees_with_the_regression_object_and_the_exit_code() {
         baseline_arg,
     ]);
     let envelope = parse_json(&output);
+    assert_eq!(
+        gate(&envelope, "error-severity-findings")["enforced"],
+        false
+    );
     let exceeded = envelope["regression"]["exceeded"]
         .as_bool()
         .expect("the regression object is published");

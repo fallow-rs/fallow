@@ -142,7 +142,8 @@ struct SimilarCodeOptions {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FeatureFlagsOptions {
-    report_only: Option<bool>,
+    #[serde(flatten)]
+    enforcement: Enforcement,
     root: Option<String>,
     config_path: Option<String>,
     allow_remote_extends: Option<bool>,
@@ -854,6 +855,28 @@ impl<'task> ScopedTask<'task> for ProgrammaticTask {
     }
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Enforcement {
+    findings_gate: Option<bool>,
+    fail_on_findings: Option<bool>,
+    report_only: Option<bool>,
+}
+
+impl Enforcement {
+    fn apply(self, gates: &mut api::GateOptions) -> napi::Result<()> {
+        gates.findings_gate = self.findings_gate.unwrap_or(true);
+        gates.fail_on_findings = self.fail_on_findings.unwrap_or(false);
+        gates.report_only = self.report_only.unwrap_or(false);
+        if !gates.findings_gate && gates.fail_on_findings {
+            return Err(selection_error(
+                "Do not combine findingsGate=false with failOnFindings=true.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> napi::Result<T> {
     serde_json::from_value(value)
         .map_err(|error| napi::Error::new(Status::InvalidArg, error.to_string()))
@@ -862,7 +885,8 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> napi::Result<T> {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CombinedInput {
-    report_only: Option<bool>,
+    #[serde(flatten)]
+    enforcement: Enforcement,
     only_analyses: Option<Vec<String>>,
     skip_analyses: Option<Vec<String>>,
     #[serde(flatten)]
@@ -882,7 +906,8 @@ struct AuditInput {
     dead_code_baseline: Option<std::path::PathBuf>,
     duplication_baseline: Option<std::path::PathBuf>,
     health_baseline: Option<std::path::PathBuf>,
-    report_only: Option<bool>,
+    #[serde(flatten)]
+    enforcement: Enforcement,
     #[serde(flatten)]
     common: CommonOptionsInput,
     base: Option<String>,
@@ -930,7 +955,7 @@ impl AuditInput {
             duplication: self.duplication_baseline,
             health: self.health_baseline,
         };
-        gates.report_only = self.report_only.unwrap_or(false);
+        self.enforcement.apply(&mut gates)?;
         (gates.only_analyses, gates.skip_analyses) =
             fallow_types::mcp_manifest::analysis_selection(
                 self.only_analyses.as_deref(),
@@ -1058,7 +1083,8 @@ struct ReportInput<T> {
     options: T,
     baseline: Option<std::path::PathBuf>,
     group_by: Option<String>,
-    report_only: Option<bool>,
+    #[serde(flatten)]
+    enforcement: Enforcement,
     explain_skipped: Option<bool>,
 }
 
@@ -1069,7 +1095,8 @@ struct DeadCodeInput {
     options: DeadCodeOptions,
     baseline: Option<std::path::PathBuf>,
     group_by: Option<String>,
-    report_only: Option<bool>,
+    #[serde(flatten)]
+    enforcement: Enforcement,
     explain_skipped: Option<bool>,
     fail_on_regression: Option<bool>,
     regression_baseline: Option<std::path::PathBuf>,
@@ -1083,7 +1110,8 @@ struct HealthInput {
     options: ComplexityOptions,
     baseline: Option<std::path::PathBuf>,
     group_by: Option<String>,
-    report_only: Option<bool>,
+    #[serde(flatten)]
+    enforcement: Enforcement,
     explain_skipped: Option<bool>,
     min_score: Option<f64>,
     min_severity: Option<fallow_output::FindingSeverity>,
@@ -1170,7 +1198,7 @@ pub fn inspect(options: Value) -> napi::Result<AsyncTask<ProgrammaticTask>> {
 fn combined_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
     let value: CombinedInput = decode(args)?;
     let mut analysis = map_common_options(value.common, env)?;
-    analysis.gates.report_only = value.report_only.unwrap_or(false);
+    value.enforcement.apply(&mut analysis.gates)?;
     (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
         fallow_types::mcp_manifest::analysis_selection(
             value.only_analyses.as_deref(),
@@ -1209,7 +1237,7 @@ fn dead_code_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTas
     )
     .map_err(|e| selection_error(&e))?;
     gates.baselines.dead_code = input.baseline;
-    gates.report_only = input.report_only.unwrap_or(false);
+    input.enforcement.apply(&mut gates)?;
     options.analysis.gates = gates;
     options
         .analysis
@@ -1234,7 +1262,7 @@ fn architecture_task(args: Value, env: EnvSnapshot) -> napi::Result<Programmatic
     )
     .map_err(|e| selection_error(&e))?;
     gates.baselines.dead_code = input.baseline;
-    gates.report_only = input.report_only.unwrap_or(false);
+    input.enforcement.apply(&mut gates)?;
     options.analysis.gates = gates;
     Ok(ProgrammaticTask::new(move || {
         api::run_architecture(&options).and_then(api::serialize_architecture_programmatic_json)
@@ -1250,7 +1278,7 @@ fn health_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> 
     )
     .map_err(|e| selection_error(&e))?;
     gates.baselines.health = input.baseline;
-    gates.report_only = input.report_only.unwrap_or(false);
+    input.enforcement.apply(&mut gates)?;
     options.analysis.gates = gates;
     let options = api::HealthReportOptions {
         complexity: options,
@@ -1281,7 +1309,7 @@ fn duplication_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticT
     )
     .map_err(|e| selection_error(&e))?;
     gates.baselines.duplication = input.baseline;
-    gates.report_only = input.report_only.unwrap_or(false);
+    input.enforcement.apply(&mut gates)?;
     options.analysis.gates = gates;
     Ok(ProgrammaticTask::new(move || {
         api::run_duplication(&options).and_then(api::serialize_duplication_programmatic_json)
@@ -1290,9 +1318,9 @@ fn duplication_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticT
 
 fn flags_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
     let input = decode::<FeatureFlagsOptions>(args)?;
-    let report_only = input.report_only.unwrap_or(false);
+    let enforcement = input.enforcement;
     let mut options = input.to_api(env)?;
-    options.analysis.gates.report_only = report_only;
+    enforcement.apply(&mut options.analysis.gates)?;
     Ok(ProgrammaticTask::new(move || {
         api::run_feature_flags(&options).and_then(api::serialize_feature_flags_programmatic_json)
     }))
@@ -1647,7 +1675,7 @@ mod tests {
     #[test]
     fn feature_flags_options_map_common_fields_and_top() {
         let options = to_api(FeatureFlagsOptions {
-            report_only: None,
+            enforcement: Enforcement::default(),
             root: Some("/repo".to_string()),
             config_path: Some("/repo/fallow.toml".to_string()),
             allow_remote_extends: Some(true),

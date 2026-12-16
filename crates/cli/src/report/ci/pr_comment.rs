@@ -245,10 +245,8 @@ fn render_pr_comment_with_mutation(
 /// passed" while the CLI exit fails the job. Only the heading reads this
 /// value: the check-run conclusion stays the caller's.
 ///
-/// The heading follows the CLI exit only. A CI wrapper can apply its own
-/// policy on top of that exit, for example the count gate and the
-/// `fail-on-findings` input of the GitHub Action. This renderer cannot see that
-/// policy, so the job result of such a wrapper can differ from the heading.
+/// The heading follows the CLI exit code. A CI job can also enforce
+/// conditions outside this report.
 fn heading_conclusion(
     conclusion: Option<PrDecisionConclusion>,
     gates: &[PrDecisionGate],

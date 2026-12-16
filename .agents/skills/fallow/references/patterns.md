@@ -115,7 +115,7 @@ Parse the JSON to list reported files and exports. This command does not disting
 - uses: fallow-rs/fallow@v3
   with:
     command: dead-code
-    fail-on-findings: true
+    findings-gate: true
     changed-since: main
 ```
 
@@ -150,7 +150,7 @@ Computes a health score (0-100 with letter grade) in combined mode and enables t
   with:
     command: audit
     gate: new-only        # default; fails only on findings introduced by this PR
-    fail-on-findings: true
+    findings-gate: true
 ```
 
 Runs `fallow audit` to combine dead-code + complexity + duplication scoped to changed files. The gate respects rule severity from `.fallowrc.json`, so `unused-export: warn` projects do not fail when a PR touches a file with pre-existing warn-tier findings. Use `gate: all` to fail on every finding in changed files.
@@ -220,7 +220,7 @@ fallow:
   extends: .fallow
   variables:
     FALLOW_COMMAND: "dead-code"
-    FALLOW_FAIL_ON_FINDINGS: "true"
+    FALLOW_FINDINGS_GATE: "true"
 ```
 
 Generates Code Quality reports (inline MR annotations) automatically. In MR pipelines, `--changed-since` is automatically set to the target branch; no manual configuration needed.
@@ -277,7 +277,7 @@ fallow:
     FALLOW_PR_COMMENT_LAYOUT: "gate-only"
     FALLOW_REVIEW: "true"
     FALLOW_REVIEW_GUIDANCE: "true"
-    FALLOW_FAIL_ON_FINDINGS: "true"
+    FALLOW_FINDINGS_GATE: "true"
 ```
 
 Posts both a summary comment and inline review comments on the MR. `FALLOW_SUMMARY_SCOPE: "diff"` and `FALLOW_PR_COMMENT_LAYOUT` only affect the sticky summary; inline review comments remain anchored to diff lines. The template auto-detects the package manager (npm/pnpm/yarn) from lockfiles, so review comments show the correct commands for the project (e.g., `pnpm remove` instead of `npm uninstall`).

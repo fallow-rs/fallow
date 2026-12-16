@@ -3202,8 +3202,7 @@ export type SecuritySchemaVersion = 1
  * Controls whether findings of a rule fail the run with a non-zero
  * exit code (`error`), are reported without failing the run (`warn`), or are
  * disabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.
- * The GitHub Action's dead-code count gate also counts `warn` findings unless
- * its `fail-on-findings` input is `false`.
+ * The GitHub Action passes this flag when you set `fail-on-findings: true`.
  */
 export type Severity = ("error" | "warn" | "off")
 /**

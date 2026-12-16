@@ -262,6 +262,7 @@ fn audit_gates(params: &AuditParams) -> Result<GateOptions, String> {
         params.explain_skipped.unwrap_or(false),
     )
     .map_err(super::validation_error_body)?;
+    params.findings.apply(&mut gates);
     gates.baselines.dead_code = non_empty_path(params.dead_code_baseline.as_deref());
     gates.baselines.duplication = non_empty_path(params.duplication_baseline.as_deref());
     // Health baselines always use identity matching.

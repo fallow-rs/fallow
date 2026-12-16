@@ -961,7 +961,7 @@ fn run_report<T>(
         selection: &options.selection,
         architecture,
         finding_ids,
-        strict: false,
+        strict: options.analysis.gates.fail_on_findings,
         retain_for_health: false,
     };
     let (output, evidence) = execute(pipeline, &mut host)?;
@@ -1422,13 +1422,16 @@ fn check_gates(
     baseline_staleness: Option<&fallow_output::BaselineStaleness>,
 ) -> Option<fallow_output::GateOutcomes> {
     let root = &config.root;
+    let settings = &options.analysis.gates;
+    let strict = settings
+        .fail_on_findings
+        .then(|| crate::error_severity::strict_rules(config));
     let errors = crate::error_severity::count_error_severity_findings(
         &output.results,
-        &config.rules,
+        strict.as_ref().unwrap_or(&config.rules),
         Some(config),
-        options.analysis.gates.fail_on_findings,
+        settings.fail_on_findings,
     );
-    let settings = &options.analysis.gates;
     let meta = output
         .meta
         .as_ref()
@@ -1457,4 +1460,5 @@ fn check_gates(
         None,
         settings.report_only,
     )
+    .map(|gates| super::gates::apply_findings_gate(gates, settings.findings_gate))
 }

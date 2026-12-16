@@ -372,6 +372,8 @@ allow = [
     { path = "crates/engine/src/programmatic/mod.rs", max = 1 },
     { path = "crates/engine/src/programmatic/mutation.rs", max = 1 },
     { path = "crates/engine/src/programmatic/run_parity_tests.rs", max = 1 },
+    # GateOptions exposes one boolean per switch in the public request format.
+    { path = "crates/engine/src/programmatic/runtime/gates/options.rs", max = 1 },
     { path = "crates/extract/src/cache/types.rs", max = 2 },
     { path = "crates/graph/src/cache/mod.rs", max = 1 },
     { path = "crates/mutation-runner/src/mutation/protocol.rs", max = 1 },

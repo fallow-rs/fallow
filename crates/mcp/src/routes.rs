@@ -143,6 +143,14 @@ impl Group {
                     }
                     if matches!(name, "analyze" | "audit" | "security") {
                         fields.insert("report_only".into(), json!({"type":"boolean"}));
+                        fields.insert(
+                            "findings_gate".into(),
+                            json!({"type":"boolean","default":true}),
+                        );
+                        fields.insert(
+                            "fail_on_findings".into(),
+                            json!({"type":"boolean","default":false}),
+                        );
                     }
                 }
                 if name == "explain" {

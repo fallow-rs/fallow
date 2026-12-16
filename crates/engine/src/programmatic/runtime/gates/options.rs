@@ -74,8 +74,12 @@ pub enum TypeAwarePolicy {
 }
 
 /// Inputs shared by standalone reports and the sections of a combined run.
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The public input schema has one boolean per gate switch."
+)]
 pub struct GateOptions {
     /// Run only the named analyses. The list takes precedence over section defaults.
     pub only_analyses: Vec<super::AnalysisKind>,
@@ -91,6 +95,8 @@ pub struct GateOptions {
     pub fail_on_regression: Option<RegressionOptions>,
     /// Enforce the stale baseline verdict.
     pub fail_on_stale_baseline: bool,
+    /// Enforce default findings gates. Explicit gates have their own settings.
+    pub findings_gate: bool,
     /// Treat warnings and clone groups as blocking findings.
     pub fail_on_findings: bool,
     /// Keep the verdicts and disable gate enforcement.
@@ -100,6 +106,25 @@ pub struct GateOptions {
     pub group_by: Option<fallow_output::GroupByMode>,
     /// Retain default ignore counts before report filters run.
     pub explain_skipped: SkippedFiles,
+}
+
+impl Default for GateOptions {
+    fn default() -> Self {
+        Self {
+            only_analyses: Vec::new(),
+            skip_analyses: Vec::new(),
+            architecture: ArchitectureSelection::default(),
+            type_aware_policy: TypeAwarePolicy::default(),
+            baselines: BaselinePaths::default(),
+            fail_on_regression: None,
+            fail_on_stale_baseline: false,
+            findings_gate: true,
+            fail_on_findings: false,
+            report_only: false,
+            group_by: None,
+            explain_skipped: SkippedFiles::default(),
+        }
+    }
 }
 
 impl GateOptions {

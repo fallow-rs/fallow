@@ -98,7 +98,7 @@ pub(super) fn add(plan: &mut Plan, patterns: &[String], disabled: &Disabled) -> 
         }));
         if path == root.join(".gitlab-ci.yml") {
             plan.notes.push(format!(
-                "{display}: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FAIL_ON_FINDINGS for FALLOW_FAIL_ON_ISSUES."
+                "{display}: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES."
             ));
         }
         if after != edit.before {
@@ -705,7 +705,7 @@ fn rewrite_step(lines: &mut [String], step: &[usize], notes: &mut Vec<Note>) {
             "issue-types" => "only-rules",
             "only" => "only-analyses",
             "skip" => "skip-analyses",
-            "fail-on-issues" => "fail-on-findings",
+            "fail-on-issues" => "findings-gate",
             "command" => "command",
             _ => continue,
         };
@@ -750,7 +750,7 @@ fn renamed_input(line: &str, key: &KeyLine<'_>) -> Option<String> {
     match key.key {
         "command" if key.value == "dupes" => Some(render(line, key, "command", "duplication")),
         "command" if key.value == "check" => Some(render(line, key, "command", "dead-code")),
-        "fail-on-issues" => Some(render(line, key, "fail-on-findings", key.value)),
+        "fail-on-issues" => Some(render(line, key, "findings-gate", key.value)),
         "only" => Some(render(
             line,
             key,
@@ -840,7 +840,7 @@ fn rewrite_variables(source: &str, lines: &mut [String], indices: &[usize], note
             "FALLOW_ONLY" => "FALLOW_ONLY_ANALYSES",
             "FALLOW_SKIP" => "FALLOW_SKIP_ANALYSES",
             "FALLOW_ISSUE_TYPES" => "FALLOW_ONLY_RULES",
-            "FALLOW_FAIL_ON_ISSUES" => "FALLOW_FAIL_ON_FINDINGS",
+            "FALLOW_FAIL_ON_ISSUES" => "FALLOW_FINDINGS_GATE",
             _ => continue,
         };
         if dynamic_value(key.value)
@@ -1077,7 +1077,7 @@ jobs:
         with:
           command: architecture
           only-rules: 'circular-dependency,package-cycle'  # cycles only
-          fail-on-findings: false
+          findings-gate: false
       - uses: fallow-rs/fallow@v3
         with:
           only-analyses: duplication,health
@@ -1228,7 +1228,7 @@ variables:
 variables:
   FALLOW_COMMAND: \"dead-code\"
   FALLOW_ONLY_RULES: \"unused-file,unused-deps,misplaced-deps\"
-  FALLOW_FAIL_ON_FINDINGS: \"false\"
+  FALLOW_FINDINGS_GATE: \"false\"
   FALLOW_SKIP_LOCAL: \"true\"
   FALLOW_SKIP_ANALYSES: duplication
 "

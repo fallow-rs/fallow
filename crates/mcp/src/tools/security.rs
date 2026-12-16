@@ -44,6 +44,8 @@ pub(super) fn run_security_candidates_report(
         .map_err(invalid)?,
         analysis,
         flags: fallow_types::flag_set!(SecurityFlags {
+            FAIL_ON_FINDINGS: params.findings.fail_on_findings.unwrap_or(false),
+            REPORT_ONLY: params.gate.is_none() && params.findings.findings_gate == Some(false),
             CANDIDATES: params.candidates.unwrap_or(false),
             SURFACE: params.surface.unwrap_or(false),
         }),

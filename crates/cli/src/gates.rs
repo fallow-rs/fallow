@@ -26,25 +26,21 @@ fn finish(mut gates: GateOutcomes) -> Option<GateOutcomes> {
     if report_only() {
         gates.make_advisory();
     }
-    gates.into_option().map(apply_ci_policy)
+    gates.into_option().map(apply_findings_policy)
 }
 
-fn apply_ci_policy(mut gates: GateOutcomes) -> GateOutcomes {
-    if crate::exit_codes::ci_findings() == Some(false) {
-        // Explicit gates, such as a score floor or a stale baseline, remain active.
-        for name in [
-            GateName::ErrorSeverityFindings,
-            GateName::HealthFindings,
-            GateName::DuplicationFindings,
-            GateName::AuditVerdict,
-        ] {
-            if let Some(mut outcome) = gates.get(&name).cloned() {
-                outcome.enforced = false;
-                gates.insert(name, outcome);
-            }
-        }
-    }
-    gates
+static NO_FINDINGS_GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+pub fn set_no_findings_gate(disabled: bool) {
+    let _ = NO_FINDINGS_GATE.set(disabled);
+}
+
+pub fn findings_gate_disabled() -> bool {
+    NO_FINDINGS_GATE.get() == Some(&true) || crate::exit_codes::ci_findings() == Some(false)
+}
+
+fn apply_findings_policy(gates: GateOutcomes) -> GateOutcomes {
+    fallow_engine::programmatic::gates::apply_findings_gate(gates, !findings_gate_disabled())
 }
 
 pub use fallow_engine::programmatic::gates::{
@@ -162,7 +158,7 @@ pub fn check_gate_outcomes(input: &CheckGateInputs<'_>) -> Option<GateOutcomes> 
         crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::DeadCode),
         report_only(),
     )
-    .map(apply_ci_policy)
+    .map(apply_findings_policy)
 }
 
 /// A CI run can count clone groups without promoting warnings to errors.
@@ -176,7 +172,7 @@ pub fn duplication_gate_outcomes(input: &DuplicationGateInputs<'_>) -> Option<Ga
         crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Duplication),
         report_only(),
     )
-    .map(apply_ci_policy)
+    .map(apply_findings_policy)
 }
 pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes> {
     fallow_engine::programmatic::gates::health_gate_outcomes(
@@ -184,7 +180,7 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
         crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Health),
         report_only(),
     )
-    .map(apply_ci_policy)
+    .map(apply_findings_policy)
 }
 
 /// Apply the CLI enforcement policy before the runner saves the report.
@@ -236,7 +232,7 @@ pub fn audit_gate_outcomes(
         },
         report_only(),
     )
-    .map(apply_ci_policy)
+    .map(apply_findings_policy)
 }
 
 pub use fallow_engine::programmatic::gates::CombinedGateInputs;
@@ -247,7 +243,7 @@ pub fn combined_gate_outcomes(input: &CombinedGateInputs<'_>) -> Option<GateOutc
         crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Combined),
         report_only(),
     )
-    .map(apply_ci_policy)
+    .map(apply_findings_policy)
 }
 
 #[cfg(test)]

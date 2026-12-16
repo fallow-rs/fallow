@@ -175,7 +175,7 @@ FALLOW_ISSUE_TYPES=cycles,circular-deps FALLOW_ONLY_RULES=cycles
 FALLOW_COMMAND=dupes FALLOW_COMMAND=duplication
 FALLOW_ONLY=health FALLOW_ONLY_ANALYSES
 FALLOW_SKIP=health FALLOW_SKIP_ANALYSES
-FALLOW_FAIL_ON_ISSUES=false FALLOW_FAIL_ON_FINDINGS
+FALLOW_FAIL_ON_ISSUES=false FALLOW_FINDINGS_GATE
 INPUTS
 # FALLOW_SKIP_INSTALL: reuse a fallow already on PATH instead of npm install.
 SKIP_BIN="$INSTALL_TMP/skip-bin"
@@ -426,6 +426,7 @@ case "$1" in
   *)
     printf '%s\n' "$*" > "$PWD/args"
     printf '%s\n' "$@" > "$PWD/argv"
+    printf '%s\n' "$FALLOW_CI_FINDINGS" > "$PWD/findings-gate"
     cat "$MOCK_GATE_ENVELOPE"
     exit 1 ;;
 esac
@@ -445,7 +446,6 @@ run_generated_gitlab_fixture() {
       PATH="$RUNNER_TMP/bin:$PATH" \
       FALLOW_COMMAND=dead-code \
       FALLOW_ROOT="$RUNNER_TMP/root" \
-      FALLOW_FAIL_ON_FINDINGS=false \
       FALLOW_DRY_RUN=true \
       FALLOW_MAX_COMMENTS=50 \
       "$@" \
@@ -475,7 +475,7 @@ for code in 0 1 2 8 invalid; do
   else
     jq --argjson code "$code" '.exit_code = $code | .gate_outcomes = {"example":{"status":"fail","enforced":true}}' "$FIXTURES/duplication.json" > "$file"
   fi
-  out=$(run_generated_gitlab_fixture "$RUNNER_TMP" FALLOW_COMMAND=architecture FALLOW_REPORT_ONLY=true FALLOW_ONLY_RULES="cycles, policy-violation" \
+  out=$(run_generated_gitlab_fixture "$RUNNER_TMP" FALLOW_COMMAND=architecture FALLOW_REPORT_ONLY=true FALLOW_FAIL_ON_FINDINGS=true FALLOW_ONLY_RULES="cycles, policy-violation" \
     FALLOW_CODEQUALITY=true MOCK_GATE_ENVELOPE="$file")
   status=$?
   if [ "$status" = "$code" ]; then
@@ -483,6 +483,7 @@ for code in 0 1 2 8 invalid; do
   else
     fail "report verdict: $(basename "$file")" "exit $status: $out"
   fi
+  assert_contains "$(cat "$RUNNER_TMP/argv")" "--fail-on-findings" "request warning promotion"
   assert_contains "$(cat "$RUNNER_TMP/args")" "--report-only" "request report-only"
   if [ "$code" = 0 ]; then
     assert_contains "$(cat "$RUNNER_TMP/argv")" "--only-rules=cycles, policy-violation" "pass --only-rules as one argument"
@@ -495,7 +496,7 @@ run_health_gate() {
   shift 2
   rm -f "$gate_output"
   run_generated_gitlab_fixture "$RUNNER_TMP" MOCK_GATE_ENVELOPE="$report" \
-    FALLOW_COMMAND="$command" FALLOW_FAIL_ON_FINDINGS=true "$@"
+    FALLOW_COMMAND="$command" "$@"
 }
 source "$DIR/../../action/tests/health-gates.sh" FALLOW_ "$RUNNER_TMP/fallow-gates.env" \
   FALLOW_GATES_FAILED FALLOW_GATES_SKIPPED

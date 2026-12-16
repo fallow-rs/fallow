@@ -14,7 +14,7 @@ removed_inputs() {
 issue-types only-rules. For circular-deps, use command: architecture with only-rules: cycles. Use boundaries for boundary checks and policy-violation for policy
 only only-analyses
 skip skip-analyses
-fail-on-issues fail-on-findings
+fail-on-issues findings-gate
 dupes-mode .fallowrc duplication.mode
 min-tokens .fallowrc duplication.minTokens
 min-lines .fallowrc duplication.minLines

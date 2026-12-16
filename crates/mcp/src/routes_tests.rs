@@ -270,6 +270,12 @@ fn parameter_name_type_and_required_hints_cover_common_misuse() {
             &["Parameter 'report_only' must be a boolean, got string."],
             "report_only",
         ),
+        (
+            "security",
+            json!({"findings_gate":false,"fail_on_findings":true}),
+            &["findings_gate=false", "fail_on_findings=true"],
+            "findings_gate",
+        ),
         // 5b. Missing required parameters reported together
         (
             "trace",

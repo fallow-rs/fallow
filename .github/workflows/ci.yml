@@ -1471,7 +1471,7 @@ jobs:
           root: tests/fixtures/basic-project
           format: json
           annotations: false
-          fail-on-findings: false
+          findings-gate: false
           auto-changed-since: false
       - name: Verify current-binary JSON contract
         env:

@@ -12,7 +12,7 @@
 #     extends: .fallow
 #     variables:
 #       FALLOW_COMMAND: "dead-code"
-#       FALLOW_FAIL_ON_FINDINGS: "true"
+#       FALLOW_FINDINGS_GATE: "true"
 #
 # Or include locally if you vendor the file:
 #
@@ -47,7 +47,7 @@
 #     extends: .fallow
 #     variables:
 #       FALLOW_COMMAND: "duplication"
-#       FALLOW_FAIL_ON_FINDINGS: "false"
+#       FALLOW_FINDINGS_GATE: "false"
 #
 #   # Full analysis with rich MR comments and inline review
 #   fallow:
@@ -106,7 +106,8 @@ variables:
   FALLOW_CONFIG: ""             # Path to .fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml
   FALLOW_PRODUCTION: ""                # "true"/"false" enables production for every analysis. Empty uses the config file.
   FALLOW_REPORT_ONLY: "false"    # Pass --report-only. Input and execution errors still fail.
-  FALLOW_FAIL_ON_FINDINGS: "true" # Set false to disable the default findings gates. Other gates stay active.
+  FALLOW_FAIL_ON_FINDINGS: "false" # Pass --fail-on-findings. Audit uses --fail-on-warnings.
+  FALLOW_FINDINGS_GATE: "true" # Set false to disable the default findings gates. Other gates stay active.
   FALLOW_MIN_SEVERITY: ""       # Minimum severity for complexity findings. Use moderate, high or critical.
   FALLOW_MIN_SCORE: ""          # Minimum health score from 0 to 100. If you also set FALLOW_MIN_SEVERITY, either gate can fail the job.
   # Fail the pipeline when the run analyzed no source file at all, so every
@@ -301,7 +302,7 @@ variables:
       FALLOW_ISSUE_TYPES FALLOW_ONLY_RULES. For circular-deps, use FALLOW_COMMAND=architecture with FALLOW_ONLY_RULES=cycles. Use boundaries for boundary checks and policy-violation for policy
       FALLOW_ONLY FALLOW_ONLY_ANALYSES
       FALLOW_SKIP FALLOW_SKIP_ANALYSES
-      FALLOW_FAIL_ON_ISSUES FALLOW_FAIL_ON_FINDINGS
+      FALLOW_FAIL_ON_ISSUES FALLOW_FINDINGS_GATE
       FALLOW_TYPE_AWARE_REQUIRE .fallowrc typeAware.require
       REMOVED
         if [ "$failed" = true ]; then exit 2; fi
@@ -602,6 +603,9 @@ variables:
       if [ "$FALLOW_COMMAND" != fix ] && [ "${FALLOW_REPORT_ONLY:-false}" = true ]; then
         ARGS+=(--report-only)
       fi
+      if [ "$FALLOW_COMMAND" != fix ] && [ "${FALLOW_FAIL_ON_FINDINGS:-false}" = true ]; then
+        ARGS+=(--fail-on-findings)
+      fi
       [ "${FALLOW_FAIL_ON_STALE_BASELINE:-}" = true ] && ARGS+=(--fail-on-stale-baseline)
       [ -n "${FALLOW_SAVE_BASELINE:-}" ] && ARGS+=(--save-baseline "$FALLOW_SAVE_BASELINE")
       if [ -z "$FALLOW_COMMAND" ] || [ "$FALLOW_COMMAND" = audit ]; then
@@ -720,7 +724,7 @@ variables:
         fi
       fi
       RESULTS_FILE=fallow-results.json
-      if ! FALLOW_CI_FINDINGS="${FALLOW_FAIL_ON_FINDINGS:-true}" \
+      if ! FALLOW_CI_FINDINGS="${FALLOW_FINDINGS_GATE:-true}" \
         FALLOW_CI_BASELINE="$CI_BASELINE" \
         FALLOW_CI_EMPTY_ANALYSIS="${FALLOW_FAIL_ON_EMPTY_ANALYSIS:-false}" \
         fallow "${RUN_ARGS[@]}" > "$RESULTS_FILE" 2> fallow-stderr.log && [ ! -s "$RESULTS_FILE" ]; then

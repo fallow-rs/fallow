@@ -350,7 +350,8 @@ pub(super) fn run_duplication_report_with_session(
         },
         None,
         settings.report_only,
-    );
+    )
+    .map(|gates| super::gates::apply_findings_gate(gates, settings.findings_gate));
     let mut output: DuplicationOutput<
         DuplicationReportPayload<EngineCloneMetadata>,
         DuplicationGroup<EngineCloneMetadata>,

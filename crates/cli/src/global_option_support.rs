@@ -571,6 +571,24 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SECURITY_SUBCOMMANDS,
         ],
     },
+    GlobalOptionSupport {
+        option: "--no-findings-gate",
+        default: Support::Rejected {
+            message: "Use `--no-findings-gate` with dead-code, architecture, duplication, health, security, audit or bare fallow.",
+        },
+        commands: &[
+            &[
+                supported(BARE_RUN),
+                supported("dead-code"),
+                supported("architecture"),
+                supported("duplication"),
+                supported("health"),
+                supported("security"),
+                supported("audit"),
+            ],
+            SECURITY_SUBCOMMANDS,
+        ],
+    },
     row(
         "--fail-on-findings",
         &[

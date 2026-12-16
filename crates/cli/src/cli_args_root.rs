@@ -396,6 +396,11 @@ pub struct GlobalArgs {
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_findings: bool,
 
+    /// Report default findings verdicts without enforcing them. Explicit gates stay active.
+    /// Do not combine with --fail-on-findings or --ci.
+    #[arg(long, global = true, help_heading = "Gates")]
+    pub no_findings_gate: bool,
+
     /// Print findings and gate verdicts without failing the analysis on them.
     /// Invalid input, execution errors and incomplete required comparisons still fail.
     #[arg(long, global = true, help_heading = "Gates")]
