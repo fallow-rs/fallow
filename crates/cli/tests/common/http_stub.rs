@@ -10,7 +10,7 @@
 //! closes the socket with unread data, and Windows aborts the connection
 //! (`os error 10053`). Every stub reads the request with [`read_request`].
 
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,21 +26,27 @@ const ACCEPT_POLL: Duration = Duration::from_millis(10);
 ///
 /// The listener becomes non-blocking. The accepted stream is blocking.
 pub fn accept_within(listener: &TcpListener, timeout: Duration) -> Option<TcpStream> {
+    let stream = accept_raw_within(listener, timeout)?;
+    stream.set_nonblocking(false).expect("blocking stream");
+    Some(stream)
+}
+
+/// Leave the stream's blocking mode untouched so tests can exercise inherited modes.
+fn accept_raw_within(listener: &TcpListener, timeout: Duration) -> Option<TcpStream> {
     let deadline = Instant::now() + timeout;
     listener
         .set_nonblocking(true)
         .expect("non-blocking listener");
     loop {
         match listener.accept() {
-            Ok((stream, _)) => {
-                stream.set_nonblocking(false).expect("blocking stream");
-                return Some(stream);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+            Ok((stream, _)) => return Some(stream),
+            Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
                 if Instant::now() >= deadline {
                     return None;
                 }
-                thread::sleep(ACCEPT_POLL);
+                if err.kind() == ErrorKind::WouldBlock {
+                    thread::sleep(ACCEPT_POLL);
+                }
             }
             Err(err) => panic!("accept request: {err}"),
         }
@@ -102,9 +108,13 @@ pub fn read_message(reader: &mut impl Read) -> String {
 }
 
 fn read_chunk(reader: &mut impl Read, chunk: &mut [u8], data: &mut Vec<u8>, part: &str) {
-    let read = reader
-        .read(chunk)
-        .unwrap_or_else(|err| panic!("read request {part}: {err}"));
+    let read = loop {
+        match reader.read(chunk) {
+            Ok(read) => break read,
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(err) => panic!("read request {part}: {err}"),
+        }
+    };
     assert_ne!(
         read, 0,
         "the client closed the connection before the request {part} ended"
@@ -128,32 +138,33 @@ fn content_length(head: &[u8]) -> usize {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::io::{Read, Write};
+    use std::io::{ErrorKind, Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
-    use super::{ACCEPT_POLL, READ_TIMEOUT, accept_within, read_message, read_request};
+    use super::{READ_TIMEOUT, accept_raw_within, accept_within, read_message, read_request};
 
     const HEAD: &str = "POST /v1/review HTTP/1.1\r\nHost: localhost\r\nContent-Length: 11\r\n\r\n";
     const BODY: &str = "{\"ok\":true}";
     const FRAGMENT_DELAY: Duration = Duration::from_millis(100);
 
-    /// A reader that gives back one chunk for each `read` call.
-    struct Chunks(VecDeque<Vec<u8>>);
+    /// A reader that returns one chunk or error per call.
+    struct Chunks<'a>(VecDeque<Result<&'a str, ErrorKind>>);
 
-    impl Read for Chunks {
+    impl Read for Chunks<'_> {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
             let Some(chunk) = self.0.pop_front() else {
                 return Ok(0);
             };
-            buf[..chunk.len()].copy_from_slice(&chunk);
+            let chunk = chunk?.as_bytes();
+            buf[..chunk.len()].copy_from_slice(chunk);
             Ok(chunk.len())
         }
     }
 
-    fn chunks(parts: &[&str]) -> Chunks {
-        Chunks(parts.iter().map(|part| part.as_bytes().to_vec()).collect())
+    fn chunks<'a>(parts: &[&'a str]) -> Chunks<'a> {
+        Chunks(parts.iter().copied().map(Ok).collect())
     }
 
     #[test]
@@ -163,11 +174,12 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_request_split_at_any_byte() {
+    fn retries_a_request_read_interrupted_at_any_byte() {
         let full = format!("{HEAD}{BODY}");
         for split in 1..full.len() {
-            let parts: [&str; 2] = full.split_at(split).into();
-            let request = read_message(&mut chunks(&parts));
+            let (first, rest) = full.split_at(split);
+            let mut reader = Chunks([Ok(first), Err(ErrorKind::Interrupted), Ok(rest)].into());
+            let request = read_message(&mut reader);
             assert_eq!(request, full, "split at byte {split}");
         }
     }
@@ -190,23 +202,10 @@ mod tests {
 
     fn delayed_request_after_acceptance(explicit_nonblocking: bool) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub");
-        listener
-            .set_nonblocking(true)
-            .expect("nonblocking listener");
         let mut client =
             TcpStream::connect(listener.local_addr().expect("stub addr")).expect("connect");
         client.set_nodelay(true).expect("no delay");
-        let deadline = Instant::now() + READ_TIMEOUT;
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(Instant::now() < deadline, "client was not accepted");
-                    thread::sleep(ACCEPT_POLL);
-                }
-                Err(error) => panic!("accept connected client: {error}"),
-            }
-        };
+        let mut stream = accept_raw_within(&listener, READ_TIMEOUT).expect("client accepted");
         if explicit_nonblocking {
             stream.set_nonblocking(true).expect("nonblocking stream");
         }
@@ -251,7 +250,7 @@ mod tests {
             stream.write_all(BODY.as_bytes()).expect("write body");
             stream
         });
-        let (mut stream, _) = listener.accept().expect("accept");
+        let mut stream = accept_within(&listener, READ_TIMEOUT).expect("client accepted");
         let request = read_request(&mut stream);
         drop(client.join().expect("client thread"));
         assert_eq!(request, format!("{HEAD}{BODY}"));
