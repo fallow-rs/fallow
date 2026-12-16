@@ -1225,6 +1225,7 @@ pub(crate) struct ModuleInfoExtractor {
     /// Vue `provide`/`inject` and Svelte `setContext`/`getContext` call sites
     /// keyed by a stable identifier symbol. Consumed by the `unprovided-inject` detector.
     di_key_sites: Vec<DiKeySite>,
+    pub(crate) svelte_context_sites: Vec<fallow_types::extract::SvelteContextSite>,
     /// `true` when a `provide`/`setContext` keyed by an unknowable key (a
     /// non-identifier, a spread, or a transient nested-scope local) was seen.
     /// Forces the `unprovided-inject` detector to abstain project-wide.

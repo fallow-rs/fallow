@@ -101,6 +101,7 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     // script, never the module script (`<script context="module">` /
     // `<script module>`).
     if input.kind == SfcKind::Svelte && is_template_visible_script(input.kind, input.script) {
+        extractor.extend_template_factories(input.script_binding_context);
         merge_svelte_props_into(
             input.combined,
             &parser_return.program,

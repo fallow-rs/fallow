@@ -765,6 +765,11 @@ Fallow marks the semantic project unavailable with
 type-coupling evidence for a program that cannot see the component's
 module-script exports.
 
+A project can report `complete` even when its TypeScript program excludes
+`.svelte` files. Fallow checks member reads in component scripts and templates
+during syntactic analysis, including calls through Svelte context. The
+`--type-aware` pass can only add evidence from files in the checker program.
+
 Treat `svelte-check` as the framework authority for Svelte compiler
 diagnostics. Do not move valid component-owned exports into a `.ts` file solely
 to satisfy Fallow. Use `best-effort` to keep the semantic gap advisory, or omit
