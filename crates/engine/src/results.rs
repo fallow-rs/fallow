@@ -239,7 +239,7 @@ pub struct HealthFindingsGate {
 }
 
 /// Split a complexity violation into its per-rule `(ExceededThreshold, EffectiveSeverity)`
-/// entries, omitting any dimension whose resolved rule is [`Severity::Off`].
+/// entries, omitting any dimension whose resolved rule is `Severity::Off`.
 ///
 /// Both [`HealthFindingsGate::from_violations`] and report threshold splitting
 /// call this single derivation so the pre-`--top` gate count and the post-split
@@ -308,9 +308,8 @@ impl HealthFindingsGate {
         gate
     }
 
-    /// Count blocking findings from pre-split violations using
-    /// [`for_each_split_dimension`], the same rule derivation used by report
-    /// threshold splitting.
+    /// Count blocking findings from pre-split violations using the shared
+    /// per-dimension rule derivation used by report threshold splitting.
     #[must_use]
     pub fn from_violations<'a>(
         violations: impl IntoIterator<Item = &'a fallow_output::ComplexityViolation>,
