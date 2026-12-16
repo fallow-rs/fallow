@@ -79,8 +79,9 @@ The `gates-failed` output lists failed gates even in report-only mode.
 
 For `command: health`, set `min-score` to check the health score. Set
 `min-severity` to check complexity findings that have a rule set to `error`.
-If you set both inputs, either gate can fail the job. The Action includes
-complexity findings even when you select a section such as `score: true`.
+If you set both inputs, either gate can fail the job. With either input,
+the Action includes complexity findings even when you select a section
+such as `score: true`.
 
 The `coverage-gaps` rule applies to the health command and the combined run.
 If the rule is set to `error`, the gate fails when no test reaches a file

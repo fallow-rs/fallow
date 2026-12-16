@@ -287,7 +287,7 @@ inputs:
     required: false
     default: 'false'
   min-severity:
-    description: 'Include complexity findings. Fail the severity gate if a finding at error level reaches this severity. Use moderate, high or critical.'
+    description: 'Set the minimum severity for complexity findings with a rule set to error. Use moderate, high or critical. Include complexity findings in the report.'
     required: false
   min-score:
     description: 'Minimum health score from 0 to 100. Include complexity findings. If you also set min-severity, either gate can fail the job.'

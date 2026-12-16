@@ -243,7 +243,8 @@ if [ "$INPUT_COMMAND" = health ]; then
       --min-severity|--min-severity=*) health_gate=true ;;
       --min-score|--min-score=*) health_gate=true; section_selected=true ;;
       --score|--trend|--trend-from|--trend-from=*|--file-scores|--hotspots|\
-      --ownership|--targets|--coverage-gaps|--shallow-directories|--type-coupling)
+      --ownership|--ownership-emails|--ownership-emails=*|--targets|--effort|--effort=*|\
+      --coverage-gaps|--shallow-directories|--type-coupling)
         section_selected=true ;;
     esac
   done
@@ -306,7 +307,7 @@ GATE_PASSED_NAMES=$(gate_names pass)
 if [ -n "$GATE_FAILED_NAMES" ]; then
   echo "Fallow gates with status fail: $GATE_FAILED_NAMES"
   if jq -e '.gate_outcomes["health-coverage-gaps"] | .status == "fail" and .enforced == true' "$RESULTS_FILE" >/dev/null; then
-    echo "Some files or exports have no test coverage. Run fallow health --coverage-gaps to list them. Add tests that use them."
+    echo "Some files or exports have no test coverage. Run fallow health --coverage-gaps from the same project root. Add tests that use them."
   fi
 fi
 if [ -n "$GATE_SKIPPED_NAMES" ]; then

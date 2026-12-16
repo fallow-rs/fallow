@@ -41,6 +41,11 @@ done
 
 check_health_gate health health-min-severity 1 \
   '{"status":"fail","enforced":true,"observed":1,"threshold_label":"high"}' \
+  "${prefix}MIN_SEVERITY=high"
+assert_not_contains "$(cat "$RUNNER_TMP/args")" "--complexity" "keep all default sections with only a severity gate"
+
+check_health_gate health health-min-severity 1 \
+  '{"status":"fail","enforced":true,"observed":1,"threshold_label":"high"}' \
   "${prefix}SCORE=true" "${prefix}MIN_SEVERITY=high"
 assert_contains "$(cat "$RUNNER_TMP/args")" "--min-severity high" "pass the severity threshold"
 assert_contains "$(cat "$RUNNER_TMP/args")" "--score" "keep the score section"
@@ -57,8 +62,8 @@ fi
 
 check_health_gate health health-min-severity 1 \
   '{"status":"fail","enforced":true,"observed":1,"threshold_label":"high"}' \
-  "${prefix}ARGS=--min-severity=high --file-scores"
-assert_contains "$(cat "$RUNNER_TMP/args")" "--complexity" "include findings for a severity gate in extra arguments"
+  "${prefix}ARGS=--min-severity=high --effort=high"
+assert_contains "$(cat "$RUNNER_TMP/args")" "--complexity" "include findings when effort selects targets"
 
 check_health_gate health health-findings 1 \
   '{"status":"fail","enforced":true,"observed":3,"threshold_label":"error"}' "${prefix}ARGS=--top 1"

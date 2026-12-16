@@ -107,8 +107,8 @@ variables:
   FALLOW_PRODUCTION: ""                # "true"/"false" enables production for every analysis. Empty uses the config file.
   FALLOW_REPORT_ONLY: "false"    # Pass --report-only. Input and execution errors still fail.
   FALLOW_FAIL_ON_FINDINGS: "true" # Set false to disable the default findings gates. Other gates stay active.
-  FALLOW_MIN_SEVERITY: ""       # Minimum health severity.
-  FALLOW_MIN_SCORE: ""          # Minimum health score from 0 to 100.
+  FALLOW_MIN_SEVERITY: ""       # Minimum severity for complexity findings. Use moderate, high or critical.
+  FALLOW_MIN_SCORE: ""          # Minimum health score from 0 to 100. If you also set FALLOW_MIN_SEVERITY, either gate can fail the job.
   # Fail the pipeline when the run analyzed no source file at all, so every
   # count it reports is zero because nothing was measured. Warns and passes by
   # default, because a scope that legitimately holds no source should not break.
@@ -710,7 +710,8 @@ variables:
             --min-severity|--min-severity=*) health_gate=true ;;
             --min-score|--min-score=*) health_gate=true; section_selected=true ;;
             --score|--trend|--trend-from|--trend-from=*|--file-scores|--hotspots|\
-            --ownership|--targets|--coverage-gaps|--shallow-directories|--type-coupling)
+            --ownership|--ownership-emails|--ownership-emails=*|--targets|--effort|--effort=*|\
+            --coverage-gaps|--shallow-directories|--type-coupling)
               section_selected=true ;;
           esac
         done
@@ -760,7 +761,7 @@ variables:
       if [ -n "$GATE_FAILED_NAMES" ]; then
         echo "Fallow gates with status fail: $GATE_FAILED_NAMES"
         if jq -e '.gate_outcomes["health-coverage-gaps"] | .status == "fail" and .enforced == true' "$RESULTS_FILE" >/dev/null; then
-          echo "Some files or exports have no test coverage. Run fallow health --coverage-gaps to list them. Add tests that use them."
+          echo "Some files or exports have no test coverage. Run fallow health --coverage-gaps from the same project root. Add tests that use them."
         fi
       fi
       ANALYSIS_DEGRADED=false
