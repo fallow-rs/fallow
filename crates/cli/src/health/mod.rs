@@ -872,7 +872,13 @@ fn print_health_gate_notes(
                     )
                 )
             );
-        } else if failed(GateName::HealthFindings).is_some() && result.findings_gate.blocking() > 0
+        } else if failed(GateName::HealthFindings).is_some()
+            && result.findings_gate.blocking() > 0
+            && !result
+                .report
+                .threshold_findings
+                .iter()
+                .any(|row| row.blocks())
         {
             let count = result.findings_gate.blocking();
             let noun = if count == 1 { "finding" } else { "findings" };
@@ -900,14 +906,16 @@ fn print_health_gate_notes(
     unmatched_coverage_gate_failed(result, options);
 }
 
-/// Hint for non-human or `--quiet` failing runs when complexity findings failed
+/// Hint for non-human or `--quiet` failing runs when health findings failed
 /// a gate without any finding row being listed.
 fn unlisted_findings_list_hint(
     result: &HealthResult,
     gates: Option<&fallow_output::GateOutcomes>,
 ) -> Option<&'static str> {
     use fallow_output::GateName;
-    if !result.report.findings.is_empty() && !matches!(result.config.output, OutputFormat::Badge) {
+    if (!result.report.findings.is_empty() || !result.report.threshold_findings.is_empty())
+        && !matches!(result.config.output, OutputFormat::Badge)
+    {
         return None;
     }
     let gates = gates?;
@@ -1216,7 +1224,6 @@ mod tests {
             elapsed: Duration::default(),
             timings: None,
             type_aware_meta: None,
-            blocking_threshold_overrides: 0,
             coverage_gaps_has_findings: false,
             coverage_gaps_has_error_findings: false,
             should_fail_on_coverage_gaps: false,
@@ -1413,7 +1420,6 @@ mod tests {
             elapsed: Duration::default(),
             timings: None,
             type_aware_meta: None,
-            blocking_threshold_overrides: 0,
             coverage_gaps_has_findings: false,
             coverage_gaps_has_error_findings: false,
             should_fail_on_coverage_gaps: false,

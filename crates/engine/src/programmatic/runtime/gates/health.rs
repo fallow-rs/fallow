@@ -366,11 +366,10 @@ fn health_parse_error_outcome<R>(
     )
 }
 
-/// Complexity and styling findings with error severity for the default health gate.
+/// Health findings with error severity for the default gate.
 ///
-/// The complexity count comes from `findings_gate` (measured after baseline
-/// filtering and before `--top` truncation or section selection), so displayed
-/// sections, `--top`, and output format never change the gate verdict.
+/// The gate counts complexity findings and invalid comments before `--top`
+/// and section selection limit the lists. Output format does not affect the verdict.
 pub fn blocking_findings_count<R>(result: &HealthAnalysisResult<R>) -> usize {
     result.findings_gate.blocking()
         + result
@@ -379,8 +378,6 @@ pub fn blocking_findings_count<R>(result: &HealthAnalysisResult<R>) -> usize {
             .iter()
             .filter(|finding| finding.blocks())
             .count()
-        // Invalid comments have no complexity band. Only the default gate counts them.
-        + result.blocking_threshold_overrides
 }
 
 fn has_failing_runtime_coverage<R>(result: &HealthAnalysisResult<R>) -> bool {

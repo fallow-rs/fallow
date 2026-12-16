@@ -70,7 +70,6 @@ struct HealthResultInput<R> {
     group_resolver: Option<R>,
     elapsed: Duration,
     timings: Option<HealthTimings>,
-    blocking_threshold_overrides: usize,
     coverage_gaps_has_findings: bool,
     coverage_gaps_has_error_findings: bool,
     should_fail_on_coverage_gaps: bool,
@@ -104,7 +103,7 @@ pub(super) fn finalize_health_result<R>(
         coverage_gaps_has_findings,
         coverage_gaps_has_error_findings,
         judged_threshold_overrides,
-        findings_gate,
+        mut findings_gate,
     } = output;
 
     // The caller captured `workspace_diagnostics` before the analysis started,
@@ -148,7 +147,7 @@ pub(super) fn finalize_health_result<R>(
         delta_mode,
     });
 
-    let blocking_threshold_overrides = report
+    findings_gate.invalid_threshold_overrides = report
         .threshold_findings
         .iter()
         .filter(|row| row.blocks())
@@ -170,7 +169,6 @@ pub(super) fn finalize_health_result<R>(
         group_resolver: scope.group_resolver,
         elapsed,
         timings,
-        blocking_threshold_overrides,
         coverage_gaps_has_findings,
         coverage_gaps_has_error_findings,
         should_fail_on_coverage_gaps,
@@ -1416,7 +1414,6 @@ fn build_health_result<R>(input: HealthResultInput<R>) -> HealthAnalysisResult<R
         group_resolver,
         elapsed,
         timings,
-        blocking_threshold_overrides,
         coverage_gaps_has_findings,
         coverage_gaps_has_error_findings,
         should_fail_on_coverage_gaps,
@@ -1436,7 +1433,6 @@ fn build_health_result<R>(input: HealthResultInput<R>) -> HealthAnalysisResult<R
         workspace_diagnostics,
         elapsed,
         timings,
-        blocking_threshold_overrides,
         coverage_gaps_has_findings,
         coverage_gaps_has_error_findings,
         should_fail_on_coverage_gaps,
