@@ -832,11 +832,14 @@ pub(super) fn native_rule_id(title: &str) -> String {
         return title.to_owned();
     }
     let fixed = match title {
+        "Absent optional component prop" => Some("fallow/absent-component-prop"),
         "Dynamic segment conflict" => Some("fallow/dynamic-segment-name-conflict"),
         "Unused devDependency" => Some("fallow/unused-dev-dependency"),
         "Unused optionalDependency" => Some("fallow/unused-optional-dependency"),
         "Stale @expected-unused" | "Unknown suppression kind" => Some("fallow/stale-suppression"),
-        _ if title.starts_with("High cyclomatic complexity") => {
+        _ if title.starts_with("High cyclomatic complexity")
+            || title.starts_with("High complexity (") =>
+        {
             Some("fallow/high-cyclomatic-complexity")
         }
         _ if title.starts_with("High cognitive complexity") => {
@@ -1068,30 +1071,46 @@ mod tests {
 
     #[test]
     fn saved_renderer_uses_native_rule_ids_for_non_slug_titles() {
-        assert_eq!(
-            native_rule_id("Unused devDependency"),
-            "fallow/unused-dev-dependency"
-        );
-        assert_eq!(
-            native_rule_id("Dynamic segment conflict"),
-            "fallow/dynamic-segment-name-conflict"
-        );
-        assert_eq!(
-            native_rule_id("Runtime coverage (safe_to_delete)"),
-            "fallow/runtime-safe-to-delete"
-        );
-        assert_eq!(
-            native_rule_id("High cyclomatic complexity (high)"),
-            "fallow/high-cyclomatic-complexity"
-        );
-        assert_eq!(
-            native_rule_id("High cognitive complexity (moderate)"),
-            "fallow/high-cognitive-complexity"
-        );
-        assert_eq!(
-            native_rule_id("High CRAP score (critical)"),
-            "fallow/high-crap-score"
-        );
+        for (title, expected) in [
+            (
+                "Absent optional component prop",
+                "fallow/absent-component-prop",
+            ),
+            ("Unused devDependency", "fallow/unused-dev-dependency"),
+            (
+                "Dynamic segment conflict",
+                "fallow/dynamic-segment-name-conflict",
+            ),
+            (
+                "Runtime coverage (safe_to_delete)",
+                "fallow/runtime-safe-to-delete",
+            ),
+            (
+                "High cyclomatic complexity (high)",
+                "fallow/high-cyclomatic-complexity",
+            ),
+            (
+                "High complexity (moderate)",
+                "fallow/high-cyclomatic-complexity",
+            ),
+            (
+                "High complexity (high)",
+                "fallow/high-cyclomatic-complexity",
+            ),
+            (
+                "High complexity (critical)",
+                "fallow/high-cyclomatic-complexity",
+            ),
+            (
+                "High cognitive complexity (moderate)",
+                "fallow/high-cognitive-complexity",
+            ),
+            ("High CRAP score (critical)", "fallow/high-crap-score"),
+        ] {
+            let id = native_rule_id(title);
+            assert_eq!(id, expected, "{title}");
+            assert!(fallow_output::explain::rule_by_id(&id).is_some(), "{id}");
+        }
     }
 
     #[test]

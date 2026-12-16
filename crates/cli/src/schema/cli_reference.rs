@@ -38,6 +38,8 @@ pub enum SchemaTarget {
     Config,
     /// Print the JSON Schema for external plugins.
     Plugin,
+    /// Print the rule registry with configuration and reporting metadata.
+    Rules,
     /// Print the JSON Schema for rule packs.
     RulePack,
 }
@@ -440,10 +442,8 @@ fn environment_variables() -> Vec<Value> {
 /// has no guide of its own. `example_files` and `example_base_files` are
 /// empty when the rule has no example project.
 fn rules() -> Vec<Value> {
-    let Value::Array(rows) = super::rules_schema() else {
-        return Vec::new();
-    };
-    rows.into_iter()
+    super::rules_schema()
+        .into_iter()
         .map(|mut row| {
             row["explanation"] = row["rule_id"]
                 .as_str()

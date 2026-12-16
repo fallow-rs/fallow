@@ -37,6 +37,10 @@ const RULES_WITHOUT_EXAMPLE: &[(&str, &str)] = &[
         "coverage-intelligence-refactor",
         "needs production runtime data",
     ),
+    (
+        "introduced-clone-group",
+        "controls the audit verdict for code-duplication groups without emitting a separate finding",
+    ),
     ("mutation-survived", "needs a run of the project's tests"),
     (
         "server-only-import",

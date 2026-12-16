@@ -394,24 +394,11 @@ fn json_found(report: &Value, rule: &str) -> Result<Vec<Found>, String> {
     Ok(found)
 }
 
-/// The CodeClimate check names of each rule whose check name is not its
-/// rule id and that has no dead-code output contract.
-const CODECLIMATE_CHECK_NAMES: &[(&str, &str)] =
-    &[("flag-retirement-candidate", "fallow/flag-retirement")];
-
-/// The CodeClimate check names of `rule`: the names of its output contract,
-/// the entry in `CODECLIMATE_CHECK_NAMES`, or the rule id.
 fn codeclimate_check_names(rule: &str, rule_id: &str) -> Vec<String> {
-    if let Some(contract) = finding_output_contract_by_code(rule) {
-        return contract.codeclimate_check_names;
-    }
-    CODECLIMATE_CHECK_NAMES
-        .iter()
-        .find(|(id, _)| *id == rule)
-        .map_or_else(
-            || vec![rule_id.to_string()],
-            |(_, name)| vec![(*name).to_string()],
-        )
+    finding_output_contract_by_code(rule).map_or_else(
+        || vec![rule_id.to_owned()],
+        |contract| contract.codeclimate_check_names,
+    )
 }
 
 /// The locations of the CodeClimate issues with one of `check_names`.

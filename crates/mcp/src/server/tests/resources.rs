@@ -158,14 +158,7 @@ fn rules_resource_carries_severity_fixable_and_explain_uri() {
     let json = read_json("fallow://rules");
     let rows = json["rules"].as_array().expect("rules array");
     let codes: Vec<_> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
-    assert_eq!(
-        codes,
-        all_rules()
-            .map(bare_rule_id)
-            .filter(|id| fallow_types::rules::Rule::from_code(id)
-                .is_some_and(|rule| !rule.descriptor().inventory))
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(codes, all_rules().map(bare_rule_id).collect::<Vec<_>>());
     assert!(codes.contains(&"untested-file"));
     for row in rows {
         for key in [
@@ -175,6 +168,7 @@ fn rules_resource_carries_severity_fixable_and_explain_uri() {
             "category",
             "name",
             "summary",
+            "configurable",
             "default_severity",
             "opt_in",
             "fixable",

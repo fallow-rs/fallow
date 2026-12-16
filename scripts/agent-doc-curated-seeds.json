@@ -708,7 +708,7 @@
       "section": "mcp-resources",
       "row": "fallow://rules",
       "column": "Description",
-      "seed": "Every rule with its command, category, config key, zero-config default severity, opt-in flag, fixable flag, docs URL, and explain resource URI"
+      "seed": "Every rule with its command, category, configurable flag, default severity, opt-in flag, fixable flag, docs URL, and explain resource URI"
     },
     {
       "section": "mcp-resources",
@@ -1042,6 +1042,18 @@
     },
     {
       "section": "rules",
+      "row": "feature-flag",
+      "column": "Description",
+      "seed": "Detected feature flag pattern; Reported by fallow flags"
+    },
+    {
+      "section": "rules",
+      "row": "flag-retirement-candidate",
+      "column": "Description",
+      "seed": "Feature flag is a retirement candidate"
+    },
+    {
+      "section": "rules",
       "row": "hardcoded-secret",
       "column": "Description",
       "seed": "Provider-prefixed or contextual secret literals require verification; Enable this code explicitly in rules. A group or security.candidates alone does not enable it."
@@ -1087,6 +1099,12 @@
       "row": "insecure-temp-file",
       "column": "Description",
       "seed": "Catalogue security candidate for CWE-377"
+    },
+    {
+      "section": "rules",
+      "row": "introduced-clone-group",
+      "column": "Description",
+      "seed": "The change introduces a group of duplicated code blocks; Sets the audit verdict for code-duplication groups. No separate finding uses this ID."
     },
     {
       "section": "rules",
@@ -1159,6 +1177,12 @@
       "row": "mixed-client-server-barrel",
       "column": "Description",
       "seed": "Barrel re-exports both a \"use client\" module and a server-only module; Requires the project to declare a React Server Components bundler, such as next, waku or @vitejs/plugin-rsc"
+    },
+    {
+      "section": "rules",
+      "row": "mutation-survived",
+      "column": "Description",
+      "seed": "A small code change made no test fail"
     },
     {
       "section": "rules",
@@ -1258,6 +1282,12 @@
     },
     {
       "section": "rules",
+      "row": "refactoring-target",
+      "column": "Description",
+      "seed": "File identified as a high-priority refactoring candidate"
+    },
+    {
+      "section": "rules",
       "row": "remix-open-redirect",
       "column": "Description",
       "seed": "Catalogue security candidate for CWE-601"
@@ -1297,6 +1327,12 @@
       "row": "server-only-import",
       "column": "Description",
       "seed": "Client code imports a server-only module"
+    },
+    {
+      "section": "rules",
+      "row": "shallow-directory",
+      "column": "Description",
+      "seed": "Directory shows as many interface items as it hides"
     },
     {
       "section": "rules",

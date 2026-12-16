@@ -204,7 +204,8 @@ fn rule_values<'a>(schema: &'a Value, node: &'a Value, ids: &mut FxHashSet<&'a s
 }
 
 #[test]
-fn report_codes_equal_both_manifests_and_the_non_inventory_registry() {
+fn manifests_cover_all_explain_ids_including_every_report_code() {
+    use fallow_output::explain::{all_rules, bare_rule_id};
     use fallow_types::rules::{RULE_GROUPS, RULES};
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     let read = |path: &str| {
@@ -238,6 +239,10 @@ fn report_codes_equal_both_manifests_and_the_non_inventory_registry() {
             "{name}"
         );
     }
+    // The catalog also describes inventories, audit settings and diagnostics
+    // that have no discriminator in the JSON findings array.
+    let explained: FxHashSet<_> = all_rules().map(bare_rule_id).collect();
+    assert!(codes.is_subset(&explained));
     for path in [
         "npm/fallow/capabilities.json",
         "npm/fallow/rule-registry.json",
@@ -251,6 +256,6 @@ fn report_codes_equal_both_manifests_and_the_non_inventory_registry() {
             .iter()
             .map(|row| row["id"].as_str().unwrap())
             .collect::<FxHashSet<_>>();
-        assert_eq!(codes, ids, "{path}");
+        assert_eq!(explained, ids, "{path}");
     }
 }

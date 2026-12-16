@@ -11,6 +11,47 @@ use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 
 #[test]
+fn packaged_rules_match_explain_and_config_schema() {
+    use fallow_output::explain::{all_rules, bare_rule_id, explain_rule};
+    use fallow_types::rules::RULE_GROUPS;
+    use rustc_hash::FxHashSet;
+    use serde_json::Value;
+
+    let registry: Value =
+        serde_json::from_str(include_str!("../../../../npm/fallow/rule-registry.json")).unwrap();
+    let config: Value = serde_json::from_str(include_str!("../../../../schema.json")).unwrap();
+    let rows = registry["rules"].as_array().unwrap();
+    assert!(rows.is_sorted_by_key(|row| (
+        row["registry_index"].as_u64().unwrap_or(u64::MAX),
+        row["id"].as_str().unwrap(),
+    )));
+    let ids: FxHashSet<_> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), rows.len(), "duplicate registry id");
+    assert_eq!(ids, all_rules().map(bare_rule_id).collect());
+    for id in ids {
+        assert!(explain_rule(id).is_ok(), "{id}");
+    }
+
+    // Groups are shortcuts for several rule keys and have no report ID.
+    let properties = config["$defs"]["RulesConfig"]["properties"]
+        .as_object()
+        .unwrap();
+    let mut keys: FxHashSet<_> = properties.keys().map(String::as_str).collect();
+    for (group, _) in RULE_GROUPS {
+        assert!(keys.remove(group), "missing rule group {group}");
+    }
+    let configurable: FxHashSet<_> = rows
+        .iter()
+        .filter(|row| row["configurable"].as_bool().expect("boolean configurable"))
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(configurable, keys);
+    let output = run_fallow_raw(&["schema", "rules", "--format", "json", "--quiet"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(parse_json(&output), registry);
+}
+
+#[test]
 fn cli_reference_preserves_the_rule_schema_version() {
     for args in [
         &["schema", "--cli-reference"][..],

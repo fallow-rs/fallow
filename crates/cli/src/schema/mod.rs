@@ -25,26 +25,23 @@ use crate::Cli;
 use crate::cli_format::Format;
 use crate::exit_codes::exit_invalid_input;
 use crate::explain::{RuleDef, rule_docs_url};
-use fallow_output::explain::{all_rules, rule_command};
+use fallow_output::explain::{all_rules, bare_rule_id, rule_command};
 
 pub use cli_reference::SchemaArgs;
 
 pub fn run_schema(args: SchemaArgs, json_style: crate::json_style::JsonStyle) -> ExitCode {
     use cli_reference::SchemaTarget;
-    if let Some(target) = args.target {
-        return match target {
-            SchemaTarget::Config => crate::init::run_config_schema(json_style),
-            SchemaTarget::Plugin => crate::init::run_plugin_schema(json_style),
-            SchemaTarget::RulePack => crate::init::run_rule_pack_schema(json_style),
-        };
-    }
-    let cmd = crate::ext_dispatch::reference_command();
-    let schema = if args.cli_reference {
-        cli_reference::build_cli_reference(&cmd)
-    } else {
-        build_cli_schema(&cmd)
+    let rendered = match args.target {
+        Some(SchemaTarget::Config) => return crate::init::run_config_schema(json_style),
+        Some(SchemaTarget::Plugin) => return crate::init::run_plugin_schema(json_style),
+        Some(SchemaTarget::RulePack) => return crate::init::run_rule_pack_schema(json_style),
+        Some(SchemaTarget::Rules) => json_style.serialize_document(&rule_registry()),
+        None if args.cli_reference => json_style.serialize(&cli_reference::build_cli_reference(
+            &crate::ext_dispatch::reference_command(),
+        )),
+        None => json_style.serialize(&build_cli_schema(&crate::ext_dispatch::reference_command())),
     };
-    match json_style.serialize(&schema) {
+    match rendered {
         Ok(json) => {
             crate::report::sink::stdoutln!("{json}");
             ExitCode::SUCCESS
@@ -135,7 +132,7 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
         "default_behavior": "Runs dead code, architecture, duplication and health. Use --only-analyses or --skip-analyses to select.",
         "rules": rules_schema(),
         "inventory": RULES.iter().filter(|row|row.inventory).map(|row|row.code).collect::<Vec<_>>(),
-        "explain_topics": all_rules().map(fallow_output::explain::bare_rule_id).filter(|id|Rule::from_code(id).is_none()).collect::<Vec<_>>(),
+        "explain_topics": all_rules().map(bare_rule_id).filter(|id|Rule::from_code(id).is_none()).collect::<Vec<_>>(),
         "rule_groups": fallow_types::rules::RULE_GROUPS.iter().map(|(name,rules)|(*name,rules.iter().map(|r|r.descriptor().code).collect::<Vec<_>>())).collect::<std::collections::BTreeMap<_,_>>(),
         "suppression_comments": {
             "next_line": "// fallow-ignore-next-line [rule-code]",
@@ -147,7 +144,10 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
         "environment_variables": environment_variables_schema(),
         "severity_levels": ["error", "warn", "off"],
         "field_notes": {
-            "id": "Use this code for configuration, selection, suppression and explain. Groups select multiple rules. A code beats a group within one rules object.",
+            "inventory": "Topics that describe inventories. An inventory can also appear in rules.",
+            "explain_topics": "IDs in rules without a detector descriptor. Check configurable separately for severity support.",
+            "id": "Use this code with fallow explain. Check only_rules for selection and suppressible for inline suppression.",
+            "configurable": "True when rules.<id> accepts a severity in configuration. An individual rule takes precedence over a group in the same rules object.",
             "default_severity": "The default on the command that reports the rule. Unset security rules default to warn on fallow security except for opt-in rules.",
             "opt_in": "true when the rule defaults to off and reports nothing until enabled. Enabling an opt_in rule blindly is the most common way to flood a repo with findings, so treat true as a deliberate decision.",
             "frameworks": "Non-empty ONLY when the rule's DETECTOR self-gates on that framework (it does nothing unless the framework is declared). An EMPTY array does NOT mean the rule is framework-agnostic: many rules are framework-relevant (see the description) yet fire on any matching syntax, so never disable a rule solely because frameworks is empty.",
@@ -297,19 +297,27 @@ fn security_categories_schema() -> serde_json::Value {
     })
 }
 
-fn rules_schema() -> serde_json::Value {
-    // A flat map of rule code -> default severity string, serialized ONCE from
-    // RulesConfig::default() through the shared fallow-output accessor. It covers
-    // every rule with a config key, including rules that share a suppression.
-    let default_severities = fallow_output::explain::default_rule_severities();
-    let rows = all_rules()
-        .filter(|rule| {
-            Rule::from_code(fallow_output::explain::bare_rule_id(rule))
-                .is_some_and(|r| !r.descriptor().inventory)
-        })
-        .map(|rule| rule_row(rule, rule_command(rule), &default_severities))
-        .collect();
-    serde_json::Value::Array(rows)
+fn rules_schema() -> Vec<serde_json::Value> {
+    let defaults = fallow_output::explain::default_rule_severities();
+    all_rules()
+        .map(|rule| rule_row(rule, rule_command(rule), &defaults))
+        .collect()
+}
+
+/// The npm registry lists indexed rules first, then diagnostics by code.
+fn rule_registry() -> serde_json::Value {
+    let mut rows = rules_schema();
+    rows.sort_unstable_by(|a, b| {
+        let index = |row: &serde_json::Value| row["registry_index"].as_u64().unwrap_or(u64::MAX);
+        index(a)
+            .cmp(&index(b))
+            .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
+    });
+    serde_json::json!({
+        "schema_version": 2,
+        "source": "fallow schema rules",
+        "rules": rows,
+    })
 }
 
 /// The frameworks whose DETECTOR self-gates on the framework being declared, so
@@ -338,8 +346,8 @@ fn rule_row(
     command: &str,
     default_severities: &serde_json::Value,
 ) -> serde_json::Value {
-    let bare_id = rule.id.split_once('/').map_or(rule.id, |(_, bare)| bare);
-    let meta = rule_meta(bare_id, command);
+    let bare_id = bare_rule_id(rule);
+    let meta = rule_meta(rule, command);
     let shared = meta.registry_index.and_then(|i| RULES.get(i));
     let kind = shared.map(|m| m.rule);
     let surface = shared.and_then(|row| row.surface());
@@ -370,8 +378,7 @@ fn rule_row(
         "fixable": meta.flags.contains(RuleMetaFlags::FIXABLE),
         "suppressible": meta.suppress.is_some(),
         "suppress_comment": suppress_comment,
-        // Zero-config default severity for this rule (error/warn/off). Null only
-        // for synthetic sub-rows that have no severity setting.
+        "configurable": default_severity.is_some(),
         "default_severity": default_severity,
         // True when the rule defaults to off and detects nothing until enabled.
         // The single most load-bearing signal for avoiding a findings flood.
@@ -408,13 +415,20 @@ fn suppress_comment(bare_id: &str, token: &str, file_level: bool) -> String {
     format!("{marker} {directive} {token}")
 }
 
-fn rule_meta(bare_id: &str, command: &str) -> RuleMeta {
+fn rule_meta(rule: &RuleDef, command: &str) -> RuleMeta {
+    let bare_id = bare_rule_id(rule);
     let mut meta = RuleMeta::from_shared(bare_id);
     match command {
         "dead-code" | "architecture" => apply_dead_code_finding_meta(bare_id, &mut meta),
         "health" => apply_health_finding_meta(bare_id, &mut meta),
         "security" => apply_security_finding_meta(bare_id, &mut meta),
         _ => apply_standalone_finding_meta(bare_id, &mut meta),
+    }
+    if bare_id != "introduced-clone-group" && meta.sarif_rule_ids.is_none() {
+        meta.sarif_rule_ids = Some(vec![rule.id.to_owned()]);
+        if command != "security" {
+            meta.codeclimate_check_names = Some(vec![rule.id.to_owned()]);
+        }
     }
     meta
 }
@@ -589,6 +603,11 @@ fn apply_standalone_finding_meta(bare_id: &str, m: &mut RuleMeta) {
         "code-duplication" => {
             m.suppress = Some(("code-duplication", false));
             m.note = Some("Reported by fallow duplication (and bare fallow / fallow audit)");
+        }
+        "introduced-clone-group" => {
+            m.note = Some(
+                "Sets the audit verdict for code-duplication groups. No separate finding uses this ID.",
+            );
         }
         "feature-flag" => {
             m.suppress = Some(("feature-flag", false));
@@ -934,32 +953,6 @@ mod tests {
         }
     }
 
-    /// Row-source completeness: every rule in every explain slice gets
-    /// exactly one rules row, so the manifest cannot drift behind
-    /// the rule registry again.
-    #[test]
-    fn rules_cover_every_explain_rule() {
-        let schema = schema();
-        let rows = schema["rules"].as_array().unwrap();
-        let topics = schema["explain_topics"].as_array().unwrap();
-        for rule in all_rules() {
-            let code = fallow_output::explain::bare_rule_id(rule);
-            let report = rows.iter().any(|row| row["id"] == code);
-            let inventory = schema["inventory"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|id| id == code);
-            let topic = topics.iter().any(|id| id == code);
-            assert_eq!(
-                usize::from(report) + usize::from(inventory) + usize::from(topic),
-                1,
-                "{code}"
-            );
-            assert!(fallow_output::explain::explain_rule(code).is_ok(), "{code}");
-        }
-    }
-
     /// Every finding kind has a row, while the suppression-only inventory
     /// kind stays outside finding rows. Complexity can have several rows.
     #[test]
@@ -1263,6 +1256,7 @@ mod tests {
                 "sarif_rule_ids",
                 "codeclimate_check_names",
                 "suppress_comment",
+                "configurable",
                 "default_severity",
                 "opt_in",
                 "frameworks",
@@ -1315,16 +1309,6 @@ mod tests {
                 assert!(
                     row["summary_docs_anchor"].is_null(),
                     "non dead-code row {} must not expose a dead-code summary_docs_anchor",
-                    row["id"]
-                );
-                assert!(
-                    row["sarif_rule_ids"].is_null(),
-                    "non dead-code row {} must not expose dead-code sarif_rule_ids",
-                    row["id"]
-                );
-                assert!(
-                    row["codeclimate_check_names"].is_null(),
-                    "non dead-code row {} must not expose dead-code codeclimate_check_names",
                     row["id"]
                 );
                 assert_eq!(
@@ -1389,6 +1373,28 @@ mod tests {
 
         assert_eq!(expected, counted);
         assert!(advisory.is_empty());
+    }
+
+    #[test]
+    fn standalone_format_ids_match_the_registry() {
+        let schema = schema();
+        for row in schema["rules"].as_array().unwrap() {
+            if in_dead_code_envelope(row) {
+                continue;
+            }
+            if row["id"] == "introduced-clone-group" {
+                assert!(row["sarif_rule_ids"].is_null());
+                assert!(row["codeclimate_check_names"].is_null());
+                continue;
+            }
+            assert_eq!(row["sarif_rule_ids"], serde_json::json!([row["rule_id"]]));
+            let expected = if row["command"] == "security" {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!([row["rule_id"]])
+            };
+            assert_eq!(row["codeclimate_check_names"], expected, "{}", row["id"]);
+        }
     }
 
     #[test]

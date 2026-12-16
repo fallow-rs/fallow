@@ -25,7 +25,6 @@ import {
   generateMutationCompanion,
   generateMutationRunnerProtocol,
   generateTypeAwareProtocol,
-  ruleRegistry,
   jsLiteral,
   parseArgs,
 } from "./generate-all.mjs";
@@ -112,27 +111,6 @@ test("parseArgs reads the check and help flags", () => {
 
 test("parseArgs rejects the first unknown argument", () => {
   assert.throws(() => parseArgs(["--check", "--write", "extra"]), /unknown argument: --write/u);
-});
-
-test("ruleRegistry orders rules by registry index, then by id", () => {
-  const schema = JSON.stringify({
-    rules: [
-      { id: "zeta" },
-      { id: "beta", registry_index: 2 },
-      { id: "alpha" },
-      { id: "gamma", registry_index: 1 },
-      { id: "delta", registry_index: 2 },
-    ],
-  });
-  const text = ruleRegistry(schema);
-  assert.ok(text.endsWith("}\n"));
-  const parsed = JSON.parse(text);
-  assert.equal(parsed.schema_version, 2);
-  assert.equal(parsed.source, "fallow schema rules");
-  assert.deepEqual(
-    parsed.rules.map(({ id }) => id),
-    ["gamma", "beta", "delta", "alpha", "zeta"],
-  );
 });
 
 test("jsLiteral puts objects on several lines and short scalar lists on one line", () => {

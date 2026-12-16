@@ -108,10 +108,6 @@ fn explain_uri(rule: &RuleDef) -> String {
 fn rules_payload() -> Value {
     let defaults = fallow_output::explain::default_rule_severities();
     let rows: Vec<Value> = all_rules()
-        .filter(|rule| {
-            fallow_types::rules::Rule::from_code(bare_rule_id(rule))
-                .is_some_and(|r| !r.descriptor().inventory)
-        })
         .map(|rule| {
             let bare = bare_rule_id(rule);
             let default_severity = defaults.get(bare).and_then(Value::as_str);
@@ -126,6 +122,7 @@ fn rules_payload() -> Value {
                 "category": rule.category,
                 "name": name,
                 "summary": summary,
+                "configurable": default_severity.is_some(),
                 "default_severity": default_severity,
                 "opt_in": default_severity.map(|severity| severity == "off"),
                 "fixable": finding_is_fixable(bare),
@@ -135,7 +132,7 @@ fn rules_payload() -> Value {
         })
         .collect();
     serde_json::json!({
-        "note": "When default_severity has a value, set rules.<id>. See rules in fallow schema for selection and suppression details.",
+        "note": "When configurable is true, set rules.<id>. See rules in fallow schema for selection and suppression details.",
         "rules": rows,
     })
 }

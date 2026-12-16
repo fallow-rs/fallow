@@ -529,7 +529,7 @@ pub fn rule_by_id(id: &str) -> Option<&'static RuleDef> {
 }
 
 /// Every registered rule in registry order: dead-code, health, duplication,
-/// flags, security, audit, mutation and shared detectors. The order is the `fallow schema`
+/// flags, security, audit and mutation. The order is the `fallow schema`
 /// `rules` order and the `fallow://rules` resource order.
 pub fn all_rules() -> impl Iterator<Item = &'static RuleDef> {
     CHECK_RULES
@@ -675,6 +675,10 @@ fn audit_rule_guide(id: &str) -> Option<RuleGuide> {
         "fallow/test-only-branch" => RuleGuide {
             example: "A change adds `if (process.env.NODE_ENV === 'test') return cached;` to `src/pricing.ts`.",
             how_to_fix: "Inject test behavior through a parameter or module mock instead. If the branch is intentional, suppress it with `// fallow-ignore-next-line test-only-branch`.",
+        },
+        "fallow/introduced-clone-group" => RuleGuide {
+            example: "A change copies the tax calculation from `cart.ts` into `invoice.ts`, creating a new clone group.",
+            how_to_fix: "Extract the calculation into a shared function if both copies should change together. Set `rules.introduced-clone-group` to `error` to fail the audit on new duplication.",
         },
         "fallow/diverged-clone-sibling" => RuleGuide {
             example: "`src/a/total.ts` and `src/b/total.ts` shared the same function, and the change fixes a bug in only the first instance.",
@@ -1403,7 +1407,7 @@ pub const DUPLICATION_RULES: &[RuleDef] = &[RuleDef {
     docs_path: "rules/code-duplication",
 }];
 
-/// Rule definitions for the diff-risk rules of `fallow audit`.
+/// Rule definitions for `fallow audit`.
 pub const AUDIT_RULES: &[RuleDef] = &[
     RuleDef {
         id: "fallow/weakened-test",
@@ -1428,6 +1432,14 @@ pub const AUDIT_RULES: &[RuleDef] = &[
         short: "The change adds a test-environment branch to source code",
         full: "`fallow audit` flags lines added to non-test source files that branch on the test environment (`process.env.NODE_ENV` compared against `'test'`, `process.env.VITEST`, or `process.env.JEST_WORKER_ID`), letting tests execute code paths that production never runs. Vitest in-source test blocks (`if (import.meta.vitest)`), tool config files, checks that only silence `console` calls in tests (`if (process.env.NODE_ENV !== 'test') console.warn(...)`), and env-file selection (`'.env.test'`) are skipped. Defaults to `warn`.",
         docs_path: "rules/test-only-branch",
+    },
+    RuleDef {
+        id: "fallow/introduced-clone-group",
+        category: "Audit",
+        name: "Introduced Clone Groups",
+        short: "The change introduces a group of duplicated code blocks",
+        full: "`fallow audit` uses this severity for clone groups introduced by the change. With `--gate all`, it applies to every clone group in changed files. The strictest severity across matching files determines the verdict. The default is `warn`. The duplication percentage threshold applies independently.",
+        docs_path: "rules/introduced-clone-group",
     },
     RuleDef {
         id: "fallow/diverged-clone-sibling",

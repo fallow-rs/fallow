@@ -321,9 +321,7 @@ fn command_exit_codes_name_existing_commands() {
 fn every_rule_carries_its_explanation() {
     let doc = reference();
     let rows = doc["rules"].as_array().unwrap();
-    let Value::Array(registry) = super::super::rules_schema() else {
-        panic!("rules schema is not an array");
-    };
+    let registry = super::super::rules_schema();
     assert_eq!(rows.len(), registry.len());
     for row in rows {
         let explanation = &row["explanation"];

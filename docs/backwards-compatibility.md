@@ -2,6 +2,31 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Rule registry in v4 (2026-12-16)
+
+`fallow schema rules` prints the version 2 document packaged as
+`fallow/rule-registry.json`. Its top-level fields are `schema_version`,
+`source` and `rules`. It lists indexed rules first, then unindexed rules
+by ID. The capability manifest, CLI reference and MCP `fallow://rules`
+resource list the same IDs in `fallow explain` order.
+
+Each row has a boolean `configurable`. Only set `rules.<id>` when it is
+true. For example, `feature-flag` accepts a severity and `mutation-survived`
+does not. A diagnostic can have a null `default_severity`. The
+`introduced-clone-group` setting controls the audit verdict without
+emitting a separate finding. Group keys appear in `rule_groups`.
+
+The catalog adds 15 rows. The CodeClimate `check_name` for flag retirement
+changes from `fallow/flag-retirement` to `fallow/flag-retirement-candidate`
+to match the SARIF `ruleId`. Update any filters on the old check name.
+
+When `fallow report --from` renders annotations as SARIF or CodeClimate,
+the title `High complexity (<band>)` for a finding that exceeds both
+thresholds maps to `fallow/high-cyclomatic-complexity` in place of
+`fallow/high-complexity--<band>`. Optional component prop findings use
+`fallow/absent-component-prop` in place of `fallow/absent-optional-component-prop`.
+These IDs match live analysis ([#6736](https://github.com/fallow-rs/fallow/issues/6736)).
+
 ## CLI command paths in v4 (2026-12-16)
 
 Use the following paths in scripts and integrations. An old path exits with
@@ -931,7 +956,7 @@ if (!validate(fallowOutput)) {
 }
 ```
 
-For TypeScript types generated from the schema, see `npm/fallow/types/output-contract.d.ts` (mirrored to `editors/vscode/src/generated/output-contract.d.ts`). The npm package also exposes `fallow/capabilities.json`, a version-matched copy of `fallow schema` with CLI capability metadata, and `fallow/rule-registry.json`, a narrow issue registry export derived from the same source. Regenerate the full bundle with `npm run generate:contracts`.
+For TypeScript types generated from the schema, see `npm/fallow/types/output-contract.d.ts` (mirrored to `editors/vscode/src/generated/output-contract.d.ts`). The npm package also exposes `fallow/capabilities.json`, a version-matched copy of `fallow schema` with CLI capability metadata, and `fallow/rule-registry.json`, the rule catalog printed by `fallow schema rules`. Regenerate the full bundle with `npm run generate:contracts`.
 
 Use the TypeScript version type for the envelope, such as `CheckSchemaVersion`,
 `HealthSchemaVersion` or `CombinedSchemaVersion`. Version 4 removes the generic
