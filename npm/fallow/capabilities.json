@@ -6309,7 +6309,7 @@
       ],
       "ts_alias": null,
       "counts_in_total": true,
-      "fixable": false,
+      "fixable": true,
       "suppressible": true,
       "suppress_comment": "// fallow-ignore-next-line unused-type",
       "default_severity": "error",
