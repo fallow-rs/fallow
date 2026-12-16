@@ -322,7 +322,7 @@ test("Fallow skills preserve similar-code agent safety rules", () => {
     "compare semantically similar functions",
     "similar_code",
     'action: "inspect"',
-    "paths:",
+    "files:",
     "fallow similar-code review",
     'completion.status: "complete"',
     "needs-human-review",
@@ -343,18 +343,14 @@ test("Fallow skills preserve similar-code agent safety rules", () => {
     const line = readFileSync(path, "utf8")
       .split("\n")
       .find(
-        (candidate) =>
-          candidate.includes("similar_code") &&
-          (candidate.includes("Scope") ||
-            candidate.includes("Supports") ||
-            candidate.includes("paths:")),
+        (candidate) => candidate.includes("similar_code") && candidate.includes('action: "find"'),
       );
     assert.ok(line, `${path} must document similar_code`);
-    assert.match(line, /(?:`paths`|paths:)/u, `${path} must use the live MCP paths parameter`);
+    assert.match(line, /(?:`files`|files:)/u, `${path} must use the live MCP files parameter`);
     assert.doesNotMatch(
       line,
-      /similar_code[^.\n]*(?:`files`|files:)/u,
-      `${path} must not advertise the unknown MCP files parameter`,
+      /(?:`paths`|paths:)/u,
+      `${path} must not advertise the retired MCP paths parameter`,
     );
   }
 });
