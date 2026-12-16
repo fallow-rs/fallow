@@ -762,7 +762,7 @@ pub async fn run_combined_tool(
     let value = serde_json::Value::Object(args);
     let params = match parse_params::<CombinedParams>(value.clone()) {
         Ok(params) => params,
-        Err(error) => return Ok(crate::server::invalid(error)),
+        Err(error) => return Ok(crate::server::invalid_for_tool("analyze", error, "analyze")),
     };
     let token = call_cancellation();
     let options = match combined_options_from_params(
@@ -771,7 +771,7 @@ pub async fn run_combined_tool(
         EnvSnapshot::capture(),
     ) {
         Ok(options) => options,
-        Err(error) => return Ok(crate::server::invalid(error)),
+        Err(error) => return Ok(crate::server::invalid_for_tool("analyze", error, "analyze")),
     };
     let result = run_api_blocking("analyze", token, move || {
         run_combined(&options).and_then(serialize_combined_programmatic_json)
