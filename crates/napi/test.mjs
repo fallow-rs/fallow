@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import Ajv from "ajv";
+import { checkAuditBudget } from "./tests/audit-budget.mjs";
 import { analyze, audit, similarCode } from "./loader.mjs";
 
 const require = createRequire(import.meta.url);
@@ -445,19 +446,19 @@ export const unusedInB = 3;
   return root;
 }
 
-// Builds the CLI binary with cargo and returns its path. Cargo reports the
+// Build a parity test binary and return its path. Cargo reports the
 // executable path, so a custom CARGO_TARGET_DIR works too. The parity test
 // must never skip, so a failed build or a missing binary throws.
-function buildCliBinary() {
+function buildBinary(name) {
   const repoRoot = join(napiRoot, "..", "..");
-  const build = spawnSync(
-    "cargo",
-    ["build", "-p", "fallow-cli", "--bin", "fallow", "--message-format=json"],
-    { cwd: repoRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
-  );
+  const build = spawnSync("cargo", ["build", "--bin", name, "--message-format=json"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  });
   if (build.error || build.status !== 0) {
     throw new Error(
-      `cargo build -p fallow-cli failed (status ${build.status}): ${build.error ?? build.stderr}`,
+      `cargo build --bin ${name} failed (status ${build.status}): ${build.error ?? build.stderr}`,
     );
   }
   const executable = build.stdout
@@ -467,11 +468,11 @@ function buildCliBinary() {
     .find(
       (message) =>
         message.reason === "compiler-artifact" &&
-        message.target?.name === "fallow" &&
+        message.target?.name === name &&
         message.executable,
     )?.executable;
   if (!executable || !existsSync(executable)) {
-    throw new Error(`cargo build did not produce the fallow CLI binary (got ${executable})`);
+    throw new Error(`cargo build did not produce the ${name} binary (got ${executable})`);
   }
   return executable;
 }
@@ -939,7 +940,8 @@ try {
 
 {
   const parityRoot = makeParityFixture();
-  const binary = buildCliBinary();
+  const binary = buildBinary("fallow");
+  await checkAuditBudget(binary, buildBinary("fallow-mcp"), runCli);
   const scopes = [
     { label: "no scope", napi: {}, cli: [] },
     {

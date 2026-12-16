@@ -113,7 +113,8 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// (#6140).
 /// Version 37 uses `duplication` in the snapshot and the serialized cache key.
 /// Version 38 drops React hook and prop weights from cognitive complexity.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 38;
+/// Version 39 stores measured coverage for the CRAP comparison.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 39;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -321,6 +322,7 @@ pub(super) struct CachedComplexityFinding {
     pub(super) cyclomatic: u16,
     pub(super) cognitive: u16,
     pub(super) crap: Option<f64>,
+    pub(super) measured_crap: Option<(f64, f64)>,
     pub(super) line_count: u32,
     pub(super) exceeded: [bool; 3],
     /// The entry is a file-length finding (`exceeded: "file_lines"`). Then
@@ -515,6 +517,7 @@ fn sorted_complexity(baseline: &ComplexityBaseline) -> Vec<CachedComplexityFindi
                 cyclomatic: metrics.cyclomatic,
                 cognitive: metrics.cognitive,
                 crap: metrics.crap,
+                measured_crap: metrics.measured_crap,
                 line_count: metrics.line_count,
                 exceeded: [
                     metrics.exceeded.includes_cyclomatic(),
@@ -566,6 +569,7 @@ fn complexity_from_cached(rows: Vec<CachedComplexityFinding>) -> Option<Complexi
                 cyclomatic: row.cyclomatic,
                 cognitive: row.cognitive,
                 crap: row.crap,
+                measured_crap: row.measured_crap,
                 line_count: row.line_count,
                 exceeded,
                 severity,
@@ -1268,6 +1272,7 @@ mod tests {
             cognitive: 4,
             crap: None,
             line_count: 40,
+            measured_crap: None,
             exceeded,
             file_lines: false,
             severity,

@@ -640,10 +640,19 @@ fn attribution(
             ..AuditAttribution::default()
         };
     }
+    let uses_base = worsened == AuditWorsened::Error
+        && comparison.health_classes.iter().any(|class| {
+            class.budget.is_some_and(|budget| {
+                budget.anchor_source == fallow_output::AuditAnchorSource::Base
+            })
+        });
     AuditAttribution {
         gate,
         worsened,
         complexity_worsened: comparison.complexity_worsened_count(),
+        worsened_diagnostic: uses_base.then_some(
+            "Some findings have no saved anchor. Audit compares them with the change base. Run `fallow health --save-baseline <file>` to save anchors.",
+        ),
         dead_code_introduced: comparison.dead_code.introduced_count(),
         dead_code_inherited: comparison.dead_code.inherited_count(),
         complexity_introduced: comparison.health.introduced_count(),

@@ -366,7 +366,8 @@ pub struct AuditArgs {
     /// Compare health findings against a saved baseline (created by
     /// `fallow health --save-baseline`).
     ///
-    /// Health findings in the baseline do not count toward the verdict.
+    /// Under `new-only`, use the saved function values and file lengths with `audit.worsenedTolerance`
+    /// to check growth. Under `all`, exclude findings that the baseline covers.
     #[arg(long, help_heading = "Baselines")]
     pub health_baseline: Option<PathBuf>,
 
@@ -444,12 +445,12 @@ pub struct AuditArgs {
     /// `error`, or `off`). Overrides `audit.worsened` in the config file
     /// and has no effect with `--gate all`.
     ///
-    /// A finding is worsened if it existed in the base snapshot and its
-    /// cyclomatic, cognitive, or CRAP score increased, or its line count
-    /// (including comments and blank lines) grew by at least 5 lines.
+    /// With a saved health anchor, growth must exceed the margin in
+    /// `audit.worsenedTolerance`. Without one, any increase in complexity
+    /// or CRAP counts. Line count must increase by at least 5.
     /// `warn` (default) raises the verdict to at least `warn` without
-    /// failing; `error` treats it like an introduced finding; `off` warns
-    /// only when an already-exceeded metric grows.
+    /// failure. `error` counts the finding like an introduction. `off`
+    /// warns only for growth of an exceeded metric.
     #[arg(long, value_enum, help_heading = "Gates")]
     pub worsened: Option<AuditWorsenedArg>,
 

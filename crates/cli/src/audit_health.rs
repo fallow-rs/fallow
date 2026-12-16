@@ -140,6 +140,7 @@ fn build_audit_health_options<'a>(
         config_path: opts.config_path,
         output: opts.output,
         flags: fallow_types::flag_set!(HealthExecutionFlags {
+            AUDIT_NEW_ONLY: opts.gate == fallow_config::AuditGate::NewOnly,
             NO_CACHE: opts.flags.contains(AuditFlags::NO_CACHE),
             QUIET: opts.flags.contains(AuditFlags::QUIET),
             ALLOW_REMOTE_EXTENDS: opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),

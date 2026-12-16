@@ -2183,8 +2183,12 @@ fn save_baselines(analysis: Analysis, project: &Project, mask: &[bool]) -> (Path
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(&full).expect("read saved baseline"))
             .expect("parse saved baseline");
-    std::fs::write(&partial, subset_baseline(&saved, mask).to_string())
-        .expect("write partial baseline");
+    std::fs::write(
+        &partial,
+        surfaces::subset_baseline(&saved, mask).to_string(),
+    )
+    .expect("write partial baseline");
+    surfaces::check_baseline(&partial);
     (full, partial)
 }
 
@@ -2742,39 +2746,6 @@ fn check_all_verdict_commands(project: &Project, context: &str) {
             )))
             .unwrap_or_else(|err| panic!("{context}: {err}"));
     }
-}
-
-/// Members of a saved baseline that identify the file, not its entries.
-const BASELINE_HEADER_MEMBERS: &[&str] = &["settings", "scope_reasons", "analysis_identity"];
-
-/// Keep entry `i` of the saved baseline when `mask[i % len]` is set. Entries
-/// are array items and object members below the header.
-fn subset_baseline(saved: &Value, mask: &[bool]) -> Value {
-    let mut counter = 0usize;
-    let mut keep = || {
-        let kept = mask.is_empty() || mask[counter % mask.len()];
-        counter += 1;
-        kept
-    };
-    let mut out = saved.clone();
-    let Some(map) = out.as_object_mut() else {
-        return out;
-    };
-    for (member, value) in map
-        .values_mut()
-        .filter_map(Value::as_object_mut)
-        .flat_map(|section| section.iter_mut())
-    {
-        if BASELINE_HEADER_MEMBERS.contains(&member.as_str()) {
-            continue;
-        }
-        match value {
-            Value::Array(items) => items.retain(|_| keep()),
-            Value::Object(entries) => entries.retain(|_, _| keep()),
-            _ => {}
-        }
-    }
-    out
 }
 
 /// The fixed project model. `suppressed` marks one unused export, one unused

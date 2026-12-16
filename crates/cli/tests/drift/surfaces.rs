@@ -263,11 +263,57 @@ pub fn cli_save_baseline(analysis: Analysis, root: &Path, target: &Path) {
         target.display().to_string(),
     ];
     cli_envelope(&run_cli(root, &args));
-    assert!(
-        target.is_file(),
-        "--save-baseline wrote no file at {}",
-        target.display()
-    );
+    check_baseline(target);
+}
+
+pub fn check_baseline(path: &Path) {
+    let content = std::fs::read_to_string(path).expect("read saved baseline");
+    fallow_engine::baseline::BaselineFile::parse(&content)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+}
+
+/// Members of a saved baseline that identify the file, not its entries.
+const BASELINE_HEADER_MEMBERS: &[&str] = &["settings", "scope_reasons", "analysis_identity"];
+
+/// Keep entry `i` of the saved baseline when `mask[i % len]` is set. Entries
+/// are array items and object members below the header.
+pub fn subset_baseline(saved: &Value, mask: &[bool]) -> Value {
+    let mut counter = 0usize;
+    let mut keep = || {
+        let kept = mask.is_empty() || mask[counter % mask.len()];
+        counter += 1;
+        kept
+    };
+    let mut out = saved.clone();
+    let Some(map) = out.as_object_mut() else {
+        return out;
+    };
+    for (member, value) in map
+        .values_mut()
+        .filter_map(Value::as_object_mut)
+        .flat_map(|section| section.iter_mut())
+    {
+        if member == "anchors" || BASELINE_HEADER_MEMBERS.contains(&member.as_str()) {
+            continue;
+        }
+        match value {
+            Value::Array(items) => items.retain(|_| keep()),
+            Value::Object(entries) => entries.retain(|_, _| keep()),
+            _ => {}
+        }
+    }
+    // A health anchor belongs to the identity that the mask selects.
+    if let Some(health) = map.get_mut("health").and_then(Value::as_object_mut)
+        && let Some(mut anchors) = health.remove("anchors")
+    {
+        let identities = &health["identity_finding_counts"];
+        anchors
+            .as_object_mut()
+            .expect("health anchors")
+            .retain(|key, _| identities.get(key).is_some());
+        health.insert("anchors".into(), anchors);
+    }
+    out
 }
 
 /// The `fallow-mcp` binary next to the `fallow` binary under test.
@@ -539,6 +585,7 @@ pub fn fallback_baseline(analysis: Analysis, scratch: &Path, production: bool) -
             args.push("--production".into());
         }
         cli_envelope(&run_cli(dir.path(), &args));
+        check_baseline(&file);
     }
     file
 }

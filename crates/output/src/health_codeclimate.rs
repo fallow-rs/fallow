@@ -258,6 +258,44 @@ impl HealthCodeClimateContext<'_> {
     }
 }
 
+fn describe_audit_comparison(cc_row: &mut CodeClimateFinding, finding: &crate::HealthFinding) {
+    // A saved budget can be below the base. Show the comparison
+    // without changing the fingerprint.
+    if !finding.worsened_metrics.is_empty() {
+        let class = if finding.attribution == Some(crate::AuditFindingAttribution::Worsened) {
+            "worsened"
+        } else {
+            "introduced"
+        };
+        let reference = if finding
+            .audit_budget
+            .is_some_and(|budget| budget.anchor_source == crate::AuditAnchorSource::Baseline)
+        {
+            "the saved budget"
+        } else {
+            "the base"
+        };
+        cc_row.description = format!(
+            "{} ({class} against {reference}: {})",
+            cc_row.description,
+            crate::describe_worsened_metrics(&finding.worsened_metrics)
+        );
+        if let Some(budget) = finding.audit_budget {
+            cc_row.description.push_str(" (");
+            cc_row.description.push_str(&budget.describe());
+            cc_row.description.push(')');
+        }
+    } else if let Some(metrics) = finding
+        .audit_base
+        .and_then(|base| base.describe_exceeded(&finding.violation))
+    {
+        cc_row.description = format!(
+            "{} (inherited from the base: {metrics})",
+            cc_row.description
+        );
+    }
+}
+
 /// Build CodeClimate findings from health / complexity analysis results.
 #[must_use]
 pub fn build_health_codeclimate(report: &HealthReport, root: &Path) -> Vec<CodeClimateFinding> {
@@ -269,29 +307,7 @@ pub fn build_health_codeclimate(report: &HealthReport, root: &Path) -> Vec<CodeC
 
     for finding in &report.findings {
         let mut cc_row = ctx.complexity_finding(finding);
-        // Audit only: name the measured values that grew against the base
-        // finding. An inherited finding names the base and head values of its
-        // exceeded metrics. The fingerprint does not read the description.
-        if !finding.worsened_metrics.is_empty() {
-            let class = if finding.attribution == Some(crate::AuditFindingAttribution::Worsened) {
-                "worsened"
-            } else {
-                "introduced"
-            };
-            cc_row.description = format!(
-                "{} ({class} against the base: {})",
-                cc_row.description,
-                crate::describe_worsened_metrics(&finding.worsened_metrics)
-            );
-        } else if let Some(metrics) = finding
-            .audit_base
-            .and_then(|base| base.describe_exceeded(&finding.violation))
-        {
-            cc_row.description = format!(
-                "{} (inherited from the base: {metrics})",
-                cc_row.description
-            );
-        }
+        describe_audit_comparison(&mut cc_row, finding);
         if finding.gate_exemption == Some(crate::AuditGateExemption::TestFile) {
             cc_row.description =
                 format!("{} (test file: audit does not gate it)", cc_row.description);

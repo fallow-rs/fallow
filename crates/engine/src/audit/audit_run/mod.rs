@@ -967,6 +967,7 @@ fn annotate_health_report(report: &mut HealthReport, comparison: &AuditCompariso
         finding.introduced = Some(introduced);
         let attribution = class.attribution();
         finding.attribution = Some(attribution);
+        finding.audit_budget = class.budget.filter(|_| class.is_worsened());
         finding.worsened_metrics.clone_from(&class.worsened_metrics);
         finding.audit_base = class
             .base

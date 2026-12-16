@@ -981,6 +981,29 @@ struct AuditShas {
     head_sha: Option<String>,
 }
 
+fn print_audit_warnings(
+    opts: &AuditOptions<'_>,
+    outcome: &fallow_engine::audit::audit_run::AuditOutcome,
+) {
+    if let Some(message) = outcome.attribution.worsened_diagnostic
+        && !matches!(opts.output, fallow_config::OutputFormat::Json)
+    {
+        eprintln!("{message}");
+    }
+    if let Some(warning) = outcome.type_aware_degrade_warning.as_deref()
+        && matches!(opts.output, fallow_config::OutputFormat::Human)
+        && !opts.flags.contains(AuditFlags::QUIET)
+    {
+        eprintln!(
+            "{}",
+            crate::report::human_status_line(
+                crate::report::HumanStatus::Warning,
+                format_args!("Type-aware: {warning}")
+            )
+        );
+    }
+}
+
 /// Build the final `AuditResult` from a completed audit run: report a degraded
 /// type-aware comparison, compute the review-brief data, and keep every part
 /// the renderers read.
@@ -995,18 +1018,7 @@ fn finish_audit_result(
         changed_files,
         outcome,
     } = run;
-    if let Some(warning) = outcome.type_aware_degrade_warning.as_deref()
-        && matches!(opts.output, fallow_config::OutputFormat::Human)
-        && !opts.flags.contains(AuditFlags::QUIET)
-    {
-        eprintln!(
-            "{}",
-            crate::report::human_status_line(
-                crate::report::HumanStatus::Warning,
-                format_args!("Type-aware: {warning}")
-            )
-        );
-    }
+    print_audit_warnings(opts, &outcome);
     let summary = outcome.summary;
     let findings =
         summary.dead_code_findings + summary.complexity_findings + summary.duplication_clone_groups;

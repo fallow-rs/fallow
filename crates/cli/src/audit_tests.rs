@@ -4518,7 +4518,6 @@ fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
     );
 }
 
-/// Base complexity values with every field set, for cache round trips.
 fn sample_complexity_metrics() -> fallow_engine::audit::audit_keys::ComplexityMetrics {
     fallow_engine::audit::audit_keys::ComplexityMetrics {
         line: 3,
@@ -4528,6 +4527,7 @@ fn sample_complexity_metrics() -> fallow_engine::audit::audit_keys::ComplexityMe
         line_count: 12,
         exceeded: fallow_output::ExceededThreshold::CognitiveCrap,
         severity: fallow_output::FindingSeverity::High,
-        crap_estimated: true,
+        measured_crap: Some((42.5, 50.0)),
+        crap_estimated: false,
     }
 }

@@ -115,6 +115,8 @@ use health_categories::{
     HEALTH_FINDING_DIMENSIONS, HEALTH_FINDING_SEVERITIES, HealthFindingCategory,
     HealthFindingDimension, health_finding_counts, severity_counts_for_dimension, severity_index,
 };
+mod anchors;
+pub(crate) use anchors::lower_anchor;
 mod health_match;
 #[cfg(test)]
 pub(crate) use health_match::filter_new_health_findings;
@@ -579,6 +581,9 @@ pub fn recompute_stats(report: &DuplicationReport) -> crate::duplication::Duplic
 pub struct HealthBaselineData {
     pub(crate) settings: BaselineSettings,
     pub(crate) identity_finding_counts: HealthFindingCountMap,
+    /// Complexity values at the last save or prune. Older containers have none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) anchors: BTreeMap<String, fallow_output::AuditAnchor>,
     /// Stable runtime-coverage finding IDs from the sidecar.
     #[serde(default)]
     pub(crate) runtime_coverage_findings: Vec<String>,
@@ -633,6 +638,7 @@ impl HealthBaselineData {
                 false,
                 &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
             ),
+            anchors: anchors::collect(findings, root),
             identity_finding_counts: health_finding_counts(
                 findings,
                 root,

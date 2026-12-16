@@ -418,6 +418,52 @@ fn health_content(baseline: &HealthBaselineData) -> String {
 }
 
 #[test]
+fn same_named_methods_share_the_highest_crap_and_lowest_measured_coverage() {
+    let root = Path::new(ROOT);
+    let first = finding("work", FindingSeverity::High).with_measured_crap(Some((42.0, 100.0)));
+    let mut second = first.with_measured_crap(Some((21.2, 25.0)));
+    second.line = 50;
+    let mut unmeasured = finding("work", FindingSeverity::High);
+    unmeasured.line = 60;
+    let mut rows = [first, second, unmeasured];
+    let saved = HealthBaselineData::from_findings(&rows, &[], &[], root);
+    assert_eq!(saved.anchors.len(), 1);
+    let anchor = saved.anchors.values().next().unwrap();
+    assert_eq!((anchor.crap, anchor.coverage), (Some(42.0), Some(25.0)));
+
+    // A small increase in the less covered method does not change
+    // either limit, even if the methods change order.
+    rows[1].crap = Some(27.7);
+    rows.reverse();
+    let pruned =
+        prune_health_baseline(&health_content(&saved), &rows, root, &health_settings()).unwrap();
+    assert!(pruned.content.is_none());
+}
+
+#[test]
+fn health_prune_tightens_only_saved_measurements_and_preserves_fractional_coverage() {
+    let root = Path::new(ROOT);
+    let row = finding("work", FindingSeverity::High);
+    let saved = |row| health_content(&HealthBaselineData::from_findings(&[row], &[], &[], root));
+    let prune = |file: &str, score, coverage| {
+        let current = row.with_measured_crap(Some((score, coverage)));
+        prune_health_baseline(file, &[current], root, &health_settings())
+            .unwrap()
+            .content
+    };
+    let unmeasured = saved(row.clone());
+    assert!(prune(&unmeasured, 30.0, 70.0).is_none());
+    let measured = saved(row.with_measured_crap(Some((40.0, 50.0))));
+    let floor = 200.0 / 3.0;
+    let tighter = prune(&measured, 30.0, floor).unwrap();
+    let data = BaselineFile::parse(&tighter).unwrap().health.unwrap();
+    let anchor = data.anchors.values().next().unwrap();
+    assert_eq!((anchor.crap, anchor.coverage), (Some(30.0), Some(floor)));
+    assert!(prune(&tighter, 30.0, floor).is_none());
+    assert!(prune(&tighter, 40.0, 50.0).is_none());
+}
+
+#[test]
 fn health_prune_keeps_the_slots_that_cover_current_findings() {
     let root = Path::new(ROOT);
     let saved = [

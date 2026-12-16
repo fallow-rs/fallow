@@ -87,7 +87,7 @@ fn compare_gives_the_filter_and_the_overlap_of_one_match() {
     ];
 
     let identity = identity_baseline(&saved);
-    let compared = identity.compare(current, root, HealthBaselineMode::Identity);
+    let compared = identity.compare(current, root, HealthBaselineMode::Identity, false);
     assert_eq!(compared.new_findings.len(), 1);
     assert_eq!(compared.new_findings[0].name, "render");
     assert_eq!(compared.overlap.matched, 1);

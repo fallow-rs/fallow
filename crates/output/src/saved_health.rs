@@ -62,6 +62,8 @@ struct SavedHealthFinding {
     attribution: Option<crate::AuditFindingAttribution>,
     #[serde(default)]
     worsened_metrics: Vec<crate::WorsenedMetric>,
+    #[serde(flatten, default)]
+    audit_budget: Option<crate::AuditBudget>,
     #[serde(default)]
     gate_exemption: Option<crate::AuditGateExemption>,
     /// Carried through so a `report --from` re-render describes the finding
@@ -303,6 +305,7 @@ impl From<SavedHealthFinding> for HealthFinding {
             })
         });
         finding.worsened_metrics = saved.worsened_metrics;
+        finding.audit_budget = saved.audit_budget;
         finding.gate_exemption = saved.gate_exemption;
         finding
     }

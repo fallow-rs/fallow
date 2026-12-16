@@ -95,10 +95,11 @@ pub(super) fn load_health_baseline(
     baseline_path: &std::path::Path,
     findings: &mut Vec<fallow_output::ComplexityViolation>,
     root: &std::path::Path,
-    quiet: bool,
+    flags: super::HealthExecutionFlags,
     settings: &BaselineSettings,
     scope_reasons: fallow_output::BaselineScopeReasons,
 ) -> Result<LoadedHealthBaseline, HealthError> {
+    let quiet = flags.contains(super::HealthExecutionFlags::QUIET);
     let json = crate::saved_file::read_saved_file(root, baseline_path)
         .map_err(|e| HealthError::message(format!("failed to read health baseline: {e}"), 2))?;
     let baseline = BaselineFile::parse(&json)
@@ -114,7 +115,12 @@ pub(super) fn load_health_baseline(
     let scope_reasons = scope_reasons.without(fallow_output::ScopeReason::Production);
     let baseline_entries = baseline.finding_entry_count();
     let before = findings.len();
-    let compared = baseline.compare(std::mem::take(findings), root, HealthBaselineMode::Identity);
+    let compared = baseline.compare(
+        std::mem::take(findings),
+        root,
+        HealthBaselineMode::Identity,
+        flags.contains(super::HealthExecutionFlags::AUDIT_NEW_ONLY),
+    );
     let overlap = compared.overlap;
     *findings = compared.new_findings;
     if !quiet {
@@ -357,7 +363,7 @@ mod tests {
             &baseline_path,
             &mut moved_moderate,
             root,
-            true,
+            crate::health::HealthExecutionFlags::QUIET,
             &settings,
             fallow_output::BaselineScopeReasons::empty(),
         )

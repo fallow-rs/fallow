@@ -297,6 +297,7 @@ impl DuplicationConfig {
 const NO_AUDIT_KEYS: &super::AuditConfig = &super::AuditConfig {
     gate: super::AuditGate::NewOnly,
     worsened: super::AuditWorsened::Warn,
+    worsened_tolerance: None,
     fail_on_findings: None,
     fail_on_weakening: None,
     gate_test_files: None,

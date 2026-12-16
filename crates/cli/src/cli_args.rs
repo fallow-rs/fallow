@@ -581,7 +581,8 @@ pub enum BaselinesCli {
     /// `baselines.health`, and `baselines.duplication`, runs a full-project analysis
     /// (respecting `--production` and the config file), removes entries that
     /// match no current finding, and tightens health severity slots down to the
-    /// lower severities they cover. Use `--only-analyses` to select specific baseline
+    /// lower severities they cover. It also lowers saved complexity anchors.
+    /// Use `--only-analyses` to select specific baseline
     /// kinds when other configured baselines use another mode. Never adds
     /// entries; use `fallow <command> --save-baseline` to record new findings.
     ///

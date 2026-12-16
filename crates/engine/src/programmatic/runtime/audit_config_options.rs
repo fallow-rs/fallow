@@ -21,6 +21,8 @@ pub(super) fn options_with_audit_config(
     let fallow_config::AuditConfig {
         gate,
         worsened,
+        // The health pass reads the margins from the resolved head config.
+        worsened_tolerance: _,
         fail_on_findings,
         // The CLI applies the guardrail comparison to the retained brief.
         fail_on_weakening: _,

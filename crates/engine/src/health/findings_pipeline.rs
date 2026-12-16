@@ -655,7 +655,7 @@ fn apply_health_baseline(
             load_path,
             findings,
             &config.root,
-            opts.flags.contains(HealthExecutionFlags::QUIET),
+            opts.flags,
             &baseline_settings(opts, config),
             scope_reasons,
         )?;

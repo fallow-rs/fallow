@@ -64,12 +64,16 @@ pub struct HealthFinding {
     /// measured metric. Absent outside an audit with a base snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribution: Option<crate::AuditFindingAttribution>,
-    /// Audit-mode list of the measured metrics that are higher than in the
-    /// matched base finding, with the base value and the head value. Present
-    /// on a worsened finding, and on an introduced finding that matches a base
-    /// finding. Absent when no metric grew.
+    /// Metrics over budget on a worsened finding, or grown metrics on an
+    /// introduced finding. Each row keeps the actual base and head values.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worsened_metrics: Vec<crate::WorsenedMetric>,
+    /// Effective anchor and margins of a worsened function.
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    pub audit_budget: Option<crate::AuditBudget>,
+    /// Measured score and coverage for audit, including scores below the CRAP threshold.
+    #[serde(skip)]
+    pub audit_measured_crap: Option<(f64, f64)>,
     /// Audit-mode reason why the finding does not gate the verdict. With
     /// `test-file`, the finding is in a test file and `effective_severity` is
     /// `warn`. Absent outside `audit`, and on a finding that gates.
@@ -102,6 +106,8 @@ impl From<ComplexityViolation> for HealthFinding {
             worsened_metrics: Vec::new(),
             gate_exemption: None,
             audit_base: None,
+            audit_budget: None,
+            audit_measured_crap: None,
         }
     }
 }
@@ -122,6 +128,8 @@ impl HealthFinding {
             worsened_metrics: Vec::new(),
             gate_exemption: None,
             audit_base: None,
+            audit_budget: None,
+            audit_measured_crap: None,
         }
     }
 
@@ -138,6 +146,8 @@ impl HealthFinding {
             worsened_metrics: Vec::new(),
             gate_exemption: None,
             audit_base: None,
+            audit_budget: None,
+            audit_measured_crap: None,
         }
     }
 }

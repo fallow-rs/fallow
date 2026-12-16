@@ -360,8 +360,10 @@ pub fn prune_health_baseline(
     let entries_before = baseline.finding_entry_count();
     let mut removed = Vec::new();
     let mut tightened = Vec::new();
+    let mut anchors_changed = false;
     if !baseline.identity_finding_counts.is_empty() {
         let current_identity = health_finding_counts(findings, root, HealthBaselineMode::Identity);
+        anchors_changed = baseline.lower_anchors(findings, &current_identity, root);
         let matched = match_health_baseline(
             &baseline.identity_finding_counts,
             &current_identity,
@@ -379,13 +381,17 @@ pub fn prune_health_baseline(
         // candidate. Dropping its emptied bucket would make it one, and a
         // second candidate with the same function name stops another bucket
         // from following its move. So the key stays, with no slots.
-        baseline
-            .identity_finding_counts
-            .retain(|key, counts| !counts.is_empty() || current_identity.contains_key(key));
+        // A moved function can still have an anchor after a severity
+        // change consumes the last slot. Its key must still follow moves.
+        baseline.identity_finding_counts.retain(|key, counts| {
+            !counts.is_empty()
+                || current_identity.contains_key(key)
+                || baseline.anchors.contains_key(key)
+        });
     }
 
     let entries_after = baseline.finding_entry_count();
-    let content = if removed.is_empty() && tightened.is_empty() {
+    let content = if !anchors_changed && removed.is_empty() && tightened.is_empty() {
         None
     } else {
         Some(serialize(&file, true)?)
