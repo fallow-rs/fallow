@@ -1278,16 +1278,23 @@ impl FallowLspServer {
             .await;
     }
 
+    fn skip_analysis(&self, checked_epoch: u64) {
+        let mut scheduler = self.lock_scheduler();
+        scheduler
+            .clear_pending_if_current(checked_epoch, self.analysis_epoch.load(Ordering::SeqCst));
+    }
+
     async fn run_analysis_locked(&self, _guard: tokio::sync::MutexGuard<'_, ()>) {
         if self.cancellation.load(Ordering::SeqCst) {
             return;
         }
 
+        let checked_epoch = self.analysis_epoch.load(Ordering::SeqCst);
         let root = match self.analysis_root().await {
             Ok(Some(root)) => root,
             Ok(None) => return,
             Err(problem) => {
-                self.lock_scheduler().clear_pending();
+                self.skip_analysis(checked_epoch);
                 self.report_root_problem(problem).await;
                 return;
             }
@@ -1295,7 +1302,7 @@ impl FallowLspServer {
 
         let run_options = self.run_options.read().await.clone();
         if !config_requirement_met(&run_options, &root) {
-            self.lock_scheduler().clear_pending();
+            self.skip_analysis(checked_epoch);
             self.withdraw_for_missing_config().await;
             return;
         }
@@ -1304,8 +1311,10 @@ impl FallowLspServer {
         let (analysis_epoch, run_cancellation) = {
             let mut scheduler = self.lock_scheduler();
             let analysis_epoch = self.analysis_epoch.load(Ordering::SeqCst);
-            if self.last_completed_epoch.load(Ordering::SeqCst) == analysis_epoch {
-                scheduler.clear_pending();
+            if scheduler.clear_pending_if_current(
+                self.last_completed_epoch.load(Ordering::SeqCst),
+                analysis_epoch,
+            ) {
                 return;
             }
             (analysis_epoch, scheduler.start_run())
@@ -1966,3 +1975,6 @@ mod document_staleness_tests;
 #[cfg(test)]
 #[path = "tests_require_config.rs"]
 mod require_config_tests;
+
+#[cfg(test)]
+mod lifecycle_tests;

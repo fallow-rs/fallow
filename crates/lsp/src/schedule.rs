@@ -82,10 +82,14 @@ impl RunScheduler {
         token
     }
 
-    /// Drop the pending events without a run, because a finished run
-    /// already covers the current epoch.
-    pub fn clear_pending(&mut self) {
+    /// A failed prerequisite check or a completed run covers only its own
+    /// epoch. Read the current epoch under the same lock as event recording.
+    pub fn clear_pending_if_current(&mut self, checked: u64, current: u64) -> bool {
+        if checked != current {
+            return false;
+        }
         self.first_pending_at = None;
+        true
     }
 
     /// The run in flight ended.

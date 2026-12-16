@@ -124,24 +124,35 @@ impl ConfigSources {
     }
 }
 
+/// Memory that a session counts toward the store limit.
+pub trait SessionSize {
+    fn retained_bytes(&self) -> u64;
+}
+
+impl SessionSize for EditorAnalysisSession {
+    fn retained_bytes(&self) -> u64 {
+        self.retained_bytes_estimate()
+    }
+}
+
 /// A session that [`EditorSessionStore::take`] took out of the store.
 #[derive(Debug)]
-pub enum TakenSession {
+pub enum TakenSession<S> {
     /// The session was kept for the same settings. It comes with its config
     /// inputs, so the caller can see if they changed.
-    SameSettings(EditorAnalysisSession, ConfigSources),
+    SameSettings(S, ConfigSources),
     /// The session was kept for other settings. The caller writes its parse
     /// cache outside the store lock and loads a new session.
-    OtherSettings(EditorAnalysisSession),
+    OtherSettings(S),
 }
 
 /// A session kept between runs, with the settings and config files that it
 /// loaded with.
 #[derive(Debug)]
-struct KeptSession {
+struct KeptSession<S> {
     key: SessionKey,
     sources: ConfigSources,
-    session: EditorAnalysisSession,
+    session: S,
     /// The estimated memory of the session when the store took it.
     retained_bytes: u64,
 }
@@ -153,17 +164,17 @@ pub const DEFAULT_MAX_KEPT_SESSION_BYTES: u64 =
 
 /// The sessions of the project roots, kept between runs.
 #[derive(Debug)]
-pub struct EditorSessionStore {
+pub struct EditorSessionStore<S = EditorAnalysisSession> {
     enabled: bool,
     /// A config input changed since the sessions loaded.
     stale: bool,
     /// The limit on the estimated memory of all kept sessions. A session
     /// that goes over the limit is not kept, so each run loads its session.
     max_retained_bytes: u64,
-    sessions: FxHashMap<PathBuf, KeptSession>,
+    sessions: FxHashMap<PathBuf, KeptSession<S>>,
 }
 
-impl Default for EditorSessionStore {
+impl<S> Default for EditorSessionStore<S> {
     fn default() -> Self {
         Self {
             enabled: false,
@@ -174,7 +185,7 @@ impl Default for EditorSessionStore {
     }
 }
 
-impl EditorSessionStore {
+impl<S: SessionSize> EditorSessionStore<S> {
     /// A store that keeps sessions between runs when `enabled`, and else
     /// drops each session after its run.
     #[must_use]
@@ -195,7 +206,7 @@ impl EditorSessionStore {
 
     /// Turn reuse on or off. Turning it off returns the kept sessions, so the
     /// caller can write their parse cache.
-    pub fn set_enabled(&mut self, enabled: bool) -> Vec<EditorAnalysisSession> {
+    pub fn set_enabled(&mut self, enabled: bool) -> Vec<S> {
         self.enabled = enabled;
         if enabled {
             return Vec::new();
@@ -212,7 +223,7 @@ impl EditorSessionStore {
     /// loaded, and forget them. Also forget the roots that a run no longer
     /// analyzes. The caller writes the parse cache of the returned sessions
     /// outside the store lock.
-    pub fn retire(&mut self, project_roots: &[PathBuf]) -> Vec<EditorAnalysisSession> {
+    pub fn retire(&mut self, project_roots: &[PathBuf]) -> Vec<S> {
         if std::mem::take(&mut self.stale) {
             return self.drain();
         }
@@ -228,7 +239,7 @@ impl EditorSessionStore {
     }
 
     /// Take the session of `project_root` out of the store for one run.
-    pub fn take(&mut self, project_root: &Path, key: &SessionKey) -> Option<TakenSession> {
+    pub fn take(&mut self, project_root: &Path, key: &SessionKey) -> Option<TakenSession<S>> {
         let kept = self.sessions.remove(project_root)?;
         Some(if kept.key == *key {
             TakenSession::SameSettings(kept.session, kept.sources)
@@ -254,12 +265,12 @@ impl EditorSessionStore {
         project_root: &Path,
         key: SessionKey,
         sources: ConfigSources,
-        session: EditorAnalysisSession,
-    ) -> Option<EditorAnalysisSession> {
+        session: S,
+    ) -> Option<S> {
         if !self.enabled || self.stale {
             return Some(session);
         }
-        let retained_bytes = session.retained_bytes_estimate();
+        let retained_bytes = session.retained_bytes();
         let other_roots_bytes: u64 = self
             .sessions
             .iter()
@@ -294,7 +305,7 @@ impl EditorSessionStore {
     }
 
     /// Forget every kept session and return them.
-    pub fn drain(&mut self) -> Vec<EditorAnalysisSession> {
+    pub fn drain(&mut self) -> Vec<S> {
         self.sessions
             .drain()
             .map(|(_, kept)| kept.session)
