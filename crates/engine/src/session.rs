@@ -310,7 +310,7 @@ impl AnalysisSession {
     /// that parses again after files changed, such as a session that lives
     /// across editor runs, calls this method before it drops the session. A
     /// session that parses once needs no call: the full parse writes the
-    /// persisted cache itself. The editor server is the only caller now.
+    /// persisted cache itself.
     pub fn flush_parse_cache(&self) {
         if self.config.no_cache() || !self.disk_cache_stale.swap(false, Ordering::SeqCst) {
             return;
