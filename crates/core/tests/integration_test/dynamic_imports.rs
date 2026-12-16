@@ -685,3 +685,44 @@ fn higher_order_dynamic_import_loader_preserves_named_exports() {
         "unknown higher-order callers can consume named exports, while ordinary loaders remain precise"
     );
 }
+
+#[test]
+fn import_phase_graph_keeps_sources_and_narrows_deferred_namespaces() {
+    use fallow_core::graph::ImportedNameRef::{Namespace, SideEffect};
+    use fallow_types::extract::ImportLoadKind::{Dynamic, PathReference};
+
+    let output = crate::common::trace(&create_config(fixture_path("import-phases"))).unwrap();
+    let graph = output.graph.as_ref().unwrap().graph_for_test();
+    let entry = graph
+        .modules()
+        .iter()
+        .find(|m| m.path.ends_with("index.js"))
+        .unwrap();
+    let mut edges = Vec::new();
+    for (target, symbols) in graph.outgoing_symbol_edges(entry.file_id) {
+        let module = graph.module(target).unwrap();
+        assert!(module.is_reachable());
+        let file = module.path.file_name().unwrap().to_str().unwrap();
+        for symbol in symbols {
+            edges.push((file, symbol.imported_name, symbol.load_kind()));
+        }
+    }
+    edges.sort_by_key(|edge| edge.0);
+    assert_eq!(
+        edges,
+        [
+            ("dynamic-source.js", SideEffect, PathReference),
+            ("lazy.js", Namespace, Dynamic),
+            ("mod.js", Namespace, Dynamic),
+            ("static-source.js", SideEffect, PathReference),
+        ]
+    );
+    let mut unused: Vec<_> = output
+        .results
+        .unused_exports
+        .iter()
+        .map(|finding| finding.export.export_name.as_str())
+        .collect();
+    unused.sort_unstable();
+    assert_eq!(unused, ["default", "extra", "spare", "untouched"]);
+}

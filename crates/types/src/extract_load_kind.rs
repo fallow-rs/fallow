@@ -42,10 +42,9 @@ pub enum ImportLoadKind {
     /// a webpack worker loader request (`worker-loader!./work.js`),
     /// `child_process.fork`, a pino transport or a `module.register` hook.
     OutOfThread = 3,
-    /// The importer gets only the path of the target and does not load it:
-    /// `require.resolve('./file')` or ``require.resolve(`./file`)``. The edge
-    /// keeps the target in use. The consumer of the path can run the target
-    /// later, so the imports of the target stay reachable.
+    /// The importer gets a path (`require.resolve('./file')`) or a module
+    /// source (`import source`, `import.source()`) without evaluating it.
+    /// The consumer can run the target later, so its imports stay reachable.
     PathReference = 4,
     /// The importer reads the target as text, bytes or a URL through a
     /// webpack asset loader, such as `raw-loader!./file.js`. The bundle never

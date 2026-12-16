@@ -171,26 +171,33 @@ impl<'a> ModuleInfoExtractor {
         &mut self,
         s: &ImportDefaultSpecifier<'a>,
         source: &str,
-        is_type_only: bool,
-        source_span: Span,
+        decl: &ImportDeclaration<'a>,
     ) {
         let local = s.local.name.to_string();
-        self.record_whole_module_import_bindings(source, &local, is_type_only);
-        if self.is_module_scope() && is_node_path_source(source) {
-            self.node_path_namespace_bindings.insert(local.clone());
-        }
-        if is_css_module_import_source(source) {
-            self.record_namespace_binding_name(local.clone());
-        }
+        let is_type_only = decl.import_kind.is_type();
+        let imported_name = if decl.phase == Some(ImportPhase::Source) {
+            // The local holds the module source. Its consumer can instantiate it later.
+            self.mark_import_load_kind(s.span, ImportLoadKind::PathReference);
+            ImportedName::SideEffect
+        } else {
+            self.record_whole_module_import_bindings(source, &local, is_type_only);
+            if self.is_module_scope() && is_node_path_source(source) {
+                self.node_path_namespace_bindings.insert(local.clone());
+            }
+            if is_css_module_import_source(source) {
+                self.record_namespace_binding_name(local.clone());
+            }
+            ImportedName::Default
+        };
         self.imports.push(ImportInfo {
             source: source.to_string(),
-            imported_name: ImportedName::Default,
+            imported_name,
             local_name: local,
             is_type_only,
             is_type_only_star: false,
             from_style: false,
             span: s.span,
-            source_span,
+            source_span: decl.source.span,
             statement_span: Span::default(),
         });
     }
