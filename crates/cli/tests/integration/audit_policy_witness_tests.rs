@@ -233,6 +233,41 @@ fn pack(severity: &str) -> String {
 
 const CONSOLE: &[(&str, &str)] = &[("src/index.ts", "export const log = () => console.log(1);\n")];
 
+#[test]
+fn issue_6708_audit_uses_the_same_ancestor_glob_and_rule_pack_on_both_sides() {
+    let tmp = fixture(
+        r#"{"rulePacks":["rules/pack.json"],"ignorePatterns":["packages/app/src/generated/**"]}"#,
+        &[
+            ("rules/pack.json", &pack("error")),
+            (
+                "packages/app/package.json",
+                r#"{"name":"app","main":"src/index.ts"}"#,
+            ),
+            ("packages/app/src/index.ts", "export const ok = 1;"),
+            ("packages/app/src/generated/bad.ts", "export const bad = 1;"),
+        ],
+    );
+    let app = tmp.path().join("packages/app");
+    write(&app, "src/index.ts", "export const ok = 2;");
+    write(&app, "src/generated/bad.ts", "console.log('changed');");
+    let output = run_fallow_raw(&[
+        "audit",
+        "--root",
+        app.to_str().unwrap(),
+        "--base",
+        "main",
+        "--quiet",
+        "--format",
+        "json",
+        "--no-cache",
+        "--report-only",
+    ]);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    let json = parse_json(&output);
+    assert_eq!(json["summary"]["total_findings"], 0, "{json}");
+    assert_eq!(json["attribution"]["dead_code_introduced"], 0);
+}
+
 fn pack_fixture(pack_text: &str) -> TempDir {
     let mut files = CONSOLE.to_vec();
     files.push(("policy.json", pack_text));

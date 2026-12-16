@@ -1140,6 +1140,40 @@ export function process(input: string) {
 }
 
 #[test]
+fn issue_6708_named_regression_belongs_to_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path();
+    let app = top.join("packages/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir(top.join(".git")).unwrap();
+    let config = r#"{"duplicates":{"ignore":["packages/app/gen/**"]}}"#;
+    fs::write(top.join(".fallowrc.json"), config).unwrap();
+    let counts = app.join("counts.json");
+    fs::write(&counts, r#"{"schema_version":1,"fallow_version":"2.0.0","timestamp":"2026-01-01T00:00:00Z","check":{"total_issues":4,"unused_files":4}}"#).unwrap();
+    let output = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        app.to_str().unwrap(),
+        "--regression-baseline",
+        "counts.json",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(counts).unwrap()).unwrap();
+    assert_eq!(file["schema_version"], 3);
+    assert_eq!(file["dead_code"]["total_findings"], 4);
+    assert!(!app.join(".fallowrc.json").exists());
+    assert_eq!(
+        fs::read_to_string(top.join(".fallowrc.json")).unwrap(),
+        config
+    );
+}
+
+#[test]
 fn migrate_v4_upgrades_the_default_and_the_named_regression_files() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

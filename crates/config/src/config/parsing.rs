@@ -62,6 +62,7 @@ pub struct ConfigLoadOptions {
     pub extends_timeout: Duration,
     /// The host transport. The resolver also requires [`Self::allow_remote_extends`].
     pub remote_fetcher: Option<Arc<dyn RemoteExtendsFetcher>>,
+    head_root: Option<PathBuf>,
 }
 
 impl ConfigLoadOptions {
@@ -72,8 +73,16 @@ impl ConfigLoadOptions {
         Self {
             allow_remote_extends,
             remote_fetcher: None,
+            head_root: None,
             extends_timeout: Duration::from_secs(DEFAULT_URL_TIMEOUT_SECS),
         }
+    }
+
+    /// Reuse a head config for the matching package in a comparison checkout.
+    #[must_use]
+    pub fn with_head_root(mut self, root: &Path) -> Self {
+        self.head_root = Some(root.to_owned());
+        self
     }
 
     /// Set the transport without a change to the trust policy.
@@ -1303,10 +1312,12 @@ impl FallowConfig {
         root: &Path,
         options: ConfigLoadOptions,
     ) -> Result<Self, miette::Report> {
+        let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+        let source_root = options.head_root.as_deref().unwrap_or(&root);
+        let policy_base = super::config_path_base(source_root, path);
+        let base = super::path_base::checkout_base(&root, source_root, &policy_base);
         let mut resolver = ExtendsResolver::new(options);
         let mut merged = resolver.resolve_local(path, 0)?;
-        let base = super::config_path_base(root, path);
-        let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_owned());
         if base == root {
             super::path_base::normalize_anchors(&mut merged);
             return Self::from_merged(path, merged, &resolver.local_values);
@@ -1316,7 +1327,13 @@ impl FallowConfig {
         let mut authored = merged.clone();
         super::path_base::normalize_anchors(&mut authored);
         let original = Self::from_merged(path, authored, &resolver.local_values)?;
-        let paths = super::path_base::project(&mut merged, base, &root, &original.outside_keys);
+        let paths = super::path_base::project(
+            &mut merged,
+            base,
+            &root,
+            &policy_base,
+            &original.outside_keys,
+        );
         let mut config: Self = serde_json::from_value(merged)
             .map_err(|_| miette::miette!("Invalid config after resolving project paths"))?;
         config.outside_keys = original.outside_keys;

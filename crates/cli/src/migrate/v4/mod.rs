@@ -203,10 +203,39 @@ fn ancestor_config_dir(root: &Path, path: &Path) -> Option<PathBuf> {
     (dir != root && root.starts_with(&dir)).then_some(dir)
 }
 
+/// The package owns its saved results even when a parent owns the config.
+/// Derive the settings in memory. A shared key can name a baseline that
+/// only some packages have saved.
+fn add_package_baselines(plan: &mut Plan, effective: &Value, preserve: bool) -> Result<(), String> {
+    let mut upgraded = effective.clone();
+    take_ignored_clones(&mut upgraded)?;
+    config::upgrade(&mut upgraded, effective, preserve, &mut Vec::new())?;
+    let Some(paths) = upgraded.get_mut("baselines").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    paths.retain(|_, value| {
+        let Some(name) = value.as_str() else {
+            return true;
+        };
+        let path = fallow_io::path_guard::lexically_normalized(&plan.root.join(name));
+        !path.starts_with(&plan.root)
+            || fallow_io::path_guard::outside_link(&plan.root, &path).is_some()
+            || !matches!(path.try_exists(), Ok(false))
+    });
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let settings = support::load_upgraded_settings(upgraded)?;
+    let root = plan.root.clone();
+    support::add_baselines(plan, &settings, &mut support::CloneKeys::new(&root))?;
+    Ok(())
+}
+
 fn plan_below_config(
     mut plan: Plan,
     dir: &Path,
     path: &Path,
+    regression: Option<&Path>,
     preserve: bool,
 ) -> Result<Plan, String> {
     // A package run must neither edit its ancestor nor create a local
@@ -219,6 +248,8 @@ fn plan_below_config(
     plan.notes
         .push(config_paths::owner_note(&plan.root, &path, &settings));
     plan.shared.remember(path, settings);
+    add_regressions(&mut plan, regression)?;
+    add_package_baselines(&mut plan, &effective, preserve)?;
     let gates = health_gates::HealthGateOptions::from_config(preserve, &effective);
     invocation_files::add(
         &mut plan,
@@ -244,7 +275,7 @@ fn plan(
         return plan_without_config(plan, regression, preserve);
     };
     if let Some(dir) = ancestor_config_dir(&root, &path) {
-        return plan_below_config(plan, &dir, &path, preserve);
+        return plan_below_config(plan, &dir, &path, regression, preserve);
     }
     let mut file = Edit::read(&root, &path)?;
     let format = config_format(&path);

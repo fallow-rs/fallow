@@ -273,17 +273,40 @@ pub(super) fn normalize_anchors(value: &mut Value) {
     });
 }
 
+/// Keep the package prefix of a head config in a temporary base checkout.
+/// An unrelated checkout cannot supply an ancestor for that prefix.
+pub(super) fn checkout_base(root: &Path, source: &Path, base: &Path) -> PathBuf {
+    if source == root {
+        return base.to_owned();
+    }
+    source
+        .strip_prefix(base)
+        .ok()
+        .filter(|prefix| root.ends_with(prefix))
+        .and_then(|prefix| root.ancestors().nth(prefix.components().count()))
+        .unwrap_or(root)
+        .to_owned()
+}
+
 pub(super) fn project(
     value: &mut Value,
     base: PathBuf,
     root: &Path,
+    policy_base: &Path,
     outside: &OutsideKeys,
 ) -> ConfigPaths {
     let mut dropped = Vec::new();
     let prefix = root.strip_prefix(&base).unwrap_or(root);
     visit_paths(value, &mut |field, kind, text, zone| {
         if kind == File {
-            let path = base.join(text);
+            // Both sides of an audit use the head rule packs. Other inputs,
+            // including automatic plugins, belong to the checkout under analysis.
+            let dir = if field == "rulePacks" {
+                policy_base
+            } else {
+                &base
+            };
+            let path = dir.join(text);
             let target = match field {
                 "plugins" | "rulePacks" => path.as_path(),
                 _ => path.strip_prefix(root).unwrap_or(&path),

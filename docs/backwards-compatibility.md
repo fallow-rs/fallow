@@ -672,6 +672,10 @@ These interfaces are covered by semver. Breaking changes require a major version
 - Use `--explain` to list globs that cannot match under the selected root.
   `fallow migrate v4` reports affected invocations. Both migration modes
   leave the paths unchanged because one file can serve several roots.
+  Run the migration in the config directory to upgrade the shared file.
+  Run it in each package that has its own baselines to upgrade those files.
+  A package run also upgrades its regression files and leaves the shared
+  config in place.
   `fallow fix` writes `ignoreExports` paths from the same base as the loader.
 
 - **Config file names**: `.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, `.fallow.toml`
