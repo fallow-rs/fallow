@@ -14599,6 +14599,27 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "plugin-files-ignored"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Paths to add to `plugins`, relative to the config directory."
+            }
+          },
+          "required": [
+            "kind",
+            "files"
+          ],
+          "description": "The package contains automatic plugins outside the discovery\nlocations of the selected ancestor config."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "config-file-shadowed"
             },
             "used": {
@@ -47886,6 +47907,27 @@
             "error"
           ],
           "description": "The discovered config did not load, validate or give workspace\nmetadata, so the run used the default config. Only a surface that\nkeeps running on a broken config, such as the language server, falls\nback. `path` is the root."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "plugin-files-ignored"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Paths to add to `plugins`, relative to the config directory."
+            }
+          },
+          "required": [
+            "kind",
+            "files"
+          ],
+          "description": "The package contains automatic plugins outside the discovery\nlocations of the selected ancestor config."
         },
         {
           "type": "object",

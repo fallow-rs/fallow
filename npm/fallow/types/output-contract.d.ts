@@ -619,6 +619,12 @@ kind: "config-load-fell-back"
  */
 error: string
 } | {
+kind: "plugin-files-ignored"
+/**
+ * Paths to add to `plugins`, relative to the config directory.
+ */
+files: string[]
+} | {
 kind: "config-file-shadowed"
 /**
  * The file name that the run loaded.
@@ -1328,6 +1334,12 @@ kind: "config-load-fell-back"
  * The error of the discovered config.
  */
 error: string
+} | {
+kind: "plugin-files-ignored"
+/**
+ * Paths to add to `plugins`, relative to the config directory.
+ */
+files: string[]
 } | {
 kind: "config-file-shadowed"
 /**
