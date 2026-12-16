@@ -530,47 +530,30 @@ fn split_thresholds(
     actions: &fallow_output::HealthActionContext,
     fail_on_findings: bool,
 ) {
-    use fallow_output::ExceededThreshold as Limit;
-    use fallow_types::output_dead_code::EffectiveSeverity;
     let mut split = Vec::with_capacity(rows.len());
-    for row in rows.drain(..) {
-        let v = &row.violation;
-        let limit = v.exceeded;
-        if !matches!(
-            limit,
-            Limit::Both | Limit::All | Limit::CyclomaticCrap | Limit::CognitiveCrap
-        ) {
+    for mut row in rows.drain(..) {
+        let original = row.violation.exceeded;
+        let mut reuse_effective = None;
+        crate::results::for_each_split_dimension(
+            &row.violation,
+            config,
+            fail_on_findings,
+            |exceeded, effective| {
+                if reuse_effective.is_none() && exceeded == original {
+                    reuse_effective = Some(effective);
+                } else {
+                    let mut violation = row.violation.clone();
+                    violation.exceeded = exceeded;
+                    violation.effective_severity = Some(effective);
+                    split.push(fallow_output::HealthFinding::with_actions(
+                        violation, actions,
+                    ));
+                }
+            },
+        );
+        if let Some(effective) = reuse_effective {
+            row.violation.effective_severity = Some(effective);
             split.push(row);
-            continue;
-        }
-        let rules = config.resolve_rules_for_path(&v.path);
-        for (included, exceeded, level) in [
-            (
-                limit.includes_cyclomatic(),
-                Limit::Cyclomatic,
-                rules.complexity_cyclomatic,
-            ),
-            (
-                limit.includes_cognitive(),
-                Limit::Cognitive,
-                rules.complexity_cognitive,
-            ),
-            (limit.includes_crap(), Limit::Crap, rules.complexity_crap),
-        ] {
-            if included {
-                let mut violation = v.clone();
-                violation.exceeded = exceeded;
-                violation.effective_severity = Some(
-                    if fail_on_findings || level == fallow_config::Severity::Error {
-                        EffectiveSeverity::Error
-                    } else {
-                        EffectiveSeverity::Warn
-                    },
-                );
-                split.push(fallow_output::HealthFinding::with_actions(
-                    violation, actions,
-                ));
-            }
         }
     }
     *rows = split;
@@ -651,18 +634,14 @@ fn build_optional_health_grouping_opt<R: super::HealthGroupResolver>(
 mod tests {
     use super::split_thresholds;
     use crate::results::HealthFindingsGate;
-    use fallow_config::{FallowConfig, ResolvedConfig, RulesConfig, Severity};
+    use fallow_config::{FallowConfig, RulesConfig, Severity};
     use fallow_output::{
         ComplexityViolation, ExceededThreshold as Limit, FindingSeverity, HealthActionContext,
         HealthActionOptions, HealthFinding,
     };
-    use fallow_types::output_dead_code::EffectiveSeverity;
     use std::path::PathBuf;
 
-    fn sample_violations(
-        config: &ResolvedConfig,
-        fail_on_findings: bool,
-    ) -> Vec<ComplexityViolation> {
+    fn sample_violations() -> Vec<ComplexityViolation> {
         let limits = [
             Limit::Cyclomatic,
             Limit::Cognitive,
@@ -673,38 +652,22 @@ mod tests {
             Limit::All,
             Limit::FileLines,
         ];
-        limits
-            .into_iter()
-            .enumerate()
-            .map(|(idx, limit)| {
-                let severity = match idx % 3 {
+        let paths = [
+            PathBuf::from("/project/src/a.ts"),
+            PathBuf::from("/project/src/override-off/b.ts"),
+            PathBuf::from("/project/src/override-on/c.ts"),
+        ];
+        let mut out = Vec::with_capacity(limits.len() * paths.len());
+        for (path_idx, path) in paths.into_iter().enumerate() {
+            for (idx, limit) in limits.into_iter().enumerate() {
+                let severity = match (idx + path_idx) % 3 {
                     0 => FindingSeverity::Moderate,
                     1 => FindingSeverity::High,
                     _ => FindingSeverity::Critical,
                 };
-                let path = if idx % 2 == 0 {
-                    PathBuf::from("/project/src/a.ts")
-                } else {
-                    PathBuf::from("/project/src/override/b.ts")
-                };
-                let rules = config.resolve_rules_for_path(&path);
-                let rule_sev = if limit.is_file_lines() {
-                    rules.complexity_file_lines
-                } else {
-                    rules.complexity_severity(
-                        limit.includes_cyclomatic(),
-                        limit.includes_cognitive(),
-                        limit.includes_crap(),
-                    )
-                };
-                let effective = Some(if fail_on_findings || rule_sev == Severity::Error {
-                    EffectiveSeverity::Error
-                } else {
-                    EffectiveSeverity::Warn
-                });
-                ComplexityViolation {
-                    path,
-                    name: format!("fn_{idx}"),
+                out.push(ComplexityViolation {
+                    path: path.clone(),
+                    name: format!("fn_{path_idx}_{idx}"),
                     line: 1,
                     col: 0,
                     cyclomatic: 30,
@@ -717,7 +680,7 @@ mod tests {
                     react_prop_count: 0,
                     react_hook_profile: None,
                     exceeded: limit,
-                    effective_severity: effective,
+                    effective_severity: None,
                     severity,
                     crap: Some(40.0),
                     mutation: None,
@@ -731,14 +694,46 @@ mod tests {
                     threshold_source: None,
                     override_comment_line: None,
                     max_file_lines: None,
-                }
-            })
-            .collect()
+                });
+            }
+        }
+        out
+    }
+
+    fn assert_gate_matches_split(
+        config: &fallow_config::ResolvedConfig,
+        template: &[ComplexityViolation],
+        actions: &HealthActionContext,
+        fail_on_findings: bool,
+        all_top_off: bool,
+        label: &str,
+    ) {
+        let pre_split = HealthFindingsGate::from_violations(template, config, fail_on_findings);
+        let mut rows: Vec<HealthFinding> = template
+            .iter()
+            .cloned()
+            .map(|v| HealthFinding::with_actions(v, actions))
+            .collect();
+        split_thresholds(&mut rows, config, actions, fail_on_findings);
+        let post_split = HealthFindingsGate::from_findings(rows.iter());
+        assert_eq!(pre_split, post_split, "{label}");
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.path.ends_with("src/override-off/b.ts")),
+            "written off override leaked under {label}"
+        );
+        if all_top_off {
+            assert!(
+                !rows.iter().any(|r| r.path.ends_with("src/a.ts")),
+                "written off top-level rule leaked under {label}"
+            );
+        }
     }
 
     #[test]
     fn findings_gate_from_violations_matches_split_thresholds() {
-        let levels = [Severity::Error, Severity::Warn];
+        let levels = [Severity::Error, Severity::Warn, Severity::Off];
         let actions = HealthActionContext {
             opts: HealthActionOptions::default(),
             max_cyclomatic_threshold: 20,
@@ -746,6 +741,7 @@ mod tests {
             max_crap_threshold: 30.0,
             crap_refactor_band: 50,
         };
+        let template = sample_violations();
 
         for cyc in levels {
             for cog in levels {
@@ -759,15 +755,27 @@ mod tests {
                                 complexity_file_lines: file_lines,
                                 ..RulesConfig::default()
                             },
-                            overrides: vec![fallow_config::ConfigOverride {
-                                files: vec!["src/override/**".to_owned()],
-                                rules: fallow_config::PartialRulesConfig {
-                                    complexity_cyclomatic: Some(Severity::Warn),
-                                    complexity_cognitive: Some(Severity::Error),
-                                    complexity_crap: Some(Severity::Warn),
-                                    ..fallow_config::PartialRulesConfig::default()
+                            overrides: vec![
+                                fallow_config::ConfigOverride {
+                                    files: vec!["src/override-off/**".to_owned()],
+                                    rules: fallow_config::PartialRulesConfig {
+                                        complexity_cyclomatic: Some(Severity::Off),
+                                        complexity_cognitive: Some(Severity::Off),
+                                        complexity_crap: Some(Severity::Off),
+                                        complexity_file_lines: Some(Severity::Off),
+                                        ..fallow_config::PartialRulesConfig::default()
+                                    },
                                 },
-                            }],
+                                fallow_config::ConfigOverride {
+                                    files: vec!["src/override-on/**".to_owned()],
+                                    rules: fallow_config::PartialRulesConfig {
+                                        complexity_cyclomatic: Some(Severity::Warn),
+                                        complexity_cognitive: Some(Severity::Error),
+                                        complexity_crap: Some(Severity::Off),
+                                        ..fallow_config::PartialRulesConfig::default()
+                                    },
+                                },
+                            ],
                             ..FallowConfig::default()
                         }
                         .resolve(
@@ -778,22 +786,21 @@ mod tests {
                             true,
                             None,
                         );
+                        let all_top_off = cyc == Severity::Off
+                            && cog == Severity::Off
+                            && crap == Severity::Off
+                            && file_lines == Severity::Off;
                         for fail_on_findings in [false, true] {
-                            let violations = sample_violations(&config, fail_on_findings);
-                            let pre_split = HealthFindingsGate::from_violations(
-                                violations.iter(),
-                                &config,
-                                fail_on_findings,
-                            );
-                            let mut rows: Vec<HealthFinding> = violations
-                                .into_iter()
-                                .map(|v| HealthFinding::with_actions(v, &actions))
-                                .collect();
-                            split_thresholds(&mut rows, &config, &actions, fail_on_findings);
-                            let post_split = HealthFindingsGate::from_findings(rows.iter());
-                            assert_eq!(
-                                pre_split, post_split,
+                            let label = format!(
                                 "cyc={cyc:?} cog={cog:?} crap={crap:?} file_lines={file_lines:?} fail_on_findings={fail_on_findings}"
+                            );
+                            assert_gate_matches_split(
+                                &config,
+                                &template,
+                                &actions,
+                                fail_on_findings,
+                                all_top_off,
+                                &label,
                             );
                         }
                     }

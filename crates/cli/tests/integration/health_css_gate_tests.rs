@@ -223,7 +223,7 @@ fn css_override_controls_health_gate() {
 }
 
 #[test]
-fn min_score_keeps_health_findings_skipped_for_error_css() {
+fn min_score_still_enforces_health_findings_for_error_css() {
     let dir = css_repro_project(
         &json!({
             "entry": ["index.ts"],
@@ -244,16 +244,23 @@ fn min_score_keeps_health_findings_skipped_for_error_css() {
         ],
     );
     let json = parse_json(&output);
-    assert_eq!(output.code, 0, "{json}");
+    assert_eq!(output.code, 1, "{json}");
     let findings = json["findings"].as_array().expect("findings array");
     assert_eq!(findings.len(), 1, "{json}");
     assert_eq!(findings[0]["severity"], "error");
     assert_eq!(
         json["gate_outcomes"]["health-findings"],
         json!({
-            "status": "skipped",
-            "enforced": false,
+            "status": "fail",
+            "enforced": true,
+            "observed": 1.0,
+            "threshold_label": "error",
         }),
+        "{json}"
+    );
+    assert_eq!(
+        json["gate_outcomes"]["health-min-score"]["status"],
+        json!("pass"),
         "{json}"
     );
     let human = run_fallow_in_root(
@@ -261,8 +268,9 @@ fn min_score_keeps_health_findings_skipped_for_error_css() {
         dir.path(),
         &["--css", "--min-score", "0", "--no-cache"],
     );
+    assert_eq!(human.code, 1, "{}", human.stderr);
     assert!(
-        human.stderr.contains("Findings above are informational"),
+        !human.stderr.contains("Findings above are informational"),
         "{}",
         human.stderr
     );

@@ -27,7 +27,6 @@ pub use fallow_engine::health::scoring;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use crate::report::colorize::Colorize;
 use fallow_config::OutputFormat;
 use fallow_engine::health::{
     HealthDeltaMode, HealthError, HealthExecutionOptions, HealthGateOptions, HealthPipelineInputs,
@@ -630,8 +629,8 @@ fallow_types::flag_set! {
 /// the lines. Standalone `fallow health` invocations pass `false`.
 ///
 /// Exit-code gating (when `report_only` is `false`): the score gate
-/// (`--min-score`), the findings gate (`--min-severity`, or any finding when
-/// no gate flag is set), the runtime-coverage gate, the opt-in stale-baseline
+/// (`--min-score`), the findings gate (`--min-severity`, or every blocking
+/// finding otherwise), the runtime-coverage gate, the opt-in stale-baseline
 /// gate (`--fail-on-stale-baseline`) and the coverage-gap gate are
 /// OR-combined. `report_only` short-circuits all of them to
 /// `ExitCode::SUCCESS` after rendering. Combined and audit callers pass
@@ -683,11 +682,7 @@ pub fn print_health_result(result: &HealthResult, options: HealthPrintOptions<'_
     } else {
         print_health_gate_notes(result, options, ctx.gate_outcomes.as_ref());
     }
-    if code == 0 {
-        if !options.gates.flags.contains(HealthGateFlags::REPORT_ONLY) {
-            maybe_print_score_gate_note(result, options);
-        }
-    } else if options.flags.contains(HealthPrintFlags::EXIT_REASON) {
+    if code != 0 && options.flags.contains(HealthPrintFlags::EXIT_REASON) {
         let list_hint = unlisted_findings_list_hint(result, ctx.gate_outcomes.as_ref());
         crate::gates::print_exit_reason_with_hint(
             &crate::gates::ExitReason {
@@ -1065,25 +1060,6 @@ fn note_stale_baseline_gate_stood_down(result: &HealthResult, options: HealthPri
     );
 }
 
-fn maybe_print_score_gate_note(result: &HealthResult, options: HealthPrintOptions<'_>) {
-    if options.gates.min_score.is_none()
-        || options.gates.min_severity.is_some()
-        || options.flags.contains(HealthPrintFlags::QUIET)
-        || (result.report.findings.is_empty() && result.report.styling_findings.is_empty())
-        || !matches!(result.config.output, OutputFormat::Human)
-    {
-        return;
-    }
-
-    {
-        eprintln!(
-            "{}",
-            "Findings above are informational: --min-score gates on the score, not on findings."
-                .dimmed()
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1305,12 +1281,14 @@ mod tests {
     }
 
     #[test]
-    fn min_score_zero_never_fails_even_with_findings() {
+    fn min_score_zero_still_fails_on_blocking_findings() {
         let result = fx_gate_result(vec![moderate_finding()], Some(fx_health_score(50.0, "D")));
         assert_eq!(
             gate_exit(&result, Some(0.0), None, false),
-            ExitCode::SUCCESS
+            exit_gate_failed()
         );
+        let clean = fx_gate_result(vec![], Some(fx_health_score(50.0, "D")));
+        assert_eq!(gate_exit(&clean, Some(0.0), None, false), ExitCode::SUCCESS);
     }
 
     #[test]

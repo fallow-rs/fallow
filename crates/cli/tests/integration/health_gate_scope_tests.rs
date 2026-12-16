@@ -7,8 +7,8 @@
 //!
 //! - The default `health-findings` gate judges every blocking finding after the
 //!   baseline in every run, regardless of displayed sections, `--top`, or
-//!   output format (unless `--min-score` alone skips it or `--min-severity`
-//!   replaces it).
+//!   output format (unless `--min-severity` replaces it). `--min-score` adds
+//!   `health-min-score` without disabling `health-findings`.
 //! - `--report-only` is the single advisory opt-out across every section and
 //!   format, preserving verdicts with `enforced: false`.
 //! - `--only-rules` / `--skip-rules` and written-`off` rules control which
@@ -92,15 +92,18 @@ fn health_json(dir: &TempDir, args: &[&str]) -> (CommandOutput, Value) {
 }
 
 /// Section flags that omit the complexity listing.
-const VIEWS: [&[&str]; 9] = [
+const VIEWS: [&[&str]; 12] = [
     &["--score"],
     &["--trend"],
     &["--file-scores"],
     &["--hotspots"],
     &["--hotspots", "--ownership"],
     &["--targets"],
+    &["--effort", "low"],
     &["--coverage-gaps"],
     &["--shallow-directories"],
+    &["--type-aware", "--type-coupling"],
+    &["--score", "--css"],
     &["--score", "--hotspots", "--targets"],
 ];
 
@@ -116,12 +119,24 @@ fn sections_and_formats_share_the_same_verdict_and_observed_count() {
     assert_eq!(expected_gate["observed"], 1.0);
 
     let all_sections: Vec<&[&str]> = std::iter::once(&[][..])
-        .chain([&["--complexity"][..], &["--score", "--complexity"][..]])
+        .chain([
+            &["--complexity"][..],
+            &["--css"][..],
+            &["--score", "--complexity"][..],
+        ])
         .chain(VIEWS)
         .collect();
 
     for section in &all_sections {
-        for format in ["json", "human", "badge", "sarif"] {
+        for format in [
+            "json",
+            "human",
+            "badge",
+            "sarif",
+            "compact",
+            "markdown",
+            "codeclimate",
+        ] {
             let mut args = vec!["--format", format];
             args.extend_from_slice(section);
             let output = health(&dir, &args);
@@ -227,9 +242,10 @@ fn report_only_makes_every_section_and_format_advisory() {
     assert_eq!(badge.code, 0, "{}", badge.stderr);
 }
 
-/// `--min-score` alone makes the findings informational, as its help says.
+/// `--min-score` only adds `health-min-score`; `health-findings` still fails on
+/// blocking findings across views and formats.
 #[test]
-fn min_score_alone_still_ignores_the_findings() {
+fn min_score_adds_the_score_gate_without_disabling_findings() {
     let dir = warn_first_project();
     for args in [
         &["--min-score", "0"][..],
@@ -238,23 +254,31 @@ fn min_score_alone_still_ignores_the_findings() {
     ] {
         let (output, envelope) = health_json(&dir, args);
         assert_eq!(
-            envelope["gate_outcomes"]["health-findings"]["status"], "skipped",
+            envelope["gate_outcomes"]["health-findings"]["status"], "fail",
             "{args:?}"
         );
         assert_eq!(
-            envelope["gate_outcomes"]["health-findings"]["enforced"], false,
+            envelope["gate_outcomes"]["health-findings"]["enforced"], true,
+            "{args:?}"
+        );
+        assert_eq!(
+            envelope["gate_outcomes"]["health-findings"]["observed"], 1.0,
             "{args:?}"
         );
         assert_eq!(
             envelope["gate_outcomes"]["health-min-score"]["status"], "pass",
             "{args:?}"
         );
-        assert_eq!(output.code, 0, "{args:?}: {}", output.stderr);
+        assert_eq!(
+            envelope["gate_outcomes"]["health-min-score"]["enforced"], true,
+            "{args:?}"
+        );
+        assert_eq!(output.code, 1, "{args:?}: {}", output.stderr);
     }
 
     let badge = health(&dir, &["--format", "badge", "--min-score", "0"]);
     assert!(badge.stdout.contains("<svg"));
-    assert_eq!(badge.code, 0, "{}", badge.stderr);
+    assert_eq!(badge.code, 1, "{}", badge.stderr);
 }
 
 /// `--format badge` enforces the same gates as every other format.
@@ -269,7 +293,7 @@ fn the_badge_format_enforces_the_same_gates_as_json() {
         (&["--ci"], 1),
         (&["--min-severity", "high"], 1),
         (&["--min-score", "0", "--min-severity", "high"], 1),
-        (&["--min-score", "0"], 0),
+        (&["--min-score", "0"], 1),
         (&["--report-only"], 0),
     ] {
         let mut badge = vec!["--format", "badge"];

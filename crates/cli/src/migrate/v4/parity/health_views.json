@@ -1,8 +1,8 @@
 {
   "files": {
-    "package.json": "{\n  \"name\": \"health-views-fx\",\n  \"scripts\": {\n    \"score\": \"fallow health --score\",\n    \"badge\": \"fallow health --format badge > badge.svg\",\n    \"min-score\": \"fallow health --score --min-score 70\",\n    \"stale-baseline\": \"fallow health --hotspots --fail-on-stale-baseline\",\n    \"full\": \"fallow health --score --complexity\"\n  }\n}\n",
-    ".github/workflows/health.yml": "jobs:\n  health:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: health\n          score: true\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: health\n          score: true\n          fail-on-stale-baseline: true\n      - run: npx fallow health --hotspots\n",
-    ".gitlab-ci.yml": "health_score:\n  variables:\n    FALLOW_COMMAND: health\n    FALLOW_SCORE: \"true\"\nhealth_badge_gated:\n  variables:\n    FALLOW_COMMAND: health\n    FALLOW_FORMAT: badge\n    FALLOW_FAIL_ON_STALE_BASELINE: \"true\"\n",
+    "package.json": "{\n  \"name\": \"health-views-fx\",\n  \"scripts\": {\n    \"score\": \"fallow health --score\",\n    \"badge\": \"fallow health --format badge > badge.svg\",\n    \"badge-complexity\": \"fallow health --format badge --complexity\",\n    \"score-css\": \"fallow health --score --css\",\n    \"min-score\": \"fallow health --score --min-score 70\",\n    \"stale-baseline\": \"fallow health --hotspots --fail-on-stale-baseline\",\n    \"full\": \"fallow health --score --complexity\"\n  }\n}\n",
+    ".github/workflows/health.yml": "jobs:\n  health:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: health\n          score: true\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: health\n          min-score: 70\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: health\n      - run: npx fallow health --hotspots\n",
+    ".gitlab-ci.yml": "health_score:\n  variables:\n    FALLOW_COMMAND: health\n    FALLOW_SCORE: \"true\"\nhealth_min_score:\n  variables:\n    FALLOW_COMMAND: health\n    FALLOW_MIN_SCORE: \"70\"\nhealth_default:\n  variables:\n    FALLOW_COMMAND: health\n",
     "scripts/badge.sh": "fallow health --format badge\n"
   },
   "default": {
@@ -16,15 +16,19 @@
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
         "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
-        "package.json:7: left unchanged. In v4, `fallow health` gates on blocking findings for every section and format. Review this command by hand because `--report-only` would also disable its other gate flags.",
+        "package.json:9: left unchanged. In v4, `fallow health` gates on blocking findings for every section and format (including `--min-score`). Review this command by hand because `--report-only` would also disable its other gate flags.",
+        "package.json:8: left unchanged. In v4, `fallow health` gates on blocking findings for every section and format (including `--min-score`). Review this command by hand because `--report-only` would also disable its other gate flags.",
+        "package.json:7: left unchanged. In v4, `fallow health` with `--css` and a view or badge also gates on blocking complexity findings (v3 gated on styling findings only). Review this command by hand so the styling gate is not disabled.",
         "package.json:5: left unchanged. In v4, `fallow health` gates on blocking findings for every section and format. Add `--report-only` (or run `fallow migrate v4 --preserve-v3-defaults`) to keep advisory exit 0.",
         "package.json:4: left unchanged. In v4, `fallow health` gates on blocking findings for every section and format. Add `--report-only` (or run `fallow migrate v4 --preserve-v3-defaults`) to keep advisory exit 0.",
         ".gitlab-ci.yml:3: left unchanged. In v4, `FALLOW_COMMAND: health` gates on blocking findings for every section and format. Add `FALLOW_REPORT_ONLY: \"true\"` (or run `fallow migrate v4 --preserve-v3-defaults`) to keep advisory exit 0.",
-        ".gitlab-ci.yml:7: left unchanged. In v4, `FALLOW_COMMAND: health` gates on blocking findings for every section and format. Review these variables by hand because `FALLOW_REPORT_ONLY: \"true\"` would also disable its other gates.",
+        ".gitlab-ci.yml:7: left unchanged. In v4, `FALLOW_COMMAND: health` gates on blocking findings for every section and format (including `FALLOW_MIN_SCORE`). Review these variables by hand because `FALLOW_REPORT_ONLY: \"true\"` would also disable its other gates.",
+        ".gitlab-ci.yml:11: left unchanged. In v4, `FALLOW_COMMAND: health` fails only on blocking (`error`) findings (v3 counted every function above a complexity threshold, including `warn`). Set complexity rules to `error` or pass `--fail-on-findings` in `FALLOW_ARGS` if warnings should still fail this job.",
         ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FAIL_ON_FINDINGS for FALLOW_FAIL_ON_ISSUES.",
-        ".github/workflows/health.yml:13: left unchanged. In v4, `fallow health` gates on blocking findings for every section and format. Add `--report-only` (or run `fallow migrate v4 --preserve-v3-defaults`) to keep advisory exit 0.",
+        ".github/workflows/health.yml:15: left unchanged. In v4, `fallow health` gates on blocking findings for every section and format. Add `--report-only` (or run `fallow migrate v4 --preserve-v3-defaults`) to keep advisory exit 0.",
         ".github/workflows/health.yml:6: left unchanged. In v4, `command: health` gates on blocking findings for every section and format. Add `report-only: true` (or run `fallow migrate v4 --preserve-v3-defaults`) to keep advisory exit 0.",
-        ".github/workflows/health.yml:10: left unchanged. In v4, `command: health` gates on blocking findings for every section and format. Review this step by hand because `report-only: true` would also disable its other gates.",
+        ".github/workflows/health.yml:10: left unchanged. In v4, `command: health` gates on blocking findings for every section and format (including `min-score`). Review this step by hand because `report-only: true` would also disable its other gates.",
+        ".github/workflows/health.yml:14: left unchanged. In v4, `command: health` fails only on blocking (`error`) findings (v3 counted every function above a complexity threshold, including `warn`). Set complexity rules to `error` or pass `--fail-on-findings` in `args` if warnings should still fail this step.",
         "scripts/badge.sh:1: left unchanged. In v4, `fallow health` gates on blocking findings for every section and format. Add `--report-only` (or run `fallow migrate v4 --preserve-v3-defaults`) to keep advisory exit 0."
       ],
       "exit_code": 0,
@@ -48,24 +52,28 @@
         },
         {
           "path": "package.json",
-          "diff": "--- v3/package.json\n+++ v4/package.json\n@@ -1,8 +1,8 @@\n {\n   \"name\": \"health-views-fx\",\n   \"scripts\": {\n-    \"score\": \"fallow health --score\",\n-    \"badge\": \"fallow health --format badge > badge.svg\",\n+    \"score\": \"fallow health --score --report-only\",\n+    \"badge\": \"fallow health --format badge --report-only > badge.svg\",\n     \"min-score\": \"fallow health --score --min-score 70\",\n     \"stale-baseline\": \"fallow health --hotspots --fail-on-stale-baseline\",\n     \"full\": \"fallow health --score --complexity\"\n"
+          "diff": "--- v3/package.json\n+++ v4/package.json\n@@ -1,8 +1,8 @@\n {\n   \"name\": \"health-views-fx\",\n   \"scripts\": {\n-    \"score\": \"fallow health --score\",\n-    \"badge\": \"fallow health --format badge > badge.svg\",\n+    \"score\": \"fallow health --score --report-only\",\n+    \"badge\": \"fallow health --format badge --report-only > badge.svg\",\n     \"badge-complexity\": \"fallow health --format badge --complexity\",\n     \"score-css\": \"fallow health --score --css\",\n     \"min-score\": \"fallow health --score --min-score 70\",\n"
         },
         {
           "path": ".gitlab-ci.yml",
-          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,6 +1,7 @@\n health_score:\n   variables:\n     FALLOW_COMMAND: health\n+    FALLOW_REPORT_ONLY: \"true\"\n     FALLOW_SCORE: \"true\"\n health_badge_gated:\n   variables:\n"
+          "diff": "--- v3/.gitlab-ci.yml\n+++ v4/.gitlab-ci.yml\n@@ -1,6 +1,7 @@\n health_score:\n   variables:\n     FALLOW_COMMAND: health\n+    FALLOW_REPORT_ONLY: \"true\"\n     FALLOW_SCORE: \"true\"\n health_min_score:\n   variables:\n"
         },
         {
           "path": ".github/workflows/health.yml",
-          "diff": "--- v3/.github/workflows/health.yml\n+++ v4/.github/workflows/health.yml\n@@ -4,10 +4,11 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: health\n+          report-only: true\n           score: true\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: health\n           score: true\n           fail-on-stale-baseline: true\n-      - run: npx fallow health --hotspots\n+      - run: npx fallow health --hotspots --report-only\n"
+          "diff": "--- v3/.github/workflows/health.yml\n+++ v4/.github/workflows/health.yml\n@@ -4,6 +4,7 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: health\n+          report-only: true\n           score: true\n       - uses: fallow-rs/fallow@v3\n         with:\n@@ -12,4 +13,4 @@\n       - uses: fallow-rs/fallow@v3\n         with:\n           command: health\n-      - run: npx fallow health --hotspots\n+      - run: npx fallow health --hotspots --report-only\n"
         }
       ],
       "notes": [
         "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
         "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
-        "package.json:7: left unchanged. In v4, `fallow health` gates on blocking findings for every section and format. Review this command by hand because `--report-only` would also disable its other gate flags.",
-        ".gitlab-ci.yml:7: left unchanged. In v4, `FALLOW_COMMAND: health` gates on blocking findings for every section and format. Review these variables by hand because `FALLOW_REPORT_ONLY: \"true\"` would also disable its other gates.",
+        "package.json:9: left unchanged. In v4, `fallow health` gates on blocking findings for every section and format (including `--min-score`). Review this command by hand because `--report-only` would also disable its other gate flags.",
+        "package.json:8: left unchanged. In v4, `fallow health` gates on blocking findings for every section and format (including `--min-score`). Review this command by hand because `--report-only` would also disable its other gate flags.",
+        "package.json:7: left unchanged. In v4, `fallow health` with `--css` and a view or badge also gates on blocking complexity findings (v3 gated on styling findings only). Review this command by hand so the styling gate is not disabled.",
+        ".gitlab-ci.yml:7: left unchanged. In v4, `FALLOW_COMMAND: health` gates on blocking findings for every section and format (including `FALLOW_MIN_SCORE`). Review these variables by hand because `FALLOW_REPORT_ONLY: \"true\"` would also disable its other gates.",
+        ".gitlab-ci.yml:11: left unchanged. In v4, `FALLOW_COMMAND: health` fails only on blocking (`error`) findings (v3 counted every function above a complexity threshold, including `warn`). Set complexity rules to `error` or pass `--fail-on-findings` in `FALLOW_ARGS` if warnings should still fail this job.",
         ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FAIL_ON_FINDINGS for FALLOW_FAIL_ON_ISSUES.",
-        ".github/workflows/health.yml:10: left unchanged. In v4, `command: health` gates on blocking findings for every section and format. Review this step by hand because `report-only: true` would also disable its other gates.",
+        ".github/workflows/health.yml:10: left unchanged. In v4, `command: health` gates on blocking findings for every section and format (including `min-score`). Review this step by hand because `report-only: true` would also disable its other gates.",
+        ".github/workflows/health.yml:14: left unchanged. In v4, `command: health` fails only on blocking (`error`) findings (v3 counted every function above a complexity threshold, including `warn`). Set complexity rules to `error` or pass `--fail-on-findings` in `args` if warnings should still fail this step.",
         "scripts/badge.sh:1: left unchanged. Use `fallow health --format badge --report-only`.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
       ],

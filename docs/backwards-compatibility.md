@@ -14,20 +14,22 @@ select output only. They never scope the gate
   after the baseline in every run, regardless of which sections or format the
   run displays. `gate_outcomes` reports the same verdict and `observed` count
   for every section selection and output format.
-- Pass `--report-only` for advisory output without failing the run.
-  `--min-score` alone keeps its documented score-only rule (complexity findings
-  stay informational unless `--min-severity` is also set).
+- `--min-score` adds `health-min-score` alongside `health-findings` (or
+  `--min-severity` if also set); it no longer makes findings informational.
+  Pass `--report-only` for advisory output without failing the run.
 - When a failing run displays no finding row, Fallow names the failed gate and
   blocking count on stderr and tells how to list the findings
   (`fallow health --complexity`).
 - `--fail-on-findings` and `--ci` promote configured `warn` rules, including
   `untested-file` and `untested-export`, while rules set to `off` never gate.
-- `fallow migrate v4` flags affected view-only and badge `fallow health`
-  invocations in `package.json`, GitHub workflows, `.gitlab-ci.yml`, and
-  scripts. Under `--preserve-v3-defaults`, gate-free views are rewritten to add
-  `--report-only`, `report-only: true`, or `FALLOW_REPORT_ONLY: "true"`; runs
-  that already configure another gate emit a manual review note instead so no
-  existing gate is weakened.
+- `fallow migrate v4` flags affected view-only, badge, and `--min-score`
+  `fallow health` invocations in `package.json`, GitHub workflows,
+  `.gitlab-ci.yml`, and scripts. Runs with `--css` without `--complexity` or
+  with other gates emit a manual review note instead so no existing gate is
+  weakened. Gating GitHub Action (`command: health`) and GitLab CI
+  (`FALLOW_COMMAND: health`) steps also receive a note that v4 fails only on
+  blocking (`error`) findings, whereas v3 counted every function above a
+  complexity threshold including `warn`.
 
 ## Fix previews in v4 (2026-12-16)
 

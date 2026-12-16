@@ -238,6 +238,60 @@ pub struct HealthFindingsGate {
     critical: usize,
 }
 
+/// Split a complexity violation into its per-rule `(ExceededThreshold, EffectiveSeverity)`
+/// entries, omitting any dimension whose resolved rule is [`Severity::Off`].
+///
+/// Both [`HealthFindingsGate::from_violations`] and report threshold splitting
+/// call this single derivation so the pre-`--top` gate count and the post-split
+/// report rows always agree, including for `Severity::Off` rules and
+/// `overrides[].rules`.
+pub fn for_each_split_dimension(
+    violation: &fallow_output::ComplexityViolation,
+    config: &ResolvedConfig,
+    fail_on_findings: bool,
+    mut visit: impl FnMut(
+        fallow_output::ExceededThreshold,
+        fallow_types::output_dead_code::EffectiveSeverity,
+    ),
+) {
+    use fallow_config::Severity;
+    use fallow_output::ExceededThreshold as Limit;
+    use fallow_types::output_dead_code::EffectiveSeverity;
+
+    let to_effective = |level: Severity| match level {
+        Severity::Error => Some(EffectiveSeverity::Error),
+        Severity::Warn if fail_on_findings => Some(EffectiveSeverity::Error),
+        Severity::Warn => Some(EffectiveSeverity::Warn),
+        Severity::Off => None,
+    };
+
+    let limit = violation.exceeded;
+    let rules = config.resolve_rules_for_path(&violation.path);
+    if limit.is_file_lines() {
+        if let Some(effective) = to_effective(rules.complexity_file_lines) {
+            visit(Limit::FileLines, effective);
+        }
+        return;
+    }
+    for (included, exceeded, level) in [
+        (
+            limit.includes_cyclomatic(),
+            Limit::Cyclomatic,
+            rules.complexity_cyclomatic,
+        ),
+        (
+            limit.includes_cognitive(),
+            Limit::Cognitive,
+            rules.complexity_cognitive,
+        ),
+        (limit.includes_crap(), Limit::Crap, rules.complexity_crap),
+    ] {
+        if included && let Some(effective) = to_effective(level) {
+            visit(exceeded, effective);
+        }
+    }
+}
+
 impl HealthFindingsGate {
     /// Count already-split blocking findings from a rendered list (used by
     /// `audit` after it adjusts gate severities, and by unit tests).
@@ -254,42 +308,29 @@ impl HealthFindingsGate {
         gate
     }
 
-    /// Count blocking findings from pre-split violations using the same
-    /// per-dimension rule semantics as `split_thresholds`.
+    /// Count blocking findings from pre-split violations using
+    /// [`for_each_split_dimension`], the same rule derivation used by report
+    /// threshold splitting.
     #[must_use]
     pub fn from_violations<'a>(
         violations: impl IntoIterator<Item = &'a fallow_output::ComplexityViolation>,
         config: &ResolvedConfig,
         fail_on_findings: bool,
     ) -> Self {
-        use fallow_config::Severity;
-        use fallow_output::ExceededThreshold as Limit;
+        use fallow_types::output_dead_code::EffectiveSeverity;
 
         let mut gate = Self::default();
         for violation in violations {
-            let limit = violation.exceeded;
-            if !matches!(
-                limit,
-                Limit::Both | Limit::All | Limit::CyclomaticCrap | Limit::CognitiveCrap
-            ) {
-                if violation.blocks() {
-                    gate.record(violation.severity);
-                }
-                continue;
-            }
-            let rules = config.resolve_rules_for_path(&violation.path);
-            for (included, level) in [
-                (limit.includes_cyclomatic(), rules.complexity_cyclomatic),
-                (limit.includes_cognitive(), rules.complexity_cognitive),
-                (limit.includes_crap(), rules.complexity_crap),
-            ] {
-                if included
-                    && level != Severity::Off
-                    && (fail_on_findings || level == Severity::Error)
-                {
-                    gate.record(violation.severity);
-                }
-            }
+            for_each_split_dimension(
+                violation,
+                config,
+                fail_on_findings,
+                |_exceeded, effective| {
+                    if effective == EffectiveSeverity::Error {
+                        gate.record(violation.severity);
+                    }
+                },
+            );
         }
         gate
     }

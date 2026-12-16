@@ -31130,7 +31130,7 @@
         {
           "type": "string",
           "const": "health-findings",
-          "description": "The health findings gate with no severity floor: a complexity finding\nwhose `complexity-*` rule is `error` fails the run. `observed` is the\nnumber of these findings and `threshold_label` is `error`. Inert when\n`--min-score` is set alone, which is what \"complexity findings become\ninformational\" means."
+          "description": "The health findings gate with no severity floor: a complexity or\nstyling finding whose rule resolves to `error` fails the run.\n`observed` is the number of blocking findings and `threshold_label` is\n`error`."
         },
         {
           "type": "string",
