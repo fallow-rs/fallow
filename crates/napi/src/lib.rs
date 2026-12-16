@@ -962,7 +962,7 @@ impl AuditInput {
     }
 }
 
-fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
+fn validate_selection_input(kind: &Value, args: &Value) -> napi::Result<()> {
     let accepts_rules = matches!(
         kind.as_str(),
         Some("dead-code" | "architecture" | "duplication" | "health")
@@ -989,6 +989,24 @@ fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
             ));
         }
     }
+    if kind == "flags" && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some())
+    {
+        return Err(napi::Error::new(
+            Status::InvalidArg,
+            "Use onlyAnalyses or skipAnalyses with kind = combined.",
+        ));
+    }
+    if accepts_rules && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some()) {
+        return Err(napi::Error::new(
+            Status::InvalidArg,
+            "Use onlyRules or skipRules for rules. Use onlyAnalyses or skipAnalyses with kind = combined for analyses.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
+    validate_selection_input(kind, args)?;
     if kind == "architecture" {
         for (old, rule) in [
             ("cycles", "cycles"),
@@ -1002,19 +1020,6 @@ fn validate_analysis_input(kind: &Value, args: &Value) -> napi::Result<()> {
                 ));
             }
         }
-    }
-    if kind == "flags" && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some())
-    {
-        return Err(napi::Error::new(
-            Status::InvalidArg,
-            "Use onlyAnalyses or skipAnalyses with kind = combined.",
-        ));
-    }
-    if accepts_rules && (args.get("onlyAnalyses").is_some() || args.get("skipAnalyses").is_some()) {
-        return Err(napi::Error::new(
-            Status::InvalidArg,
-            "Use onlyRules or skipRules for rules. Use onlyAnalyses or skipAnalyses with kind = combined for analyses.",
-        ));
     }
     if matches!(
         kind.as_str(),
