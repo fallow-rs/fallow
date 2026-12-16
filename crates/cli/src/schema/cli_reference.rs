@@ -395,7 +395,10 @@ fn top_level_commands(cmd: &Command) -> Vec<Value> {
         }
     }
     for sub in cmd.get_subcommands() {
-        if sub.get_name() == AUTO_HELP_COMMAND || listed.contains(&sub.get_name()) {
+        if sub.is_hide_set()
+            || sub.get_name() == AUTO_HELP_COMMAND
+            || listed.contains(&sub.get_name())
+        {
             continue;
         }
         commands.push(command_json(sub, sub.get_name(), None));

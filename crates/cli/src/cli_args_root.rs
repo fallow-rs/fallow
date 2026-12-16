@@ -17,63 +17,47 @@ macro_rules! top_level_task_cheat_sheet {
 macro_rules! top_level_core_command_groups {
     () => {
         "\
-Analysis:
+Analyze:
   dead-code      Analyze unused code and dependency hygiene
-  guard          Show which architecture rules apply to files before editing
-  architecture   Check import cycles, boundaries, and policy rules after editing
   duplication    Find exact and structural code duplication
-  health         Analyze complexity, maintainability, hotspots, and coverage gaps
-  flags          Detect feature flag usage patterns
-  security       Find local security candidates for verification (opt-in)
-  similar-code   Find semantically similar functions for verification (opt-in, local)
-  mutation       Measure how well tests detect code changes (opt-in, runs tests)
-  audit          Review changed files for dead code, complexity, duplication, and styling
+  health         Analyze complexity, maintainability, hotspots and coverage gaps
+  architecture   Check import cycles, boundaries and policy rules
+  security       Find local security candidates for verification
+  flags          Detect feature flag usage
+  similar-code   Find similar functions for verification
+  mutation       Measure how well tests detect code changes
 
-Workflow:
-  watch          Re-run analysis as files change
-  fix            Auto-fix safe unused-code findings"
+Review:
+  audit          Review changed code (--brief, --decisions)"
     };
 }
 
 macro_rules! top_level_extended_command_groups {
     () => {
         "\
-Project inspection:
-  list              List discovered files, entry points, plugins, boundaries, workspaces, and startup import weight
-  inspect           Inspect a file or exported symbol with bundled evidence
-  trace             Trace a symbol, an import path or a runtime error
-  decision-surface  List structural decisions introduced by a change (advisory)
-  workspaces        Show monorepo workspaces and discovery diagnostics
-  explain           Explain a rule without running analysis
-  suppressions      List active fallow-ignore suppression markers
-  impact            Show what fallow has done for you (opt-in, local-only)
-  viz               Generate an interactive HTML map of the codebase
+Look up:
+  inspect        Inspect a file or exported symbol
+  trace          Trace a symbol, an import path or a runtime error
+  guard          Show which architecture rules apply before edits
+  explain        Explain a rule
+  project        Inspect the project (info, boundaries, workspaces, suppressions, impact)
 
-Setup and configuration:
-  doctor            Diagnose project setup without running analysis or modifying files
-  init              Create a fallow config file, optionally with a Git hook
-  agent             Set up fallow for Claude Code, Codex, or Cursor in one pass
-  cache             Maintain reusable audit base-snapshot caches
-  baselines         Prune committed baselines to remove resolved findings
-  recommend         Recommend a project-tailored config file
-  migrate           Upgrade a Fallow config or import a knip, jscpd, or stylelint config
-  config            Show the resolved config and loaded config file
-  plugin-check      Dry-run external plugins and report what they activate
-  rule-pack         Manage declarative rule packs (policy-as-code)
-  type-aware        Manage optional TypeScript type-aware analysis
+Act:
+  fix            Apply safe fixes
+  watch          Run analysis when files change
 
-Automation and CI:
-  ci-template    Print or vendor CI integration templates
-  report         Re-render saved JSON results as GitHub, GitLab, SARIF, or CodeClimate output
-  hooks          Install or remove fallow-managed Git and coding-agent hooks
+Project:
+  init           Create a configuration or a project guide
+  doctor         Check the project setup
+  migrate        Upgrade or import a configuration
+  setup          Set up tools (hooks, agent, ci-template, type-aware, recommend)
+  config         Manage configuration (show, plugins, rule-pack, baselines, cache)
 
-Runtime coverage:
-  coverage       Set up or analyze runtime coverage
-  license        Manage the runtime coverage license
-
-Reference:
-  schema         Print CLI capabilities or the config, plugin or rule pack schema
-  help           Print this message or the help of a command"
+Output:
+  report         Convert saved JSON reports
+  viz            Generate an interactive map
+  schema         Print CLI capabilities or a schema
+  help           Print help for a command"
     };
 }
 

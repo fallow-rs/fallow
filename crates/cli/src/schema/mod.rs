@@ -72,7 +72,7 @@ pub fn build_cli_schema(cmd: &clap::Command) -> serde_json::Value {
 
     let mut commands = Vec::new();
     for sub in cmd.get_subcommands() {
-        if sub.get_name() == "help" {
+        if sub.get_name() == "help" || sub.is_hide_set() {
             continue;
         }
         let mut flags = Vec::new();

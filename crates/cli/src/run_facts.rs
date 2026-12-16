@@ -195,6 +195,7 @@ fn telemetry_context_for_command(
 /// other and each one implies the brief, so the brief comes last.
 fn telemetry_audit_mode_for_command(command: Option<&Command>) -> Option<telemetry::AuditMode> {
     match command? {
+        Command::Audit(args) if args.decisions => Some(telemetry::AuditMode::DecisionSurface),
         Command::Audit(args) => Some(if args.walkthrough_file.is_some() {
             telemetry::AuditMode::WalkthroughValidate
         } else if args.walkthrough_guide {
@@ -206,7 +207,6 @@ fn telemetry_audit_mode_for_command(command: Option<&Command>) -> Option<telemet
         } else {
             telemetry::AuditMode::Gate
         }),
-        Command::DecisionSurface { .. } => Some(telemetry::AuditMode::DecisionSurface),
         _ => None,
     }
 }
@@ -241,7 +241,9 @@ fn command_is_file_scoped(command: Option<&Command>) -> bool {
         Some(Command::Check(args)) => !args.file.is_empty(),
         Some(Command::Architecture(args)) => !args.file.is_empty(),
         Some(Command::Security(args)) => !args.file.is_empty(),
-        Some(Command::Suppressions { file }) => !file.is_empty(),
+        Some(Command::Project(crate::cli_args::ProjectCli::Suppressions { file })) => {
+            !file.is_empty()
+        }
         _ => false,
     }
 }
@@ -255,7 +257,7 @@ fn command_runs_full_project_analysis(command: Option<&Command>) -> bool {
                 | Command::Duplication(_)
                 | Command::Health(_)
                 | Command::Flags(_)
-                | Command::Suppressions { .. }
+                | Command::Project(crate::cli_args::ProjectCli::Suppressions { .. })
                 | Command::Security(_)
                 | Command::Fix(_)
                 | Command::Watch { .. },
@@ -323,7 +325,7 @@ fn telemetry_analysis_mode_for_command(command: Option<&Command>) -> telemetry::
             | Command::Health(_)
             | Command::Audit(_)
             | Command::Flags(_)
-            | Command::Suppressions { .. }
+            | Command::Project(crate::cli_args::ProjectCli::Suppressions { .. })
             | Command::Watch { .. },
         ) => telemetry::AnalysisMode::Static,
         _ => telemetry::AnalysisMode::Unknown,
@@ -351,7 +353,7 @@ pub fn telemetry_workflow_for_command(
         Some(Command::Architecture(_)) => telemetry::Workflow::Architecture,
         Some(Command::Duplication(_)) => telemetry::Workflow::Duplication,
         Some(Command::Health(_)) => telemetry::Workflow::Health,
-        Some(Command::Audit(_) | Command::DecisionSurface { .. }) => telemetry::Workflow::Audit,
+        Some(Command::Audit(_)) => telemetry::Workflow::Audit,
         Some(Command::Connect(_) | Command::Runtime(_) | Command::Extension(_)) => {
             match crate::ext_dispatch::command_name(command) {
                 Some("ci") => ci_workflow(output),
@@ -364,7 +366,9 @@ pub fn telemetry_workflow_for_command(
         // `report` re-renders a saved envelope for a GitHub workflow surface
         // (github-annotations / github-summary are the only accepted formats).
         Some(Command::Report { .. }) => telemetry::Workflow::GithubAction,
-        Some(Command::Impact { .. }) => telemetry::Workflow::Impact,
+        Some(Command::Project(crate::cli_args::ProjectCli::Impact { .. })) => {
+            telemetry::Workflow::Impact
+        }
         Some(Command::Security(_)) => telemetry::Workflow::Security,
         Some(Command::SimilarCode {
             subcommand:
@@ -384,9 +388,12 @@ pub fn telemetry_workflow_for_command(
             Command::Inspect(_)
             | Command::Guard { .. }
             | Command::Trace(_)
-            | Command::List(_)
-            | Command::Workspaces
-            | Command::Suppressions { .. }
+            | Command::Project(crate::cli_args::ProjectCli::Info(_))
+            | Command::Project(
+                crate::cli_args::ProjectCli::Workspaces { .. }
+                | crate::cli_args::ProjectCli::Boundaries { .. },
+            )
+            | Command::Project(crate::cli_args::ProjectCli::Suppressions { .. })
             | Command::Schema(crate::schema::SchemaArgs { target: None, .. })
             | Command::Viz(_),
         ) => telemetry::Workflow::ProjectInventory,
@@ -395,21 +402,13 @@ pub fn telemetry_workflow_for_command(
             Command::SimilarCode { .. }
             | Command::Init(_)
             | Command::Hooks(_)
-            | Command::Setup(crate::cli_args::SetupCli::Hooks { .. })
-            | Command::Setup(crate::cli_args::SetupCli::Agent { .. })
-            | Command::Config(crate::cli_args::ConfigCli::Plugins)
-            | Command::Config(crate::cli_args::ConfigCli::RulePack { .. })
-            | Command::Config(crate::cli_args::ConfigCli::Show(_))
-            | Command::Setup(crate::cli_args::SetupCli::Recommend)
-            | Command::Setup(crate::cli_args::SetupCli::CiTemplate { .. })
             | Command::Migrate(_)
-            | Command::Setup(crate::cli_args::SetupCli::TypeAware { .. })
             | Command::Doctor
             | Command::Schema(crate::schema::SchemaArgs {
                 target: Some(_), ..
             })
-            | Command::Config(crate::cli_args::ConfigCli::Cache { .. })
-            | Command::Config(crate::cli_args::ConfigCli::Baselines { .. }),
+            | Command::Setup(_)
+            | Command::Config(_),
         ) => telemetry::Workflow::Setup,
     }
 }

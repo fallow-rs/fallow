@@ -154,16 +154,6 @@ pub enum Command {
         files: Vec<String>,
     },
 
-    /// List discovered entry points, files, plugins, boundaries, workspaces,
-    /// startup import weight, and the tests that a diff affects.
-    List(Box<ListArgs>),
-
-    /// Show monorepo workspaces and discovery diagnostics.
-    ///
-    /// Equivalent to `fallow list --workspaces`, showing only workspace
-    /// topology without other `list` sections.
-    Workspaces,
-
     /// Find code duplication and clone groups across the project.
     Duplication(Box<DuplicationArgs>),
 
@@ -181,27 +171,6 @@ pub enum Command {
     /// SDK calls, and config object patterns. Reports flag locations,
     /// confidence, and dead-code cross-references.
     Flags(Box<FlagsArgs>),
-
-    /// List active `fallow-ignore` suppression markers (read-only).
-    ///
-    /// Lists every `fallow-ignore-next-line`, `fallow-ignore-file`, and
-    /// `fallow-ignore-start`/`fallow-ignore-end` marker in analyzed files with
-    /// line, kind, level, and reason, plus project totals and a stale
-    /// cross-reference. `summary.stale` counts markers checked by the dead-code
-    /// stale pass; marker kinds that pass skips (such as `code-duplication`,
-    /// `complexity`, or dependency kinds, where `fallow duplication` checks
-    /// `code-duplication`) and core kinds with unverified type-aware groups
-    /// appear in `summary.stale_unchecked_kinds`. Exits 0 on normal inventory
-    /// output; exits 2 on invalid input or when `--type-aware-require complete`
-    /// fails. Supports `--root`, `--format` (`human` or `json`), `--workspace`,
-    /// `--changed-workspaces`, `--changed-since`, `--type-aware`,
-    /// `--no-type-aware`, `--type-aware-project`, `--type-aware-require`, and
-    /// `--quiet`.
-    Suppressions {
-        /// Only list suppressions in the specified files (repeatable).
-        #[arg(long, value_name = "PATH")]
-        file: Vec<std::path::PathBuf>,
-    },
 
     /// Explain a rule without running analysis.
     ///
@@ -237,51 +206,6 @@ pub enum Command {
     /// `--dead-code-baseline`, `--health-baseline`, and `--duplication-baseline`
     /// instead because each analysis uses its own baseline format.
     Audit(Box<AuditArgs>),
-
-    /// List the top structural decisions introduced by a change, each framed as
-    /// a review question with a suggested reviewer domain.
-    ///
-    /// Reports 3 to 5 ranked decisions across coupling and boundaries, public
-    /// API contracts, and dependencies. Runs the same changed-code analysis as
-    /// `fallow audit --brief` and outputs only the decisions. Coupling and public API
-    /// decisions can be suppressed with `// fallow-ignore`; dependency
-    /// decisions anchor on `package.json` and cannot be suppressed. Exits 0
-    /// on success, 1 when `--type-aware-require complete` finds an incomplete
-    /// type-aware analysis, and 2 on invalid input such as `--baseline`. Use
-    /// `--base` or `--changed-since` to pick the base ref.
-    DecisionSurface {
-        /// Maximum number of decisions to report (default: 4; clamped to 3..=5).
-        #[arg(
-            long,
-            value_name = "N",
-            default_value_t = audit_decision_surface::DEFAULT_DECISION_CAP
-        )]
-        max_decisions: usize,
-    },
-
-    /// Show local fallow impact: findings tracked, trend since the last run,
-    /// and commits blocked then cleared by the pre-commit gate.
-    ///
-    /// Local-only and opt-in: enable per project with `fallow impact enable`,
-    /// or globally with `fallow impact default on`. History is stored in your
-    /// user config directory (never in the repository), disabled in CI, never
-    /// uploaded, and never changes exit codes.
-    Impact {
-        #[command(subcommand)]
-        subcommand: Option<ImpactCli>,
-        /// Aggregate metrics across all tracked projects in your user config
-        /// directory. Ignores `--root` and cannot be combined with a
-        /// subcommand.
-        #[arg(long)]
-        all: bool,
-        /// Sort order for `--all` rows (default: most recently recorded first).
-        #[arg(long, value_enum, default_value_t = ImpactSortCli::Recent)]
-        sort: ImpactSortCli,
-        /// Maximum number of `--all` rows to print. Totals still include all
-        /// tracked projects.
-        #[arg(long)]
-        limit: Option<usize>,
-    },
 
     /// Find local security candidates for verification (opt-in).
     ///
@@ -354,6 +278,68 @@ pub enum Command {
     /// Show configuration and manage plugins, rule packs, baselines and caches.
     #[command(subcommand)]
     Config(ConfigCli),
+
+    /// Inspect project files, workspaces, boundaries, suppressions and impact.
+    #[command(subcommand)]
+    Project(ProjectCli),
+}
+
+#[derive(Subcommand)]
+pub enum ProjectCli {
+    /// List discovered entry points, files, plugins,
+    /// startup import weight, and the tests that a diff affects.
+    Info(Box<ListArgs>),
+
+    /// List monorepo workspaces and discovery diagnostics.
+    Workspaces { path: Option<PathBuf> },
+
+    /// List architecture boundary zones and rules.
+    Boundaries { path: Option<PathBuf> },
+
+    /// List active `fallow-ignore` suppression markers (read-only).
+    ///
+    /// Lists every `fallow-ignore-next-line`, `fallow-ignore-file`, and
+    /// `fallow-ignore-start`/`fallow-ignore-end` marker in analyzed files with
+    /// line, kind, level, and reason, plus project totals and a stale
+    /// cross-reference. `summary.stale` counts markers checked by the dead-code
+    /// stale pass; marker kinds that pass skips (such as `code-duplication`,
+    /// `complexity`, or dependency kinds, where `fallow duplication` checks
+    /// `code-duplication`) and core kinds with unverified type-aware groups
+    /// appear in `summary.stale_unchecked_kinds`. Exits 0 on normal inventory
+    /// output; exits 2 on invalid input or when `--type-aware-require complete`
+    /// fails. Supports `--root`, `--format` (`human` or `json`), `--workspace`,
+    /// `--changed-workspaces`, `--changed-since`, `--type-aware`,
+    /// `--no-type-aware`, `--type-aware-project`, `--type-aware-require`, and
+    /// `--quiet`.
+    Suppressions {
+        /// Only list suppressions in the specified files (repeatable).
+        #[arg(long, value_name = "PATH")]
+        file: Vec<std::path::PathBuf>,
+    },
+
+    /// Show local fallow impact: findings tracked, trend since the last run,
+    /// and commits blocked then cleared by the pre-commit gate.
+    ///
+    /// Local-only and opt-in: enable per project with `fallow impact enable`,
+    /// or globally with `fallow impact default on`. History is stored in your
+    /// user config directory (never in the repository), disabled in CI, never
+    /// uploaded, and never changes exit codes.
+    Impact {
+        #[command(subcommand)]
+        subcommand: Option<ImpactCli>,
+        /// Aggregate metrics across all tracked projects in your user config
+        /// directory. Ignores `--root` and cannot be combined with a
+        /// subcommand.
+        #[arg(long)]
+        all: bool,
+        /// Sort order for `--all` rows (default: most recently recorded first).
+        #[arg(long, value_enum, default_value_t = ImpactSortCli::Recent)]
+        sort: ImpactSortCli,
+        /// Maximum number of `--all` rows to print. Totals still include all
+        /// tracked projects.
+        #[arg(long)]
+        limit: Option<usize>,
+    },
 }
 
 #[derive(Subcommand)]

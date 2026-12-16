@@ -225,7 +225,7 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
             .payload_json()
             .unwrap_or(matches!(selected, OutputFormat::Json)),
         Some(
-            Command::Impact {
+            Command::Project(crate::cli_args::ProjectCli::Impact {
                 subcommand:
                     Some(
                         ImpactCli::Enable
@@ -235,7 +235,7 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
                         | ImpactCli::Statusline,
                     ),
                 ..
-            }
+            })
             | Command::Init(_)
             | Command::Setup(crate::cli_args::SetupCli::CiTemplate { .. })
             | Command::Setup(crate::cli_args::SetupCli::Hooks {

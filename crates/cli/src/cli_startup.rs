@@ -911,7 +911,16 @@ pub fn run_pre_dispatch_checks(
 /// the list dispatcher parses the value there. A plain listing never fails on
 /// a value that it does not use.
 fn defers_tolerance_parse(command: Option<&Command>) -> bool {
-    matches!(command, Some(Command::List(_) | Command::Workspaces))
+    matches!(
+        command,
+        Some(
+            Command::Project(crate::cli_args::ProjectCli::Info(_))
+                | Command::Project(
+                    crate::cli_args::ProjectCli::Workspaces { .. }
+                        | crate::cli_args::ProjectCli::Boundaries { .. }
+                )
+        )
+    )
 }
 
 /// Use the argument rejected by clap. A path after `--` is never an option.

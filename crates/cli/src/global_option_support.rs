@@ -239,28 +239,29 @@ const BASELINE_COMMANDS: &[CommandSupport] = &[
     supported("architecture"),
     supported("duplication"),
     supported("health"),
-    rejected("baselines", BASELINES_MESSAGE),
+    rejected("config baselines", BASELINES_MESSAGE),
 ];
 
 /// The commands that print no report and so reject the output and gate
 /// options.
 const OUTPUT_GATE_REJECTED: &[CommandSupport] = &[
     rejected("init", OUTPUT_GATE_MESSAGE),
-    rejected("plugin-check", OUTPUT_GATE_MESSAGE),
+    rejected("config plugins", OUTPUT_GATE_MESSAGE),
     rejected("schema", OUTPUT_GATE_MESSAGE),
     rejected("explain", OUTPUT_GATE_MESSAGE),
-    rejected("ci-template", OUTPUT_GATE_MESSAGE),
-    rejected("config", OUTPUT_GATE_MESSAGE),
+    rejected("setup ci-template", OUTPUT_GATE_MESSAGE),
+    rejected("config show", OUTPUT_GATE_MESSAGE),
     rejected("ci", OUTPUT_GATE_MESSAGE),
-    rejected("list", OUTPUT_GATE_MESSAGE),
+    rejected("project boundaries", OUTPUT_GATE_MESSAGE),
+    rejected("project info", OUTPUT_GATE_MESSAGE),
     rejected("inspect", OUTPUT_GATE_MESSAGE),
     rejected("trace", OUTPUT_GATE_MESSAGE),
     rejected("migrate", OUTPUT_GATE_MESSAGE),
     rejected("license", OUTPUT_GATE_MESSAGE),
     rejected("cloud", OUTPUT_GATE_MESSAGE),
     rejected("coverage", OUTPUT_GATE_MESSAGE),
-    rejected("hooks", OUTPUT_GATE_MESSAGE),
-    rejected("cache", OUTPUT_GATE_MESSAGE),
+    rejected("setup hooks", OUTPUT_GATE_MESSAGE),
+    rejected("config cache", OUTPUT_GATE_MESSAGE),
 ];
 
 /// `fallow flags` writes reports to `--output-file`, but rejects `--ci` and
@@ -285,21 +286,21 @@ const NO_PROJECT_ROOT: &[CommandSupport] = &[
 
 /// The commands that read a project but load no config file.
 const NO_CONFIG_COMMANDS: &[CommandSupport] = &[
-    rejected("agent", NOT_READ_MESSAGE),
-    ignored("cache", AUDIT_CACHE_CONFIG_REASON),
+    rejected("setup agent", NOT_READ_MESSAGE),
+    ignored("config cache", AUDIT_CACHE_CONFIG_REASON),
     rejected("ci", NOT_READ_MESSAGE),
-    rejected("ci-template", NOT_READ_MESSAGE),
+    rejected("setup ci-template", NOT_READ_MESSAGE),
     rejected("cloud", NOT_READ_MESSAGE),
     rejected("explain", NOT_READ_MESSAGE),
-    rejected("hooks", NOT_READ_MESSAGE),
-    rejected("impact", NOT_READ_MESSAGE),
+    rejected("setup hooks", NOT_READ_MESSAGE),
+    rejected("project impact", NOT_READ_MESSAGE),
     rejected("init", NOT_READ_MESSAGE),
     rejected("license", NOT_READ_MESSAGE),
     rejected("migrate", NOT_READ_MESSAGE),
-    rejected("recommend", NOT_READ_MESSAGE),
-    rejected("rule-pack schema", NOT_READ_MESSAGE),
+    rejected("setup recommend", NOT_READ_MESSAGE),
+    rejected("config rule-pack schema", NOT_READ_MESSAGE),
     rejected("security survivors", NOT_READ_MESSAGE),
-    rejected("type-aware", NOT_READ_MESSAGE),
+    rejected("setup type-aware", NOT_READ_MESSAGE),
 ];
 
 /// The commands that pass `--type-aware-project` to the type-aware run.
@@ -309,11 +310,10 @@ const TYPE_AWARE_PROJECT_COMMANDS: &[CommandSupport] = &[
     supported("architecture"),
     supported("health"),
     supported("audit"),
-    supported("baselines"),
-    supported("decision-surface"),
+    supported("config baselines"),
     supported("fix"),
     supported("inspect"),
-    supported("suppressions"),
+    supported("project suppressions"),
     supported("watch"),
 ];
 
@@ -334,23 +334,24 @@ const fn not_read_row(
 /// of `--output-file`, or write it only with some output formats. `viz`
 /// writes its map to the path of its own `--out` option.
 const STDOUT_REPORT_COMMANDS: &[CommandSupport] = &[
-    supported_with_formats("agent", &[Format::Json], FORMATS_OUTPUT_FILE_MESSAGE),
+    supported_with_formats("setup agent", &[Format::Json], FORMATS_OUTPUT_FILE_MESSAGE),
     supported_with_formats("fix", &[Format::GithubSummary], FORMATS_OUTPUT_FILE_MESSAGE),
     supported_with_formats(
-        "rule-pack list",
+        "config rule-pack list",
         &[Format::Json],
         FORMATS_OUTPUT_FILE_MESSAGE,
     ),
-    rejected("impact", STDOUT_REPORT_MESSAGE),
-    rejected("recommend", STDOUT_REPORT_MESSAGE),
-    rejected("rule-pack", STDOUT_REPORT_MESSAGE),
-    rejected("suppressions", STDOUT_REPORT_MESSAGE),
+    rejected("project impact", STDOUT_REPORT_MESSAGE),
+    rejected("setup recommend", STDOUT_REPORT_MESSAGE),
+    rejected("config rule-pack", STDOUT_REPORT_MESSAGE),
+    rejected("project suppressions", STDOUT_REPORT_MESSAGE),
     rejected("viz", VIZ_OUTPUT_FILE_MESSAGE),
-    rejected("workspaces", STDOUT_REPORT_MESSAGE),
+    rejected("project workspaces", STDOUT_REPORT_MESSAGE),
 ];
 
 /// The Impact statusline prints one line before any report or gate runs.
-const IMPACT_STATUSLINE: &[CommandSupport] = &[rejected("impact statusline", OUTPUT_GATE_MESSAGE)];
+const IMPACT_STATUSLINE: &[CommandSupport] =
+    &[rejected("project impact statusline", OUTPUT_GATE_MESSAGE)];
 
 /// The security subcommands read saved candidates or list blind spots, so
 /// they have no gate, no SARIF file and no summary.
@@ -391,7 +392,8 @@ const REGRESSION_COMMANDS: &[CommandSupport] = &[
     supported("dead-code"),
     supported("architecture"),
     supported("flags"),
-    supported("list"),
+    supported("project boundaries"),
+    supported("project info"),
     rejected("duplication", DUPLICATION_REGRESSION_MESSAGE),
     rejected("health", HEALTH_REGRESSION_MESSAGE),
     rejected("audit", AUDIT_REGRESSION_MESSAGE),
@@ -479,8 +481,8 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             DOCTOR,
             NO_PROJECT_COMMANDS,
             &[
-                rejected("impact statusline", NOT_READ_MESSAGE),
-                rejected("ci-template", NOT_READ_MESSAGE),
+                rejected("project impact statusline", NOT_READ_MESSAGE),
+                rejected("setup ci-template", NOT_READ_MESSAGE),
                 rejected("migrate", NOT_READ_MESSAGE),
             ],
         ],
@@ -560,12 +562,12 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
                 supported("security"),
                 supported("audit"),
                 supported("flags"),
-                supported("list"),
+                supported("project boundaries"),
+                supported("project info"),
                 supported("mutation"),
                 supported("inspect"),
-                supported("decision-surface"),
                 supported("watch"),
-                supported("baselines"),
+                supported("config baselines"),
             ],
             SECURITY_SUBCOMMANDS,
         ],

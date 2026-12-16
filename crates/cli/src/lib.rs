@@ -810,11 +810,11 @@ pub fn benchmark_recommend_json(root: &Path) -> (ExitCode, usize, usize, bool, u
 fn is_impact_statusline(cli: &Cli) -> bool {
     matches!(
         cli.command.as_ref(),
-        Some(Command::Impact {
+        Some(Command::Project(crate::cli_args::ProjectCli::Impact {
             subcommand: Some(ImpactCli::Statusline),
             all: false,
             ..
-        })
+        }))
     )
 }
 
@@ -1143,10 +1143,10 @@ mod tests {
         let cli = Cli::try_parse_from(["fallow", "impact", "statusline"]).expect("argv parses");
         assert!(matches!(
             cli.command,
-            Some(Command::Impact {
+            Some(Command::Project(crate::cli_args::ProjectCli::Impact {
                 subcommand: Some(ImpactCli::Statusline),
                 ..
-            })
+            }))
         ));
     }
 

@@ -192,7 +192,13 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::Setup(crate::cli_args::SetupCli::Recommend) => {
             onboarding::run_recommend(root, output, dispatch.json_style)
         }
-        list @ (Command::Workspaces | Command::List(_)) => dispatch_list_command(&list, dispatch),
+        list @ (Command::Project(
+            crate::cli_args::ProjectCli::Workspaces { .. }
+            | crate::cli_args::ProjectCli::Boundaries { .. },
+        )
+        | Command::Project(crate::cli_args::ProjectCli::Info(_))) => {
+            dispatch_list_command(&list, dispatch)
+        }
         Command::Duplication(args) => dispatch_duplication_command(*args, dispatch),
         Command::Health(args) => dispatch_health_command(*args, dispatch),
         Command::Flags(args) => {
@@ -219,9 +225,14 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
                 }),
             )
         }
-        Command::Suppressions { file } => dispatch_suppressions_command(dispatch, &file),
+        Command::Project(crate::cli_args::ProjectCli::Suppressions { file }) => {
+            dispatch_suppressions_command(dispatch, &file)
+        }
         Command::Explain { rule } => {
             explain::run_explain(&rule.join(" "), output, dispatch.json_style)
+        }
+        Command::Audit(args) if args.decisions => {
+            dispatch_decision_surface(dispatch, args.max_decisions)
         }
         Command::Audit(args) => dispatch_audit_command(*args, dispatch),
         Command::Config(crate::cli_args::ConfigCli::Cache { subcommand }) => {
@@ -230,15 +241,12 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
         Command::Config(crate::cli_args::ConfigCli::Baselines { subcommand }) => {
             dispatch_baselines_command(dispatch, &subcommand)
         }
-        Command::DecisionSurface { max_decisions } => {
-            dispatch_decision_surface(dispatch, max_decisions)
-        }
-        Command::Impact {
+        Command::Project(crate::cli_args::ProjectCli::Impact {
             subcommand,
             all,
             sort,
             limit,
-        } => dispatch_impact(
+        }) => dispatch_impact(
             root,
             quiet,
             output,

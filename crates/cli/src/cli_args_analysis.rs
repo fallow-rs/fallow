@@ -256,15 +256,6 @@ pub struct ListArgs {
     #[arg(long, help_heading = "Sections")]
     pub plugins: bool,
 
-    /// Show architecture boundary zones, rules, and file counts per zone.
-    #[arg(long, help_heading = "Sections")]
-    pub boundaries: bool,
-
-    /// Show monorepo workspaces and discovery diagnostics (malformed
-    /// `package.json`, unmatched globs, or missing `tsconfig` references).
-    #[arg(long, help_heading = "Sections")]
-    pub workspaces: bool,
-
     /// Show the startup import weight of each runtime entry point in source
     /// bytes (not bundle size).
     ///
@@ -297,7 +288,7 @@ pub struct ListArgs {
     /// With `--workspace <NAME>`, stdout gets only the test files of that
     /// package, relative to the package root, for a runner that starts in
     /// the package directory.
-    #[arg(long, help_heading = "Sections", conflicts_with_all = ["entry_points", "files", "plugins", "boundaries", "workspaces", "entry_weight"])]
+    #[arg(long, help_heading = "Sections", conflicts_with_all = ["entry_points", "files", "plugins", "entry_weight"])]
     pub affected_tests: bool,
 
     /// With `--affected-tests`, read only the commits from the merge base

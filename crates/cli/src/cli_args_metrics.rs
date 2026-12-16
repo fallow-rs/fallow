@@ -500,12 +500,16 @@ pub struct AuditArgs {
     #[arg(long, help_heading = "Review")]
     pub brief: bool,
 
-    /// Maximum number of structural decisions shown in the review brief
-    /// (default: 4; clamped to 3..=5). Applies only to review briefs.
+    /// Report only the structural decisions in the change.
+    #[arg(long, conflicts_with = "brief", help_heading = "Review")]
+    pub decisions: bool,
+
+    /// Limit the number of decisions to report (3 to 5).
     #[arg(
         long,
         value_name = "N",
         default_value_t = audit_decision_surface::DEFAULT_DECISION_CAP,
+        requires = "decisions",
         help_heading = "Review",
     )]
     pub max_decisions: usize,

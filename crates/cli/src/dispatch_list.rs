@@ -5,47 +5,36 @@ use super::*;
 use crate::list::ListFlags;
 
 pub(super) fn dispatch_list_command(command: &Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    match command {
-        Command::Workspaces => dispatch_list(dispatch, &ListDispatchArgs::workspaces()),
-        Command::List(args) => {
-            let crate::cli_args::ListArgs {
-                entry_points,
-                files,
-                plugins,
-                boundaries,
-                workspaces,
-                entry_weight,
-                affected_tests,
-                committed_only,
-                path,
-            } = args.as_ref();
-            let scope = match crate::scope_path::resolve_command_scope(
-                dispatch.root,
-                dispatch.output,
-                path.clone(),
-            ) {
-                Ok(scope) => scope.map(|resolved| resolved.absolute),
-                Err(code) => return code,
-            };
-            dispatch_list(
-                dispatch,
-                &ListDispatchArgs {
-                    flags: fallow_types::flag_set!(ListDispatchArgsFlags {
-                        ENTRY_POINTS: *entry_points,
-                        FILES: *files,
-                        PLUGINS: *plugins,
-                        BOUNDARIES: *boundaries,
-                        WORKSPACES: *workspaces,
-                        ENTRY_WEIGHT: *entry_weight,
-                        AFFECTED_TESTS: *affected_tests,
-                        COMMITTED_ONLY: *committed_only,
-                    }),
-                    scope,
-                },
-            )
+    use crate::cli_args::ProjectCli;
+    let (flags, path) = match command {
+        Command::Project(ProjectCli::Workspaces { path }) => {
+            (ListDispatchArgsFlags::WORKSPACES, path)
         }
+        Command::Project(ProjectCli::Boundaries { path }) => {
+            (ListDispatchArgsFlags::BOUNDARIES, path)
+        }
+        Command::Project(ProjectCli::Info(args)) => (
+            fallow_types::flag_set!(ListDispatchArgsFlags {
+                ENTRY_POINTS: args.entry_points,
+                FILES: args.files,
+                PLUGINS: args.plugins,
+                ENTRY_WEIGHT: args.entry_weight,
+                AFFECTED_TESTS: args.affected_tests,
+                COMMITTED_ONLY: args.committed_only,
+            }),
+            &args.path,
+        ),
         _ => unreachable!("list dispatcher only handles list commands"),
-    }
+    };
+    let scope = match crate::scope_path::resolve_command_scope(
+        dispatch.root,
+        dispatch.output,
+        path.clone(),
+    ) {
+        Ok(scope) => scope.map(|resolved| resolved.absolute),
+        Err(code) => return code,
+    };
+    dispatch_list(dispatch, &ListDispatchArgs { flags, scope })
 }
 
 fallow_types::flag_set! {
@@ -66,15 +55,6 @@ fallow_types::flag_set! {
 struct ListDispatchArgs {
     flags: ListDispatchArgsFlags,
     scope: Option<std::path::PathBuf>,
-}
-
-impl ListDispatchArgs {
-    fn workspaces() -> Self {
-        Self {
-            flags: ListDispatchArgsFlags::WORKSPACES,
-            scope: None,
-        }
-    }
 }
 
 fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> ExitCode {
