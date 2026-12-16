@@ -4,6 +4,7 @@ use super::*;
 use crate::js_text::JsText;
 use crate::visitor::{
     LoaderImport, LocalImportLoader, collect_loader_imports, collect_returned_imports,
+    namespace_import,
 };
 
 /// The default-export contract of an imported component loader.
@@ -608,8 +609,7 @@ impl<'a> ModuleInfoExtractor {
         let Expression::AwaitExpression(await_expr) = object.without_parentheses() else {
             return;
         };
-        let Expression::ImportExpression(import_expr) = await_expr.argument.without_parentheses()
-        else {
+        let Some(import_expr) = namespace_import(await_expr.argument.without_parentheses()) else {
             return;
         };
         if self.handled_import_spans.contains(&import_expr.span) {
@@ -646,8 +646,7 @@ impl<'a> ModuleInfoExtractor {
         let Expression::AwaitExpression(await_expr) = object.without_parentheses() else {
             return;
         };
-        let Expression::ImportExpression(import_expr) = await_expr.argument.without_parentheses()
-        else {
+        let Some(import_expr) = namespace_import(await_expr.argument.without_parentheses()) else {
             return;
         };
         self.semantic_facts
@@ -700,7 +699,7 @@ impl<'a> ModuleInfoExtractor {
             let Statement::ImportDeclaration(decl) = statement else {
                 continue;
             };
-            if decl.import_kind.is_type() {
+            if decl.import_kind.is_type() || decl.phase == Some(ImportPhase::Source) {
                 continue;
             }
             for specifier in decl.specifiers.iter().flatten() {
