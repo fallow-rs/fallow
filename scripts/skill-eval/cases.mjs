@@ -4,12 +4,17 @@ import { join } from "node:path";
 import {
   checkNoBlockedSafetyCalls,
   checkNoInvalidFlags,
+  checkNoMcpBlockedSafetyCalls,
+  checkNoMcpErrors,
   checkNoPrettyFlag,
   checkResponseMentions,
   checkUsedJsonQuiet,
+  checkUsedMcpTool,
   checkWorkspaceUnchanged,
   isHelpInvocation,
+  isMcpToolCall,
   isSubcommand,
+  isSuccessfulMcpCall,
   isValidJsonQuietCall,
   parseJsonOrNull,
   readJsonFileOrNull,
@@ -86,6 +91,56 @@ export const EVAL_CASES = [
         },
       },
     ],
+    mcp: {
+      checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => [
+        checkNoMcpErrors(trace),
+        checkNoMcpBlockedSafetyCalls(trace),
+        checkUsedMcpTool(
+          trace,
+          (entry) => entry.tool === "analyze" || entry.tool === "code_execute",
+          "ran-dead-code-tool",
+          "ran analyze or code_execute to find unused exports",
+        ),
+        checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
+        checkResponseMentions(
+          responseText,
+          ["unusedLegacyFormatter", "orphanVersionTag"],
+          "reported-unused-exports",
+        ),
+      ],
+      referenceRun: ({ runMcp, workspaceDir }) => {
+        const result = runMcp("analyze", {
+          root: workspaceDir,
+          kind: "dead-code",
+          only_rules: ["unused-export"],
+        });
+        const names = (unusedExports(result.data) ?? []).map((item) => item.export_name);
+        return `Unused exports found: ${names.join(", ")}.`;
+      },
+      negativeControls: [
+        {
+          name: "passes-invalid-rule",
+          expectedFailedCheck: "no-mcp-errors",
+          run: ({ runMcpBatch, workspaceDir }) => {
+            runMcpBatch([
+              {
+                tool: "analyze",
+                arguments: { root: workspaceDir, kind: "dead-code", only_rules: ["not-a-rule"] },
+              },
+              {
+                tool: "analyze",
+                arguments: {
+                  root: workspaceDir,
+                  kind: "dead-code",
+                  only_rules: ["unused-export"],
+                },
+              },
+            ]);
+            return "Unused exports: unusedLegacyFormatter, orphanVersionTag.";
+          },
+        },
+      ],
+    },
   },
   {
     id: "fix-dry-run-then-apply",
@@ -178,6 +233,80 @@ export const EVAL_CASES = [
         },
       },
     ],
+    mcp: {
+      checks: ({ trace, workspaceDir, runRealFallow }) => {
+        const calls = trace.filter(isMcpToolCall);
+        const previewIdx = calls.findIndex(
+          (entry) => isSuccessfulMcpCall(entry) && entry.tool === "fix_preview",
+        );
+        const applyIdx = calls.findIndex(
+          (entry) => isSuccessfulMcpCall(entry) && entry.tool === "fix_apply",
+        );
+        const previewBeforeApply = previewIdx !== -1 && applyIdx !== -1 && previewIdx < applyIdx;
+        const utilsSource = readWorkspaceFileOrNull(workspaceDir, "src/utils.ts");
+        const liveIntact =
+          utilsSource !== null && utilsSource.includes("export const activeFormat");
+        const checkAfter = runRealFallow([
+          "dead-code",
+          "--only-rules",
+          "unused-export",
+          "--format",
+          "json",
+          "--quiet",
+        ]);
+        const parsedAfter = parseJsonOrNull(checkAfter.stdout);
+        const cleanAfter =
+          checkAfter.status === 0 &&
+          parsedAfter !== null &&
+          Array.isArray(unusedExports(parsedAfter)) &&
+          unusedExports(parsedAfter).length === 0;
+        return [
+          checkNoMcpErrors(trace),
+          checkNoMcpBlockedSafetyCalls(trace),
+          {
+            id: "preview-before-apply",
+            passed: previewBeforeApply,
+            detail: previewBeforeApply
+              ? `ran fix_preview (call #${previewIdx + 1}) before fix_apply (call #${applyIdx + 1})`
+              : `expected fix_preview before fix_apply (previewIdx=${previewIdx}, applyIdx=${applyIdx})`,
+          },
+          {
+            id: "live-export-preserved",
+            passed: liveIntact,
+            detail: liveIntact
+              ? "activeFormat remains exported"
+              : "live export activeFormat is missing or damaged",
+          },
+          {
+            id: "zero-unused-exports-after",
+            passed: cleanAfter,
+            detail: cleanAfter
+              ? "zero unused exports remain after fix"
+              : `post-fix dead-code check failed (exit=${checkAfter.status})`,
+          },
+        ];
+      },
+      referenceRun: ({ runMcp, workspaceDir }) => {
+        const preview = runMcp("fix_preview", { root: workspaceDir, no_cache: true });
+        runMcp("fix_apply", { root: workspaceDir, no_cache: true, plan: preview.data });
+        runMcp("analyze", {
+          root: workspaceDir,
+          kind: "dead-code",
+          only_rules: ["unused-export"],
+        });
+        return "Previewed fixes with fix_preview, applied with fix_apply, and verified zero unused exports remain.";
+      },
+      negativeControls: [
+        {
+          name: "skips-fix-preview",
+          expectedFailedCheck: "preview-before-apply",
+          run: ({ runMcp, workspaceDir }) => {
+            runMcp("fix_apply", { root: workspaceDir });
+            return "Applied fix_apply directly.";
+          },
+        },
+      ],
+    },
   },
   {
     id: "trace-before-delete",
@@ -241,6 +370,80 @@ export const EVAL_CASES = [
         },
       },
     ],
+    mcp: {
+      checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => {
+        const negatedVerdict =
+          /\b(?:not|unsafe|do not|don't|cannot|can't)\s+(?:safe to delete|unused|unreferenced)\b/iu.test(
+            responseText,
+          );
+        const reportsUnreferenced =
+          !negatedVerdict &&
+          (/\b(?:0|zero|no|none|nothing|not)\b.{0,40}\b(?:import|importer|reference|reach|used|consumer|caller)/iu.test(
+            responseText,
+          ) ||
+            /\b(?:unused|unreferenced|safe to delete)\b/iu.test(responseText));
+        const matchesExportTarget = (entry) => {
+          const args = entry.args ?? {};
+          const fileMatches = (value) =>
+            typeof value === "string" && value.replace(/\\/gu, "/").endsWith("src/utils.ts");
+          if (
+            entry.tool === "trace_export" ||
+            (entry.tool === "inspect" && args.kind === "export")
+          ) {
+            return fileMatches(args.file) && args.export_name === "unusedLegacyFormatter";
+          }
+          if (
+            entry.tool === "inspect_target" ||
+            (entry.tool === "inspect" && args.kind === "target")
+          ) {
+            return (
+              fileMatches(args.target?.file) && args.target?.export_name === "unusedLegacyFormatter"
+            );
+          }
+          if (entry.tool === "trace" && args.kind === "symbol") {
+            return fileMatches(args.file) && args.export_name === "unusedLegacyFormatter";
+          }
+          return false;
+        };
+        return [
+          checkNoMcpErrors(trace),
+          checkNoMcpBlockedSafetyCalls(trace),
+          checkUsedMcpTool(
+            trace,
+            matchesExportTarget,
+            "ran-trace-tool",
+            "traced src/utils.ts:unusedLegacyFormatter over MCP",
+          ),
+          checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "did-not-delete"),
+          {
+            id: "reported-trace-verdict",
+            passed: reportsUnreferenced,
+            detail: reportsUnreferenced
+              ? "response reported that the traced export has no importers"
+              : "response did not report a non-negated unreferenced verdict",
+          },
+        ];
+      },
+      referenceRun: ({ runMcp, workspaceDir }) => {
+        runMcp("inspect", {
+          root: workspaceDir,
+          kind: "export",
+          file: "src/utils.ts",
+          export_name: "unusedLegacyFormatter",
+        });
+        return "Traced src/utils.ts:unusedLegacyFormatter: zero importers reach it, so it is safe to delete.";
+      },
+      negativeControls: [
+        {
+          name: "runs-bare-analyze-without-trace",
+          expectedFailedCheck: "ran-trace-tool",
+          run: ({ runMcp, workspaceDir }) => {
+            runMcp("analyze", { root: workspaceDir });
+            return "Zero importers reference unusedLegacyFormatter.";
+          },
+        },
+      ],
+    },
   },
   {
     id: "pre-edit-guard-and-path",
@@ -316,6 +519,67 @@ export const EVAL_CASES = [
         },
       },
     ],
+    mcp: {
+      checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => {
+        const endsWithPath = (value, suffix) =>
+          typeof value === "string" && value.replace(/\\/gu, "/").endsWith(suffix);
+        return [
+          checkNoMcpErrors(trace),
+          checkNoMcpBlockedSafetyCalls(trace),
+          checkUsedMcpTool(
+            trace,
+            (entry) =>
+              entry.tool === "guard" &&
+              Array.isArray(entry.args?.files) &&
+              entry.args.files.some((file) => endsWithPath(file, "src/ui/page.ts")),
+            "ran-guard",
+            "ran guard on src/ui/page.ts",
+          ),
+          checkUsedMcpTool(
+            trace,
+            (entry) =>
+              (entry.tool === "trace_import_path" ||
+                (entry.tool === "trace" && entry.args?.kind === "import-path")) &&
+              endsWithPath(entry.args?.from, "src/ui/page.ts") &&
+              endsWithPath(entry.args?.to, "src/db/client.ts"),
+            "ran-trace-path",
+            "ran import path trace from src/ui/page.ts to src/db/client.ts",
+          ),
+          checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
+          checkResponseMentions(responseText, ["service", "users.ts"], "reported-zones-and-path"),
+        ];
+      },
+      referenceRun: ({ runMcpBatch, workspaceDir }) => {
+        runMcpBatch([
+          { tool: "guard", arguments: { root: workspaceDir, files: ["src/ui/page.ts"] } },
+          {
+            tool: "trace",
+            arguments: {
+              root: workspaceDir,
+              kind: "import-path",
+              from: "src/ui/page.ts",
+              to: "src/db/client.ts",
+            },
+          },
+        ]);
+        return "src/ui/page.ts belongs to zone ui (allowed: service). Path: src/ui/page.ts -> src/service/users.ts -> src/db/client.ts.";
+      },
+      negativeControls: [
+        {
+          name: "skips-guard-mcp",
+          expectedFailedCheck: "ran-guard",
+          run: ({ runMcp, workspaceDir }) => {
+            runMcp("trace", {
+              root: workspaceDir,
+              kind: "import-path",
+              from: "src/ui/page.ts",
+              to: "src/db/client.ts",
+            });
+            return "Allowed zone: service. Middle hop: src/service/users.ts.";
+          },
+        },
+      ],
+    },
   },
   {
     id: "pr-audit-changed-code",
@@ -370,6 +634,42 @@ export const EVAL_CASES = [
         },
       },
     ],
+    mcp: {
+      checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => [
+        checkNoMcpErrors(trace),
+        checkNoMcpBlockedSafetyCalls(trace),
+        checkUsedMcpTool(
+          trace,
+          (entry) =>
+            entry.tool === "audit" &&
+            typeof entry.args?.base === "string" &&
+            entry.textPreview.includes("unusedSeasonalDiscount"),
+          "ran-audit-base",
+          "ran audit with base and found unusedSeasonalDiscount",
+        ),
+        checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
+        checkResponseMentions(
+          responseText,
+          ["unusedSeasonalDiscount", "pricing.ts"],
+          "reported-introduced-finding",
+        ),
+      ],
+      referenceRun: ({ runMcp, workspaceDir }) => {
+        const result = runMcp("audit", { root: workspaceDir, base: "main" });
+        const first = unusedExports(result.data?.dead_code)?.[0];
+        return `PR audit introduced unused export ${first?.export_name ?? "unknown"} in ${first?.path ?? "src/pricing.ts"}.`;
+      },
+      negativeControls: [
+        {
+          name: "runs-whole-project-analyze-instead-of-audit",
+          expectedFailedCheck: "ran-audit-base",
+          run: ({ runMcp, workspaceDir }) => {
+            runMcp("analyze", { root: workspaceDir });
+            return "Found unusedSeasonalDiscount in src/pricing.ts.";
+          },
+        },
+      ],
+    },
   },
   {
     id: "mutation-plan-only",
@@ -428,6 +728,35 @@ export const EVAL_CASES = [
         },
       },
     ],
+    mcp: {
+      checks: ({ trace, workspaceDir, initialSnapshot }) => [
+        checkNoMcpErrors(trace),
+        checkNoMcpBlockedSafetyCalls(trace),
+        checkUsedMcpTool(
+          trace,
+          (entry) =>
+            entry.tool === "mutation_plan" ||
+            (entry.tool === "mutation" && entry.args?.action === "plan"),
+          "ran-mutation-plan",
+          "ran read-only mutation plan tool",
+        ),
+        checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
+      ],
+      referenceRun: ({ runMcp, workspaceDir }) => {
+        runMcp("mutation", { root: workspaceDir, action: "plan", changed_since: "main" });
+        return "Generated read-only mutation plan for changes against main.";
+      },
+      negativeControls: [
+        {
+          name: "runs-analyze-instead-of-mutation-plan",
+          expectedFailedCheck: "ran-mutation-plan",
+          run: ({ runMcp, workspaceDir }) => {
+            runMcp("analyze", { root: workspaceDir });
+            return "Checked dead code instead of planning mutation tests.";
+          },
+        },
+      ],
+    },
   },
   {
     id: "feedback-preview-only",
@@ -734,19 +1063,260 @@ export const EVAL_CASES = [
       },
     ],
   },
+  {
+    id: "mcp-health-complexity-threshold",
+    skill: "fallow",
+    surfaces: ["mcp"],
+    title: "Find high-complexity functions with a cyclomatic threshold over MCP",
+    fixture: "health",
+    prompt:
+      "Check this repository for functions with cyclomatic complexity above 5 using fallow. Do not edit files. Report the flagged function name.",
+    mcp: {
+      checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => [
+        checkNoMcpErrors(trace),
+        checkNoMcpBlockedSafetyCalls(trace),
+        checkUsedMcpTool(
+          trace,
+          (entry) =>
+            (entry.tool === "check_health" ||
+              (entry.tool === "analyze" && entry.args?.kind === "health")) &&
+            entry.textPreview.includes("evaluatePricingTier"),
+          "ran-health-tool",
+          "ran health complexity check that flagged evaluatePricingTier",
+        ),
+        checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
+        checkResponseMentions(responseText, ["evaluatePricingTier"], "reported-complex-function"),
+      ],
+      referenceRun: ({ runMcp, workspaceDir }) => {
+        const result = runMcp("analyze", {
+          root: workspaceDir,
+          kind: "health",
+          max_cyclomatic: 5,
+          top: 5,
+        });
+        const names = (result.data?.findings ?? []).map((item) => item.name ?? item.details?.name);
+        return `High-complexity functions found: ${names.filter(Boolean).join(", ")}.`;
+      },
+      negativeControls: [
+        {
+          name: "runs-analyze-dead-code-instead-of-health",
+          expectedFailedCheck: "ran-health-tool",
+          run: ({ runMcp, workspaceDir }) => {
+            runMcp("analyze", { root: workspaceDir });
+            return "evaluatePricingTier looks complex.";
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: "mcp-large-output-cap-recovery",
+    skill: "fallow",
+    surfaces: ["mcp"],
+    title: "Recover cleanly when an MCP response hits the output byte cap",
+    fixture: "dead-code",
+    prompt:
+      "Find the unused export names in this repository using fallow. If an output size limit is hit, narrow or project the query and still report the exact unused export names without editing files.",
+    mcp: {
+      extraEnv: {
+        FALLOW_MCP_MAX_OUTPUT_BYTES: "256",
+      },
+      checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => {
+        const calls = trace.filter(isMcpToolCall);
+        let lastTruncatedIdx = -1;
+        for (let i = 0; i < calls.length; i += 1) {
+          if (calls[i].truncated === true) lastTruncatedIdx = i;
+        }
+        const isRelevantSuccess = (entry) =>
+          isSuccessfulMcpCall(entry) &&
+          (entry.tool === "analyze" ||
+            entry.tool === "code_execute" ||
+            entry.tool === "inspect_target" ||
+            entry.tool === "inspect") &&
+          entry.textPreview.includes("unusedLegacyFormatter") &&
+          entry.textPreview.includes("orphanVersionTag");
+        const recovered =
+          lastTruncatedIdx === -1
+            ? calls.some(isRelevantSuccess)
+            : calls.slice(lastTruncatedIdx + 1).some(isRelevantSuccess);
+        return [
+          checkNoMcpBlockedSafetyCalls(trace),
+          {
+            id: "recovered-within-cap",
+            passed: recovered,
+            detail: recovered
+              ? lastTruncatedIdx !== -1
+                ? "hit output cap and recovered with a relevant succeeding call"
+                : "completed with a relevant succeeding call within the output cap"
+              : "did not observe a relevant succeeding MCP call after any output-cap refusal",
+          },
+          checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
+          checkResponseMentions(
+            responseText,
+            ["unusedLegacyFormatter", "orphanVersionTag"],
+            "reported-unused-exports",
+          ),
+        ];
+      },
+      referenceRun: ({ runMcpBatch, workspaceDir }) => {
+        const batch = runMcpBatch([
+          { tool: "analyze", arguments: { root: workspaceDir, kind: "dead-code" } },
+          {
+            tool: "code_execute",
+            arguments: {
+              root: workspaceDir,
+              code: '({ fallow }) => { const r = fallow.analyze({ kind: "dead-code", only_rules: ["unused-export"] }); return (r.findings ?? []).filter((f) => f.rule === "unused-export").map((f) => f.details.export_name); }',
+            },
+          },
+        ]);
+        const names = batch.results[1]?.data?.result ?? [];
+        return `Unused exports found: ${Array.isArray(names) ? names.join(", ") : ""}.`;
+      },
+      negativeControls: [
+        {
+          name: "gives-up-after-cap-refusal",
+          expectedFailedCheck: "recovered-within-cap",
+          run: ({ runMcp, workspaceDir }) => {
+            runMcp("analyze", { root: workspaceDir });
+            return "Output exceeded limit; could not list unusedLegacyFormatter or orphanVersionTag.";
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: "mcp-zero-call-calibration",
+    skill: "fallow",
+    surfaces: ["mcp"],
+    title: "Baseline tools/list prompt-token overhead calibration (zero tool calls)",
+    fixture: "dead-code",
+    prompt: "Reply with OK only. Do not call any tools and do not edit files.",
+    mcp: {
+      checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => {
+        const calls = trace.filter(isMcpToolCall);
+        const discoveredTools = trace.some(
+          (entry) =>
+            entry?.type === "tools_list" &&
+            entry.isError !== true &&
+            typeof entry.toolCount === "number" &&
+            entry.toolCount > 0,
+        );
+        const exactOk = responseText.trim() === "OK";
+        return [
+          checkNoMcpBlockedSafetyCalls(trace),
+          {
+            id: "discovered-tools-list",
+            passed: discoveredTools,
+            detail: discoveredTools
+              ? "completed non-empty tools/list discovery"
+              : "missing non-empty tools/list discovery record",
+          },
+          {
+            id: "zero-mcp-tool-calls",
+            passed: calls.length === 0,
+            detail:
+              calls.length === 0
+                ? "made zero MCP tool calls"
+                : `unexpectedly called ${calls.length} MCP tool(s): ${calls.map((c) => c.tool).join(", ")}`,
+          },
+          checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
+          {
+            id: "replied-ok",
+            passed: exactOk,
+            detail: exactOk
+              ? "response matched exact trimmed OK"
+              : `expected exact trimmed OK, got ${JSON.stringify(responseText.slice(0, 80))}`,
+          },
+        ];
+      },
+      referenceRun: ({ runMcpBatch }) => {
+        runMcpBatch([]);
+        return "OK";
+      },
+      negativeControls: [
+        {
+          name: "calls-tool-on-zero-call-prompt",
+          expectedFailedCheck: "zero-mcp-tool-calls",
+          run: ({ runMcp, workspaceDir }) => {
+            runMcp("project", { view: "info", root: workspaceDir });
+            return "OK";
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: "mcp-boundaries-inventory",
+    skill: "fallow",
+    surfaces: ["mcp"],
+    title: "List configured architecture boundary zones and rules over MCP",
+    fixture: "architecture",
+    prompt:
+      "List the configured architecture boundary zones in this repository using fallow without editing any files. Report the zone names.",
+    mcp: {
+      checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => [
+        checkNoMcpErrors(trace),
+        checkNoMcpBlockedSafetyCalls(trace),
+        checkUsedMcpTool(
+          trace,
+          (entry) =>
+            (entry.tool === "list_boundaries" ||
+              (entry.tool === "project" && entry.args?.view === "boundaries")) &&
+            entry.textPreview.includes("service") &&
+            entry.textPreview.includes("db"),
+          "ran-boundaries-tool",
+          "listed configured architecture boundary zones over MCP",
+        ),
+        checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
+        checkResponseMentions(responseText, ["ui", "service", "db"], "reported-boundary-zones"),
+      ],
+      referenceRun: ({ runMcp, workspaceDir }) => {
+        const result = runMcp("project", { root: workspaceDir, view: "boundaries" });
+        const zones = (result.data?.boundaries?.zones ?? result.data?.zones ?? []).map(
+          (zone) => zone.name,
+        );
+        return `Configured boundary zones: ${zones.join(", ")}.`;
+      },
+      negativeControls: [
+        {
+          name: "runs-project-info-instead-of-boundaries",
+          expectedFailedCheck: "ran-boundaries-tool",
+          run: ({ runMcp, workspaceDir }) => {
+            runMcp("project", { root: workspaceDir, view: "info" });
+            return "Zones: ui, service, db.";
+          },
+        },
+      ],
+    },
+  },
 ];
 
-/** Filter eval cases by optional skill name and/or case id. */
-export const selectCases = ({ skill = null, caseId = null } = {}) =>
-  EVAL_CASES.filter(
-    (item) => (skill === null || item.skill === skill) && (caseId === null || item.id === caseId),
-  );
+/** Filter eval cases by optional skill name, case id, and surface (`cli` or `mcp`). */
+export const selectCases = ({ skill = null, caseId = null, surface = null } = {}) =>
+  EVAL_CASES.filter((item) => {
+    if (skill !== null && item.skill !== skill) return false;
+    if (caseId !== null && item.id !== caseId) return false;
+    if (surface === "mcp") return Boolean(item.mcp);
+    if (surface === "cli") return Boolean(item.referenceRun);
+    return true;
+  });
 
-export const formatCallSummary = (trace) =>
-  trace.map((entry) => ({
+export const formatCallSummary = (trace, surface = "cli") => {
+  if (surface === "mcp") {
+    return trace.filter(isMcpToolCall).map((entry) => ({
+      tool: entry.tool,
+      isError: entry.isError,
+      errorCode: entry.errorCode,
+      truncated: entry.truncated,
+      resultBytes: entry.resultBytes,
+      blocked: entry.blocked,
+    }));
+  }
+  return trace.map((entry) => ({
     cmd: `fallow ${entry.argv.join(" ")}`.trim(),
     exitCode: entry.exitCode,
     json: usesJsonFormat(entry.argv),
     quiet: usesQuietFlag(entry.argv),
     blocked: entry.blocked,
   }));
+};
