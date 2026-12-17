@@ -1,11 +1,11 @@
 //! Match file paths against the `files`, `include` and `exclude` entries of a
 //! tsconfig, relative to the directory of that tsconfig.
 
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use globset::{GlobSet, GlobSetBuilder};
 use serde_json::Value;
 
 use fallow_config::{MergedTsconfig, TsconfigFileSet, TsconfigPattern};
@@ -204,42 +204,228 @@ pub(super) fn resolve_tsconfig_reference_path(base_dir: &Path, reference: &str) 
 
 #[cfg(test)]
 pub(super) fn glob_values_match(base_dir: &Path, values: &[Value], path: &Path) -> bool {
-    let mut builder = GlobSetBuilder::new();
-    let mut has_patterns = false;
-    for value in values.iter().filter_map(Value::as_str) {
-        let Ok(glob) = fallow_config::compile_path_glob(&tsconfig_entry_glob(base_dir, value).0)
-        else {
-            continue;
-        };
-        builder.add(glob);
-        has_patterns = true;
-    }
-    has_patterns && builder.build().is_ok_and(|set| set.is_match(path))
+    let patterns: Vec<TsconfigPattern> = values
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|value| TsconfigPattern {
+            base: base_dir.to_path_buf(),
+            pattern: value.to_owned(),
+        })
+        .collect();
+    compile_patterns_with_prefix(&patterns).is_some_and(|(_, set)| set.is_match(path))
 }
 
 /// Compiled `files`, `include`, and `exclude` rules of one merged tsconfig.
 ///
 /// Import resolution tests each referenced tsconfig against every source file
-/// that walks its chain. This type compiles the `include` globs once and
-/// compiles the `exclude` globs on the first match, so resolution does not
-/// rebuild the same `GlobSet` for each file.
+/// that walks its chain. This type compiles the `include` patterns once and
+/// compiles the `exclude` patterns on the first match, using direct segment
+/// matching instead of `globset` regex DFAs.
 pub(super) struct CompiledTsconfigScope {
     files: Vec<PathBuf>,
     include: IncludeScope,
     exclude_patterns: Option<Vec<TsconfigPattern>>,
-    exclude_set: OnceLock<Option<GlobSet>>,
+    exclude_set: OnceLock<Option<CompiledPatternSet>>,
 }
 
 enum IncludeScope {
     /// Compiled `include` patterns with an optional shared literal prefix.
     Patterns {
         common_prefix: Option<PathBuf>,
-        set: GlobSet,
+        set: CompiledPatternSet,
     },
     /// No `files` and no `include`: every file under the tsconfig directory.
     DefaultDir(PathBuf),
     /// Empty or invalid `include`, or `files` without `include`.
     Never,
+}
+
+/// Lightweight matcher for tsconfig `include` and `exclude` patterns.
+///
+/// tsc treats only `*` and `?` as wildcards inside a segment and `**` as a
+/// multi-segment wildcard. Matching those directly avoids allocating regex NFAs
+/// and per-thread lazy DFA caches for every tsconfig in a monorepo.
+struct CompiledPatternSet {
+    patterns: Vec<CompiledTsconfigPattern>,
+}
+
+struct CompiledTsconfigPattern {
+    /// Normalized forward-slash literal directory/file prefix (no trailing `/`
+    /// unless it is the root `"/"`).
+    prefix: String,
+    tail: PatternTail,
+}
+
+enum PatternTail {
+    /// Exact match against `prefix`.
+    Exact,
+    /// Matches any descendant path under `prefix/` (`**/*` or `**`).
+    AnyUnder,
+    /// Segment-by-segment wildcard match on the path relative to `prefix/`.
+    Segments(Vec<PatternSegment>),
+}
+
+enum PatternSegment {
+    /// Matches zero or more path segments (`**`).
+    GlobStar,
+    /// Exact segment equality.
+    Literal(String),
+    /// Single-segment wildcard containing `*` or `?`.
+    Wildcard(String),
+}
+
+impl CompiledPatternSet {
+    fn is_match<P: AsRef<Path>>(&self, path: P) -> bool {
+        let raw = path.as_ref().to_string_lossy();
+        let candidate: Cow<'_, str> = if raw.contains('\\') {
+            Cow::Owned(raw.replace('\\', "/"))
+        } else {
+            raw
+        };
+        self.patterns
+            .iter()
+            .any(|pattern| pattern.is_match(&candidate))
+    }
+}
+
+impl CompiledTsconfigPattern {
+    fn from_entry(literal: &Path, rest: &str) -> Self {
+        let raw_prefix = literal.to_string_lossy();
+        let mut prefix = if raw_prefix.contains('\\') {
+            raw_prefix.replace('\\', "/")
+        } else {
+            raw_prefix.into_owned()
+        };
+        while prefix.len() > 1 && prefix.ends_with('/') {
+            prefix.pop();
+        }
+        let tail = if rest.is_empty() {
+            PatternTail::Exact
+        } else if rest == "**/*" || rest == "**" {
+            PatternTail::AnyUnder
+        } else {
+            let segments = rest
+                .split('/')
+                .map(|seg| {
+                    if seg == "**" {
+                        PatternSegment::GlobStar
+                    } else if seg.contains(['*', '?']) {
+                        PatternSegment::Wildcard(seg.to_owned())
+                    } else {
+                        PatternSegment::Literal(seg.to_owned())
+                    }
+                })
+                .collect();
+            PatternTail::Segments(segments)
+        };
+        Self { prefix, tail }
+    }
+
+    fn is_match(&self, candidate: &str) -> bool {
+        match &self.tail {
+            PatternTail::Exact => candidate == self.prefix,
+            PatternTail::AnyUnder => self.strip_prefix_dir(candidate).is_some(),
+            PatternTail::Segments(segments) => {
+                let Some(remainder) = self.strip_prefix_dir(candidate) else {
+                    return false;
+                };
+                match_segments(segments, remainder)
+            }
+        }
+    }
+
+    fn strip_prefix_dir<'a>(&self, candidate: &'a str) -> Option<&'a str> {
+        if self.prefix == "/" {
+            candidate.strip_prefix('/')
+        } else {
+            candidate.strip_prefix(&self.prefix)?.strip_prefix('/')
+        }
+    }
+}
+
+fn match_segments(pattern: &[PatternSegment], remainder: &str) -> bool {
+    let mut pi = 0usize;
+    let mut si = 0usize;
+    let mut star_pi: Option<usize> = None;
+    let mut star_si = 0usize;
+    // Collect segment slices on the stack for typical path depths; fall back
+    // to a Vec only for unusually deep paths.
+    let segs: Vec<&str> = remainder.split('/').collect();
+
+    while si < segs.len() {
+        if pi < pattern.len() {
+            match &pattern[pi] {
+                PatternSegment::GlobStar => {
+                    star_pi = Some(pi);
+                    star_si = si;
+                    pi += 1;
+                    continue;
+                }
+                PatternSegment::Literal(lit) if segs[si] == lit => {
+                    pi += 1;
+                    si += 1;
+                    continue;
+                }
+                PatternSegment::Wildcard(pat) if match_wildcard_segment(pat, segs[si]) => {
+                    pi += 1;
+                    si += 1;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some(sp) = star_pi {
+            star_si += 1;
+            si = star_si;
+            pi = sp + 1;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < pattern.len() && matches!(pattern[pi], PatternSegment::GlobStar) {
+        pi += 1;
+    }
+    pi == pattern.len()
+}
+
+/// Match a single path segment against a pattern with `*` (0+ chars) and `?` (1 char).
+fn match_wildcard_segment(pattern: &str, text: &str) -> bool {
+    if pattern.is_ascii() && text.is_ascii() {
+        return match_wildcard_slice(pattern.as_bytes(), text.as_bytes(), b'*', b'?');
+    }
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    match_wildcard_slice(&p, &t, '*', '?')
+}
+
+fn match_wildcard_slice<T: Copy + PartialEq>(p: &[T], t: &[T], star: T, qmark: T) -> bool {
+    let mut pi = 0usize;
+    let mut ti = 0usize;
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == qmark || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == star {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star_pi {
+            star_ti += 1;
+            ti = star_ti;
+            pi = sp + 1;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < p.len() && p[pi] == star {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 impl CompiledTsconfigScope {
@@ -311,20 +497,15 @@ impl CompiledTsconfigScope {
 
 fn compile_patterns_with_prefix(
     patterns: &[TsconfigPattern],
-) -> Option<(Option<PathBuf>, GlobSet)> {
-    let mut builder = GlobSetBuilder::new();
-    let mut has_patterns = false;
+) -> Option<(Option<PathBuf>, CompiledPatternSet)> {
+    let mut compiled = Vec::with_capacity(patterns.len());
     let mut common_prefix: Option<PathBuf> = None;
     let mut prefix_valid = true;
 
     for pattern in patterns {
         let base_dir = normalize_path_lexically(&pattern.base);
-        let (glob_str, literal, rest) = tsconfig_entry_glob(&base_dir, &pattern.pattern);
-        let Ok(glob) = fallow_config::compile_path_glob(&glob_str) else {
-            continue;
-        };
-        builder.add(glob);
-        has_patterns = true;
+        let (literal, rest) = tsconfig_entry_parts(&base_dir, &pattern.pattern);
+        compiled.push(CompiledTsconfigPattern::from_entry(&literal, rest));
 
         if prefix_valid {
             if rest.contains("..") {
@@ -342,11 +523,10 @@ fn compile_patterns_with_prefix(
         }
     }
 
-    if !has_patterns {
+    if compiled.is_empty() {
         return None;
     }
-    let set = builder.build().ok()?;
-    Some((common_prefix, set))
+    Some((common_prefix, CompiledPatternSet { patterns: compiled }))
 }
 
 fn common_path_prefix(a: &Path, b: &Path) -> Option<PathBuf> {
@@ -363,12 +543,13 @@ fn common_path_prefix(a: &Path, b: &Path) -> Option<PathBuf> {
     matched.then_some(prefix)
 }
 
-/// Build the glob for one `include` or `exclude` entry. tsc reads only `*`
-/// and `?` as wildcards, so the tsconfig directory, the entry segments before
-/// the first wildcard and any bracket or brace are literal path text. A
-/// directory such as `app/[id]` then matches only itself. tsc keeps `*` and
-/// `?` inside one path segment, and only `**/` crosses directories.
-fn tsconfig_entry_glob<'a>(base_dir: &Path, value: &'a str) -> (String, PathBuf, &'a str) {
+/// Split one `include` or `exclude` entry into its normalized literal prefix
+/// and its wildcard tail. tsc reads only `*` and `?` as wildcards, so the
+/// tsconfig directory, the entry segments before the first wildcard and any
+/// bracket or brace are literal path text. A directory such as `app/[id]` then
+/// matches only itself. tsc keeps `*` and `?` inside one path segment, and only
+/// `**/` crosses directories.
+fn tsconfig_entry_parts<'a>(base_dir: &Path, value: &'a str) -> (PathBuf, &'a str) {
     let glob_start = value
         .find(['*', '?'])
         .map(|wildcard| value[..wildcard].rfind('/').map_or(0, |slash| slash + 1));
@@ -379,18 +560,7 @@ fn tsconfig_entry_glob<'a>(base_dir: &Path, value: &'a str) -> (String, PathBuf,
     } else {
         rest
     };
-    let mut glob = globset::escape(&literal.to_string_lossy().replace('\\', "/"));
-    if !rest.is_empty() && !glob.ends_with('/') {
-        glob.push('/');
-    }
-    for symbol in rest.chars() {
-        if matches!(symbol, '[' | ']' | '{' | '}') {
-            glob.extend(['[', symbol, ']']);
-        } else {
-            glob.push(symbol);
-        }
-    }
-    (glob, literal, rest)
+    (literal, rest)
 }
 
 /// Join a tsconfig `files`, `include` or `exclude` entry to its directory
