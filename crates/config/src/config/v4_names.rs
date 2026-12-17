@@ -252,9 +252,9 @@ pub(super) fn audit_schema(schema: &mut schemars::Schema) {
             "description":"Version 4 margins for worsened health findings. Version 3 ignores these settings.",
             "type":["object","null"],
             "properties":{
-                "cyclomatic":{"type":"integer","minimum":0,"maximum":65535},
-                "cognitive":{"type":"integer","minimum":0,"maximum":65535},
-                "lines":{"type":"integer","minimum":0,"maximum":4294967295u32}
+                "cyclomatic":{"type":"integer","minimum":0,"maximum":u16::MAX},
+                "cognitive":{"type":"integer","minimum":0,"maximum":u16::MAX},
+                "lines":{"type":"integer","minimum":0,"maximum":u32::MAX}
             },
             "additionalProperties":false
         }));
