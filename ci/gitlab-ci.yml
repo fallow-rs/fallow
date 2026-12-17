@@ -1165,8 +1165,10 @@ variables:
       esac
 
       EXTRA_ARGS=()
-      [ "${FALLOW_FAIL_ON_FINDINGS:-}" = "true" ] && ARGS+=(--fail-on-findings)
-      [ "${FALLOW_FINDINGS_GATE:-}" = "false" ] && ARGS+=(--no-findings-gate)
+      if [ "$FALLOW_COMMAND" != "fix" ]; then
+        [ "${FALLOW_FAIL_ON_FINDINGS:-}" = "true" ] && ARGS+=(--fail-on-findings)
+        [ "${FALLOW_FINDINGS_GATE:-}" = "false" ] && ARGS+=(--no-findings-gate)
+      fi
       RUN_ARGS=("${ARGS[@]}")
       if [ -n "$FALLOW_ARGS" ]; then
         read -ra EXTRA_ARGS <<< "$FALLOW_ARGS"

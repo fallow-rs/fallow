@@ -136,8 +136,10 @@ build_common_args() {
   local format=${1:-json}
 
   ARGS=(--root "$INPUT_ROOT" --quiet --format "$format")
-  [ "${INPUT_FAIL_ON_FINDINGS:-}" = "true" ] && ARGS+=(--fail-on-findings)
-  [ "${INPUT_FINDINGS_GATE:-}" = "false" ] && ARGS+=(--no-findings-gate)
+  if [ "$INPUT_COMMAND" != "fix" ]; then
+    [ "${INPUT_FAIL_ON_FINDINGS:-}" = "true" ] && ARGS+=(--fail-on-findings)
+    [ "${INPUT_FINDINGS_GATE:-}" = "false" ] && ARGS+=(--no-findings-gate)
+  fi
   [ -n "$INPUT_COMMAND" ] && ARGS=("$INPUT_COMMAND" "${ARGS[@]}")
 
   [ -n "${INPUT_CONFIG:-}" ] && ARGS+=(--config "$INPUT_CONFIG")

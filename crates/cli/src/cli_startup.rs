@@ -569,17 +569,32 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
     if !bridged && !fmt.quiet {
         v4_warnings::warn(&root, &matches);
     }
-    // Global options can straddle the command, so check the merged arguments.
-    let explicit_gate = cli.fail_on_findings || cli.fail_on_issues || cli.ci;
-    let rejected_option = if cli.no_findings_gate && explicit_gate {
-        Some(
-            "Do not combine --no-findings-gate with --fail-on-findings, --fail-on-issues or --ci."
-                .into(),
-        )
-    } else {
-        crate::global_option_support::rejected_option(&root, &matches, fmt.output)
-    };
+    let rejected_option = findings_flag_conflict(&cli)
+        .map(str::to_owned)
+        .or_else(|| crate::global_option_support::rejected_option(&root, &matches, fmt.output));
     Ok((cli, fmt, rejected_option))
+}
+
+/// Global options can straddle the command, so check the merged arguments.
+fn findings_flag_conflict(cli: &Cli) -> Option<&'static str> {
+    if let Some(Command::Audit {
+        fail_on_warnings,
+        no_fail_on_warnings,
+        ..
+    }) = &cli.command
+    {
+        if *no_fail_on_warnings && cli.fail_on_findings {
+            return Some(
+                "Do not combine --fail-on-findings with --no-fail-on-findings or --no-fail-on-warnings.",
+            );
+        }
+        if *fail_on_warnings && cli.no_findings_gate {
+            return Some("Do not combine --no-findings-gate with --fail-on-warnings.");
+        }
+    }
+    (cli.no_findings_gate && (cli.fail_on_findings || cli.fail_on_issues || cli.ci)).then_some(
+        "Do not combine --no-findings-gate with --fail-on-findings, --fail-on-issues or --ci.",
+    )
 }
 
 /// Emit the error of a global option that the command rejects. The commands

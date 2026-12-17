@@ -200,13 +200,26 @@ fn v359_audit_findings_policy_is_independent_of_ci_and_flag_position() {
             if code == 1 { "fail" } else { "warn" }
         );
     }
-    let (code, json) = audit_json(tmp.path(), &["--fail-on-warnings", "--no-findings-gate"]);
+    let failing = fixture(r#"{"rules":{"unused-exports":"error"}}"#);
+    introduce_unused_export(failing.path());
+    let (code, json) = audit_json(failing.path(), &["--no-findings-gate"]);
+    assert_eq!(json["verdict"], "fail");
     assert_eq!(code, 0);
     assert_eq!(json["gate_outcomes"]["audit-verdict"]["enforced"], false);
 }
 
 #[test]
 fn v359_rejects_conflicting_findings_flags_across_the_command() {
+    for args in [
+        ["audit", "--fail-on-warnings", "--no-findings-gate"],
+        ["--no-findings-gate", "audit", "--fail-on-warnings"],
+        ["--fail-on-findings", "audit", "--no-fail-on-findings"],
+        ["--fail-on-findings", "audit", "--no-fail-on-warnings"],
+        ["audit", "--fail-on-findings", "--no-fail-on-findings"],
+    ] {
+        let output = run_fallow_raw(&args);
+        assert_eq!(output.code, 2, "{args:?} {}", output.stderr);
+    }
     for flag in ["--ci", "--fail-on-findings", "--fail-on-issues"] {
         for args in [
             [flag, "audit", "--no-findings-gate"],
