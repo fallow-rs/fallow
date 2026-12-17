@@ -591,7 +591,10 @@ for (const kind of [
   for (const report of [full, counts, closure]) {
     assert.ok(validator(report), JSON.stringify(validator.errors));
   }
-  await assert.rejects(project({ files: true }), /files/);
+  for (const key of ["files", "entryPoints", "plugins", "boundaries"]) {
+    await assert.rejects(project({ [key]: true }), new RegExp(key, "u"));
+  }
+  await assert.rejects(project({ sections: ["entryPoints"] }), /entry_points/);
   await assert.rejects(security({ paths: [file] }), /paths/);
   await assert.rejects(security({ files: [" "] }), /files/);
   await assert.rejects(security({ gate: "newly-reachable" }), /changedSince/);
