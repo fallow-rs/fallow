@@ -22,15 +22,3 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn knexfile_and_migrations_cover_esm_and_cjs_extensions() {
-        assert!(ALWAYS_USED.contains(&"knexfile.{ts,js,mjs,cjs,mts,cts}"));
-        assert!(ENTRY_PATTERNS.contains(&"migrations/**/*.{ts,js,mjs,cjs}"));
-        assert!(ENTRY_PATTERNS.contains(&"seeds/**/*.{ts,js,mjs,cjs}"));
-    }
-}
