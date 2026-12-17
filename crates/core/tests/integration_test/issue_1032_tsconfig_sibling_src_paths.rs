@@ -206,3 +206,83 @@ fn issue_1032_workspace_tsconfig_paths_resolve_sibling_src_package_alias() {
 
     assert_issue_1032_project_resolves(dir.path());
 }
+
+#[test]
+fn sibling_paths_credit_only_the_importing_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        &root.join("package.json"),
+        r#"{"private":true,"workspaces":["packages/*"]}"#,
+    );
+    write(
+        &root.join("packages/storage/package.json"),
+        r#"{"name":"@example/provider","main":"src/index.ts"}"#,
+    );
+    write(
+        &root.join("packages/storage/src/index.ts"),
+        "export const value = 1;",
+    );
+    for name in ["consumer", "other"] {
+        write(
+            &root.join(format!("packages/{name}/package.json")),
+            &format!(
+                r#"{{"name":"{name}","main":"src/index.ts","dependencies":{{"@example/provider":"workspace:*"}}}}"#
+            ),
+        );
+    }
+    write(&root.join("packages/other/src/index.ts"), "export {};");
+    let app = root.join("packages/consumer");
+    write(&app.join("src/local.ts"), "export {};");
+    write(
+        &app.join("tsconfig.json"),
+        r##"{"compilerOptions":{"paths":{
+            "@internal/*": ["../*/src/index.ts"],
+            "#shared/*": ["../*/src/index.ts"],
+            "@example/provider/missing": ["./src/missing.ts"],
+            "@example/provider/local": ["./src/local.ts"],
+            "@example/provider": ["../storage/src/index.ts"]
+        }}}"##,
+    );
+    write(
+        &root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"paths":{"@shared/*":["./packages/*/src/index.ts"]}}}"#,
+    );
+    let check = |source: &str, used: bool, missing: bool| {
+        write(&app.join("src/index.ts"), source);
+        let results = crate::run(&create_config(root.to_path_buf())).unwrap();
+        assert!(results.unlisted_dependencies.is_empty(), "{source}");
+        assert_eq!(
+            results.unresolved_imports.len(),
+            usize::from(missing),
+            "{source}"
+        );
+        let unused = |name: &str| {
+            results.unused_dependencies.iter().any(|finding| {
+                finding.dep.package_name == "@example/provider"
+                    && finding
+                        .dep
+                        .path
+                        .ends_with(format!("packages/{name}/package.json"))
+            })
+        };
+        assert!(unused("other"), "{source}");
+        assert_eq!(unused("consumer"), !used, "{source}");
+    };
+    check("export { value } from '@internal/storage';", true, false);
+    check("export {};", false, false);
+    check("import '#shared/storage';", true, false);
+    check("import '@example/provider/local';", false, false);
+    check("export { value } from '@example/provider';", true, false);
+    check("import '@internal/missing';", false, true);
+    check("import '@example/provider/missing';", false, true);
+    write(
+        &app.join("tsconfig.json"),
+        r#"{"extends":"../../tsconfig.json"}"#,
+    );
+    check(
+        "import { value } from '@shared/storage'; console.log(value);",
+        true,
+        false,
+    );
+}

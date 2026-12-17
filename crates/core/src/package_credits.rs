@@ -2,7 +2,7 @@
 //! edges: workspace package imports, package path references, and
 //! `node_modules/.bin` paths in source.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::FileId;
 use crate::{extract, graph, resolve, scripts};
@@ -27,21 +27,8 @@ fn record_graph_package_usage(
     }
 }
 
-fn workspace_package_name<'a>(
-    source: &str,
-    workspace_names: &FxHashSet<&'a str>,
-) -> Option<&'a str> {
-    if !resolve::is_bare_specifier(source) {
-        return None;
-    }
-    let package_name = resolve::extract_package_name(source);
-    workspace_names.get(package_name.as_str()).copied()
-}
-
-/// Whether an import edge with this target credits the workspace package that
-/// its specifier names. An unresolved target also credits it: the entry file of
-/// a workspace package can be missing until a build creates it, and the
-/// import still uses the package.
+/// Package targets already carry their own usage credit. Plain internal
+/// edges and imports of missing build outputs need workspace lookup.
 const fn credits_workspace_package(target: &resolve::ResolveResult) -> bool {
     matches!(
         target,
@@ -61,33 +48,57 @@ pub fn credit_workspace_package_usage(
     }
 
     let workspace_names: FxHashSet<&str> = workspaces.iter().map(|ws| ws.name.as_str()).collect();
-    for module in resolved {
-        for import in module.all_resolved_imports() {
-            if credits_workspace_package(&import.target)
-                && let Some(package_name) =
-                    workspace_package_name(&import.info.source, &workspace_names)
-            {
-                record_graph_package_usage(
-                    graph,
-                    package_name,
-                    module.file_id,
-                    import.info.is_type_only,
-                );
-            }
-        }
+    let by_root: FxHashMap<_, _> = workspaces
+        .iter()
+        .map(|ws| (ws.root.as_path(), ws.name.as_str()))
+        .collect();
+    let owner_of_path =
+        |path: &std::path::Path| path.ancestors().find_map(|dir| by_root.get(dir).copied());
+    let owners: Vec<_> = graph
+        .modules()
+        .iter()
+        .map(|module| owner_of_path(&module.path))
+        .collect();
+    let owner = |id: FileId| owners.get(id.0 as usize).copied().flatten();
 
-        for re_export in &module.re_exports {
-            if credits_workspace_package(&re_export.target)
-                && let Some(package_name) =
-                    workspace_package_name(&re_export.info.source, &workspace_names)
-            {
-                record_graph_package_usage(
-                    graph,
-                    package_name,
-                    module.file_id,
-                    re_export.info.is_type_only,
-                );
+    for module in resolved {
+        let importer = owner(module.file_id);
+        for edge in module.all_resolved_source_edges() {
+            let source = edge.source_specifier();
+            if !credits_workspace_package(edge.target()) || !resolve::is_bare_specifier(source) {
+                continue;
             }
+
+            // A path alias can use a different scope and directory name from
+            // the package it reaches.
+            let target = edge.target().internal_file_id().and_then(owner);
+            let name = match (importer, target) {
+                (Some(from), Some(to)) => {
+                    if from == to {
+                        continue;
+                    }
+                    to
+                }
+                _ => {
+                    let package = resolve::extract_package_name(source);
+                    let Some(&name) = workspace_names.get(package.as_str()) else {
+                        continue;
+                    };
+                    // A missing build output still uses its package. A failed
+                    // alias pointing elsewhere cannot establish that usage.
+                    if module.missing_export_targets.iter().any(|missing| {
+                        missing.specifier == source
+                            && !missing
+                                .paths
+                                .iter()
+                                .any(|path| owner_of_path(path) == Some(name))
+                    }) {
+                        continue;
+                    }
+                    name
+                }
+            };
+            record_graph_package_usage(graph, name, module.file_id, edge.is_type_only());
         }
     }
 }
