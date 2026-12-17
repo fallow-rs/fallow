@@ -19,6 +19,7 @@ mod rule_codes;
 mod security;
 mod suppression_tokens;
 mod suppressions;
+pub mod unread;
 mod yaml_commands;
 
 use std::path::{Path, PathBuf};

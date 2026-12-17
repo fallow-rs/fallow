@@ -566,6 +566,10 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
     }
     crate::gates::set_no_findings_gate(cli.no_findings_gate);
     let fmt = resolve_format(&cli);
+    // --ci implies quiet, but impact traces need a notice about its replacement.
+    if !cli.quiet && !crate::cli_format::quiet_from_env() {
+        v4_warnings::warn_unread(&root, &matches, bridged);
+    }
     if !bridged && !fmt.quiet {
         v4_warnings::warn(&root, &matches);
     }

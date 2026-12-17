@@ -1,0 +1,166 @@
+//! Global options that stop working in v4. Both CLI versions use this list
+//! when rewriting scripts, including options before the command name.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Security,
+    Duplication,
+    Info,
+    EntryWeight,
+    AffectedTests,
+    InspectFile,
+    InspectSymbol,
+    ImpactClosure,
+}
+
+/// How to handle an option that version 4 rejects on this report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Migration {
+    /// Version 3 accepted the option without using it.
+    Remove,
+    /// Version 3 already refused this option.
+    Unavailable,
+    /// Removing an invalid option could silently change the intended scope or gate.
+    Manual(&'static str),
+    /// Preserve the quiet output of a version 3 trace.
+    QuietTrace,
+    /// A version 3 growth gate needs its own invocation.
+    SplitGate,
+}
+
+impl Target {
+    pub fn from_command(command: &str, has: impl Fn(&str) -> bool) -> Option<Self> {
+        match command {
+            "security" => Some(Self::Security),
+            "duplication" | "dupes" => Some(Self::Duplication),
+            "list" if has("--boundaries") || has("--workspaces") => None,
+            "list" | "project info" if has("--entry-weight") => Some(Self::EntryWeight),
+            "list" | "project info" if has("--affected-tests") => Some(Self::AffectedTests),
+            "list" | "project info" => Some(Self::Info),
+            "inspect" if has("--symbol") => Some(Self::InspectSymbol),
+            "inspect" if has("--file") => Some(Self::InspectFile),
+            "dead-code" | "check" if has("--impact-closure") => Some(Self::ImpactClosure),
+            _ => None,
+        }
+    }
+
+    /// Classify a canonical option before making any edits to the invocation.
+    pub fn classify(self, option: &str, growth_gate: bool) -> Option<Migration> {
+        use Migration::{Manual, QuietTrace, SplitGate};
+        use Target::{AffectedTests, ImpactClosure};
+        match (self, option) {
+            (ImpactClosure, "--baseline" | "--baseline-base" | "--changed-since")
+                if growth_gate =>
+            {
+                Some(SplitGate)
+            }
+            (ImpactClosure, "--fail-on-baseline-growth") => Some(SplitGate),
+            (ImpactClosure, "--ci") => Some(QuietTrace),
+            (ImpactClosure, "--baseline-base") => Some(Manual(
+                "This command was already invalid in version 3. --baseline-base requires --fail-on-baseline-growth. Run the gate in a separate `fallow dead-code` command.",
+            )),
+            (AffectedTests, "--changed-workspaces") => Some(Manual(
+                "Version 3 already rejected --changed-workspaces with --affected-tests. Select a package with --workspace <NAME>.",
+            )),
+            _ => self.ordinary_option(option),
+        }
+    }
+
+    fn ordinary_option(self, option: &str) -> Option<Migration> {
+        use Migration::{Remove, Unavailable};
+        use Target::{
+            AffectedTests, Duplication, EntryWeight, ImpactClosure, Info, InspectFile,
+            InspectSymbol, Security,
+        };
+        match (self, option) {
+            (Duplication, "--type-aware" | "--no-type-aware" | "--type-aware-require") => {
+                Some(Remove)
+            }
+            (Duplication, _) => None,
+            (
+                ImpactClosure,
+                "--lean" | "--full-tables" | "--baseline" | "--save-baseline" | "--no-baseline"
+                | "--sarif-file" | "--fail-on-findings" | "--no-findings-gate",
+            )
+            | (Info | EntryWeight | AffectedTests, "--report-path-prefix")
+            | (Info | EntryWeight | ImpactClosure, "--workspace")
+            | (Info | InspectFile | InspectSymbol | ImpactClosure, "--changed-since")
+            | (
+                Info | AffectedTests | ImpactClosure,
+                "--fail-on-regression" | "--regression-baseline" | "--save-regression-baseline",
+            )
+            | (Security | Info | AffectedTests | ImpactClosure, "--tolerance")
+            | (AffectedTests, "--production" | "--no-production")
+            | (InspectFile | ImpactClosure, "--type-aware-project")
+            | (Info | EntryWeight | AffectedTests | InspectFile | InspectSymbol, "--performance")
+            | (_, "--baseline-mode") => Some(Remove),
+            (
+                _,
+                "--lean"
+                | "--full-tables"
+                | "--baseline"
+                | "--save-baseline"
+                | "--no-baseline"
+                | "--fail-on-baseline-growth"
+                | "--baseline-base"
+                | "--group",
+            )
+            | (
+                Info | EntryWeight | AffectedTests | InspectFile | InspectSymbol,
+                "--ci" | "--fail-on-findings" | "--no-findings-gate" | "--sarif-file"
+                | "--output-file",
+            )
+            | (Info | AffectedTests | InspectFile | ImpactClosure, "--report-only")
+            | (InspectFile | InspectSymbol | ImpactClosure, "--report-path-prefix")
+            | (Security | Info | EntryWeight | AffectedTests, "--type-aware-project")
+            | (
+                Security | InspectFile | InspectSymbol,
+                "--fail-on-regression" | "--regression-baseline" | "--save-regression-baseline",
+            )
+            | (InspectFile | InspectSymbol, "--tolerance")
+            | (
+                Security,
+                "--production"
+                | "--no-production"
+                | "--performance"
+                | "--group-by"
+                | "--explain-skipped"
+                | "--no-package-baselines"
+                | "--fail-on-parse-error"
+                | "--fail-on-stale-baseline"
+                | "--include-entry-exports"
+                | "--show-cascade",
+            ) => Some(Unavailable),
+            (_, "--type-aware" | "--no-type-aware" | "--type-aware-require") => {
+                (self != InspectSymbol).then_some(Remove)
+            }
+            (_, "--json-file") => (self != Security).then_some(Unavailable),
+            (
+                _,
+                "--diff-file"
+                | "--diff-stdin"
+                | "--changed-workspaces"
+                | "--no-package-baselines"
+                | "--group-by"
+                | "--explain"
+                | "--explain-skipped"
+                | "--summary"
+                | "--fail-on-parse-error"
+                | "--fail-on-stale-baseline"
+                | "--include-entry-exports"
+                | "--show-cascade",
+            ) => (self != Security).then_some(Remove),
+            _ => None,
+        }
+    }
+}
+
+pub fn canonical(name: &str) -> &str {
+    match name {
+        "--base" => "--changed-since",
+        "--annotations-path-prefix" => "--report-path-prefix",
+        "-w" => "--workspace",
+        "--fail-on-issues" => "--fail-on-findings",
+        _ => name,
+    }
+}

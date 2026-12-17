@@ -123,3 +123,74 @@ fn legacy_config_and_output_alias_warn_once_without_changing_json() {
         );
     }
 }
+
+#[test]
+fn unread_option_notices_follow_the_command_mode_and_respect_quiet() {
+    let dir = cycle_project();
+    let invoke = |line: &str| {
+        let mut cmd = crate::common::fallow_command();
+        cmd.arg("--root")
+            .arg(dir.path())
+            .args(["--no-cache", "--format", "json"])
+            .args(line.split_ascii_whitespace());
+        crate::common::execute_command(cmd).stderr
+    };
+    for (line, option, command) in [
+        ("--base=HEAD list --files", "--base", "list"),
+        (
+            "project info --workspace app",
+            "--workspace",
+            "project info",
+        ),
+        ("--type-aware security", "--type-aware", "security"),
+        ("dupes --no-type-aware", "--no-type-aware", "dupes"),
+        (
+            "inspect --file src/a.ts --type-aware",
+            "--type-aware",
+            "inspect --file",
+        ),
+    ] {
+        let stderr = invoke(line);
+        let expected =
+            format!("warning: {option} has no effect on fallow {command}. Version 4 rejects it.");
+        assert_eq!(
+            stderr.lines().filter(|&line| line == expected).count(),
+            1,
+            "{line}: {stderr}"
+        );
+    }
+    for line in [
+        "list --entry-weight --base HEAD",
+        "list --affected-tests --base HEAD --workspace app",
+        "inspect --symbol src/a.ts:a --no-type-aware",
+        "dead-code --baseline b.json",
+        "security --type-aware --quiet",
+    ] {
+        let stderr = invoke(line);
+        assert!(
+            !stderr.contains("Version 4 rejects it."),
+            "{line}: {stderr}"
+        );
+    }
+    let stderr = invoke("dead-code --impact-closure src/a.ts --ci");
+    assert!(
+        stderr.contains("Version 4 rejects --ci on fallow dead-code --impact-closure"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("--quiet"), "{stderr}");
+    let stderr = invoke(
+        "dead-code --impact-closure src/a.ts --baseline b.json --baseline-base HEAD --fail-on-baseline-growth",
+    );
+    for flag in ["--baseline", "--baseline-base", "--fail-on-baseline-growth"] {
+        assert!(
+            stderr.contains(&format!(
+                "warning: Version 4 rejects {flag} on fallow dead-code --impact-closure."
+            )),
+            "{stderr}"
+        );
+    }
+    assert!(
+        stderr.contains("separate `fallow dead-code` command"),
+        "{stderr}"
+    );
+}

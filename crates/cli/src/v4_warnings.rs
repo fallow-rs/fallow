@@ -1,17 +1,13 @@
-//! Migration notices for spellings that clap resolves to a current argument.
+//! Migration notices for deprecated spellings and options that a command ignores.
 
+use crate::migrate::v4::unread::{Migration, Target, canonical};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Command};
 
 pub(super) fn warn(root: &Command, matches: &ArgMatches) {
     // clap stores an alias under its canonical name. Check the original
     // spelling only when the parsed command actually sets the format.
-    if matches.value_source("format") == Some(ValueSource::CommandLine)
-        && std::env::args_os()
-            .skip(1)
-            .take_while(|arg| arg != "--")
-            .any(|arg| arg == "--output" || arg.as_encoded_bytes().starts_with(b"--output="))
-    {
+    if matches.value_source("format") == Some(ValueSource::CommandLine) && supplied("--output") {
         eprintln!("warning: --output is deprecated. Use --format.");
     }
     if matches
@@ -106,4 +102,73 @@ fn warn_combined_options(root: &Command, matches: &ArgMatches) {
             );
         }
     }
+}
+
+pub(super) fn warn_unread(root: &Command, matches: &ArgMatches, bridged: bool) {
+    let Some((name, sub)) = matches.subcommand() else {
+        return;
+    };
+    let Some(target) = Target::from_command(name, |flag| {
+        let id = flag.trim_start_matches("--").replace('-', "_");
+        sub.value_source(&id) == Some(ValueSource::CommandLine)
+    }) else {
+        return;
+    };
+    let command = mode_name(target, name, bridged);
+    let growth_gate = matches.get_flag("fail_on_baseline_growth");
+    for arg in root.get_arguments().filter(|arg| arg.is_global_set()) {
+        if matches.value_source(arg.get_id().as_str()) != Some(ValueSource::CommandLine) {
+            continue;
+        }
+        let Some(long) = arg.get_long() else { continue };
+        let option = format!("--{long}");
+        let migration = target.classify(canonical(&option), growth_gate);
+        let option = match option.as_str() {
+            "--changed-since" if supplied("--base") => "--base",
+            "--report-path-prefix" if supplied("--annotations-path-prefix") => {
+                "--annotations-path-prefix"
+            }
+            other => other,
+        };
+        match migration {
+            Some(Migration::Remove) => {
+                eprintln!(
+                    "warning: {option} has no effect on fallow {command}. Version 4 rejects it."
+                );
+            }
+            Some(Migration::QuietTrace) => {
+                eprintln!(
+                    "warning: Version 4 rejects {option} on fallow {command}. Use --quiet with --format human or --format json."
+                );
+            }
+            Some(Migration::SplitGate) => {
+                eprintln!("warning: Version 4 rejects {option} on fallow {command}.");
+            }
+            _ => {}
+        }
+    }
+    if target == Target::ImpactClosure && growth_gate {
+        eprintln!("Run the baseline growth gate in a separate `fallow dead-code` command.");
+    }
+}
+
+fn mode_name(target: Target, name: &str, bridged: bool) -> &str {
+    match target {
+        Target::Info if bridged => "project info",
+        Target::EntryWeight if bridged => "project info --entry-weight",
+        Target::AffectedTests if bridged => "project info --affected-tests",
+        Target::EntryWeight => "list --entry-weight",
+        Target::AffectedTests => "list --affected-tests",
+        Target::InspectFile => "inspect --file",
+        Target::InspectSymbol => "inspect --symbol",
+        Target::ImpactClosure => "dead-code --impact-closure",
+        _ => name,
+    }
+}
+
+fn supplied(option: &str) -> bool {
+    std::env::args_os()
+        .skip(1)
+        .take_while(|arg| arg != "--")
+        .any(|arg| arg.as_encoded_bytes().split(|&b| b == b'=').next() == Some(option.as_bytes()))
 }

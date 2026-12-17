@@ -79,7 +79,7 @@ pub fn parse_format_arg(value: &str) -> Option<Format> {
 }
 
 /// Read `FALLOW_QUIET` env var: "1" or "true" means quiet.
-fn quiet_from_env() -> bool {
+pub fn quiet_from_env() -> bool {
     std::env::var("FALLOW_QUIET").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 

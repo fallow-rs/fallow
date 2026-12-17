@@ -329,6 +329,7 @@ const SUBCOMMANDS: &[&str] = &[
     "audit",
     "fix",
     "security",
+    "inspect",
     "flags",
     "explain",
     "setup",
@@ -579,22 +580,29 @@ pub(super) const SUMMARY_NOTE: &str = "Check the output format. With `--summary`
 
 /// An explicit format overrides the SARIF default of `--ci`.
 fn summary_format<'a>(tokens: &[Token<'a>]) -> &'a str {
+    output_format(tokens.iter().map(|token| token.text))
+}
+
+fn output_format<'a>(words: impl Iterator<Item = &'a str>) -> &'a str {
+    let mut words = words.peekable();
     let mut format = None;
-    for (index, token) in tokens.iter().enumerate() {
-        let word = token.text;
-        if matches!(word, "--format" | "--output" | "-f") {
-            format = tokens.get(index + 1).map(|token| token.text);
+    let mut ci = false;
+    while let Some(word) = words.next() {
+        ci |= word == "--ci";
+        let short = word.strip_prefix('-').map(|s| s.trim_start_matches('q'));
+        if matches!(word, "--format" | "--output") || short == Some("f") {
+            format = words.peek().copied();
         } else if let Some(value) = word
             .strip_prefix("--format=")
             .or_else(|| word.strip_prefix("--output="))
-            .or_else(|| word.strip_prefix("-f"))
+            .or_else(|| short.and_then(|s| s.strip_prefix('f')))
         {
             format = Some(value.trim_start_matches('='));
         }
     }
     if let Some(value) = format {
         value.trim_matches(['\'', '"'])
-    } else if tokens.iter().any(|token| token.text == "--ci") {
+    } else if ci {
         "sarif"
     } else {
         "human"
@@ -628,7 +636,11 @@ fn summary_action(tokens: &[Token<'_>]) -> SummaryAction {
 }
 
 fn summary_changes(line: &str, tokens: &[Token<'_>]) -> Vec<Change> {
-    if !matches!(summary_action(tokens), SummaryAction::Remove) {
+    // The option migration owns the edit and the notice for these reports.
+    if !matches!(summary_action(tokens), SummaryAction::Remove)
+        || unread_args::target(tokens)
+            .is_some_and(|target| target.classify("--summary", false).is_some())
+    {
         return Vec::new();
     }
     tokens
@@ -644,20 +656,19 @@ fn summary_changes(line: &str, tokens: &[Token<'_>]) -> Vec<Change> {
         .collect()
 }
 
-/// Remove only the summary option. The wrapper handles the other options.
-pub(super) fn wrapper_summary_args(command: &str, args: &str) -> String {
+/// The CI wrappers select JSON and own the command name. Only edit arguments.
+pub(super) fn wrapper_args(command: &str, args: &str) -> Result<(String, Vec<String>), String> {
     let prefix = format!("{command} --format json");
     let line = format!("{prefix} {args}");
-    let mut text = line.clone();
-    if let Some(words) = commands(&line).first() {
-        for (start, end, _) in summary_changes(&line, options_part(words))
-            .into_iter()
-            .rev()
-        {
-            text.replace_range(start..end, "");
-        }
-    }
-    text[prefix.len()..].trim_start().to_owned()
+    let parts = commands(&line);
+    let [words] = parts.as_slice() else {
+        return Err("Check the wrapper arguments by hand.".to_owned());
+    };
+    let tokens = options_part(words);
+    let mut changes = summary_changes(&line, tokens);
+    let notices = unread_args::check(&line, tokens, &mut changes)?;
+    let text = apply_command_changes(&line, changes).unwrap_or(line);
+    Ok((text[prefix.len()..].trim_start().to_owned(), notices))
 }
 
 fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change> {
@@ -973,7 +984,9 @@ fn variable_launcher_with_old_flags(line: &str, tokens: &[Token<'_>], preserve: 
     };
     let args = options_part(&tokens[launcher + 1..]);
     command_position(&tokens[..launcher])
-        && invocation_changes(line, args, preserve).is_ok_and(|changes| !changes.is_empty())
+        && invocation_changes(line, args, preserve).is_ok_and(|mut changes| {
+            unread_args::check(line, args, &mut changes).is_err() || !changes.is_empty()
+        })
 }
 
 /// Whether a package-manager call passes old Fallow flags after `--`, as in
@@ -1025,22 +1038,30 @@ pub(super) fn rewrite_command_for_migration(line: &str, preserve: bool) -> Rewri
     rewrite_command_inner(line, true, preserve)
 }
 
-fn check_dynamic_values(
+fn check_invocation(
+    line: &str,
     invocation: &str,
     args: &[Token<'_>],
     edits: &mut Result<Vec<Change>, String>,
     variable: bool,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
+    let mut removals = Vec::new();
     if let Ok(changes) = edits {
-        migrate_agent_harness(options_part(args), changes)
+        let options = options_part(args);
+        removals = unread_args::check(line, options, changes)
+            .map_err(|reason| format!("`{invocation}`: {reason}"))?;
+        migrate_agent_harness(options, changes)
             .map_err(|reason| format!("`{invocation}` {reason}"))?;
     }
     let renames = edits.as_ref().map_or(true, |found| !found.is_empty());
-    if variable && (selects(args) || renames) {
+    if variable && (selects(args) || renames || unread_args::dynamic_mode(args)) {
         return Err(variable_notice(invocation, args));
     }
-    Ok(())
+    Ok(removals)
 }
+
+#[path = "unread_args.rs"]
+pub mod unread_args;
 
 fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
@@ -1082,16 +1103,22 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             continue;
         }
         let mut edits = invocation_changes(line, args, preserve);
-        if let Err(note) = check_dynamic_values(invocation, args, &mut edits, variable) {
-            skipped.push(note);
-            continue;
-        }
+        let removals = match check_invocation(line, invocation, args, &mut edits, variable) {
+            Ok(notes) => notes,
+            Err(note) => {
+                skipped.push(note);
+                continue;
+            }
+        };
         match edits {
             Ok(found) if found.is_empty() => {}
             Ok(_) if !starts_command => skipped.push(format!(
                 "`{invocation}` names fallow but does not start it. Check it by hand"
             )),
-            Ok(found) => changes.extend(found),
+            Ok(found) => {
+                changes.extend(found);
+                notices.extend(removals);
+            }
             Err(reason) => skipped.push(reason),
         }
         if include_health_gates && starts_command {
