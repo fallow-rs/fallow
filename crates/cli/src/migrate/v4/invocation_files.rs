@@ -92,6 +92,7 @@ impl Invocation {
         plan: &mut Plan,
         health_gates: HealthGateOptions,
         shared: &rustc_hash::FxHashMap<String, gitlab_audit::SharedArgs>,
+        pipeline: &wrapper_args::Pipeline,
     ) -> Result<bool, String> {
         let Self {
             mut edit,
@@ -103,6 +104,7 @@ impl Invocation {
         let display = edit.path.to_string_lossy().replace('\\', "/");
         let mut mode = CommandMode {
             health_gates,
+            pipeline: pipeline.clone(),
             format_from_env: edit.before.contains("FALLOW_FORMAT"),
             gitlab_include: matches!(kind, Kind::GitLab) && display != ".gitlab-ci.yml",
             notices: Vec::new(),
@@ -169,6 +171,7 @@ pub(super) fn add(
     let mut changed = false;
     let candidates = command_files(&root);
     let mut ci_files = Vec::new();
+    let mut pipeline = wrapper_args::Pipeline::default();
     let mut pending = std::collections::VecDeque::from(targets);
     let mut handled = rustc_hash::FxHashSet::default();
     while let Some((path, kind)) = pending.pop_front() {
@@ -203,13 +206,19 @@ pub(super) fn add(
             includes: Vec::new(),
         };
         if matches!(kind, Kind::PackageJson) {
-            changed |= file.rewrite(plan, health_gates, &rustc_hash::FxHashMap::default())?;
+            changed |= file.rewrite(
+                plan,
+                health_gates,
+                &rustc_hash::FxHashMap::default(),
+                &pipeline,
+            )?;
             continue;
         }
         if matches!(kind, Kind::GitLab) {
             let source = &file.edit.before;
             file.yaml = yaml_document(source, &mut file.notes);
             if let Some(document) = &file.yaml {
+                pipeline.collect(document.root());
                 file.includes = super::gitlab_includes::local_files(
                     source,
                     document.root(),
@@ -229,7 +238,7 @@ pub(super) fn add(
     let mut job_notes = Vec::new();
     let shared = collect_audit_jobs(&root, &ci_files).resolve_jobs(&mut job_notes);
     for file in ci_files {
-        changed |= file.rewrite(plan, health_gates, &shared)?;
+        changed |= file.rewrite(plan, health_gates, &shared, &pipeline)?;
     }
     plan.notes.extend(job_notes);
     for (path, line, suggestion) in other_files(
@@ -409,6 +418,7 @@ struct CommandMode {
     health_gates: HealthGateOptions,
     format_from_env: bool,
     gitlab_include: bool,
+    pipeline: wrapper_args::Pipeline,
     notices: Vec<Note>,
 }
 
@@ -1195,7 +1205,13 @@ fn gitlab_document(
 ) -> String {
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
     let mut groups = gitlab_variables(source, root, mode.gitlab_include);
-    groups.exclude_anchors(&anchored_lines(&lines, notes));
+    let anchored = anchored_lines(&lines, notes);
+    // Merged keys can point into an anchor outside the job. Check their
+    // locations before excluding lines that must never be edited.
+    let selections =
+        mode.pipeline
+            .shared_selection(source, root, &lines, &groups.inputs, &anchored);
+    groups.exclude_anchors(&anchored);
     command_lines(
         &mut lines,
         &["script", "before_script", "after_script"],
@@ -1204,7 +1220,6 @@ fn gitlab_document(
         mode,
     );
     let shared = referenced(source, "FALLOW_ARGS");
-    let selections = wrapper_args::shared_selection(source, root, &lines, &groups.inputs);
     for (indices, shared_selection) in groups.inputs.into_iter().zip(selections) {
         let usage = shared_args.and_then(|args| {
             indices
@@ -1519,6 +1534,7 @@ mod tests {
             return source.to_owned();
         };
         let mut jobs = gitlab_audit::AuditJobs::default();
+        mode.pipeline.collect(document.root());
         jobs.collect(source, ".gitlab-ci.yml", document.root());
         let shared = jobs.resolve_jobs(&mut Vec::new());
         gitlab_document(

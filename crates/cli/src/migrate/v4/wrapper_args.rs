@@ -121,39 +121,36 @@ pub(super) fn expand_structured(
     invocations::expand_wrapper_selection(&list, extra)
 }
 
-fn selector_source(key: &super::KeyLine<'_>) -> Option<&'static str> {
-    if key.value.trim().is_empty() {
+fn selector_source(key: &str, value: &str) -> Option<&'static str> {
+    if value.trim().is_empty() {
         return None;
     }
-    if matches!(key.key, "args" | "FALLOW_ARGS") {
-        let mut words = key
-            .value
-            .split_whitespace()
-            .take_while(|word| *word != "--");
-        return (dynamic_value(key.value)
+    if matches!(key, "args" | "FALLOW_ARGS") {
+        let mut words = value.split_whitespace().take_while(|word| *word != "--");
+        return (dynamic_value(value)
             || words.any(|arg| {
                 super::super::unread::audit_view(arg)
                     || selector(arg.split('=').next().unwrap_or_default()).is_some()
             }))
         .then_some("args");
     }
-    selector_flag(key.key)
+    selector_flag(key)
 }
 
 fn has_selector(lines: &[String], indices: &[usize]) -> bool {
     indices
         .iter()
         .filter_map(|&i| key_line(&lines[i]))
-        .any(|key| selector_source(&key).is_some())
+        .any(|key| selector_source(key.key, key.value).is_some())
 }
 
 /// The published template supplies the runner. A local definition or an
 /// additional parent can supply variables that change the analysis.
-fn custom_parent(root: YamlNode<'_>, job: YamlNode<'_>) -> bool {
+fn custom_parent(custom_template: bool, job: YamlNode<'_>) -> bool {
     let Some(parent) = job.get("extends") else {
         return false;
     };
-    if root.get(".fallow").is_some() {
+    if custom_template {
         return true;
     }
     if let Some(mut items) = parent.as_sequence() {
@@ -165,7 +162,7 @@ fn custom_parent(root: YamlNode<'_>, job: YamlNode<'_>) -> bool {
 
 /// A parent can supply an audit view or an additional selector. Leave
 /// settings shared through templates and their children for manual review.
-fn template_lines(source: &str, root: YamlNode<'_>) -> FxHashSet<usize> {
+fn template_lines(source: &str, root: YamlNode<'_>, custom_template: bool) -> FxHashSet<usize> {
     let mut shared = FxHashSet::default();
     let Some(jobs) = root.as_mapping() else {
         return shared;
@@ -180,7 +177,10 @@ fn template_lines(source: &str, root: YamlNode<'_>) -> FxHashSet<usize> {
     }
     for (key, job) in jobs.iter() {
         let name = key.as_str().unwrap_or_default();
-        if (name.starts_with('.') || parents.contains(name) || custom_parent(root, job))
+        if (name.starts_with('.')
+            || parents.contains(name)
+            || custom_parent(custom_template, job)
+            || job.get("<<").is_some())
             && let Some(vars) = job.get("variables")
         {
             shared.extend(mapping_lines(source, vars));
@@ -189,42 +189,82 @@ fn template_lines(source: &str, root: YamlNode<'_>) -> FxHashSet<usize> {
     shared
 }
 
-fn inherits_selector(lines: &[String], defaults: &[usize], group: &[usize]) -> bool {
-    for key in defaults.iter().filter_map(|&i| key_line(&lines[i])) {
-        let Some(source) = selector_source(&key) else {
-            continue;
-        };
-        let mut local = group.iter().filter_map(|&i| key_line(&lines[i]));
-        if !local.any(|input| key.key == input.key || selector_flag(input.key) == Some(source)) {
-            return true;
-        }
-    }
-    false
+/// GitLab merges the root file with its local includes. A job can override
+/// one selector without overriding an inherited view in FALLOW_ARGS.
+#[derive(Clone, Default)]
+pub(super) struct Pipeline {
+    custom_template: bool,
+    defaults: FxHashSet<&'static str>,
 }
 
-/// Compute inheritance before renaming any keys or clearing job overrides.
-pub(super) fn shared_selection(
-    source: &str,
-    root: YamlNode<'_>,
-    lines: &[String],
-    groups: &[Vec<usize>],
-) -> Vec<bool> {
-    let templates = template_lines(source, root);
-    let defaults = root
-        .get("variables")
-        .map(|vars| mapping_lines(source, vars))
-        .unwrap_or_default();
-    let any_selector = groups.iter().any(|group| has_selector(lines, group));
-    groups
-        .iter()
-        .map(|group| {
-            if defaults.first().is_some_and(|index| group.contains(index)) {
-                return any_selector;
+impl Pipeline {
+    pub(super) fn collect(&mut self, root: YamlNode<'_>) {
+        self.custom_template |= root.get(".fallow").is_some_and(|job| {
+            ["variables", "extends", "<<"]
+                .iter()
+                .any(|key| job.get(key).is_some())
+        });
+        if let Some(vars) = root.get("variables").and_then(YamlNode::as_mapping) {
+            for (key, value) in vars.iter() {
+                let key = key.as_str().unwrap_or_default();
+                let value = value.get("value").unwrap_or(value);
+                if key == "<<" {
+                    self.defaults.insert("<<");
+                } else if let Some(source) =
+                    selector_source(key, value.as_str().unwrap_or_default())
+                {
+                    self.defaults.insert(source);
+                }
             }
-            group.iter().any(|line| templates.contains(line))
-                || inherits_selector(lines, &defaults, group)
+        }
+    }
+
+    fn inherits_selector(&self, lines: &[String], group: &[usize]) -> bool {
+        self.defaults.iter().any(|&source| {
+            !group
+                .iter()
+                .filter_map(|&i| key_line(&lines[i]))
+                .any(|input| {
+                    (source == "args" && input.key == "FALLOW_ARGS")
+                        || selector_flag(input.key) == Some(source)
+                })
         })
-        .collect()
+    }
+
+    /// Compute inheritance before renaming any keys or clearing job overrides.
+    pub(super) fn shared_selection(
+        &self,
+        source: &str,
+        root: YamlNode<'_>,
+        lines: &[String],
+        groups: &[Vec<usize>],
+        anchored: &FxHashSet<usize>,
+    ) -> Vec<bool> {
+        let templates = template_lines(
+            source,
+            root,
+            self.custom_template || root.get(".fallow").is_some(),
+        );
+        let defaults = root
+            .get("variables")
+            .map(|vars| mapping_lines(source, vars))
+            .unwrap_or_default();
+        let any_selector =
+            !self.defaults.is_empty() || groups.iter().any(|group| has_selector(lines, group));
+        groups
+            .iter()
+            .map(|group| {
+                if defaults.first().is_some_and(|index| group.contains(index)) {
+                    return any_selector;
+                }
+                group.iter().any(|&line| {
+                    anchored.contains(&line)
+                        || templates.contains(&line)
+                        || key_line(&lines[line]).is_some_and(|key| key.key == "<<")
+                }) || self.inherits_selector(lines, group)
+            })
+            .collect()
+    }
 }
 
 fn type_aware_input(key: &str) -> bool {
@@ -258,12 +298,23 @@ impl CommandMode {
         mapped
     }
 
-    fn remove_unused_type_aware(&mut self, lines: &mut [String], indices: &[usize]) {
+    fn remove_unused_type_aware(
+        &mut self,
+        lines: &mut [String],
+        indices: &[usize],
+        notes: &mut Vec<Note>,
+    ) {
         for &index in indices {
             if let Some(key) = key_line(&lines[index])
                 && type_aware_input(key.key)
-                && matches!(key.value, "true" | "false")
             {
+                if dynamic_value(key.value) {
+                    notes.push((index + 1, format!("Check {}. Remove it if it evaluates to true or false. No selected analysis uses it", key.key)));
+                    continue;
+                }
+                if !matches!(key.value, "true" | "false") {
+                    continue;
+                }
                 self.notices.push((
                     index + 1,
                     format!("Removed {} because no selected analysis uses it.", key.key),
@@ -344,7 +395,7 @@ impl CommandMode {
             }
         }
         if no_reader {
-            self.remove_unused_type_aware(lines, indices);
+            self.remove_unused_type_aware(lines, indices, notes);
         }
     }
 }
@@ -352,6 +403,71 @@ impl CommandMode {
 #[cfg(test)]
 mod tests {
     use super::CommandMode;
+
+    #[test]
+    fn expressions_on_a_selection_without_a_reader_need_a_note() {
+        for (command, args, only, input) in [
+            ("command", "args", "only", "type-aware: ${{ inputs.ta }}"),
+            (
+                "FALLOW_COMMAND",
+                "FALLOW_ARGS",
+                "FALLOW_ONLY",
+                "FALLOW_TYPE_AWARE: $ENABLE_TA",
+            ),
+        ] {
+            let mut lines = [
+                format!("{command}: audit"),
+                format!("{only}: health"),
+                input.to_owned(),
+            ];
+            let mut notes = Vec::new();
+            CommandMode::default().wrapper_args(
+                &mut lines,
+                &[0, 1, 2],
+                [command, args],
+                false,
+                &mut notes,
+            );
+            assert_eq!(lines[2], input);
+            assert!(
+                matches!(notes.as_slice(), [(3, note)] if note.contains(input.split_once(':').unwrap().0)),
+                "{notes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_brief_from_an_include_or_merge_keeps_the_local_type_aware_setting() {
+        let job = "job:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: audit\n    FALLOW_ONLY_ANALYSES: health\n    FALLOW_TYPE_AWARE: 'true'\n";
+        for (include, source) in [
+            ("variables:\n  FALLOW_ARGS: --brief\n", job.to_owned()),
+            (
+                ".fallow:\n  variables:\n    FALLOW_ARGS: --brief\n",
+                job.to_owned(),
+            ),
+            (
+                "{}",
+                format!(".defaults: &defaults\n  FALLOW_ARGS: --brief\n{job}    <<: *defaults\n"),
+            ),
+        ] {
+            let mut notes = Vec::new();
+            let mut mode = CommandMode::default();
+            let parent = super::super::yaml_document(include, &mut notes).unwrap();
+            let doc = super::super::yaml_document(&source, &mut notes).unwrap();
+            mode.pipeline.collect(parent.root());
+            mode.pipeline.collect(doc.root());
+            assert_eq!(
+                super::super::gitlab_document(&source, doc.root(), None, &mut notes, &mut mode),
+                source
+            );
+            assert!(
+                notes
+                    .iter()
+                    .any(|(_, note)| note.contains("Check FALLOW_TYPE_AWARE")),
+                "{notes:?}"
+            );
+        }
+    }
 
     #[test]
     fn gitlab_template_jobs_migrate_local_arguments_unless_the_parent_is_custom() {
@@ -411,14 +527,10 @@ mod tests {
             );
             let mut notes = Vec::new();
             let doc = super::super::yaml_document(&source, &mut notes).unwrap();
+            let mut mode = CommandMode::default();
+            mode.pipeline.collect(doc.root());
             assert_eq!(
-                super::super::gitlab_document(
-                    &source,
-                    doc.root(),
-                    None,
-                    &mut notes,
-                    &mut CommandMode::default()
-                ),
+                super::super::gitlab_document(&source, doc.root(), None, &mut notes, &mut mode),
                 source
             );
             assert!(
