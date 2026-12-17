@@ -34,7 +34,8 @@ and gate outcomes for one file. Omit `summary` to include the findings.
 Use `project({ sections: ["files", "entry_points"] })` to list files and
 entry points. You can also select `plugins` and `boundaries`.
 Use `impactClosure({ file: "src/index.ts" })` to list the files that
-depend on a file directly or through other files.
+depend on a file directly or through other files across the project.
+Set `production: true` to exclude development files.
 
 Read `exit_code` and, for gated analyses, `gate_outcomes` from the report. An invalid request
 rejects the promise with a `FallowError`. Read `message`, `exitCode` and

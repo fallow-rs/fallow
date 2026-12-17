@@ -34,17 +34,14 @@ pub(super) fn analysis_from_params(
     env: fallow_engine::programmatic::run::EnvSnapshot,
 ) -> fallow_engine::programmatic::AnalysisOptions {
     use super::run_inputs::{ToolProduction, TypedTool, typed_call};
-    let mut analysis = typed_call(
+    typed_call(
         TypedTool::ImpactClosure,
         super::api_runtime::shared_params!(params),
         ToolProduction::global(params.production),
         env,
         token,
     )
-    .analysis;
-    analysis.workspace =
-        super::api_runtime::workspace_patterns_from_param(params.workspace.as_deref());
-    analysis
+    .analysis
 }
 
 fn validate_impact_closure(params: &ImpactClosureParams) -> Result<(), String> {
@@ -74,7 +71,7 @@ pub fn build_impact_closure_args(params: &ImpactClosureParams) -> Result<Vec<Str
         params.threads,
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, params.workspace.as_deref());
+    push_scope(&mut args, params.production, None);
     args.extend(["--impact-closure".to_string(), params.file.clone()]);
 
     Ok(args)

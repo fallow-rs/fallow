@@ -1147,9 +1147,6 @@ pub struct ImpactClosureParams {
     /// scripts, and report type-only dependencies.
     pub production: Option<bool>,
 
-    /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
-    pub workspace: Option<String>,
-
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 

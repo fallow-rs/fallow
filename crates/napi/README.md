@@ -78,7 +78,7 @@ The shared options for `security`, `project`, and `impactClosure` are `root`, `c
 
 - `security` also accepts `diffFile`, `changedSince`, `workspace`, `changedWorkspaces`, and `explain`. Set production mode in the project config.
 - `project` also accepts `production`. The default project report has no `kind` field.
-- `impactClosure` also accepts `production` and `workspace`.
+- `impactClosure` also accepts `production`. It follows dependencies across all workspaces in the project.
 
 See the declarations for the options of each analysis. Where supported, `diffFile` accepts a path to a unified diff file. Only the CLI reads diffs from stdin.
 

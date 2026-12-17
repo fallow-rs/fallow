@@ -523,7 +523,6 @@ async fn e2e_impact_closure_returns_json() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
         max_output_bytes: None,

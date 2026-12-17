@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,6 +19,75 @@ import { createFixture } from "./skill-eval/fixtures.mjs";
 import { gradeCase } from "./skill-eval/grader.mjs";
 import { createMcpProxyConfig, mcpBlockedReason } from "./skill-eval/mcp-proxy.mjs";
 import { buildCodexArgs, extractClaudeResult, extractCodexUsage } from "./skill-eval/runners.mjs";
+
+const hashScript = "scripts/skill-eval/mcp-contract-hash.mjs";
+
+test(
+  "MCP contract hashes cover the complete list result and verbatim instructions",
+  {
+    skip: process.platform === "win32",
+  },
+  () => {
+    const server = join(makeTempDir("eval-mcp-contract-"), "stub.mjs");
+    const instructions = "  Read café\n";
+    writeFileSync(
+      server,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+let initialized = false;
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line);
+  if (method === "notifications/initialized") {
+    initialized = true;
+    continue;
+  }
+  let result;
+  if (method === "initialize") {
+    result = { instructions: process.env.OMIT_INSTRUCTIONS ? undefined : ${JSON.stringify(instructions)} };
+  } else if (method === "tools/list" && initialized) {
+    result = { tools: [{ name: "z", inputSchema: { b: null, a: true } }, { name: "a" }], nextCursor: "more" };
+  } else {
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+}
+`,
+      { mode: 0o755 },
+    );
+    const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+    const expected = {
+      tools_list_sha256: sha256(
+        '{"nextCursor":"more","tools":[{"inputSchema":{"a":true,"b":null},"name":"z"},{"name":"a"}]}',
+      ),
+      instructions_sha256: sha256(instructions),
+    };
+    const run = (...args) =>
+      spawnSync(process.execPath, [hashScript, server, ...args], { encoding: "utf8" });
+    const json = run("--json");
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout), expected);
+    const plain = run();
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.equal(
+      plain.stdout,
+      `tools_list_sha256 ${expected.tools_list_sha256}\ninstructions_sha256 ${expected.instructions_sha256}\n`,
+    );
+    const missing = spawnSync(process.execPath, [hashScript, server, "--json"], {
+      encoding: "utf8",
+      env: { ...process.env, OMIT_INSTRUCTIONS: "1" },
+    });
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /instructions string/u);
+    assert.equal(missing.stdout, "");
+  },
+);
+
+test("MCP contract hashing requires one binary path", () => {
+  const result = spawnSync(process.execPath, [hashScript, "--json"], { encoding: "utf8" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Usage:/u);
+  assert.equal(result.stdout, "");
+});
 
 const live = ["--suite", "d3", "--runner", "both", "--v3-bin-dir", "old", "--v4-bin-dir", "new"];
 

@@ -633,6 +633,10 @@ for (const kind of [
   await assert.rejects(security({ paths: [file] }), /paths/);
   await assert.rejects(security({ files: [" "] }), /files/);
   await assert.rejects(security({ gate: "newly-reachable" }), /changedSince/);
+  await assert.rejects(impactClosure({ file, workspace: ["app"] }), {
+    ...invalid,
+    message: /unknown field `workspace`/u,
+  });
   await assert.rejects(impactClosure({ path: file }), /file/);
   await assert.rejects(impactClosure({ file: " " }), /file/);
 }
