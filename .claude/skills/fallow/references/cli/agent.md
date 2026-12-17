@@ -44,7 +44,7 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
 {
   "kind": "agent-install",
   "schema_version": 2,
-  "fallow_version": "3.58.0",
+  "fallow_version": "3.59.0",
   "root": "/abs/path",
   "mode": "install",
   "dry_run": false,

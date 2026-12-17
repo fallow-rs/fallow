@@ -1,3 +1,0 @@
-### Added
-
-- **The root `index.html` of a static site is now an entry point.** Before, fallow reported the scripts and stylesheets that a root `index.html` links as unused files, unless the config listed the page as an entry. Now the root `index.html` is a runtime entry when no framework plugin, no `package.json` entry field (such as `main`, `exports` or `bin`) and no `entry` config gives an entry. A `package.json` with only development tools or scripts does not stop this. A framework app or a library keeps its current entry points, so the files that only a stale page links stay unused. Thanks [@OffCrazyFreak](https://github.com/OffCrazyFreak) for the report. (Closes [#6503](https://github.com/fallow-rs/fallow/issues/6503))

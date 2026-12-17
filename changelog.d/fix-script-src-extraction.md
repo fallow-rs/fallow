@@ -1,3 +1,0 @@
-### Fixed
-
-- **HTML `<script>` and `<link>` extraction now checks standalone attribute names and executable script types.** Prefixed attributes such as `data-src`, `data-href`, and `data-rel`, custom elements such as `<script-loader>`, and non-executable `<script type="...">` tags (for example `application/json`, `importmap`, `speculationrules`, `text/template`, and `application/ld+json`) no longer create asset import edges or seed standalone HTML entry points. Executable `<script>` types (omitted or blank `type`, `module`, and classic JavaScript MIME types) continue to extract across single-quoted, double-quoted, and unquoted attributes. (Fixes [#6667](https://github.com/fallow-rs/fallow/issues/6667))
