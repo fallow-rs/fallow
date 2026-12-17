@@ -860,6 +860,34 @@ branch. When it does not fail the same way there, treat the failure as caused
 by the change. For a failed CI run, use the `also on main` result of the
 `ship` monitor script.
 
+### Reach evidence for a wrong result
+
+A wrong result is a false positive, a false negative, or a wrong value in the
+output. Its reach has one of two levels:
+
+- observed: a user report from a real project shows it, or a run of current
+  `main` on a public real project shows it;
+- constructed: only a generated, fuzzed or hand-written fixture shows it.
+
+A fix for a constructed wrong result does not land. It costs review time, new
+code paths and often a cache version bump, and no user gains from it. Apply
+these rules:
+
+1. Before you file an issue for a wrong result that a generator, a fuzzer or
+   code reading found, search for its shape on public projects. Run a
+   prototype fix with the behavior comparison on public projects, or search
+   the source of the corpus projects. File the issue only when a real project
+   shows the shape. Else drop the finding.
+2. Triage closes an open issue with constructed reach as `Not planned`. The
+   close comment keeps the fixture and says that a real project with the
+   shape reopens the issue.
+3. Review marks a fix of a wrong result with constructed reach as `BLOCK`.
+
+These defects need no observed reach: a crash, a panic, a hang, unbounded
+memory, a security finding, and an autofix that damages code. A constructed
+shape in the code path of an observed fix lands with that fix, because the
+fix covers the pattern and not only the instance.
+
 ### Test evidence
 
 - Proof is not a permanent test. Record fix proof in the pull request test
