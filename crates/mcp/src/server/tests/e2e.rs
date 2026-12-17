@@ -374,7 +374,6 @@ async fn e2e_trace_export_returns_json() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
     })
@@ -402,7 +401,6 @@ async fn api_backed_trace_export_tool_returns_json() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
     })
@@ -431,7 +429,6 @@ async fn api_backed_trace_error_tool_resolves_frames_against_the_graph() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
     })
@@ -468,7 +465,6 @@ async fn api_backed_trace_error_tool_refuses_an_empty_trace() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
     })
@@ -493,7 +489,6 @@ async fn e2e_trace_file_returns_json() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
     })
@@ -653,7 +648,6 @@ async fn e2e_trace_dependency_returns_json() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
         ..Default::default()
@@ -771,7 +765,6 @@ async fn e2e_trace_clone_returns_json() {
         root: Some(root.to_string_lossy().to_string()),
         config: None,
         allow_remote_extends: None,
-        workspace: None,
         mode: None,
         near: None,
         min_tokens: None,
@@ -828,7 +821,6 @@ async fn api_backed_trace_clone_tool_returns_json() {
         root: Some(root.to_string_lossy().to_string()),
         config: None,
         allow_remote_extends: None,
-        workspace: None,
         mode: None,
         near: None,
         min_tokens: None,

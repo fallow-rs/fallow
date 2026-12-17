@@ -16,7 +16,15 @@ import { fileURLToPath } from "node:url";
 
 import Ajv from "ajv";
 import { checkAuditBudget } from "./tests/audit-budget.mjs";
-import { analyze, audit, impactClosure, project, security, similarCode } from "./loader.mjs";
+import {
+  analyze,
+  audit,
+  impactClosure,
+  inspect,
+  project,
+  security,
+  similarCode,
+} from "./loader.mjs";
 import { checkConfigPaths, checkStatePaths } from "./tests/config-paths.mjs";
 
 const require = createRequire(import.meta.url);
@@ -1150,6 +1158,27 @@ try {
       want.health,
       `health findings (${scope.label})`,
     );
+  }
+  const file = "packages/a/src/util.ts";
+  const options = { root: parityRoot, noCache: true };
+  for (const target of [
+    { type: "file", file },
+    { type: "symbol", file, exportName: "helper" },
+  ]) {
+    for (const [workspace, count] of [
+      [undefined, 7],
+      [["@parity/a"], 4],
+      [["@parity/b"], 3],
+    ]) {
+      const report = await inspect({ ...options, target, workspace });
+      assert.equal(report.evidence.complexity.data.summary.files_analyzed, count);
+    }
+  }
+  const test = "packages/a/src/helper.test.ts";
+  writeFileSync(join(parityRoot, test), "import { helper } from './util'; console.log(helper);");
+  for (const production of [false, true]) {
+    const closure = await impactClosure({ ...options, file, production });
+    assert.equal(closure.affected_not_shown.includes(test), !production);
   }
   rmSync(parityRoot, { recursive: true, force: true });
   console.log("  [PASS] NAPI findings match the CLI");

@@ -6,7 +6,6 @@ use crate::params::{
     TraceImportPathParams,
 };
 
-use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::run::EnvSnapshot;
 use fallow_engine::programmatic::{
     DuplicationOptions, TraceCloneOptions, TraceCloneTarget, TraceDependencyOptions,
@@ -21,11 +20,11 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
 #[cfg(test)]
-use super::{VALID_DUPLICATION_MODES, push_global, push_remote_extends, push_scope};
+use super::{VALID_DUPLICATION_MODES, push_global, push_production, push_remote_extends};
 use super::{
     api_runtime::{
-        SharedParams, call_cancellation, json_success, programmatic_error_body, run_api_blocking,
-        shared_params, typed_api_value, typed_tool_result, workspace_patterns_from_param,
+        call_cancellation, json_success, programmatic_error_body, run_api_blocking, shared_params,
+        typed_api_value, typed_tool_result,
     },
     duplication_mode_from_param, min_occurrences_from_param, require_non_empty,
     run_inputs::{ToolProduction, TypedTool, typed_call},
@@ -232,7 +231,7 @@ pub fn build_trace_export_args(params: &TraceExportParams) -> Result<Vec<String>
         params.threads,
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, params.workspace.as_deref());
+    push_production(&mut args, params.production);
     args.extend([
         "--trace".to_string(),
         format!("{}:{}", params.file, params.export_name),
@@ -260,7 +259,7 @@ pub fn build_trace_file_args(params: &TraceFileParams) -> Result<Vec<String>, St
         params.threads,
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, params.workspace.as_deref());
+    push_production(&mut args, params.production);
     args.extend(["--trace-file".to_string(), params.file.clone()]);
     Ok(args)
 }
@@ -291,7 +290,7 @@ pub fn build_trace_dependency_args(params: &TraceDependencyParams) -> Result<Vec
         params.threads,
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, params.workspace.as_deref());
+    push_production(&mut args, params.production);
     match usage {
         Some(query) => push_dependency_usage_args(&mut args, &params.package_name, &query),
         None => args.extend([
@@ -352,9 +351,6 @@ pub fn build_trace_clone_args(params: &TraceCloneParams) -> Result<Vec<String>, 
         params.threads,
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
-    if let Some(ref workspace) = params.workspace {
-        args.extend(["--workspace".to_string(), workspace.clone()]);
-    }
     push_trace_clone_options(&mut args, params)?;
     args.extend(["--trace".to_string(), trace_spec]);
 
@@ -477,14 +473,14 @@ pub(super) fn trace_export_options_from_params(
     require_non_empty("file", &params.file).map_err(validation_error_body)?;
     require_non_empty("export_name", &params.export_name).map_err(validation_error_body)?;
     Ok(TraceExportOptions {
-        analysis: trace_analysis_options(
+        analysis: typed_call(
             TypedTool::TraceExport,
             shared_params!(params),
-            params.production,
-            params.workspace.as_deref(),
+            ToolProduction::global(params.production),
             env,
             cancellation,
-        ),
+        )
+        .analysis,
         file: params.file.clone(),
         export_name: params.export_name.clone(),
     })
@@ -497,14 +493,14 @@ pub(super) fn trace_file_options_from_params(
 ) -> Result<TraceFileOptions, String> {
     require_non_empty("file", &params.file).map_err(validation_error_body)?;
     Ok(TraceFileOptions {
-        analysis: trace_analysis_options(
+        analysis: typed_call(
             TypedTool::TraceFile,
             shared_params!(params),
-            params.production,
-            params.workspace.as_deref(),
+            ToolProduction::global(params.production),
             env,
             cancellation,
-        ),
+        )
+        .analysis,
         file: params.file.clone(),
     })
 }
@@ -517,14 +513,14 @@ pub(super) fn trace_import_path_options_from_params(
     require_non_empty("from", &params.from).map_err(validation_error_body)?;
     require_non_empty("to", &params.to).map_err(validation_error_body)?;
     Ok(TraceImportPathOptions {
-        analysis: trace_analysis_options(
+        analysis: typed_call(
             TypedTool::TraceImportPath,
             shared_params!(params),
-            params.production,
-            params.workspace.as_deref(),
+            ToolProduction::global(params.production),
             env,
             cancellation,
-        ),
+        )
+        .analysis,
         from: params.from.clone(),
         to: params.to.clone(),
         eager_only: false,
@@ -554,14 +550,14 @@ pub(super) fn trace_error_options_from_params(
         .filter(|source| !source.is_empty())
         .unwrap_or(MCP_TRACE_SOURCE);
     TraceErrorOptions {
-        analysis: trace_analysis_options(
+        analysis: typed_call(
             TypedTool::TraceError,
             shared_params!(params),
-            params.production,
-            params.workspace.as_deref(),
+            ToolProduction::global(params.production),
             env,
             cancellation,
-        ),
+        )
+        .analysis,
         trace: params.trace.clone(),
         source: source.to_string(),
     }
@@ -574,14 +570,14 @@ pub(super) fn trace_dependency_options_from_params(
 ) -> Result<TraceDependencyOptions, String> {
     require_non_empty("package_name", &params.package_name).map_err(validation_error_body)?;
     Ok(TraceDependencyOptions {
-        analysis: trace_analysis_options(
+        analysis: typed_call(
             TypedTool::TraceDependency,
             shared_params!(params),
-            params.production,
-            params.workspace.as_deref(),
+            ToolProduction::global(params.production),
             env,
             cancellation,
-        ),
+        )
+        .analysis,
         package_name: params.package_name.clone(),
         usage: dependency_usage_query(params)?,
     })
@@ -630,14 +626,14 @@ pub(super) fn trace_clone_options_from_params(
 ) -> Result<TraceCloneOptions, String> {
     Ok(TraceCloneOptions {
         duplication: DuplicationOptions {
-            analysis: trace_analysis_options(
+            analysis: typed_call(
                 TypedTool::TraceClone,
                 shared_params!(params),
-                None,
-                params.workspace.as_deref(),
+                ToolProduction::default(),
                 env,
                 cancellation,
-            ),
+            )
+            .analysis,
             mode: duplication_mode_from_param(params.mode.as_deref())?,
             near: params.near,
             min_tokens: params.min_tokens.map(|value| value as usize),
@@ -652,29 +648,6 @@ pub(super) fn trace_clone_options_from_params(
         },
         target: trace_clone_target(params)?,
     })
-}
-
-/// The analysis options of a trace tool: the API call of `tool` with the
-/// workspace scope of the call.
-fn trace_analysis_options(
-    tool: TypedTool,
-    shared: SharedParams<'_>,
-    production: Option<bool>,
-    workspace: Option<&str>,
-    env: EnvSnapshot,
-    cancellation: Option<Arc<AtomicBool>>,
-) -> AnalysisOptions {
-    AnalysisOptions {
-        workspace: workspace_patterns_from_param(workspace),
-        ..typed_call(
-            tool,
-            shared,
-            ToolProduction::global(production),
-            env,
-            cancellation,
-        )
-        .analysis
-    }
 }
 
 fn trace_clone_target(params: &TraceCloneParams) -> Result<TraceCloneTarget, String> {
@@ -863,7 +836,6 @@ mod tests {
             config: None,
             allow_remote_extends: None,
             production: None,
-            workspace: None,
             no_cache: Some(true),
             threads: None,
         };

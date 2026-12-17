@@ -523,7 +523,8 @@ names and gives the replacement.
 | Tool and operation | Previous argument | V4 argument |
 | --- | --- | --- |
 | `inspect` with `kind: "impact-closure"` | `path` | `file` |
-| `inspect` with `kind: "impact-closure"` | `workspace` | Remove this argument. The trace follows consumers across the project. |
+| `inspect` with `kind: "file"`, `"export"` or `"impact-closure"` | `workspace` | Remove this argument. Only `kind: "target"` accepts it for analysis evidence. Consumer traces follow references across the project. |
+| `trace` with `kind: "import-path"`, `"error"`, `"dependency"` or `"clone"` | `workspace` | Remove this argument. All trace kinds run across the project. |
 | `analyze` with `kind: "dead-code"` or `kind: "architecture"` | `file` | `files` |
 | `project` with `kind: "suppressions"` | `file` | `files` |
 | `security` | `paths` | `files` |

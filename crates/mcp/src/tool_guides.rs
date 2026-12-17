@@ -426,7 +426,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "inspect",
-            r#"Trace consumers with {kind:"export",file:"src/lib.ts",export_name:"parse"} or {kind:"file",file:"src/lib.ts"}. For a report use {kind:"target",target:{type:"file",file:"src/lib.ts"}}. Use {kind:"impact-closure",file:"src/lib.ts"} for transitive impact across the project. Omit workspace for this kind."#,
+            r#"Trace consumers with {kind:"export",file:"src/lib.ts",export_name:"parse"} or {kind:"file",file:"src/lib.ts"}. For a report use {kind:"target",target:{type:"file",file:"src/lib.ts"}}. Use {kind:"impact-closure",file:"src/lib.ts"} for transitive impact across the project. Only the target kind accepts workspace."#,
             &[
                 INSPECT_TARGET_SECTIONS,
                 TRACE_EXPORT_SECTIONS,
