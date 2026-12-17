@@ -12,18 +12,27 @@ use super::Plugin;
 
 const ENABLERS: &[&str] = &["@strapi/strapi"];
 
+/// Strapi reads only the top level of each convention directory, so nested
+/// helper files stay reportable. Strapi builds TypeScript to `dist` and loads
+/// the same layout from there.
 const ENTRY_PATTERNS: &[&str] = &[
     "config/*.{ts,js}",
     "config/env/*/*.{ts,js}",
     "src/index.{ts,js}",
-    "src/api/*/{routes,controllers,services,content-types,policies,middlewares}/**/*.{ts,js}",
-    "src/extensions/**/*.{ts,js}",
-    "src/middlewares/**/*.{ts,js}",
-    "src/policies/**/*.{ts,js}",
-    "src/admin/app.{tsx,ts,jsx,js}",
+    "src/api/*/index.{ts,js}",
+    "src/api/*/{config,routes,controllers,services,policies,middlewares}/*.{ts,js}",
+    "src/api/*/content-types/*/*.{ts,js}",
+    "src/extensions/**/strapi-server.{ts,js}",
+    "src/middlewares/*.{ts,js}",
+    "src/policies/*.{ts,js}",
+    "src/plugins/*/strapi-{server,admin}.{ts,js}",
+    "src/admin/app.{tsx,ts,jsx,js,mjs}",
     "src/admin/vite.config.{ts,js}",
-    "database/migrations/**/*.{ts,js}",
+    "database/migrations/*.{ts,js}",
 ];
+
+/// Strapi reads the default export of each file that it loads by path.
+const DEFAULT_EXPORTS: &[&str] = &["default"];
 
 /// `@strapi/strapi` lists the admin panel packages as peer dependencies, so a
 /// Strapi project declares them without an import. The database clients are
@@ -63,6 +72,13 @@ impl Plugin for StrapiPlugin {
 
     fn tooling_dependencies(&self) -> &'static [&'static str] {
         TOOLING_DEPENDENCIES
+    }
+
+    fn used_exports(&self) -> Vec<(&'static str, &'static [&'static str])> {
+        ENTRY_PATTERNS
+            .iter()
+            .map(|pattern| (*pattern, DEFAULT_EXPORTS))
+            .collect()
     }
 
     fn package_json_referenced_dependencies(&self, pkg: &PackageJson, _root: &Path) -> Vec<String> {

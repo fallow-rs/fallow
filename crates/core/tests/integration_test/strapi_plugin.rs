@@ -5,7 +5,8 @@ fn strapi_convention_files_are_entry_points() {
     // Strapi loads config, bootstrap, API, extension, middleware and policy
     // files by path at boot. No module imports them.
     let root = fixture_path("strapi-plugin");
-    let config = create_config(root.clone());
+    let mut config = create_config(root.clone());
+    config.include_entry_exports = true;
     let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results
@@ -28,9 +29,21 @@ fn strapi_convention_files_are_entry_points() {
         results.unused_dependencies
     );
 
+    assert!(
+        results.unused_exports.is_empty(),
+        "Strapi reads the default export of each loaded file: {:?}",
+        results.unused_exports
+    );
+
+    // Strapi reads only the top level of a convention directory.
+    let mut unused_files = unused_files;
+    unused_files.sort();
     assert_eq!(
         unused_files,
-        vec!["src/utils/orphan.ts".to_string()],
-        "only the non-convention file should report"
+        vec![
+            "src/api/article/services/old/dead.ts".to_string(),
+            "src/utils/orphan.ts".to_string(),
+        ],
+        "only the files that Strapi does not load should report"
     );
 }
