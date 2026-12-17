@@ -132,7 +132,7 @@ fn node_export<'a>(tool: &'a str, params: &Value) -> Option<&'a str> {
         "analyze" | "audit" | "guard" | "security" => Some(tool),
         "inspect" if params["kind"] == "target" => Some("inspect"),
         "inspect" if params["kind"] == "impact-closure" => Some("impactClosure"),
-        "project" if params["view"] == "info" => Some("project"),
+        "project" if params["kind"] == "info" => Some("project"),
         _ => None,
     }
 }
@@ -150,7 +150,7 @@ fn compare(checkout: &Checkout, args: &[&str], tool: &str, params: Value) -> Val
                 "type_aware" => options["typeAware"] = json!({"enabled":value}),
                 "kind" if tool == "audit" => options["view"] = value.clone(),
                 "include_fragments" => (),
-                "kind" if tool == "inspect" => (),
+                "kind" if matches!(tool, "inspect" | "project") => (),
                 "target" if tool == "inspect" && value["type"] == "symbol" => {
                     options["target"] = json!({"type":"symbol","file":value["file"],"exportName":value["export_name"]});
                 }

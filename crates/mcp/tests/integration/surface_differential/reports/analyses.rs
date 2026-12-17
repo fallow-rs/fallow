@@ -173,7 +173,7 @@ fn project_info() {
         &fixture(),
         &["project", "info"],
         "project",
-        json!({"view":"info"}),
+        json!({"kind":"info"}),
     );
     assert_eq!(report["file_count"], 4);
 }
