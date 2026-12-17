@@ -1639,17 +1639,11 @@ pub struct AuditParams {
     /// Whether incomplete semantic evidence is advisory or gating.
     pub type_aware_require: Option<TypeAwareRequireParam>,
 
-    /// Group audit findings by CODEOWNERS ownership, directory, workspace
-    /// package, or GitLab CODEOWNERS section. Values: "owner", "directory",
-    /// "package", "section". `section` attaches an `owners: string[]` array
-    /// to each group in the JSON output. Passed through to the CLI's
-    /// `--group-by` flag; propagates to all three sub-analyses (dead-code,
-    /// dupes, health) that audit runs.
+    /// Group all audit analyses by CODEOWNERS "owner", "directory", workspace
+    /// "package" or GitLab CODEOWNERS "section". Each section includes `owners: string[]`.
     pub group_by: Option<String>,
 
-    /// Which findings affect the audit verdict. Values: "new-only" or "all".
-    /// Unset uses `audit.gate` from the config, which defaults to "new-only".
-    /// Passed through to the CLI's `--gate` flag.
+    /// Count "new-only" or "all" findings in the verdict. Defaults to `audit.gate` ("new-only").
     pub gate: Option<String>,
 
     /// Verdict effect of an inherited complexity finding whose measured value
@@ -1657,10 +1651,9 @@ pub struct AuditParams {
     /// `audit.worsened`.
     pub worsened: Option<String>,
 
-    /// `true` fails the verdict on a counted `warn` finding; diff-risk stays
-    /// `warn`. Unset uses `audit.failOnWarnings`.
+    /// Legacy name for `fail_on_findings`. Defaults to `audit.failOnWarnings`.
     pub fail_on_warnings: Option<bool>,
-    /// Fail audit on counted warnings. Takes precedence over fail_on_warnings.
+    /// Fail on counted warnings. Overrides `fail_on_warnings`. Diff risk stays advisory.
     pub fail_on_findings: Option<bool>,
 
     /// `true` gates complexity findings in test files like findings in other
