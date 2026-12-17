@@ -12,6 +12,11 @@ pub enum JsonStyle {
     /// The `--lean` profile. The document goes through the lean pass in
     /// [`crate::apply_lean_profile`] before it is written.
     Lean(LeanStyle),
+    /// Counts and gate outcomes without individual findings.
+    Summary {
+        /// Indent the document.
+        pretty: bool,
+    },
 }
 
 /// Options of the `--lean` profile.
@@ -33,6 +38,9 @@ impl JsonStyle {
             JsonStyle::Compact => (false, false),
             JsonStyle::Pretty => (true, false),
             JsonStyle::Lean(style) => (style.pretty, true),
+            Self::Summary { .. } => {
+                return self.serialize(&crate::json_output::check_render_model(document)?);
+            }
         };
         if crate::exit_code::comparison_failed() || crate::exit_code::ci_gates_active() {
             let model = crate::json_output::check_render_model(document)?;
@@ -57,6 +65,9 @@ impl JsonStyle {
                 document["exit_code"] = crate::exit_code::EXIT_INVALID_INPUT.into();
             }
         }
+        if matches!(self, Self::Summary { .. }) {
+            crate::wire::retain_summary(&mut document);
+        }
         self.serialize_document(&document)
     }
 
@@ -67,7 +78,9 @@ impl JsonStyle {
     ) -> Result<String, serde_json::Error> {
         if matches!(
             self,
-            Self::Pretty | Self::Lean(LeanStyle { pretty: true, .. })
+            Self::Pretty
+                | Self::Summary { pretty: true }
+                | Self::Lean(LeanStyle { pretty: true, .. })
         ) {
             serde_json::to_string_pretty(document)
         } else {

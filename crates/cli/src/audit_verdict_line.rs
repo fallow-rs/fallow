@@ -48,3 +48,30 @@ pub(super) fn print_audit_verdict_line(result: &AuditResult, files_str: &str, el
         }
     }
 }
+
+/// Show the verdict even when the caller suppresses progress messages.
+pub fn print_audit_summary(result: &AuditResult) {
+    let verdict = match result.verdict {
+        AuditVerdict::Pass => "pass",
+        AuditVerdict::Warn => "warn",
+        AuditVerdict::Fail => "fail",
+    };
+    let mut counts = super::build_vital_sign_parts(&result.summary);
+    if !result.diff_risk.is_empty() {
+        counts.push(format!("diff risk {}", result.diff_risk.findings.len()));
+    }
+    if result.base_snapshot_skipped {
+        counts.push("base comparison skipped".to_owned());
+    } else if let Some(comparison) = &result.comparison {
+        let attribution = &result.attribution;
+        let introduced = attribution.dead_code_introduced
+            + attribution.complexity_introduced
+            + attribution.duplication_introduced
+            + attribution.invalid_suppression_marker_introduced
+            + attribution.invalid_threshold_override_introduced
+            + comparison.styling.introduced().filter(|new| *new).count()
+            + result.diff_risk.findings.len();
+        counts.push(format!("{introduced} introduced"));
+    }
+    crate::report::sink::outln!("Audit {verdict}: {}", counts.join(", "));
+}

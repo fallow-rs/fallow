@@ -279,6 +279,112 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
         defs[name]["properties"]["gate_outcomes"] = reference("GateOutcomes");
     }
     headers(defs);
+    project_summaries(defs)
+}
+
+fn counts_schema(mut schema: Value) -> Result<Value, String> {
+    let properties = schema["properties"]
+        .as_object_mut()
+        .ok_or_else(|| "missing report properties".to_owned())?;
+    properties.retain(|key, _| fallow_output::wire::SUMMARY_FIELDS.contains(&key.as_str()));
+    for (key, name) in [
+        ("vital_signs", "VitalSignCounts"),
+        ("health", "HealthReportSectionSummary"),
+        ("duplication", "CombinedDuplicationSectionSummary"),
+        ("dead_code", "DeadCodeCounts"),
+        ("coverage_gaps", "CoverageGapCounts"),
+        ("runtime_coverage", "RuntimeCoverageCounts"),
+        ("retirement", "FlagRetirementCounts"),
+        ("diff_risk", "DiffRiskCounts"),
+    ] {
+        if let Some(block) = properties.get_mut(key) {
+            *block = reference(name);
+        }
+    }
+    if let Some(groups) = properties.get_mut("groups") {
+        let item = groups["items"]["$ref"]
+            .as_str()
+            .ok_or("missing group schema")?;
+        groups["items"] = json!({"$ref":format!("{item}Summary")});
+    }
+    if let Some(architecture) = properties.get_mut("architecture") {
+        remove(architecture, "findings");
+    }
+    if let Some(keys) = schema["required"].as_array_mut() {
+        keys.retain(|key| {
+            key.as_str()
+                .is_some_and(|key| fallow_output::wire::SUMMARY_FIELDS.contains(&key))
+        });
+    }
+    schema["description"] = json!("Counts without individual findings for `--summary`.");
+    Ok(schema)
+}
+
+fn project_summaries(defs: &mut Definitions) -> Result<(), String> {
+    let mut vital_signs = defs["VitalSigns"].clone();
+    vital_signs["properties"]
+        .as_object_mut()
+        .ok_or("missing vital signs")?
+        .retain(|key, _| fallow_output::wire::SUMMARY_VITAL_SIGNS.contains(&key.as_str()));
+    defs.insert("VitalSignCounts".into(), vital_signs);
+    for (name, source) in [
+        ("CheckGroupedEntrySummary", "CheckGroupedEntry"),
+        ("DuplicationGroupSummary", "DuplicationGroup"),
+        ("HealthGroupSummary", "HealthGroup"),
+        ("HealthReportSectionSummary", "HealthReportSection"),
+        (
+            "CombinedDuplicationSectionSummary",
+            "CombinedDuplicationSection",
+        ),
+        ("DeadCodeCounts", "DeadCodeSection"),
+    ] {
+        let mut section = counts_schema(defs[source].clone())?;
+        section["not"] = json!({"required":["findings"]});
+        defs.insert(name.to_owned(), section);
+    }
+    for (name, summary) in [
+        ("CoverageGapCounts", "CoverageGapSummary"),
+        ("RuntimeCoverageCounts", "RuntimeCoverageSummary"),
+        ("FlagRetirementCounts", "RetirementSummary"),
+    ] {
+        defs.insert(
+            name.to_owned(),
+            json!({
+                "type":"object", "properties":{"summary":reference(summary)}, "required":["summary"]
+            }),
+        );
+    }
+    defs.insert("DiffRiskCounts".into(), json!({
+        "type":"object", "properties":{"total_findings":{"type":"integer","minimum":0}}, "required":["total_findings"], "not":{"required":["findings"]}
+    }));
+    for &(name, detail) in super::root_variants::SUMMARY_VARIANTS {
+        let mut summary = counts_schema(defs[name].clone())?;
+        if detail == "groups" {
+            // An empty group list matches the full schema. Only a group without
+            // findings distinguishes a summary from a full report.
+            summary["properties"]["groups"]["contains"] = json!({"not":{"required":["findings"]}});
+        } else if detail.is_empty() {
+            // With no sections the full schema already matches. Keep oneOf disjoint.
+            let sections = [
+                "dead_code",
+                "architecture",
+                "health",
+                "duplication",
+                "diff_risk",
+            ];
+            summary["anyOf"] = Value::Array(
+                sections
+                    .into_iter()
+                    .filter(|key| summary["properties"].get(key).is_some())
+                    .map(|key| json!({"required":[key]}))
+                    .collect(),
+            );
+            summary["properties"]["architecture"]["not"] = json!({"required":["findings"]});
+        } else {
+            summary["not"] = json!({"required":[detail]});
+        }
+        defs.insert(format!("{name}Summary"), summary);
+    }
     Ok(())
 }
 

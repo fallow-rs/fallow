@@ -2,7 +2,7 @@ use fallow_engine::programmatic::ProjectInfoFlags;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use crate::params::ProjectInfoParams;
+use crate::params::{ProjectInfoParams, ProjectSection};
 
 use fallow_engine::programmatic::run::EnvSnapshot;
 use fallow_engine::programmatic::{
@@ -71,17 +71,27 @@ pub fn build_project_info_args(params: &ProjectInfoParams) -> Vec<String> {
         params.threads,
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
-    if params.entry_points == Some(true) {
-        args.push("--entry-points".to_string());
+    let flags = section_flags(params);
+    for (flag, arg) in [
+        (ProjectInfoFlags::ENTRY_POINTS, "--entry-points"),
+        (ProjectInfoFlags::FILES, "--files"),
+        (ProjectInfoFlags::PLUGINS, "--plugins"),
+    ] {
+        if flags.contains(flag) {
+            args.push(arg.to_string());
+        }
     }
-    if params.files == Some(true) {
-        args.push("--files".to_string());
-    }
-    if params.plugins == Some(true) {
-        args.push("--plugins".to_string());
-    }
-
     args
+}
+
+fn section_flags(params: &ProjectInfoParams) -> ProjectInfoFlags {
+    let sections = &params.sections;
+    fallow_types::flag_set!(ProjectInfoFlags {
+        ENTRY_POINTS: sections.contains(&ProjectSection::EntryPoints),
+        FILES: sections.contains(&ProjectSection::Files),
+        PLUGINS: sections.contains(&ProjectSection::Plugins),
+        BOUNDARIES: sections.contains(&ProjectSection::Boundaries),
+    })
 }
 
 pub(super) fn project_info_options_from_params(
@@ -98,12 +108,7 @@ pub(super) fn project_info_options_from_params(
             cancellation,
         )
         .analysis,
-        flags: fallow_types::flag_set!(ProjectInfoFlags {
-            ENTRY_POINTS: params.entry_points == Some(true),
-            FILES: params.files == Some(true),
-            PLUGINS: params.plugins == Some(true),
-            BOUNDARIES: params.boundaries == Some(true),
-        }),
+        flags: section_flags(params),
     }
 }
 

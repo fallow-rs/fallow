@@ -39,6 +39,11 @@ The ES module entry also has a default export with all functions.
 - `inspect({ target: { type: "file", file: "src/index.ts" } })` collects evidence for one file. Use `type: "symbol"` with `exportName` for one export.
 - `similarCode(options?)` finds candidates for review.
 
+For all `analyze` kinds and both `audit` views, set `summary: true` to
+get counts without individual findings. Read `summary.total_findings`
+or `total_flags` for flags. Gates use the full report. Omit `summary`
+to read the findings.
+
 For combined runs and audits, use `onlyAnalyses` or `skipAnalyses` with
 `dead-code`, `architecture`, `duplication`, or `health`. Pass one list per call.
 A combined run treats dead code and architecture as separate reports.

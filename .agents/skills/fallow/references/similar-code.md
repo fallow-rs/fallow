@@ -9,7 +9,7 @@ Similar-code is an opt-in, local semantic discovery workflow. It complements det
    fallow similar-code --file src/services/api.ts --format json --quiet > similar-code.json
    ```
 
-   In Node, call `similarCode({ files: ["src/services/api.ts"] })`. In MCP, call `similar_code` with `action: "find"` and `paths: ["src/services/api.ts"]`. The tool has a 15-minute timeout. Code Mode does not expose it.
+   In Node, call `similarCode({ files: ["src/services/api.ts"] })`. In MCP, call `similar_code` with `action: "find"` and `files: ["src/services/api.ts"]`. The tool has a 15-minute timeout. Code Mode does not expose it.
 3. Inspect a candidate before judging it. Hand off the original raw discovery document so inspect selects that exact candidate without rerunning global retrieval or ranking:
 
    ```bash

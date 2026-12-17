@@ -41,7 +41,7 @@ pub(super) fn run_list_suppressions_report(
         changed: api::analysis_context::changed_files_for_run(&context)?,
         workspaces: api::analysis_context::workspace_roots_for_session(&context, &session)?,
         files: params
-            .file
+            .files
             .as_ref()
             .filter(|files| !files.is_empty())
             .map(|files| files.iter().map(|file| session.root().join(file)).collect()),
@@ -77,12 +77,12 @@ pub(super) fn run_list_suppressions_report(
 
 fn validate_list_suppressions(params: &ListSuppressionsParams) -> Result<(), String> {
     if params
-        .file
+        .files
         .iter()
         .flatten()
         .any(|path| path.trim().is_empty())
     {
-        return Err(validation_error_body("file entries must not be empty"));
+        return Err(validation_error_body("Entries in files must not be empty"));
     }
     Ok(())
 }
@@ -115,7 +115,7 @@ pub fn build_list_suppressions_args(
         "--changed-since",
         params.changed_since.as_deref(),
     );
-    if let Some(files) = params.file.as_ref() {
+    if let Some(files) = params.files.as_ref() {
         for file in files {
             args.extend(["--file".to_string(), file.clone()]);
         }

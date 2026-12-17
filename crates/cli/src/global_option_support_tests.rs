@@ -742,3 +742,35 @@ fn decision_report_preserves_the_standalone_options() {
     }
     assert!(rejection(&["audit", "--decisions", "--output-file", "x"]).is_none());
 }
+
+#[test]
+fn summary_formats_cover_each_analysis_command() {
+    for command in [
+        None,
+        Some("dead-code"),
+        Some("architecture"),
+        Some("duplication"),
+        Some("health"),
+        Some("flags"),
+        Some("audit"),
+        Some("security"),
+    ] {
+        for format in Format::value_variants() {
+            let name = format.to_possible_value().unwrap();
+            let args = command
+                .into_iter()
+                .chain(["--summary", "--format", name.get_name()])
+                .collect::<Vec<_>>();
+            let error = rejection(&args);
+            if matches!(format, Format::Human | Format::Json) {
+                assert_eq!(error, None, "{args:?}");
+            } else {
+                let hint = error.unwrap_or_else(|| panic!("accepted {args:?}"));
+                assert!(
+                    hint.contains("--summary") && hint.contains("--format json"),
+                    "{args:?}: {hint}"
+                );
+            }
+        }
+    }
+}

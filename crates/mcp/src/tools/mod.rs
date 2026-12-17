@@ -507,7 +507,32 @@ pub async fn run_tool_with_timeout(
     .await
 }
 
-tokio::task_local! {pub(crate) static REPORT_ONLY: bool;}
+/// Presentation options belong to one request, including concurrent Code Mode calls.
+#[derive(Clone, Copy)]
+pub struct Presentation {
+    report_only: bool,
+    summary: bool,
+}
+
+impl Presentation {
+    pub(crate) fn from_args(args: &crate::routes::Arguments) -> Self {
+        Self {
+            report_only: args.get("report_only").is_some_and(|value| value == true),
+            summary: args.get("summary").is_some_and(|value| value == true),
+        }
+    }
+
+    fn apply(self, value: &mut serde_json::Value) {
+        if self.report_only {
+            apply_report_only(value);
+        }
+        if self.summary {
+            fallow_output::wire::retain_summary(value);
+        }
+    }
+}
+
+tokio::task_local! {pub(crate) static PRESENTATION: Presentation;}
 
 /// The process flag is global. Apply the request flag only to its own report.
 fn apply_report_only(value: &mut serde_json::Value) {

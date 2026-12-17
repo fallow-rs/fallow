@@ -78,6 +78,12 @@ impl Group {
     ) -> Result<&'static str, ValidationError> {
         let (kind, schema) = self.resolve_variant(args)?;
         check_legacy_fields(self, kind, schema, args)?;
+        if self.name == "audit" && kind == "decision-surface" && args.contains_key("summary") {
+            return Err(ValidationError::new(
+                "Use 'summary' with audit view report or brief, any analyze kind, or security.",
+                "summary",
+            ));
+        }
         self.validate_selection(kind, args)?;
         self.check_unknown_parameters(kind, schema, args)?;
         self.check_required_and_types(kind, schema, args, check_required)?;
@@ -557,6 +563,7 @@ fn check_legacy_fields(
             ));
         }
     }
+    check_file_arguments(group, kind, args)?;
     if args.contains_key("boundary_violations") {
         return Err(ValidationError::new(
             "Unknown parameter boundary_violations. Use only_rules with kind = architecture.",
@@ -565,6 +572,34 @@ fn check_legacy_fields(
     }
     if let Some((key, hint)) = crate::params::removed_parameter_entry(args) {
         return Err(ValidationError::new(hint, key));
+    }
+    Ok(())
+}
+
+fn check_file_arguments(
+    group: &Group,
+    kind: &str,
+    args: &Arguments,
+) -> Result<(), ValidationError> {
+    let renamed = match (group.name, kind) {
+        ("inspect", "impact-closure") => Some(("path", "file")),
+        ("analyze", "dead-code" | "architecture") | ("project", "suppressions") => {
+            Some(("file", "files"))
+        }
+        ("security", "") | ("similar_code", "find") => Some(("paths", "files")),
+        ("project", "info") => ["entry_points", "files", "plugins", "boundaries"]
+            .into_iter()
+            .find(|key| args.contains_key(*key))
+            .map(|key| (key, "sections")),
+        _ => None,
+    };
+    if let Some((old, new)) = renamed
+        && args.contains_key(old)
+    {
+        return Err(ValidationError::new(
+            format!("Unknown parameter '{old}'. Use '{new}'."),
+            old,
+        ));
     }
     Ok(())
 }

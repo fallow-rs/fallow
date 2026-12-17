@@ -505,6 +505,173 @@ pub fn into_report(mut value: Value) -> Value {
     value
 }
 
+/// Fields of a counts-only report. Keep the decision and the scope of the
+/// analysis. A new detail table must opt in before a summary can expose it.
+pub const SUMMARY_FIELDS: &[&str] = &[
+    "kind",
+    "protocol_version",
+    "schema_version",
+    "version",
+    "elapsed_ms",
+    "type_aware",
+    "exit_code",
+    "gate_outcomes",
+    "request_outcomes",
+    "workspace_diagnostics",
+    "command",
+    "verdict",
+    "changed_files_count",
+    "attribution",
+    "base_snapshot_skipped",
+    "skipped",
+    "entry_points",
+    "cascade_hidden",
+    "misplaced_dependencies_hidden",
+    "baseline_deltas",
+    "regression",
+    "large_functions_omitted",
+    "base_ref",
+    "head_sha",
+    "grouped_by",
+    "group_filter",
+    "groups",
+    "key",
+    "owners",
+    "files_analyzed",
+    "functions_above_threshold",
+    "severity_critical_count",
+    "severity_high_count",
+    "severity_moderate_count",
+    "hotspot_count",
+    "coverage_source_consistency",
+    "trend",
+    "trend_status",
+    "total_findings",
+    "total_flags",
+    "summary",
+    "health_score",
+    "health_trend",
+    "vital_signs",
+    "hotspot_summary",
+    "coverage_gaps",
+    "runtime_coverage",
+    "retirement",
+    "dead_code",
+    "architecture",
+    "duplication",
+    "health",
+    "diff_risk",
+    "stats",
+    "clone_groups_shown",
+    "clone_groups_omitted",
+    "clone_families_shown",
+    "clone_families_omitted",
+    "_meta",
+];
+
+/// Aggregate measurements available in a health summary.
+pub const SUMMARY_VITAL_SIGNS: &[&str] = &[
+    "dead_file_pct",
+    "dead_export_pct",
+    "avg_cyclomatic",
+    "critical_complexity_pct",
+    "p90_cyclomatic",
+    "cyclomatic_population",
+    "duplication_pct",
+    "hotspot_count",
+    "hotspot_top_pct_count",
+    "maintainability_avg",
+    "maintainability_low_pct",
+    "unused_dep_count",
+    "unused_deps_per_k_files",
+    "circular_dep_count",
+    "circular_deps_per_k_files",
+    "counts",
+    "unit_size_profile",
+    "functions_over_60_loc_per_k",
+    "unit_interfacing_profile",
+    "p95_fan_in",
+    "coupling_high_pct",
+    "prop_drilling_chain_count",
+    "prop_drilling_max_depth",
+    "p95_render_fan_in",
+    "render_fan_in_high_pct",
+    "max_render_fan_in",
+    "total_loc",
+];
+
+/// Reduce a finished wire report after the gates and counts have been computed.
+/// Security has its own typed summary with severity and reachability counts.
+pub fn retain_summary(report: &mut Value) {
+    if report.get("error").is_some()
+        || !matches!(
+            report["kind"].as_str(),
+            Some(
+                "combined"
+                    | "dead-code"
+                    | "architecture"
+                    | "dead-code-grouped"
+                    | "architecture-grouped"
+                    | "duplication"
+                    | "health"
+                    | "feature-flags"
+                    | "audit"
+                    | "audit-brief"
+            )
+        )
+    {
+        return;
+    }
+    retain_counts(report);
+}
+
+fn retain_counts(report: &mut Value) {
+    let Some(fields) = report.as_object_mut() else {
+        return;
+    };
+    fields.retain(|name, _| SUMMARY_FIELDS.contains(&name.as_str()));
+    for (name, section) in fields.iter_mut() {
+        match name.as_str() {
+            "dead_code" | "architecture" | "duplication" | "health" => retain_counts(section),
+            "groups" => {
+                if let Some(groups) = section.as_array_mut() {
+                    for group in groups {
+                        retain_counts(group);
+                    }
+                }
+            }
+            "coverage_gaps" | "runtime_coverage" | "retirement" => {
+                if let Some(block) = section.as_object_mut() {
+                    block.retain(|key, _| key == "summary");
+                }
+            }
+            "vital_signs" => {
+                if let Some(metrics) = section.as_object_mut() {
+                    metrics.retain(|key, _| SUMMARY_VITAL_SIGNS.contains(&key.as_str()));
+                }
+            }
+            "diff_risk" => retain_diff_risk_count(section),
+            _ => {}
+        }
+    }
+    if let Some(meta) = fields.get_mut("_meta").and_then(Value::as_object_mut) {
+        meta.retain(|key, _| key == "telemetry");
+        if meta.is_empty() {
+            fields.remove("_meta");
+        }
+    }
+}
+
+fn retain_diff_risk_count(section: &mut Value) {
+    let Some(risk) = section.as_object_mut() else {
+        return;
+    };
+    if let Some(rows) = risk.get("findings").and_then(Value::as_array) {
+        risk.insert("total_findings".into(), json!(rows.len()));
+    }
+    risk.retain(|key, _| key == "total_findings");
+}
+
 /// The last schema versions that used the render model directly.
 #[must_use]
 pub fn render_version(kind: &str) -> u32 {

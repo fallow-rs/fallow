@@ -325,6 +325,68 @@ fn audit_project() -> tempfile::TempDir {
 }
 
 #[test]
+fn grouped_human_summaries_omit_the_individual_rows() {
+    let dir = project(WARN_RULES);
+    for command in ["dead-code", "architecture", "duplication", "health"] {
+        let regular = run_human(Some(command), dir.path(), &["--summary", "--quiet"]);
+        let grouped = run_human(
+            Some(command),
+            dir.path(),
+            &["--summary", "--quiet", "--group-by", "directory"],
+        );
+        assert!(
+            grouped.stdout.starts_with(&regular.stdout),
+            "{command}: {}",
+            grouped.stdout
+        );
+        if matches!(command, "dead-code" | "health") {
+            assert!(
+                grouped.stdout.contains("src: "),
+                "{command}: {}",
+                grouped.stdout
+            );
+        }
+        assert!(!grouped.stdout.contains("src/lib.ts"), "{command}");
+    }
+}
+
+#[test]
+fn human_summaries_omit_flags_and_audit_details() {
+    let dir = audit_project();
+    let root = dir.path();
+    write(
+        root,
+        "src/flags.ts",
+        "if (process.env.FEATURE_ALPHA) { console.log(1); }\n",
+    );
+    let flags = run_human(
+        Some("flags"),
+        root,
+        &["--summary", "--retirement", "--flag-age", "off"],
+    );
+    assert_exit(&flags, 0);
+    let text = format!("{}{}", flags.stdout, flags.stderr);
+    assert!(text.contains("Feature flags: 1"), "{text}");
+    assert!(!text.contains("FEATURE_ALPHA"), "{text}");
+    assert!(text.contains("Retirement candidates:"), "{text}");
+    let audit = run_human(
+        Some("audit"),
+        root,
+        &["--base", "main", "--fail-on-findings", "--summary"],
+    );
+    assert_exit(&audit, 1);
+    let text = format!("{}{}", audit.stdout, audit.stderr);
+    assert!(
+        text.contains("Audit fail")
+            && text.contains("dead code")
+            && text.contains("complexity")
+            && text.contains("introduced"),
+        "{text}"
+    );
+    assert!(!text.contains("src/lib.ts"), "{text}");
+}
+
+#[test]
 fn audit_warn_verdict_shows_warning_mark() {
     let dir = audit_project();
     let output = run_human(Some("audit"), dir.path(), &["--base", "main"]);

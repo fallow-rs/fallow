@@ -637,7 +637,7 @@ fn project_info_typed_route_reads_fallow_production() {
         &env,
         "project",
         root,
-        &serde_json::json!({"view":"info", "files": true}),
+        &serde_json::json!({"view":"info", "sections": ["files"]}),
     );
     assert_eq!(
         cli["file_count"], 2,

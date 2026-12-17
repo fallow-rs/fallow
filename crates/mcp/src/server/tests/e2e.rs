@@ -124,7 +124,7 @@ fn e2e_code_execute_runs_project_info_on_basic_project() {
     let output = execute_code_mode(
         bin,
         crate::params::CodeExecuteParams {
-            code: "return { fileCount: fallow.project({ files: true }).file_count, root };"
+            code: "return { fileCount: fallow.project({ sections: ['files'] }).file_count, root };"
                 .to_string(),
             root: Some(root.to_string_lossy().to_string()),
             timeout_ms: Some(10_000),
@@ -192,10 +192,10 @@ fn e2e_code_execute_batches_real_analyses_and_reuses_the_memo() {
         crate::params::CodeExecuteParams {
             code: r#"
             const batch = fallow.all([
-                { tool: "project", params: { files: true } },
+                { tool: "project", params: { sections: ['files'] } },
                 { tool: "analyze", params: { kind: "dead-code", only_rules: ["unused-export"] } },
                 { tool: "analyze", params: { kind: "duplication" } },
-                { tool: "project", params: { files: true } }
+                { tool: "project", params: { sections: ['files'] } }
             ]);
             return {
                 ok: batch.map((element) => element.ok),
@@ -239,7 +239,7 @@ fn e2e_code_execute_enforces_host_output_limit() {
     let output = execute_code_mode(
         bin,
         crate::params::CodeExecuteParams {
-            code: "return fallow.project({ files: true });".to_string(),
+            code: "return fallow.project({ sections: ['files'] });".to_string(),
             root: Some(root.to_string_lossy().to_string()),
             timeout_ms: Some(10_000),
             max_output_bytes: Some(1),
@@ -344,7 +344,7 @@ async fn e2e_security_candidates_paths_scope_real_cli_output() {
     let root = fixture_path("security-client-server-leak");
     let params = crate::params::SecurityCandidatesParams {
         root: Some(root.to_string_lossy().to_string()),
-        paths: Some(vec!["src/export-browser.ts".to_string()]),
+        files: Some(vec!["src/export-browser.ts".to_string()]),
         ..Default::default()
     };
     let args = build_security_candidates_args(&params).unwrap();
@@ -518,7 +518,7 @@ async fn e2e_impact_closure_returns_json() {
     let bin = fallow_binary();
     let root = fixture_path("basic-project");
     let args = build_impact_closure_args(&crate::params::ImpactClosureParams {
-        path: "src/utils.ts".to_string(),
+        file: "src/utils.ts".to_string(),
         root: Some(root.to_string_lossy().to_string()),
         config: None,
         allow_remote_extends: None,

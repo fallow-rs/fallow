@@ -196,9 +196,6 @@ impl AuditJobs {
             let Some((command, args)) = self.resolve(name) else {
                 continue;
             };
-            if !args.enabled {
-                continue;
-            }
             // GitLab merges a job's variables across files. Only a command in the
             // same mapping can tell the line rewriter how to change the arguments.
             let same_job = command.is_some_and(|cmd| cmd.job == args.job);
@@ -217,7 +214,8 @@ impl AuditJobs {
                     "Another job inherits these arguments. ",
                 ));
             }
-            let Some(command) = command.filter(|cmd| cmd.enabled) else {
+            // Shared arguments can include --summary even without an audit gate.
+            let Some(command) = command.filter(|cmd| args.enabled && cmd.enabled) else {
                 continue;
             };
             if name.starts_with('.') && parents.contains(name) {

@@ -18,6 +18,10 @@ Use `analyze()` for a combined check. To run one analysis, set `kind` to
 `skipAnalyses` for analyses on combined runs and audits. Use `onlyRules` or `skipRules`
 for rules on dead-code or architecture runs. Pass one list per call.
 
+Set `summary: true` on `analyze` or `audit` for counts without individual
+findings. For example, `analyze({ kind: "flags", summary: true })` returns
+`total_flags` and omits `feature_flags`. Gates still use all findings.
+
 Use `audit({ view: "brief" })` for a review brief. Use `guard` before
 creating a file to check which boundaries and policy rules apply.
 To inspect an export, set `target` to

@@ -348,12 +348,7 @@ pub(super) fn typed_tool_result(
 ) -> CallToolResult {
     match result {
         Ok(mut value) => {
-            if super::REPORT_ONLY
-                .try_with(|enabled| *enabled)
-                .unwrap_or(false)
-            {
-                super::apply_report_only(&mut value);
-            }
+            let _ = super::PRESENTATION.try_with(|options| options.apply(&mut value));
             json_success(tool, &value)
         }
         Err(err) => CallToolResult::error(vec![ContentBlock::text(programmatic_error_body(&err))]),

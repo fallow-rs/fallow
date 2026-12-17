@@ -110,7 +110,7 @@ fn analyze_args_with_all_options() {
         tolerance: Some("2%".to_string()),
         regression_baseline: Some("reg.json".to_string()),
         group_by: Some("owner".to_string()),
-        file: None,
+        files: None,
         finding_ids: None,
         include_entry_exports: None,
         show_cascade: None,
@@ -255,7 +255,7 @@ fn security_candidates_args_support_surface_inventory() {
 fn security_candidates_args_support_paths() {
     let params = SecurityCandidatesParams {
         candidates: Some(true),
-        paths: Some(vec![
+        files: Some(vec![
             "src/app.tsx".to_string(),
             "src/lib/secret.ts".to_string(),
         ]),
@@ -281,12 +281,12 @@ fn security_candidates_args_support_paths() {
 #[test]
 fn security_candidates_args_reject_blank_paths() {
     let params = SecurityCandidatesParams {
-        paths: Some(vec!["src/app.tsx".to_string(), "  ".to_string()]),
+        files: Some(vec!["src/app.tsx".to_string(), "  ".to_string()]),
         ..Default::default()
     };
     let err = build_security_candidates_args(&params).unwrap_err();
     let msg = parse_validation_message(&err);
-    assert!(msg.contains("paths entries must not be empty"));
+    assert!(msg.contains("Entries in files must not be empty"));
 }
 
 #[test]
@@ -361,7 +361,7 @@ fn find_similar_code_args_include_bounded_scope() {
     let params = FindSimilarCodeParams {
         root: Some("/repo".to_owned()),
         changed_since: Some("origin/main".to_owned()),
-        paths: Some(vec!["src/a.ts".to_owned(), "src/b.ts".to_owned()]),
+        files: Some(vec!["src/a.ts".to_owned(), "src/b.ts".to_owned()]),
         threshold: Some(0.91),
         min_lines: Some(5),
         top: Some(20),
@@ -699,12 +699,11 @@ fn project_info_args_minimal() {
 
 #[test]
 fn project_info_args_with_all_options() {
+    use ProjectSection::{EntryPoints, Files, Plugins};
     let params = ProjectInfoParams {
         root: Some("/workspace".to_string()),
         config: Some("fallow.toml".to_string()),
-        entry_points: Some(true),
-        files: Some(true),
-        plugins: Some(true),
+        sections: vec![EntryPoints, Files, Plugins],
         no_cache: Some(true),
         threads: Some(2),
         ..Default::default()
@@ -798,7 +797,7 @@ fn trace_file_args_with_scope() {
 #[test]
 fn impact_closure_args_with_scope() {
     let args = build_impact_closure_args(&ImpactClosureParams {
-        path: "src/utils.ts".to_string(),
+        file: "src/utils.ts".to_string(),
         root: Some("/repo".to_string()),
         config: Some("fallow.toml".to_string()),
         allow_remote_extends: None,
@@ -1150,7 +1149,7 @@ fn trace_args_reject_blank_required_values() {
     );
 
     let impact_closure_err = build_impact_closure_args(&ImpactClosureParams {
-        path: "\t".to_string(),
+        file: "\t".to_string(),
         root: None,
         config: None,
         allow_remote_extends: None,
@@ -1163,7 +1162,7 @@ fn trace_args_reject_blank_required_values() {
     .unwrap_err();
     assert_eq!(
         parse_validation_message(&impact_closure_err),
-        "path must not be empty"
+        "file must not be empty"
     );
 
     let dependency_err = build_trace_dependency_args(&TraceDependencyParams {
@@ -1457,7 +1456,6 @@ fn health_args_with_all_options() {
         threads: Some(4),
         trend: None,
         effort: Some("high".to_string()),
-        summary: Some(true),
         coverage: Some("coverage/coverage-final.json".to_string()),
         coverage_root: Some("/ci/build".to_string()),
         runtime_coverage: Some("./coverage".to_string()),
@@ -1518,7 +1516,6 @@ fn health_args_with_all_options() {
             "identity",
             "--effort",
             "high",
-            "--summary",
             "--coverage",
             "coverage/coverage-final.json",
             "--coverage-root",
@@ -2176,7 +2173,7 @@ fn list_suppressions_args_with_all_options() {
         production: Some(true),
         workspace: Some("@app/core".to_string()),
         changed_since: Some("main".to_string()),
-        file: Some(vec!["src/a.ts".to_string(), "src/b.ts".to_string()]),
+        files: Some(vec!["src/a.ts".to_string(), "src/b.ts".to_string()]),
         no_cache: Some(true),
         threads: Some(4),
         max_output_bytes: None,
@@ -2204,12 +2201,12 @@ fn list_suppressions_args_with_all_options() {
 #[test]
 fn list_suppressions_args_reject_empty_file_entries() {
     let params = ListSuppressionsParams {
-        file: Some(vec!["src/a.ts".to_string(), "  ".to_string()]),
+        files: Some(vec!["src/a.ts".to_string(), "  ".to_string()]),
         ..Default::default()
     };
     let err = build_list_suppressions_args(&params).unwrap_err();
     let msg = parse_validation_message(&err);
-    assert!(msg.contains("file entries must not be empty"));
+    assert!(msg.contains("Entries in files must not be empty"));
 }
 
 fn has_pair(args: &[String], flag: &str, value: &str) -> bool {

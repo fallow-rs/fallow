@@ -221,45 +221,52 @@ fn cli_json_documents_conform_to_output_schema() {
     let root = fixture.path();
     let schema = load_schema_root();
 
-    // Core commands (the plan's five) plus feature-flags, whose default-path
-    // _meta.telemetry shape is exactly what the process boundary must emit
-    // conformantly.
     run_and_validate(&schema, root, &["fix", "--dry-run"], "fix");
-    run_and_validate(&schema, root, &["dead-code"], "dead-code");
-    run_and_validate(
-        &schema,
-        root,
-        &["dead-code", "--group-by", "directory"],
-        "dead-code-grouped",
-    );
-    run_and_validate(&schema, root, &["architecture"], "architecture");
-    run_and_validate(
-        &schema,
-        root,
-        &["architecture", "--group-by", "directory"],
-        "architecture-grouped",
-    );
-    run_and_validate(&schema, root, &["health"], "health");
-    run_and_validate(&schema, root, &["duplication"], "duplication");
-    run_and_validate(&schema, root, &["security"], "security");
-    run_and_validate(&schema, root, &[], "combined");
     run_and_validate(
         &schema,
         root,
         &["project", "suppressions"],
         "suppression-inventory",
     );
-    run_and_validate(&schema, root, &["flags"], "feature-flags");
     run_and_validate(&schema, root, &["doctor"], "doctor");
+    for (kind, args) in [
+        ("combined", vec![]),
+        ("dead-code", vec!["dead-code"]),
+        (
+            "dead-code-grouped",
+            vec!["dead-code", "--group-by", "directory"],
+        ),
+        ("architecture", vec!["architecture"]),
+        (
+            "architecture-grouped",
+            vec!["architecture", "--group-by", "directory"],
+        ),
+        ("health", vec!["health"]),
+        ("health", vec!["health", "--group-by", "directory"]),
+        ("duplication", vec!["duplication"]),
+        (
+            "duplication",
+            vec!["duplication", "--group-by", "directory"],
+        ),
+        (
+            "feature-flags",
+            vec!["flags", "--retirement", "--flag-age", "off"],
+        ),
+        ("feature-flags", vec!["flags"]),
+        ("security", vec!["security"]),
+        ("audit", vec!["audit", "--base", "HEAD"]),
+        ("audit-brief", vec!["audit", "--brief", "--base", "HEAD"]),
+    ] {
+        run_and_validate(&schema, root, &args, kind);
+        run_and_validate(
+            &schema,
+            root,
+            &[args.as_slice(), &["--summary"]].concat(),
+            kind,
+        );
+    }
 
     // Git-/pipeline-dependent envelopes assembled from a full audit run.
-    run_and_validate(&schema, root, &["audit", "--base", "HEAD"], "audit");
-    run_and_validate(
-        &schema,
-        root,
-        &["audit", "--brief", "--base", "HEAD"],
-        "audit-brief",
-    );
     run_and_validate(
         &schema,
         root,

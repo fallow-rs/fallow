@@ -215,6 +215,16 @@ fn native_options(input: &str, native: &mut BTreeSet<String>) {
 fn dead_code_options_match_typescript() {
     let mut native = BTreeSet::new();
     native_options("DeadCodeInput", &mut native);
+    // analyze reads summary before it decodes DeadCodeInput.
+    let with_summary = |summary: Value| {
+        analyze(Some(
+            serde_json::json!({"kind": "dead-code", "summary": summary}),
+        ))
+    };
+    assert!(with_summary(Value::Bool(true)).is_ok());
+    assert!(with_summary(Value::Bool(false)).is_ok());
+    assert!(with_summary(Value::from("true")).is_err());
+    assert!(native.insert("summary?: boolean".to_owned()));
     let declared = declared_options("DeadCodeOptions");
     assert!(
         native == declared,

@@ -90,7 +90,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "dead-code-grouped",
         &["CheckGroupedOutput"],
-        "`fallow dead-code --format json --group-by <mode>`. Required `grouped_by`\nplus a `groups` array.",
+        "`fallow dead-code --format json --group-by <mode>`. Full reports include `groups`. A summary omits them.",
     ),
     (
         "architecture-grouped",
@@ -140,12 +140,12 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "feature-flags",
         &["FeatureFlagsOutput"],
-        "`fallow flags --format json`. Required `schema_version`, `version`,\n`elapsed_ms`, `feature_flags`, and `total_flags`.",
+        "`fallow flags --format json`. A summary keeps `total_flags` and omits `feature_flags`.",
     ),
     (
         "audit-brief",
         &["ReviewBriefWireOutput"],
-        "`fallow audit --brief --format json`. Required\n`schema_version`, `version`, `command: \"audit-brief\"`, audit metadata,\n`triage`, and `graph_facts`, with optional analysis subreports. Independently\nversioned via `ReviewBriefSchemaVersion`; always emitted with exit 0.",
+        "`fallow audit --brief --format json`. Full reports include\n`schema_version`, `version`, `command: \"audit-brief\"`, audit metadata,\n`triage`, and `graph_facts`, with optional analysis subreports. Independently\nversioned via `ReviewBriefSchemaVersion`; always emitted with exit 0.",
     ),
     (
         "decision-surface",
@@ -282,7 +282,30 @@ pub fn fallow_output_variant_schema(kind: &str, definitions: &[&str], descriptio
     })
 }
 
+/// The required detail field distinguishes a full report from its summary.
+/// Combined and audit reports with no sections also satisfy the full schema.
+pub const SUMMARY_VARIANTS: &[(&str, &str)] = &[
+    ("CombinedOutput", ""),
+    ("CheckOutput", "findings"),
+    ("ArchitectureOutput", "findings"),
+    ("CheckGroupedOutput", "groups"),
+    ("ArchitectureGroupedOutput", "groups"),
+    ("DuplicationOutput", "findings"),
+    ("HealthOutput", "findings"),
+    ("FeatureFlagsOutput", "feature_flags"),
+    ("AuditOutput", ""),
+    ("ReviewBriefWireOutput", "triage"),
+];
+
 fn fallow_output_payload_schema(definitions: &[&str]) -> Value {
+    if let [name] = definitions
+        && SUMMARY_VARIANTS.iter().any(|(full, _)| full == name)
+    {
+        return serde_json::json!({"oneOf": [
+            {"$ref": format!("#/definitions/{name}")},
+            {"$ref": format!("#/definitions/{name}Summary")}
+        ]});
+    }
     if definitions.len() == 1 {
         serde_json::json!({ "$ref": format!("#/definitions/{}", definitions[0]) })
     } else {

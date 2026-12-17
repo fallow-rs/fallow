@@ -108,7 +108,7 @@ pub fn build_analyze_args(params: &AnalyzeParams) -> Result<Vec<String>, String>
     if let Some(ref gb) = params.group_by {
         args.extend(["--group-by".to_string(), gb.clone()]);
     }
-    if let Some(ref files) = params.file {
+    if let Some(ref files) = params.files {
         for f in files {
             args.extend(["--file".to_string(), f.clone()]);
         }
@@ -203,7 +203,7 @@ pub(super) fn dead_code_options_from_params(
             RuleSurface::DeadCode,
         )?,
         files: params
-            .file
+            .files
             .as_deref()
             .unwrap_or_default()
             .iter()
@@ -299,7 +299,7 @@ mod tests {
             production: Some(true),
             workspace: Some("apps/web".to_string()),
             only_rules: Some(vec!["unused-export".to_string(), "unused-file".to_string()]),
-            file: Some(vec!["src/index.ts".to_string()]),
+            files: Some(vec!["src/index.ts".to_string()]),
             include_entry_exports: Some(true),
             no_cache: Some(true),
             threads: Some(2),

@@ -160,6 +160,13 @@ impl Group {
                     value["required"] = json!(["plan"]);
                 }
                 compact(&mut value);
+                if name == "analyze" || (name == "audit" && matches!(variant, "report" | "brief")) {
+                    value["properties"]["summary"] = json!({"type":"boolean"});
+                }
+                if let Some(summary) = value["properties"].get_mut("summary") {
+                    summary["description"] =
+                        json!("Return counts without individual findings, as with CLI --summary.");
+                }
                 (variant, value)
             })
             .collect();
@@ -215,7 +222,9 @@ impl Group {
                 "examples".into(),
                 json!([
                     {"kind":"export","file":"src/lib.ts","export_name":"parse"},
-                    {"kind":"file","file":"src/lib.ts"}
+                    {"kind":"file","file":"src/lib.ts"},
+                    {"kind":"target","target":{"type":"file","file":"src/lib.ts"}},
+                    {"kind":"impact-closure","file":"src/lib.ts"}
                 ]),
             );
         }

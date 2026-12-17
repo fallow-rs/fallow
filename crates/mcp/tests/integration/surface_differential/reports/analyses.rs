@@ -12,6 +12,41 @@ fn dead_code() {
 }
 
 #[test]
+fn file_filters() {
+    let run = fixture();
+    std::fs::write(
+        run.root.join("src/a.ts"),
+        "import './index'; export const compute = () => 1;",
+    )
+    .unwrap();
+    for kind in ["dead-code", "architecture"] {
+        let all = super::cli(&run.root, &[kind]);
+        let filtered = compare(
+            &run,
+            &[kind, "--explain", "--file", "src/tiny.ts"],
+            "analyze",
+            json!({"kind":kind,"files":["src/tiny.ts"]}),
+        );
+        assert!(
+            all["findings"].as_array().unwrap().len()
+                > filtered["findings"].as_array().unwrap().len()
+        );
+    }
+    compare(
+        &run,
+        &["project", "info", "--files", "--entry-points", "--plugins"],
+        "project",
+        json!({"view":"info","sections":["files","entry_points","plugins"]}),
+    );
+    compare(
+        &run,
+        &["project", "boundaries"],
+        "project",
+        json!({"view":"info","sections":["boundaries"]}),
+    );
+}
+
+#[test]
 fn changed_files() {
     let run = fixture();
     compare(
@@ -134,22 +169,76 @@ fn inspect() {
 
 #[test]
 fn suppressions() {
-    compare(
-        &fixture(),
-        &["project", "suppressions"],
+    let run = fixture();
+    for file in ["src/a.ts", "src/b.ts"] {
+        std::fs::write(
+            run.root.join(file),
+            "// fallow-ignore-file unused-file\nexport const x = 1;\n",
+        )
+        .unwrap();
+    }
+    let report = compare(
+        &run,
+        &["project", "suppressions", "--file", "src/a.ts"],
         "project",
-        json!({"view":"suppressions"}),
+        json!({"view":"suppressions","files":["src/a.ts"]}),
     );
+    assert_eq!(report["files"].as_array().unwrap().len(), 1);
 }
 
 #[test]
 fn security() {
-    compare(
-        &fixture(),
-        &["security", "--candidates", "--skip-rules", "server-leaks"],
+    let run = fixture();
+    for file in ["src/a.ts", "src/b.ts"] {
+        std::fs::write(
+            run.root.join(file),
+            include_str!("../../../../../../tests/fixtures/security-dangerous-html/src/sink.ts"),
+        )
+        .unwrap();
+    }
+    let full = compare(
+        &run,
+        &[
+            "security",
+            "--candidates",
+            "--gate",
+            "new",
+            "--changed-since",
+            &run.base,
+            "--skip-rules",
+            "server-leaks",
+            "--file",
+            "src/a.ts",
+        ],
         "security",
-        json!({"candidates":true,"skip_rules":["server-leaks"]}),
+        json!({"candidates":true,"gate":"new","changed_since":run.base,"skip_rules":["server-leaks"],"files":["src/a.ts"]}),
     );
+    let counts = compare(
+        &run,
+        &[
+            "security",
+            "--candidates",
+            "--gate",
+            "new",
+            "--changed-since",
+            &run.base,
+            "--skip-rules",
+            "server-leaks",
+            "--file",
+            "src/a.ts",
+            "--summary",
+        ],
+        "security",
+        json!({"candidates":true,"gate":"new","changed_since":run.base,"skip_rules":["server-leaks"],"files":["src/a.ts"],"summary":true}),
+    );
+    assert!(full["summary"]["total_findings"].as_u64().unwrap() > 0);
+    assert_eq!(
+        counts["summary"]["security_findings"],
+        full["summary"]["total_findings"]
+    );
+    assert!(counts.get("findings").is_none());
+    assert_eq!(counts["exit_code"], full["exit_code"]);
+    assert_eq!(counts["gate_outcomes"], full["gate_outcomes"]);
 }
 
 #[test]
@@ -159,11 +248,18 @@ fn fix_preview() {
 
 #[test]
 fn mutation_plan() {
+    let run = fixture();
     compare(
-        &fixture(),
+        &run,
         &["mutation", "--plan", "--all"],
         "mutation",
         json!({"action":"plan","all":true}),
+    );
+    compare(
+        &run,
+        &["mutation", "--plan", "src"],
+        "mutation",
+        json!({"action":"plan","paths":["src"]}),
     );
 }
 
@@ -228,7 +324,7 @@ fn impact_closure() {
         &fixture(),
         &["dead-code", "--impact-closure", "src/a.ts"],
         "inspect",
-        json!({"kind":"impact-closure","path":"src/a.ts"}),
+        json!({"kind":"impact-closure","file":"src/a.ts"}),
     );
 }
 
@@ -282,4 +378,165 @@ fn inspect_symbol() {
         "inspect",
         json!({"kind":"target","target":{"type":"symbol","file":"src/a.ts","export_name":"compute"},"symbol_chain":true}),
     );
+}
+
+#[test]
+fn summary_preserves_counts_and_gate_outcomes() {
+    let run = fixture();
+    std::fs::write(
+        run.root.join("src/index.ts"),
+        "import './a'; import './tiny'; if (process.env.FEATURE_ALPHA) { console.log('on'); }\n",
+    )
+    .unwrap();
+    std::fs::write(run.root.join("src/tiny.ts"), "import './index';\n").unwrap();
+    for (tool, args, mut params) in [
+        ("analyze", vec![], json!({"kind":"combined"})),
+        ("analyze", vec!["dead-code"], json!({"kind":"dead-code"})),
+        (
+            "analyze",
+            vec!["architecture"],
+            json!({"kind":"architecture"}),
+        ),
+        (
+            "analyze",
+            vec!["duplication"],
+            json!({"kind":"duplication"}),
+        ),
+        ("analyze", vec!["health"], json!({"kind":"health"})),
+        ("analyze", vec!["flags"], json!({"kind":"flags"})),
+        (
+            "audit",
+            vec!["audit", "--base", &run.base],
+            json!({"base":run.base}),
+        ),
+        (
+            "audit",
+            vec!["audit", "--brief", "--base", &run.base],
+            json!({"view":"brief","base":run.base}),
+        ),
+    ] {
+        let full = super::cli(&run.root, &args);
+        let count = if params["kind"] == "flags" {
+            &full["total_flags"]
+        } else {
+            &full["summary"]["total_findings"]
+        };
+        assert!(count.as_u64().unwrap() > 0, "{args:?}");
+        params["summary"] = json!(true);
+        let report = compare(
+            &run,
+            &[args.as_slice(), &["--explain", "--summary"]].concat(),
+            tool,
+            params,
+        );
+        for key in [
+            "kind",
+            "summary",
+            "total_flags",
+            "attribution",
+            "base_snapshot_skipped",
+            "skipped",
+            "entry_points",
+            "cascade_hidden",
+            "misplaced_dependencies_hidden",
+            "baseline_deltas",
+            "regression",
+            "large_functions_omitted",
+            "gate_outcomes",
+            "exit_code",
+        ] {
+            assert_eq!(report[key], full[key], "{args:?}: {key}");
+        }
+        assert_summary_fields(&report, &full);
+    }
+}
+
+fn assert_summary_fields(report: &serde_json::Value, full: &serde_json::Value) {
+    for section in ["dead_code", "architecture", "duplication", "health"] {
+        assert_eq!(
+            report[section]["summary"], full[section]["summary"],
+            "{section}"
+        );
+        assert_eq!(
+            report[section]["stats"], full[section]["stats"],
+            "{section}"
+        );
+        assert!(report[section].get("findings").is_none(), "{section}");
+    }
+    for detail in [
+        "findings",
+        "feature_flags",
+        "file_scores",
+        "targets",
+        "clone_families",
+        "near_clone_groups",
+        "triage",
+        "next_steps",
+    ] {
+        assert!(report.get(detail).is_none(), "{detail}");
+    }
+}
+
+#[test]
+fn summary_preserves_group_totals_and_health_score() {
+    let run = fixture();
+    for kind in ["dead-code", "architecture", "duplication", "health"] {
+        let args = [kind, "--group-by", "directory"];
+        let full = super::cli(&run.root, &args);
+        let counts = compare(
+            &run,
+            &[args.as_slice(), &["--summary"]].concat(),
+            "analyze",
+            json!({"kind":kind,"group_by":"directory","summary":true}),
+        );
+        assert_summary_fields(&counts, &full);
+        let groups = full["groups"].as_array().unwrap();
+        let summaries = counts["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), summaries.len(), "{kind}");
+        for (group, summary) in groups.iter().zip(summaries) {
+            for key in [
+                "key",
+                "owners",
+                "total_findings",
+                "stats",
+                "files_analyzed",
+                "functions_above_threshold",
+                "hotspot_count",
+                "health_score",
+                "severity_critical_count",
+                "severity_high_count",
+                "severity_moderate_count",
+            ] {
+                assert_eq!(summary[key], group[key], "{kind}: {key}");
+            }
+            for detail in [
+                "findings",
+                "file_scores",
+                "targets",
+                "hotspots",
+                "large_functions",
+                "clone_families",
+            ] {
+                assert!(summary.get(detail).is_none(), "{kind}: {detail}");
+            }
+        }
+        for key in [
+            "kind",
+            "grouped_by",
+            "summary",
+            "gate_outcomes",
+            "exit_code",
+        ] {
+            assert_eq!(counts[key], full[key], "{kind}: {key}");
+        }
+    }
+    let full = super::cli(&run.root, &["health", "--score"]);
+    let counts = compare(
+        &run,
+        &["health", "--score", "--summary"],
+        "analyze",
+        json!({"kind":"health","score":true,"summary":true}),
+    );
+    assert!(counts["health_score"]["score"].is_number());
+    assert_eq!(counts["health_score"], full["health_score"]);
 }

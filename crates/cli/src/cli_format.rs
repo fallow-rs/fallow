@@ -127,6 +127,11 @@ fn selected_format(cli: &Cli) -> (OutputFormat, bool, bool) {
 }
 
 fn resolve_json_style(cli: &Cli) -> JsonStyle {
+    if cli.summary {
+        return JsonStyle::Summary {
+            pretty: cli.json.pretty,
+        };
+    }
     if cli.json.lean {
         return JsonStyle::Lean(LeanStyle {
             pretty: cli.json.pretty,
@@ -155,6 +160,30 @@ fn lean_table_cap(cli: &Cli) -> Option<usize> {
 
 /// Error text when `--pretty` or `--lean` cannot apply to this run.
 pub fn json_presentation_error(cli: &Cli, fmt: &FormatConfig) -> Option<&'static str> {
+    if cli.summary {
+        if cli.json.lean {
+            return Some(
+                "Choose --summary for counts or --lean for a compact report with findings.",
+            );
+        }
+        let details = match cli.command.as_ref() {
+            Some(Command::Check(args)) => {
+                args.trace.is_some()
+                    || args.trace_file.is_some()
+                    || args.trace_dependency.is_some()
+                    || args.impact_closure.is_some()
+                    || args.symbol_impact.is_some()
+            }
+            Some(Command::Duplication(args)) => args.trace.is_some(),
+            Some(Command::Audit(args)) => {
+                args.walkthrough_guide || args.walkthrough_file.is_some() || args.walkthrough
+            }
+            _ => false,
+        };
+        if details {
+            return Some("Remove --summary to get a trace or walkthrough.");
+        }
+    }
     if cli.json.pretty && !fmt.payload_is_json && cli.json_file.is_none() {
         return Some(
             "--pretty requires JSON output. Use --format json --pretty or --json-file, or remove --pretty.",

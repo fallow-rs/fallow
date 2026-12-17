@@ -44,12 +44,7 @@ pub(super) async fn call<P: Send + 'static>(
             }
         }
         Ok(mut value) => {
-            if super::REPORT_ONLY
-                .try_with(|enabled| *enabled)
-                .unwrap_or(false)
-            {
-                super::apply_report_only(&mut value);
-            }
+            let _ = super::PRESENTATION.try_with(|options| options.apply(&mut value));
             api_runtime::json_success_with_limit(name, &value, super::output_limit(limit))
         }
         Err(error) => CallToolResult::error(vec![ContentBlock::text(

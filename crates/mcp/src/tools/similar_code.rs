@@ -53,7 +53,7 @@ fn run_find_similar_code_report(
         threshold: params.threshold,
         min_lines: params.min_lines,
         top: params.top,
-        files: params.paths.iter().flatten().map(Into::into).collect(),
+        files: params.files.iter().flatten().map(Into::into).collect(),
         adapter_provider_path: None,
     };
     fallow_output::serialize_similar_code_json_output(fallow_similar::run_similar_code(&opts)?)
@@ -194,12 +194,12 @@ fn validate_find_similar_code(params: &FindSimilarCodeParams) -> Result<(), Stri
     }
 
     if params
-        .paths
+        .files
         .iter()
         .flatten()
         .any(|path| path.trim().is_empty())
     {
-        return Err(validation_error_body("paths entries must not be empty"));
+        return Err(validation_error_body("Entries in files must not be empty"));
     }
     Ok(())
 }
@@ -233,8 +233,8 @@ pub fn build_find_similar_code_args(params: &FindSimilarCodeParams) -> Result<Ve
         "--changed-workspaces",
         params.changed_workspaces.as_deref(),
     );
-    if let Some(paths) = &params.paths {
-        for path in paths {
+    if let Some(files) = &params.files {
+        for path in files {
             args.extend(["--file".to_owned(), path.clone()]);
         }
     }

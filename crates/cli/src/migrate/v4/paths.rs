@@ -150,7 +150,6 @@ pub fn decision_option(name: &str) -> bool {
                 | "--no-production"
                 | "--explain"
                 | "--explain-skipped"
-                | "--summary"
                 | "--ci"
                 | "--fail-on-findings"
                 | "--report-only"

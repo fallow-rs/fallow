@@ -131,7 +131,7 @@ const tasks = [
     "file impact",
     "What is the transitive impact of changing src/utils.ts? Get the impact closure.",
     ["impact_closure", { path: utils }],
-    ["inspect", { kind: "impact-closure", path: utils }],
+    ["inspect", { kind: "impact-closure", file: utils }],
     traceWith("seed"),
   ),
   task(
@@ -180,7 +180,7 @@ const tasks = [
     "entry points",
     "List the project entry points.",
     ["project_info", { entry_points: true }],
-    ["project", { view: "info", entry_points: true }],
+    ["project", { view: "info", sections: ["entry_points"] }],
     (r) => "entry_point_count" in r && "entry_points" in r,
   ),
   task(

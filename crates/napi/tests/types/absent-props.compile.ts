@@ -16,7 +16,32 @@ async function consume() {
       void reason;
     }
   }
-  const combined: "combined" = (await analyze()).kind;
+  const counts = await analyze({ kind: "dead-code", summary: true });
+  const total: number = counts.summary.total_findings;
+  // @ts-expect-error A summary omits the findings array.
+  void counts.findings.length;
+  const grouped = await analyze({ kind: "dead-code", groupBy: "directory", summary: true });
+  const emptyGroups: typeof grouped.groups = [];
+  void emptyGroups;
+  for (const group of grouped.groups) {
+    const count: number = group.total_findings;
+    // @ts-expect-error A group in a summary has no individual findings.
+    void [count, group.findings];
+  }
+  const flags = await analyze({ kind: "flags", summary: true });
+  const flagCount: number = flags.total_flags;
+  const auditCounts = await audit({ summary: true });
+  const introduced: number = auditCounts.attribution.dead_code_introduced;
+  // @ts-expect-error Audit summaries omit the rows but keep attribution counts.
+  void auditCounts.dead_code?.findings;
+  void [total, flagCount, auditCounts.verdict, introduced];
+  const combinedReport = await analyze();
+  const combined: "combined" = combinedReport.kind;
+  void combinedReport.health?.findings;
+  const combinedCounts = await analyze({ summary: true });
+  void combinedCounts.health?.health_score?.score;
+  // @ts-expect-error A section in a combined summary omits its findings.
+  void combinedCounts.health?.findings;
   const review: "audit" = (await audit({ onlyAnalyses: ["dead-code"] })).kind;
   const brief = await audit({ view: "brief" });
   const { files, exit_code, type_aware } = await guard({ files: ["src/main.ts"] });

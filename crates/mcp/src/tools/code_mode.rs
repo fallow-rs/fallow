@@ -1043,8 +1043,8 @@ fn dispatch_host_call(
         return Err(CANCELLED_BY_CLIENT.to_string());
     }
     if let Some(mut value) = run_api_tool_with_deadline(tool, params.clone(), deadline, request)? {
-        if params["report_only"] == true {
-            super::apply_report_only(&mut value);
+        if let Some(args) = params.as_object() {
+            super::Presentation::from_args(args).apply(&mut value);
         }
         return Ok(serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string()));
     }
@@ -1432,9 +1432,9 @@ mod tests {
 
     #[test]
     fn default_root_is_injected_into_object_params() {
-        let params = merge_default_root(r#"{"files":true}"#, Some("/tmp/project")).unwrap();
+        let params = merge_default_root(r#"{"sections":["files"]}"#, Some("/tmp/project")).unwrap();
         assert_eq!(params["root"], "/tmp/project");
-        assert_eq!(params["files"], true);
+        assert_eq!(params["sections"][0], "files");
     }
 
     #[test]
@@ -1458,13 +1458,13 @@ mod tests {
 
     #[test]
     fn function_expression_is_preserved() {
-        let source = user_source("({ fallow }) => fallow.project({ files: true })");
-        assert!(source.contains("({ fallow }) => fallow.project({ files: true })"));
+        let source = user_source("({ fallow }) => fallow.project({ sections: ['files'] })");
+        assert!(source.contains("({ fallow }) => fallow.project({ sections: ['files'] })"));
     }
 
     #[test]
     fn async_snippets_are_rejected_explicitly() {
-        let source = user_source("async ({ fallow }) => fallow.project({ files: true })");
+        let source = user_source("async ({ fallow }) => fallow.project({ sections: ['files'] })");
         assert!(source.contains("async Code Mode snippets are not supported"));
     }
 
@@ -1735,7 +1735,7 @@ mod tests {
         let output = execute_code_mode_off_rust(
             "/definitely/not/fallow".to_string(),
             CodeExecuteParams {
-                code: "return fallow.project({ files: true, no_cache: true });".to_string(),
+                code: "return fallow.project({ sections: ['files'], no_cache: true });".to_string(),
                 root: Some(temp.path().display().to_string()),
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(200_000),
@@ -3419,7 +3419,7 @@ mod tests {
                 PendingHostCall {
                     key: "second".to_string(),
                     tool: CodeModeTool::ProjectInfo,
-                    params: serde_json::json!({ "files": true }),
+                    params: serde_json::json!({ "sections": ["files"] }),
                 },
             ],
         );

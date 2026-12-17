@@ -27,7 +27,10 @@ pub fn print_audit_report(
     // The file of `--json-file` is the complete report, as `--format json`
     // is, so it is written before `--quiet` filters the result.
     crate::json_file::write(|style| super::print_audit_json(result, style));
-    if opts.flags.contains(AuditFlags::QUIET) && quiet_filters_format(opts.output) {
+    if opts.flags.contains(AuditFlags::QUIET)
+        && quiet_filters_format(opts.output)
+        && !matches!(json_style, crate::json_style::JsonStyle::Summary { .. })
+    {
         retain_actionable(result);
     }
     super::print_audit_result_with_style(

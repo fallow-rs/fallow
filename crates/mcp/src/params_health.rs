@@ -180,9 +180,6 @@ pub struct HealthParams {
     /// "medium" (balanced, default), "high" (thorough, includes all heuristics).
     pub effort: Option<String>,
 
-    /// Include a natural-language summary of findings alongside the structured JSON output.
-    pub summary: Option<bool>,
-
     /// Path to coverage data for accurate per-function CRAP scores: an Istanbul
     /// map (coverage-final.json), a directory containing one, a raw V8 coverage
     /// directory (`NODE_V8_COVERAGE`), or a single V8 coverage JSON file.

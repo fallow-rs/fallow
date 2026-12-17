@@ -572,6 +572,9 @@ pub(super) fn run_api_tool(
         && let Some(group) = crate::routes::group(tool.name())
     {
         args.remove(group.key);
+        if tool.name() != "security" {
+            args.remove("summary");
+        }
     }
     api_route(tool).map_or(Ok(None), |route| route(params, cancellation))
 }
@@ -1138,8 +1141,8 @@ mod merge_default_root_tests {
 
     #[test]
     fn merge_default_root_no_default_leaves_params_unchanged() {
-        let params = merge_default_root(r#"{"files":true}"#, None).unwrap();
-        assert_eq!(params["files"], true);
+        let params = merge_default_root(r#"{"sections":["files"]}"#, None).unwrap();
+        assert_eq!(params["sections"][0], "files");
         assert!(params.get("root").is_none());
     }
 

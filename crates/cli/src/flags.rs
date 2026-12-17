@@ -701,6 +701,17 @@ fn print_flags_result(input: FlagsRenderInput<'_>) {
         retirement,
     } = input;
     match opts.output {
+        OutputFormat::Human
+            if matches!(
+                opts.json_style,
+                crate::json_style::JsonStyle::Summary { .. }
+            ) =>
+        {
+            outln!("Feature flags: {}", flags.len());
+            if let Some(report) = retirement {
+                outln!("Retirement candidates: {}", report.summary.candidates);
+            }
+        }
         OutputFormat::Human => {
             print_flags_human(flags, config, elapsed, opts.quiet, files_scanned);
             if let (Some(report), Some(args)) = (retirement, &opts.retirement) {
