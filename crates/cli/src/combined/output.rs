@@ -101,24 +101,30 @@ fn print_section_ignore_list_notes(
     duplication_result: Option<&DuplicationResult>,
     health_result: Option<&HealthResult>,
 ) {
+    let quiet = opts.flags.contains(CombinedFlags::QUIET);
+    if quiet || report::config_pattern_text::section_document_carries(opts.output) {
+        return;
+    }
+    let duplication_diagnostics =
+        duplication_result.map_or(&[][..], |result| result.workspace_diagnostics.as_slice());
+    let health_diagnostics =
+        health_result.map_or(&[][..], |result| result.workspace_diagnostics.as_slice());
+    if duplication_diagnostics.is_empty() && health_diagnostics.is_empty() {
+        return;
+    }
     let stated = check_result.map_or(&[][..], |check| check.workspace_diagnostics.as_slice());
-    let sections: Vec<fallow_config::WorkspaceDiagnostic> = duplication_result
-        .map(|result| result.workspace_diagnostics.as_slice())
-        .into_iter()
-        .chain(health_result.map(|result| result.workspace_diagnostics.as_slice()))
-        .flatten()
-        .filter(|diagnostic| {
-            !stated
-                .iter()
-                .any(|own| own.kind == diagnostic.kind && own.path == diagnostic.path)
-        })
+    let stated_keys: rustc_hash::FxHashSet<(&fallow_config::WorkspaceDiagnosticKind, &Path)> =
+        stated
+            .iter()
+            .map(|own| (&own.kind, own.path.as_path()))
+            .collect();
+    let sections: Vec<fallow_config::WorkspaceDiagnostic> = duplication_diagnostics
+        .iter()
+        .chain(health_diagnostics)
+        .filter(|diagnostic| !stated_keys.contains(&(&diagnostic.kind, diagnostic.path.as_path())))
         .cloned()
         .collect();
-    report::config_pattern_text::print_section_stderr_notes(
-        &sections,
-        opts.output,
-        opts.flags.contains(CombinedFlags::QUIET),
-    );
+    report::config_pattern_text::print_section_stderr_notes(&sections, opts.output, quiet);
 }
 
 /// Human section printers already emit these baseline diagnostics.
