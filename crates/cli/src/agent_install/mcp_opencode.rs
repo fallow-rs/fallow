@@ -14,9 +14,7 @@ use super::{
 };
 use crate::state_file::read_optional_text;
 
-pub(super) fn parse_opencode_command_array(
-    entry: &serde_json::Value,
-) -> Option<(String, Vec<String>)> {
+fn parse_opencode_command_array(entry: &serde_json::Value) -> Option<(String, Vec<String>)> {
     let items = entry.as_object()?.get("command")?.as_array()?;
     let (first, rest) = items.split_first()?;
     let command = first.as_str()?.to_owned();
@@ -27,7 +25,7 @@ pub(super) fn parse_opencode_command_array(
     Some((command, args))
 }
 
-pub(super) fn opencode_entry_is_fallow_shape(entry: &serde_json::Value) -> bool {
+fn opencode_entry_is_fallow_shape(entry: &serde_json::Value) -> bool {
     let Some(object) = entry.as_object() else {
         return false;
     };
