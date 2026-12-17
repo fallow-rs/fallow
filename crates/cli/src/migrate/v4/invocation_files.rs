@@ -1204,11 +1204,7 @@ fn gitlab_document(
         mode,
     );
     let shared = referenced(source, "FALLOW_ARGS");
-    let defaults = root
-        .get("variables")
-        .map(|vars| mapping_lines(source, vars))
-        .unwrap_or_default();
-    let selections = wrapper_args::shared_selection(&lines, &defaults, &groups.inputs);
+    let selections = wrapper_args::shared_selection(source, root, &lines, &groups.inputs);
     for (indices, shared_selection) in groups.inputs.into_iter().zip(selections) {
         let usage = shared_args.and_then(|args| {
             indices

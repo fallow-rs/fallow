@@ -31,6 +31,7 @@ pub(super) fn target(tokens: &[Token<'_>]) -> Option<Target> {
             | "rule-pack",
             Some((pos, name)),
         )
+        | ("trace", Some((pos, name @ "error")))
         | ("security", Some((pos, name @ ("blind-spots" | "survivors"))))
         | (
             "similar-code",

@@ -1,7 +1,10 @@
 //! Extra CLI arguments in a GitHub Action step or GitLab variables mapping.
 
 use super::super::{analysis_selection::selector, invocations};
-use super::{CommandMode, Note, dynamic_value, key_line, render};
+use super::{
+    CommandMode, Note, dynamic_value, key_line, mapping_lines, render, support::yaml::YamlNode,
+};
+use rustc_hash::FxHashSet;
 
 fn can_rewrite(
     args: &str,
@@ -50,6 +53,7 @@ fn can_rewrite(
                     | "--no-type-aware"
                     | "--type-aware-require"
                     | "--type-aware-project"
+                    | "--no-findings-gate"
                     | "--no-package-baselines"
                     | "--explain"
             )
@@ -140,13 +144,57 @@ fn has_selector(lines: &[String], indices: &[usize]) -> bool {
         .any(|key| selector_source(&key).is_some())
 }
 
-/// Pipeline settings can be used by jobs with different commands. A job
-/// overrides a default selector only in the same variable, not in extra args.
+/// A parent can supply an audit view or an additional selector. Leave
+/// settings shared through templates and their children for manual review.
+fn template_lines(source: &str, root: YamlNode<'_>) -> FxHashSet<usize> {
+    let mut shared = FxHashSet::default();
+    let Some(jobs) = root.as_mapping() else {
+        return shared;
+    };
+    let mut parents = FxHashSet::default();
+    for parent in jobs.values().filter_map(|job| job.get("extends")) {
+        if let Some(items) = parent.as_sequence() {
+            parents.extend(items.filter_map(|item| item.as_str()));
+        } else if let Some(name) = parent.as_str() {
+            parents.insert(name);
+        }
+    }
+    for (key, job) in jobs.iter() {
+        let name = key.as_str().unwrap_or_default();
+        if (name.starts_with('.') || parents.contains(name) || job.get("extends").is_some())
+            && let Some(vars) = job.get("variables")
+        {
+            shared.extend(mapping_lines(source, vars));
+        }
+    }
+    shared
+}
+
+fn inherits_selector(lines: &[String], defaults: &[usize], group: &[usize]) -> bool {
+    for key in defaults.iter().filter_map(|&i| key_line(&lines[i])) {
+        let Some(source) = selector_source(&key) else {
+            continue;
+        };
+        let mut local = group.iter().filter_map(|&i| key_line(&lines[i]));
+        if !local.any(|input| key.key == input.key || selector_flag(input.key) == Some(source)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Compute inheritance before renaming any keys or clearing job overrides.
 pub(super) fn shared_selection(
+    source: &str,
+    root: YamlNode<'_>,
     lines: &[String],
-    defaults: &[usize],
     groups: &[Vec<usize>],
 ) -> Vec<bool> {
+    let templates = template_lines(source, root);
+    let defaults = root
+        .get("variables")
+        .map(|vars| mapping_lines(source, vars))
+        .unwrap_or_default();
     let any_selector = groups.iter().any(|group| has_selector(lines, group));
     groups
         .iter()
@@ -154,19 +202,8 @@ pub(super) fn shared_selection(
             if defaults.first().is_some_and(|index| group.contains(index)) {
                 return any_selector;
             }
-            defaults
-                .iter()
-                .filter_map(|&i| key_line(&lines[i]))
-                .any(|key| {
-                    selector_source(&key).is_some_and(|source| {
-                        !group
-                            .iter()
-                            .filter_map(|&i| key_line(&lines[i]))
-                            .any(|local| {
-                                key.key == local.key || selector_flag(local.key) == Some(source)
-                            })
-                    })
-                })
+            group.iter().any(|line| templates.contains(line))
+                || inherits_selector(lines, &defaults, group)
         })
         .collect()
 }

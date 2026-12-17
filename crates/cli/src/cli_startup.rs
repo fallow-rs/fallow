@@ -355,7 +355,7 @@ fn command_token(args: impl IntoIterator<Item = String>) -> Option<(String, bool
             break;
         }
         if arg.starts_with('-') {
-            skip_next = global_flag_consumes_next(&arg);
+            skip_next = arg == "--for" || global_flag_consumes_next(&arg);
             continue;
         }
         return if arg == "help" {
@@ -496,6 +496,7 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
             }
         }
         let command = match (view.new, child.as_deref()) {
+            ("project workspaces", _) if name == "workspaces" => "workspaces",
             ("project impact", Some("statusline")) => "project impact statusline",
             ("config rule-pack", Some("test")) => "config rule-pack test",
             ("config baselines", Some("prune")) => "config baselines prune",
@@ -1765,6 +1766,11 @@ mod tests {
                 "project info --affected-tests --base HEAD --workspace app",
             ),
             ("dupes --type-aware-require complete", "duplication"),
+            ("workspaces --no-findings-gate", "project workspaces"),
+            (
+                "config --resolved --for dead-code --type-aware --production",
+                "config show --resolved --for dead-code --type-aware --production",
+            ),
             (
                 "baselines prune --only dupes --type-aware",
                 "config baselines prune --only-analyses duplication",

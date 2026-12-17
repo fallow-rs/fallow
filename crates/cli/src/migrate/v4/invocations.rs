@@ -339,6 +339,20 @@ const SUBCOMMANDS: &[&str] = &[
     "watch",
     "init",
     "migrate",
+    "ci",
+    "cloud",
+    "coverage",
+    "doctor",
+    "feedback",
+    "guard",
+    "license",
+    "mutation",
+    "report",
+    "schema",
+    "similar-code",
+    "telemetry",
+    "trace",
+    "viz",
 ];
 
 /// One text change: replace `start..end` with `text`.
@@ -536,7 +550,7 @@ fn unsupported_decision_option<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
     let mut args = tokens.iter();
     while let Some(arg) = args.next() {
         let flag = arg.text.split('=').next().unwrap_or_default();
-        if flag != "--summary" && !paths::decision_option(flag) {
+        if !matches!(flag, "--summary" | "--no-findings-gate") && !paths::decision_option(flag) {
             return Some(arg.text);
         }
         if takes_value(arg.text) || arg.text == "--max-decisions" {
@@ -620,7 +634,7 @@ fn summary_action(tokens: &[Token<'_>]) -> SummaryAction {
     if !tokens.iter().any(|token| token.text == "--summary") {
         return SummaryAction::Keep;
     }
-    let command = first_word(tokens).map(|i| tokens[i].text);
+    let command = first_subcommand(tokens).map(|i| tokens[i].text);
     let grouped = tokens
         .iter()
         .any(|token| token.text == "--group-by" || token.text.starts_with("--group-by="));
@@ -832,7 +846,7 @@ fn takes_value(word: &str) -> bool {
     use clap::CommandFactory as _;
     static OPTIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     // These v3 options take a value even when the current CLI rejects them.
-    if matches!(word, "--only" | "--skip") {
+    if matches!(word, "--only" | "--skip" | "--for") {
         return true;
     }
     if !word.starts_with('-') || word.contains('=') {

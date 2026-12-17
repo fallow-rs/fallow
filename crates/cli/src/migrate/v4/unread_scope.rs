@@ -150,6 +150,82 @@ const REPORTS: &[(Report, &[&str])] = &[
     ),
 ];
 
+/// Commands with the same analysis options can have different gate rules.
+/// In particular, version 3 accepted the gate on `workspaces` but rejected
+/// it on `list --workspaces` and its alias `project workspaces`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    pub report: Report,
+    findings_gate: Option<Migration>,
+}
+
+impl Options {
+    pub fn from_command(command: &str, has: impl Fn(&str) -> bool) -> Option<Self> {
+        let report = Report::from_command(command, &has)?;
+        let findings_gate = match command {
+            "workspaces" | "trace-error" | "trace error" | "decision-surface" => {
+                Some(Migration::Remove)
+            }
+            "audit" if has("--decisions") => Some(Migration::Remove),
+            "list" if has("--workspaces") => Some(Migration::Manual(
+                "Version 3 already rejected --no-findings-gate on list --workspaces. Check the intended gate before changing the command.",
+            )),
+            _ if matches!(
+                report,
+                Report::Fix
+                    | Report::Watch
+                    | Report::Suppressions
+                    | Report::Prune
+                    | Report::Render
+                    | Report::Mutation
+                    | Report::VerifyTests
+                    | Report::MutationArtifact
+            ) =>
+            {
+                Some(Migration::Remove)
+            }
+            _ if accepted_without_gate(command) => Some(Migration::Remove),
+            _ => None,
+        };
+        Some(Self {
+            report,
+            findings_gate,
+        })
+    }
+
+    pub fn classify(self, option: &str) -> Option<Migration> {
+        if option == "--no-findings-gate" {
+            return self.findings_gate;
+        }
+        self.report.classify(option)
+    }
+}
+
+fn accepted_without_gate(command: &str) -> bool {
+    if matches!(command, "impact statusline" | "project impact statusline") {
+        return false;
+    }
+    let path = command
+        .strip_prefix("project ")
+        .or_else(|| command.strip_prefix("setup "))
+        .or_else(|| command.strip_prefix("config "))
+        .unwrap_or(command);
+    matches!(
+        path.split_whitespace().next(),
+        Some(
+            "impact"
+                | "rule-pack"
+                | "agent"
+                | "type-aware"
+                | "telemetry"
+                | "recommend"
+                | "feedback"
+                | "guard"
+                | "viz"
+        )
+    )
+}
+
 impl Report {
     pub fn from_command(command: &str, has: impl Fn(&str) -> bool) -> Option<Self> {
         match command {

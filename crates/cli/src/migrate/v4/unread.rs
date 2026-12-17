@@ -6,8 +6,8 @@ mod scope;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
-    Scope(scope::Report),
-    WithoutReader(scope::Report),
+    Scope(scope::Options),
+    WithoutReader(scope::Options),
     Security,
     Duplication,
     Info,
@@ -58,7 +58,7 @@ impl Target {
             "security" => Some(Self::Security),
             "duplication" | "dupes" if !has("--trace") => Some(Self::Duplication),
             "list" if has("--boundaries") || has("--workspaces") => {
-                scope::Report::from_command(command, has).map(Self::Scope)
+                scope::Options::from_command(command, has).map(Self::Scope)
             }
             "list" | "project info" if has("--entry-weight") => Some(Self::EntryWeight),
             "list" | "project info" if has("--affected-tests") => Some(Self::AffectedTests),
@@ -66,7 +66,7 @@ impl Target {
             "inspect" if has("--symbol") => Some(Self::InspectSymbol),
             "inspect" if has("--file") => Some(Self::InspectFile),
             "dead-code" | "check" if has("--impact-closure") => Some(Self::ImpactClosure),
-            _ => scope::Report::from_command(command, has).map(Self::Scope),
+            _ => scope::Options::from_command(command, has).map(Self::Scope),
         }
     }
 
@@ -95,7 +95,13 @@ impl Target {
         use Migration::{Manual, QuietTrace, SplitGate};
         use Target::{AffectedTests, ImpactClosure};
         match (self, option) {
-            (Self::WithoutReader(scope::Report::Analysis), "--type-aware-project") => None,
+            (
+                Self::WithoutReader(scope::Options {
+                    report: scope::Report::Analysis,
+                    ..
+                }),
+                "--type-aware-project",
+            ) => None,
             (
                 Self::WithoutReader(_),
                 "--type-aware"
