@@ -625,10 +625,10 @@ pub fn discover_config_files<'a>(
     }
     struct ExpandedPluginPatterns<'p> {
         plugin: &'p dyn Plugin,
-        patterns: Vec<(String, bool)>,
+        patterns: Vec<(String, bool, CompiledConfigPattern)>,
     }
-    // Filter and brace-expand each plugin's patterns once instead of repeating
-    // the expansion for every workspace root.
+    // Filter, brace-expand, and pre-compile each plugin's patterns once
+    // instead of repeating glob compilation for every workspace root.
     let expanded_by_plugin: Vec<ExpandedPluginPatterns<'a>> = config_matchers
         .iter()
         .filter_map(|(plugin, _)| {
@@ -639,7 +639,12 @@ pub fn discover_config_files<'a>(
                 }
                 for alt in expand_brace_pattern(pat) {
                     let needs_fs = pattern_needs_filesystem(&alt);
-                    patterns.push((alt, needs_fs));
+                    let compiled = if candidate_index.is_some() && !needs_fs {
+                        compile_config_pattern(&alt)
+                    } else {
+                        CompiledConfigPattern::Empty
+                    };
+                    patterns.push((alt, needs_fs, compiled));
                 }
             }
             (!patterns.is_empty()).then_some(ExpandedPluginPatterns {
@@ -649,25 +654,25 @@ pub fn discover_config_files<'a>(
         })
         .collect();
 
-    let mut pending: Vec<(&'a dyn Plugin, &Path, &str, bool)> = Vec::new();
+    let mut pending: Vec<(&'a dyn Plugin, &Path, &str, bool, &CompiledConfigPattern)> = Vec::new();
     for entry in &expanded_by_plugin {
         for root in roots {
-            for (expanded, needs_fs) in &entry.patterns {
-                pending.push((entry.plugin, *root, expanded.as_str(), *needs_fs));
+            for (expanded, needs_fs, compiled) in &entry.patterns {
+                pending.push((entry.plugin, *root, expanded.as_str(), *needs_fs, compiled));
             }
         }
     }
 
     let hits: Vec<(PathBuf, &'a dyn Plugin)> = pending
         .par_iter()
-        .flat_map_iter(|&(plugin, root, expanded, needs_fs)| {
+        .flat_map_iter(|&(plugin, root, expanded, needs_fs, compiled)| {
             let paths = match candidate_index {
                 // A pattern under a non-allowlisted hidden directory
                 // (e.g. `.config/prisma.ts`) is never descended by the
                 // discovery walk, so it cannot be in the in-memory
                 // index; probe the filesystem for those few patterns
                 // even on the fast path so they stay discoverable.
-                Some(index) if !needs_fs => match_pattern_in_index(root, expanded, index),
+                Some(index) if !needs_fs => match_compiled_pattern_in_index(root, compiled, index),
                 _ => discover_pattern_matches(root, expanded),
             };
             paths
@@ -733,40 +738,87 @@ fn is_default_ignored_directory(name: &str) -> bool {
         })
 }
 
+enum CompiledConfigPattern {
+    ExactRoot(String),
+    ExactNested(String),
+    DirGlob {
+        parent: Option<String>,
+        matcher: fallow_config::PathMatcher,
+    },
+    Empty,
+}
+
+fn compile_config_pattern(mut pattern: &str) -> CompiledConfigPattern {
+    while pattern_has_glob(pattern) {
+        let Some(stripped) = pattern.strip_prefix("**/") else {
+            break;
+        };
+        pattern = stripped;
+    }
+
+    if !pattern_has_glob(pattern) {
+        return if pattern.contains('/') {
+            CompiledConfigPattern::ExactNested(pattern.to_owned())
+        } else {
+            CompiledConfigPattern::ExactRoot(pattern.to_owned())
+        };
+    }
+
+    let (parent, file_pattern) = match pattern.rsplit_once('/') {
+        Some((parent, file_pattern)) if !pattern_has_glob(parent) => {
+            (Some(parent.to_owned()), file_pattern)
+        }
+        Some(_) => return CompiledConfigPattern::Empty,
+        None => (None, pattern),
+    };
+
+    let compiled = globset::Glob::new(file_pattern).ok();
+    let Some(matcher) = compiled.and_then(|g| fallow_config::try_compile_matcher(&g).ok()) else {
+        return CompiledConfigPattern::Empty;
+    };
+    CompiledConfigPattern::DirGlob { parent, matcher }
+}
+
+fn match_compiled_pattern_in_index(
+    root: &Path,
+    compiled: &CompiledConfigPattern,
+    index: &ConfigCandidateIndex,
+) -> Vec<PathBuf> {
+    match compiled {
+        CompiledConfigPattern::ExactRoot(file_name) => {
+            if index.dir_contains(root, OsStr::new(file_name)) {
+                vec![root.join(file_name)]
+            } else {
+                Vec::new()
+            }
+        }
+        CompiledConfigPattern::ExactNested(rel) => {
+            let path = root.join(rel);
+            match (path.parent(), path.file_name()) {
+                (Some(dir), Some(name)) if index.dir_contains(dir, name) => vec![path],
+                _ => Vec::new(),
+            }
+        }
+        CompiledConfigPattern::DirGlob { parent, matcher } => match parent {
+            Some(parent) => index.glob_matches_in_dir(&root.join(parent), matcher),
+            None => index.glob_matches_in_dir(root, matcher),
+        },
+        CompiledConfigPattern::Empty => Vec::new(),
+    }
+}
+
 /// In-memory equivalent of [`discover_pattern_matches`], resolving `pattern`
 /// against `index` instead of the filesystem. Mirrors that function's structure
 /// arm-for-arm (plain path, `**/` strip, parent/glob split) so the two produce
 /// identical hits for any file the index contains.
+#[cfg_attr(not(test), expect(dead_code, reason = "used by unit tests"))]
 fn match_pattern_in_index(
     root: &Path,
     pattern: &str,
     index: &ConfigCandidateIndex,
 ) -> Vec<PathBuf> {
-    if !pattern_has_glob(pattern) {
-        let path = root.join(pattern);
-        return match (path.parent(), path.file_name()) {
-            (Some(dir), Some(name)) if index.dir_contains(dir, name) => vec![path],
-            _ => Vec::new(),
-        };
-    }
-
-    if let Some(stripped) = pattern.strip_prefix("**/") {
-        return match_pattern_in_index(root, stripped, index);
-    }
-
-    let (dir, file_pattern) = match pattern.rsplit_once('/') {
-        Some((parent, file_pattern)) if !pattern_has_glob(parent) => {
-            (root.join(parent), file_pattern)
-        }
-        Some(_) => return Vec::new(),
-        None => (root.to_path_buf(), pattern),
-    };
-
-    let compiled = globset::Glob::new(file_pattern).ok();
-    let Some(matcher) = compiled.and_then(|g| fallow_config::try_compile_matcher(&g).ok()) else {
-        return Vec::new();
-    };
-    index.glob_matches_in_dir(&dir, &matcher)
+    let compiled = compile_config_pattern(pattern);
+    match_compiled_pattern_in_index(root, &compiled, index)
 }
 
 fn discover_pattern_matches(root: &Path, pattern: &str) -> Vec<PathBuf> {

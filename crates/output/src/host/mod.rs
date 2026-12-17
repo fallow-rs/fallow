@@ -64,11 +64,8 @@ pub fn emit_report_json(
     kind: &str,
     style: JsonStyle,
 ) -> std::process::ExitCode {
-    match style.serialize(value) {
-        Ok(json) => {
-            sink::outln!("{json}");
-            std::process::ExitCode::SUCCESS
-        }
+    match sink::write_streamed_line(|writer| style.write_value(writer, value.clone())) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => error_emit::emit_input_error_with_style(
             &format!("failed to serialize {kind} output: {e}"),
             OutputFormat::Json,

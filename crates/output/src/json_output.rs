@@ -235,6 +235,22 @@ pub fn check_render_model(
     serde_json::to_value(check_document(input, false))
 }
 
+/// Stream a complete flat JSON report directly to `writer` without building
+/// an intermediate `serde_json::Value` tree.
+///
+/// # Errors
+///
+/// Returns a serde error if any part of the report cannot serialize or writing
+/// fails.
+pub fn write_check_json<W: io::Write>(
+    writer: W,
+    input: CheckJsonOutputInput<'_>,
+    pretty: bool,
+    lean: bool,
+) -> Result<(), serde_json::Error> {
+    crate::wire_stream::write_check_wire_json(writer, input, pretty, lean)
+}
+
 /// Render a complete flat JSON report before the CLI writes to its sink.
 ///
 /// # Errors
@@ -245,12 +261,9 @@ pub fn render_check_json(
     pretty: bool,
     lean: bool,
 ) -> Result<String, serde_json::Error> {
-    let document = crate::wire::into_report(serde_json::to_value(check_document(input, lean))?);
-    if pretty {
-        serde_json::to_string_pretty(&document)
-    } else {
-        serde_json::to_string(&document)
-    }
+    let mut buf = Vec::with_capacity(64 * 1024);
+    write_check_json(&mut buf, input, pretty, lean)?;
+    String::from_utf8(buf).map_err(serde::ser::Error::custom)
 }
 
 /// Build a dead-code JSON payload without adding a root envelope.
@@ -378,16 +391,10 @@ pub fn duplication_with_payload_render_model<M: CloneMetadata>(
 pub fn write_duplication_json_with_payload<M: CloneMetadata, W: io::Write>(
     writer: W,
     input: DuplicationJsonOutputInput<'_>,
-    mut payload: DuplicationReportPayload<M>,
+    payload: DuplicationReportPayload<M>,
     pretty: bool,
 ) -> Result<(), serde_json::Error> {
-    if !input.include_fragments {
-        payload.strip_fragments();
-    }
-    let root_prefix = format!("{}/", input.root.display());
-    let run_id = input.telemetry_analysis_run_id;
-    let envelope = build_duplication_json_envelope(input, payload);
-    crate::write_duplication_json_output(writer, envelope, run_id, &root_prefix, pretty)
+    crate::wire_stream::write_duplication_wire_json(writer, input, payload, pretty)
 }
 
 fn build_duplication_json_envelope<M: CloneMetadata>(
@@ -512,6 +519,10 @@ fn check_document(input: CheckJsonOutputInput<'_>, lean: bool) -> impl serde::Se
 }
 
 impl CheckJsonExtraOutputs {
+    pub(crate) fn apply_to<R>(self, output: &mut CheckOutput<R>) {
+        self.apply(output);
+    }
+
     fn apply<R>(self, output: &mut CheckOutput<R>) {
         output.baseline_deltas = self.baseline_deltas;
         output.baseline = self.baseline;

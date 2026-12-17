@@ -81,6 +81,27 @@ pub struct CombinedJsonOutputInput<'a, M: CloneMetadata> {
     pub skipped: Vec<crate::SkippedAnalysis>,
 }
 
+/// Stream bare combined JSON directly to `writer` without cloning analysis
+/// results or building intermediate `serde_json::Value` trees.
+///
+/// # Errors
+///
+/// Returns a serde error when any typed section cannot serialize or writing
+/// fails.
+pub fn write_combined_json<M: CloneMetadata, W: std::io::Write>(
+    writer: W,
+    input: CombinedJsonOutputInput<'_, M>,
+    duplication_baseline_staleness: Option<&crate::BaselineStaleness>,
+    pretty: bool,
+) -> Result<(), serde_json::Error> {
+    crate::wire_stream::write_combined_wire_json(
+        writer,
+        input,
+        duplication_baseline_staleness,
+        pretty,
+    )
+}
+
 /// Build and serialize bare combined JSON through the API output boundary.
 ///
 /// # Errors
@@ -524,5 +545,58 @@ mod tests {
             output["workspace_diagnostics"][0]["path"],
             "pnpm-workspace.yaml"
         );
+    }
+
+    #[test]
+    fn streaming_combined_json_matches_wire_projection_byte_for_byte() {
+        use fallow_types::output_dead_code::UnusedFileFinding;
+        use fallow_types::results::{AnalysisResults, UnusedFile};
+        let root = std::path::Path::new("/project");
+        let mut results = AnalysisResults::default();
+        results
+            .unused_files
+            .push(UnusedFileFinding::with_actions(UnusedFile {
+                path: root.join("src/unused.ts"),
+            }));
+        let health = HealthReport::default();
+        let make_input = || CombinedJsonOutputInput {
+            package_baselines: Vec::new(),
+            gate_outcomes: None,
+            request_outcomes: None,
+            check: Some(CombinedCheckJsonSection {
+                results: &results,
+                root,
+                elapsed: Duration::from_millis(5),
+                config_fixable: false,
+                extras: crate::CheckJsonExtraOutputs::default(),
+            }),
+            duplication: None,
+            health: Some(&health),
+            root,
+            elapsed: Duration::from_millis(9),
+            explain: true,
+            type_aware: None,
+            health_type_aware: None,
+            workspace_diagnostics: vec![malformed_yaml_diagnostic(root)],
+            next_steps: Vec::new(),
+            telemetry_analysis_run_id: Some("run-1"),
+            skipped: Vec::new(),
+        };
+        let expected = crate::wire::into_report(
+            combined_render_model(make_input()).expect("combined render model"),
+        );
+        for pretty in [false, true] {
+            let mut streamed = Vec::new();
+            super::write_combined_json(&mut streamed, make_input(), None, pretty)
+                .expect("stream combined JSON");
+            let actual = String::from_utf8(streamed).expect("utf8");
+            let reference = if pretty {
+                serde_json::to_string_pretty(&expected)
+            } else {
+                serde_json::to_string(&expected)
+            }
+            .expect("reference JSON");
+            assert_eq!(actual, reference, "pretty={pretty}");
+        }
     }
 }

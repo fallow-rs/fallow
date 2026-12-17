@@ -236,7 +236,7 @@ pub fn load_health_config_in(
 pub fn execute_health_with_shared_parse_in(
     opts: &HealthOptions<'_>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplication::DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<fallow_engine::duplication::DuplicationReport>>,
     run: Runnable<'_>,
 ) -> Result<HealthResult, ExitCode> {
     let (config, config_ms) = load_health_config_in(opts, run)?;
@@ -254,7 +254,7 @@ pub fn execute_health_with_shared_parse_in(
 pub fn execute_health_with_shared_parse_and_delta_in<'a>(
     opts: &HealthOptions<'a>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplication::DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<fallow_engine::duplication::DuplicationReport>>,
     run: Runnable<'_>,
     delta_mode: Option<HealthDeltaMode<'a>>,
 ) -> Result<HealthResult, ExitCode> {
@@ -274,7 +274,7 @@ pub fn execute_health_with_shared_parse_and_delta_in<'a>(
 pub fn execute_health_with_shared_parse_and_config(
     opts: &HealthOptions<'_>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplication::DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<fallow_engine::duplication::DuplicationReport>>,
     config: fallow_config::ResolvedConfig,
     config_ms: f64,
 ) -> Result<HealthResult, ExitCode> {
@@ -291,7 +291,7 @@ pub fn execute_health_with_shared_parse_and_config(
 fn execute_health_with_shared_parse_and_config_with_delta<'a>(
     opts: &HealthOptions<'a>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplication::DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<fallow_engine::duplication::DuplicationReport>>,
     config: fallow_config::ResolvedConfig,
     config_ms: f64,
     delta_mode: Option<HealthDeltaMode<'a>>,

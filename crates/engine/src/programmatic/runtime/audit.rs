@@ -1029,7 +1029,7 @@ fn run_all_audit_subanalyses_with_project_artifacts(
         session,
         changed_files,
         output.dead_code_artifacts,
-        output.duplication_artifacts,
+        output.duplication_artifacts.map(std::sync::Arc::new),
     )?;
     Ok(AuditSubanalyses {
         dead_code: Some(output.dead_code),

@@ -563,7 +563,7 @@ struct CombinedCheck {
 
 struct CombinedDuplication {
     output: fallow_output::runtime_output::DuplicationProgrammaticOutput<EngineCloneMetadata>,
-    pre_computed_duplication: Option<crate::duplication::DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<crate::duplication::DuplicationReport>>,
 }
 
 fn run_combined_sections(
@@ -707,7 +707,7 @@ fn run_combined_with_project_artifacts(
     )?;
     let pre_computed_duplication =
         should_precompute_duplication_for_combined_health(options, prepared, share_health)
-            .then(|| project.duplication.clone());
+            .then(|| std::sync::Arc::new(project.duplication.clone()));
     let duplication = run_project_artifact_duplication(
         &run,
         super::duplication::DuplicationRunReport {

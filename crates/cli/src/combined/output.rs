@@ -909,11 +909,86 @@ fn print_combined_json(
     input: CombinedJsonPrintInput<'_>,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
+    if matches!(
+        json_style,
+        crate::json_style::JsonStyle::Compact | crate::json_style::JsonStyle::Pretty
+    ) && !crate::requests::comparison_failed()
+        && !crate::exit_codes::ci_gates_active()
+    {
+        let pretty = matches!(json_style, crate::json_style::JsonStyle::Pretty);
+        let duplication_payload = input.duplication_result.map(|result| {
+            DuplicationReportPayload::<EngineCloneMetadata>::from_report(&result.report)
+        });
+        let next_steps = combined_next_steps(
+            input.check_result,
+            duplication_payload.as_ref(),
+            input.health_result,
+            input.root,
+        );
+        let workspace_diagnostics = combined_workspace_diagnostics(&input);
+        let duplication_baseline = input
+            .duplication_result
+            .and_then(|result| result.baseline_staleness.as_ref())
+            .map(|loaded| loaded.to_envelope(0));
+        let run_id = crate::output_runtime::telemetry_analysis_run_id();
+        let output_input = CombinedJsonOutputInput {
+            package_baselines: fallow_engine::change_scope::first_package_baselines([
+                input
+                    .check_result
+                    .map(|run| run.package_baselines.as_slice()),
+                input
+                    .duplication_result
+                    .map(|run| run.package_baselines.as_slice()),
+            ]),
+            gate_outcomes: combined_gate_outcomes(
+                input.check_result,
+                input.duplication_result,
+                input.health_result,
+                input.gate_flags,
+            ),
+            request_outcomes: crate::requests::request_outcomes(),
+            check: input.check_result.map(|result| CombinedCheckJsonSection {
+                results: &result.results,
+                root: &result.config.root,
+                elapsed: result.elapsed,
+                config_fixable: input.config_fixable,
+                extras: check_json_extras_for_combined(result),
+            }),
+            duplication: duplication_payload.as_ref(),
+            health: input.health_result.map(|result| &result.report),
+            root: input.root,
+            elapsed: input.elapsed,
+            explain: input.explain,
+            type_aware: combined_check_type_aware_meta(input.check_result, input.health_result),
+            health_type_aware: input
+                .health_result
+                .and_then(|result| result.type_aware_meta.clone()),
+            workspace_diagnostics,
+            next_steps,
+            telemetry_analysis_run_id: run_id.as_deref(),
+            skipped: fallow_engine::programmatic::runtime::skipped_analyses(input.run),
+        };
+        return match crate::report::sink::write_streamed_line(|writer| {
+            fallow_output::combined_output::write_combined_json(
+                writer,
+                output_input,
+                duplication_baseline.as_ref(),
+                pretty,
+            )
+        }) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => emit_input_error(
+                &format!("JSON serialization error: {e}"),
+                OutputFormat::Json,
+            ),
+        };
+    }
+
     let output = match build_combined_json_output(input) {
         Ok(output) => output,
         Err(code) => return code,
     };
-    emit_combined_json_output(&output, json_style)
+    emit_combined_json_output(output, json_style)
 }
 
 /// Union of what each analysis in the combined run recorded, deduplicated on
@@ -1031,14 +1106,12 @@ fn combined_next_steps(
 }
 
 fn emit_combined_json_output(
-    output: &serde_json::Value,
+    output: serde_json::Value,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    match json_style.serialize(output) {
-        Ok(json) => {
-            outln!("{json}");
-            ExitCode::SUCCESS
-        }
+    match crate::report::sink::write_streamed_line(|writer| json_style.write_value(writer, output))
+    {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => emit_input_error(
             &format!("JSON serialization error: {e}"),
             OutputFormat::Json,
@@ -1556,7 +1629,7 @@ mod tests {
         });
 
         assert_eq!(
-            emit_combined_json_output(&combined, crate::json_style::JsonStyle::Compact),
+            emit_combined_json_output(combined, crate::json_style::JsonStyle::Compact),
             ExitCode::SUCCESS
         );
     }

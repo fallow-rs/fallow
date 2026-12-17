@@ -400,9 +400,9 @@ impl AuditAnalyses for HeadAnalyses {
     fn range_marker_problems_mut(
         &mut self,
     ) -> &mut [fallow_types::duplication::RangeMarkerFinding] {
-        self.duplication
-            .as_mut()
-            .map_or(&mut [], |d| &mut d.report.range_marker_problems)
+        self.duplication.as_mut().map_or(&mut [], |d| {
+            &mut std::sync::Arc::make_mut(&mut d.report).range_marker_problems
+        })
     }
 
     fn health_report_mut(&mut self) -> Option<&mut fallow_output::HealthReport> {

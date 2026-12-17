@@ -96,6 +96,65 @@ fn installed_package(
     bin_map.get(binary).cloned()
 }
 
+enum PackageBinField {
+    Single,
+    Map(Vec<String>),
+    Other,
+}
+
+impl<'de> serde::Deserialize<'de> for PackageBinField {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = PackageBinField;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string or map for package.json bin")
+            }
+            fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Single)
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut keys = Vec::with_capacity(map.size_hint().unwrap_or(0));
+                while let Some((key, _)) = map.next_entry::<String, serde::de::IgnoredAny>()? {
+                    keys.push(key);
+                }
+                Ok(PackageBinField::Map(keys))
+            }
+            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Other)
+            }
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Other)
+            }
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Other)
+            }
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Other)
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Other)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(PackageBinField::Other)
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PackageJsonBin {
+    bin: Option<PackageBinField>,
+}
+
 /// Build a reverse map from binary names to package names by reading each
 /// dependency's `package.json` from `node_modules/` and extracting `bin`.
 ///
@@ -109,31 +168,61 @@ pub fn build_bin_to_package_map(
     node_modules_roots: &[&Path],
     dep_names: &[String],
 ) -> FxHashMap<String, String> {
+    let existing_nm_dirs: Vec<(PathBuf, FxHashSet<std::ffi::OsString>)> = node_modules_roots
+        .iter()
+        .filter_map(|root| {
+            let nm_dir = root.join("node_modules");
+            let entries = std::fs::read_dir(&nm_dir).ok()?;
+            let names: FxHashSet<std::ffi::OsString> = entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name())
+                .collect();
+            (!names.is_empty()).then_some((nm_dir, names))
+        })
+        .collect();
+    if existing_nm_dirs.is_empty() {
+        return FxHashMap::default();
+    }
+
+    let mut seen = FxHashSet::default();
     let mut map = FxHashMap::default();
 
     for dep_name in dep_names
         .iter()
-        .filter(|name| is_package_directory_name(name))
+        .filter(|name| is_package_directory_name(name) && seen.insert(name.as_str()))
     {
-        let bin = node_modules_roots.iter().find_map(|root| {
-            let pkg_path = root
-                .join("node_modules")
-                .join(dep_name)
-                .join("package.json");
+        let top_segment = std::ffi::OsStr::new(dep_name.split('/').next().unwrap_or(dep_name));
+        let bin = existing_nm_dirs.iter().find_map(|(nm_dir, entries)| {
+            if !entries.contains(top_segment) {
+                return None;
+            }
+            let pkg_path = nm_dir.join(dep_name).join("package.json");
             let content = fallow_io::read_guard::read_to_string_bounded(
                 &pkg_path,
                 fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
             )
             .ok()?;
-            let pkg = serde_json::from_str::<serde_json::Value>(&content).ok()?;
-            pkg.get("bin").cloned()
+            if !content.contains("\"bin\"") {
+                return None;
+            }
+            let pkg = serde_json::from_str::<PackageJsonBin>(&content).ok()?;
+            pkg.bin
         });
         let Some(bin) = bin else {
             continue;
         };
 
-        for bin_name in bin_names(dep_name, &bin) {
-            map.insert(bin_name.to_string(), dep_name.clone());
+        match bin {
+            PackageBinField::Single => {
+                let bin_name = dep_name.rsplit('/').next().unwrap_or(dep_name);
+                map.insert(bin_name.to_string(), dep_name.clone());
+            }
+            PackageBinField::Map(keys) => {
+                for bin_name in keys {
+                    map.insert(bin_name, dep_name.clone());
+                }
+            }
+            PackageBinField::Other => {}
         }
     }
 

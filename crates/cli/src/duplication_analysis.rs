@@ -116,6 +116,42 @@ pub fn shared_parse_tokens(
 }
 
 /// Count all errors before the display limit removes any groups.
+pub(super) fn unfiltered_for_health(
+    report: &super::DuplicationReport,
+    opts: &DuplicationOptions<'_>,
+    effective_changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
+    change_scope: &fallow_engine::change_scope::ChangeScope,
+) -> Option<std::sync::Arc<super::DuplicationReport>> {
+    if !opts
+        .flags
+        .contains(DuplicationFlags::RETAIN_UNFILTERED_REPORT)
+    {
+        return None;
+    }
+    let will_filter = opts.baseline_path.is_some()
+        || opts.top.is_some()
+        || opts.scope.is_some()
+        || opts.workspace.is_some()
+        || opts.changed_workspaces.is_some()
+        || opts.changed_since.is_some()
+        || opts.diff_index.is_some()
+        || effective_changed_files.is_some()
+        || !change_scope.package_baselines().is_empty()
+        || (opts.flags.contains(DuplicationFlags::USE_SHARED_DIFF_INDEX)
+            && crate::report::ci::diff_filter::shared_diff_index().is_some());
+    will_filter.then(|| {
+        std::sync::Arc::new(super::DuplicationReport {
+            clone_groups: report.clone_groups.clone(),
+            near_clone_groups: Vec::new(),
+            clone_families: Vec::new(),
+            mirrored_directories: Vec::new(),
+            range_marker_problems: Vec::new(),
+            stale_suppressions: Vec::new(),
+            stats: report.stats.clone(),
+        })
+    })
+}
+
 pub(super) fn measure_clones(
     report: &mut super::DuplicationReport,
     opts: &DuplicationOptions<'_>,

@@ -192,7 +192,7 @@ fn exceeds_threshold(threshold: f64, duplication_percentage: f64) -> bool {
 pub struct DuplicationResult {
     pub(crate) clones: fallow_engine::duplication::CloneMeasurement,
     pub package_baselines: Vec<fallow_output::PackageBaselineStatus>,
-    pub report: DuplicationReport,
+    pub report: std::sync::Arc<DuplicationReport>,
     pub default_ignore_skips: DefaultIgnoreSkips,
     /// The clone groups that `duplication.ignoredClones` hid from `report`.
     pub ignored_clone_groups: Vec<fallow_engine::duplication::IgnoredCloneGroup>,
@@ -210,9 +210,8 @@ pub struct DuplicationResult {
     /// When a baseline was loaded: this run's view of it, for the opt-in
     /// stale-baseline gate.
     pub baseline_staleness: Option<crate::baseline_gate::LoadedBaselineStaleness>,
-    /// The detection report before the baseline and scope filters, when
-    /// `DuplicationOptions::retain_unfiltered_report` was set.
-    pub unfiltered_report: Option<DuplicationReport>,
+    /// Unfiltered detection report when a filter mutates `report`.
+    pub unfiltered_report: Option<std::sync::Arc<DuplicationReport>>,
 }
 
 /// Run duplication analysis, filtering, and baseline handling. Returns results without printing.
@@ -395,34 +394,26 @@ fn execute_duplication_inner(
         return Err(code);
     }
 
-    let unfiltered_report = opts
-        .flags
-        .contains(DuplicationFlags::RETAIN_UNFILTERED_REPORT)
-        .then(|| report.clone());
-    // Duplication and audit share a baseline of all detected groups.
+    let unfiltered_report =
+        analysis::unfiltered_for_health(&report, opts, effective_changed_files, &change_scope);
     save_duplication_baseline(&report, &config, opts)?;
     let baseline_staleness =
         apply_duplication_baseline(&mut report, &config, opts, effective_changed_files)?;
     apply_clone_severities(&mut report, &config, opts.run.run().command());
     filter_duplication_report(&mut report, opts, &config, &change_scope)?;
     let clones = analysis::measure_clones(&mut report, opts, &config, &mut workspace_diagnostics);
-
-    let elapsed = start.elapsed();
-
-    // Record volume independently of the threshold verdict.
     crate::run_facts::observe(|facts| {
         facts.note_result_count(report.clone_groups.len());
         facts.note_analysis_scale(Some(report.stats.total_files), None);
     });
-
     Ok(DuplicationResult {
         clones,
         package_baselines: change_scope.package_baselines(),
-        report,
+        report: std::sync::Arc::new(report),
         default_ignore_skips,
         ignored_clone_groups,
         config,
-        elapsed,
+        elapsed: start.elapsed(),
         threshold: duplication_config.threshold,
         min_occurrences: duplication_config.min_occurrences,
         flags: duplication_result_flags(opts, duplication_config.ignore_imports),

@@ -1,25 +1,22 @@
+use super::emit_report_json;
+use crate::report::grouping::{OwnershipResolver, ResultGroup};
 use crate::{exit_codes::exit_invalid_input, report::sink::outln};
+use fallow_config::WorkspaceDiagnostic;
 use fallow_engine::duplication::EngineCloneMetadata;
-use std::{path::Path, process::ExitCode, time::Duration};
-
 use fallow_output::duplication_output::DuplicationGrouping;
 use fallow_output::json_output::{
     CheckJsonExtraOutputs, CheckJsonOutputInput, CheckJsonPayloadInput,
     GroupedCheckJsonOutputInput, serialize_grouped_check_json,
 };
+#[cfg(test)]
+use fallow_output::strip_root_prefix;
+use fallow_output::{GroupByMode, runtime_output::health_report_render_model};
 use fallow_types::duplication::DuplicationReport;
+use fallow_types::envelope::{BaselineCategoryDelta, BaselineDeltas, BaselineMatch};
 #[cfg(test)]
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::results::AnalysisResults;
-
-#[cfg(test)]
-use fallow_output::strip_root_prefix;
-use fallow_types::envelope::{BaselineCategoryDelta, BaselineDeltas, BaselineMatch};
-
-use super::emit_report_json;
-use crate::report::grouping::{OwnershipResolver, ResultGroup};
-use fallow_config::WorkspaceDiagnostic;
-use fallow_output::{GroupByMode, runtime_output::health_report_render_model};
+use std::{path::Path, process::ExitCode, time::Duration};
 
 pub(super) struct PrintJsonInput<'a> {
     pub(super) package_baselines: &'a [fallow_output::PackageBaselineStatus],
@@ -41,46 +38,49 @@ pub(super) struct PrintJsonInput<'a> {
     pub(super) envelope: fallow_output::CheckEnvelope,
 }
 
-pub(super) fn print_json(input: &PrintJsonInput<'_>) -> ExitCode {
-    match render_json(input) {
-        Ok(output) => {
-            outln!("{output}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("Error: failed to serialize results: {e}");
-            exit_invalid_input()
-        }
-    }
-}
-
-pub(super) fn render_json(input: &PrintJsonInput<'_>) -> Result<String, serde_json::Error> {
-    let extras = CheckJsonExtraOutputs {
-        package_baselines: input.package_baselines.to_vec(),
-        finding_id_query: input.finding_id_query.clone(),
-        ..check_json_extras_with_verdicts(
-            input.regression,
-            None,
-            input.baseline_matched,
-            input.baseline_staleness,
-            input.gate_outcomes.clone(),
-            crate::requests::request_outcomes(),
-        )
-    };
+fn with_check_doc<T>(
+    input: &PrintJsonInput<'_>,
+    f: impl FnOnce(CheckJsonOutputInput<'_>) -> T,
+) -> T {
     let run_id = crate::output_runtime::telemetry_analysis_run_id();
-    let document = CheckJsonOutputInput {
+    let base = check_json_extras_with_verdicts(
+        input.regression,
+        None,
+        input.baseline_matched,
+        input.baseline_staleness,
+        input.gate_outcomes.clone(),
+        crate::requests::request_outcomes(),
+    );
+    f(CheckJsonOutputInput {
         envelope: input.envelope,
         results: input.results,
         root: input.root,
         elapsed: input.elapsed,
         config_fixable: input.config_fixable,
         meta: check_output_meta(input.explain, input.type_aware, input.envelope),
-        extras,
+        extras: CheckJsonExtraOutputs {
+            package_baselines: input.package_baselines.to_vec(),
+            finding_id_query: input.finding_id_query.clone(),
+            ..base
+        },
         workspace_diagnostics: input.workspace_diagnostics.to_vec(),
         next_steps: check_steps(input.results, input.root, input.envelope),
         telemetry_analysis_run_id: run_id.as_deref(),
-    };
-    input.json_style.serialize_check(document)
+    })
+}
+
+pub(super) fn print_json(input: &PrintJsonInput<'_>) -> ExitCode {
+    if let Err(e) = with_check_doc(input, |doc| {
+        crate::report::sink::write_streamed_line(|w| input.json_style.write_check(w, doc))
+    }) {
+        eprintln!("Error: failed to serialize results: {e}");
+        return exit_invalid_input();
+    }
+    ExitCode::SUCCESS
+}
+
+pub(super) fn render_json(input: &PrintJsonInput<'_>) -> Result<String, serde_json::Error> {
+    with_check_doc(input, |doc| input.json_style.serialize_check(doc))
 }
 
 #[must_use]

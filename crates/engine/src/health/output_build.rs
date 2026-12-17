@@ -372,7 +372,7 @@ fn build_health_output_grouping<R: super::HealthGroupResolver>(
             .targets
             .as_deref()
             .unwrap_or(&input.derived_sections.targets),
-        duplication_report: input.derived_sections.duplication_report.as_ref(),
+        duplication_report: input.derived_sections.duplication_report.as_deref(),
         needs_file_scores: input.build.needs_file_scores,
         action_ctx: input.action_ctx,
     })
