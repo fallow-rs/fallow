@@ -1,6 +1,8 @@
 //! A partial project selection can pass a completeness gate while silently
 //! omitting evidence from a named tsconfig.
-use super::{Checkout, Value, bindings, cli, env, inspect, json, project, surfaces};
+use super::{
+    Checkout, Value, bindings, cli, cli_with_settings, env, inspect, json, project, surfaces,
+};
 
 const PROJECTS: &str = "FALLOW_TYPE_AWARE_PROJECTS";
 
@@ -31,10 +33,77 @@ fn every_reader(run: &Checkout, settings: &Value, vars: surfaces::Env<'_>, check
             check(&report);
         }
         args.extend(["--no-findings-gate", "--report-only"]);
-        if let Some(path) = settings["projects"][0].as_str() {
-            args.extend(["--type-aware-project", path]);
+        check(&cli_with_settings(&run.root, args, settings, vars));
+    }
+}
+
+fn disabled(report: &Value) {
+    assert_eq!(report["exit_code"], 2, "{}", report["message"]);
+    assert!(report.get("gate_outcomes").is_none());
+    let message = report["message"].as_str().unwrap();
+    assert!(message.contains("FALLOW_TYPE_AWARE"), "{message}");
+}
+
+#[test]
+fn explicit_inputs_require_enablement_for_every_selection() {
+    for config in [json!({}), json!({"enabled":false}), json!({"enabled":true})] {
+        let run = project(&config);
+        for mut settings in [
+            json!({"projects":["alt.json"]}),
+            json!({"require":"complete"}),
+            json!({"require":"best-effort"}),
+        ] {
+            if config["enabled"] == true {
+                settings["enabled"] = json!(false);
+            }
+            every_reader(&run, &settings, env(), disabled);
+            for (tool, params, args) in [
+                (
+                    "analyze",
+                    json!({"kind":"combined","only_analyses":["duplication"]}),
+                    vec!["--only-analyses", "duplication"],
+                ),
+                (
+                    "audit",
+                    json!({"kind":"report","base":run.base,"only_analyses":["health"]}),
+                    vec![
+                        "audit",
+                        "--base",
+                        run.base.as_str(),
+                        "--only-analyses",
+                        "health",
+                    ],
+                ),
+                (
+                    "audit",
+                    json!({"kind":"report","base":run.base,"only_analyses":["duplication"]}),
+                    vec![
+                        "audit",
+                        "--base",
+                        run.base.as_str(),
+                        "--only-analyses",
+                        "duplication",
+                    ],
+                ),
+            ] {
+                for report in bindings(&run.root, tool, params, &settings, env()) {
+                    disabled(&report);
+                }
+                let report = cli_with_settings(&run.root, args, &settings, env());
+                if tool == "analyze" && settings.get("projects").is_some() {
+                    // CLI startup rejects the unread project before resolving enablement.
+                    assert_eq!(report["exit_code"], 2);
+                    assert!(
+                        report["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("option has no effect")
+                    );
+                } else {
+                    disabled(&report);
+                }
+            }
         }
-        check(&cli(&run.root, &args, vars));
     }
 }
 

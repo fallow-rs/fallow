@@ -172,8 +172,11 @@ pub fn begin_bare_run(
     dispatch: &crate::DispatchContext<'_>,
 ) -> Result<(crate::cli_production::PendingRun, BareAnalyses), ExitCode> {
     let pending = dispatch.begin_run()?;
-    let plan = crate::cli_production::run_plan(dispatch.checked_run(&pending)?);
-    let analyses = bare_analyses(plan);
+    let run = dispatch.checked_run(&pending)?;
+    let analyses = bare_analyses(crate::cli_production::run_plan(run));
+    if !analyses.run_check && !analyses.run_health {
+        crate::check::validate_skipped_type_aware_inputs(run, dispatch.output)?;
+    }
     Ok((pending, analyses))
 }
 

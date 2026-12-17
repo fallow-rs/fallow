@@ -97,18 +97,12 @@ api[process.argv[2]](JSON.parse(process.argv[3])).then(
     reports
 }
 
-fn inspect(root: &Path, symbol: bool, settings: &Value, vars: surfaces::Env<'_>) -> Vec<Value> {
-    let (target, mut args) = if symbol {
-        (
-            json!({"type":"symbol","file":"src/a.ts","export_name":"compute"}),
-            vec!["inspect", "--symbol", "src/a.ts:compute"],
-        )
-    } else {
-        (
-            json!({"type":"file","file":"src/a.ts"}),
-            vec!["inspect", "--file", "src/a.ts"],
-        )
-    };
+fn cli_with_settings<'a>(
+    root: &Path,
+    mut args: Vec<&'a str>,
+    settings: &'a Value,
+    vars: surfaces::Env<'_>,
+) -> Value {
     if let Some(on) = settings["enabled"].as_bool() {
         args.push(if on {
             "--type-aware"
@@ -122,6 +116,21 @@ fn inspect(root: &Path, symbol: bool, settings: &Value, vars: surfaces::Env<'_>)
     if let Some(policy) = settings["require"].as_str() {
         args.extend(["--type-aware-require", policy]);
     }
+    cli(root, &args, vars)
+}
+
+fn inspect(root: &Path, symbol: bool, settings: &Value, vars: surfaces::Env<'_>) -> Vec<Value> {
+    let (target, args) = if symbol {
+        (
+            json!({"type":"symbol","file":"src/a.ts","export_name":"compute"}),
+            vec!["inspect", "--symbol", "src/a.ts:compute"],
+        )
+    } else {
+        (
+            json!({"type":"file","file":"src/a.ts"}),
+            vec!["inspect", "--file", "src/a.ts"],
+        )
+    };
     let mut reports = bindings(
         root,
         "inspect",
@@ -129,7 +138,7 @@ fn inspect(root: &Path, symbol: bool, settings: &Value, vars: surfaces::Env<'_>)
         settings,
         vars,
     );
-    reports.push(cli(root, &args, vars));
+    reports.push(cli_with_settings(root, args, settings, vars));
     reports
 }
 
@@ -213,23 +222,9 @@ fn assert_precedence(report: &Value, symbol: bool, enabled: bool, project: &str,
 }
 
 #[test]
-fn disabled_inputs_and_invalid_environment() {
+fn invalid_policy_environment_matches_dead_code() {
     let run = project(&json!({"enabled":false}));
     for symbol in [false, true] {
-        for settings in [
-            json!({"projects":["alt.json"]}),
-            json!({"enabled":false,"require":"best-effort"}),
-        ] {
-            for report in inspect(&run.root, symbol, &settings, env()) {
-                assert_eq!(report["exit_code"], 2);
-                assert!(
-                    report["message"]
-                        .as_str()
-                        .unwrap()
-                        .contains("FALLOW_TYPE_AWARE")
-                );
-            }
-        }
         let vars = [("FALLOW_TYPE_AWARE_REQUIRE", "bogus")];
         let control = cli(&run.root, &["dead-code"], &vars);
         assert_eq!(control["exit_code"], 2);
@@ -354,7 +349,7 @@ fn check_policy(binary: Option<&str>, policy: &str, code: i32) {
 }
 
 #[test]
-fn analysis_options_require_enablement() {
+fn enabled_analysis_uses_explicit_projects_and_policy() {
     let run = project(&json!({"enabled":false}));
     for (tool, params) in [
         ("analyze", json!({"kind":"dead-code"})),
@@ -362,22 +357,6 @@ fn analysis_options_require_enablement() {
         ("analyze", json!({"kind":"health"})),
         ("audit", json!({"kind":"report","base":run.base})),
     ] {
-        for settings in [
-            json!({"projects":["alt.json"]}),
-            json!({"require":"best-effort"}),
-            json!({"enabled":false,"projects":["alt.json"]}),
-            json!({"enabled":false,"require":"complete"}),
-        ] {
-            for report in bindings(&run.root, tool, params.clone(), &settings, env()) {
-                assert_eq!(report["exit_code"], 2, "{params} {settings}");
-                assert!(
-                    report["message"]
-                        .as_str()
-                        .unwrap()
-                        .contains("FALLOW_TYPE_AWARE")
-                );
-            }
-        }
         let settings = json!({"enabled":true,"projects":["alt.json"],"require":"complete"});
         for report in bindings(&run.root, tool, params.clone(), &settings, env()) {
             let meta = if params["kind"] == "combined" {

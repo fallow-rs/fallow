@@ -9,7 +9,10 @@
   `FALLOW_TYPE_AWARE_REQUIRE=complete` can now fail calls that used to pass.
 - **Enable analysis before supplying projects or a policy.** Both inspection
   targets now exit 2 when you pass `--type-aware-project` or
-  `--type-aware-require` while analysis is off. MCP and Node calls to
+  `--type-aware-require` while analysis is off. The same applies to
+  `audit` with only health or only duplication. With analysis off, `health` and
+  `fallow --only-analyses duplication` now exit 2 for an explicit
+  `--type-aware-require` policy. MCP and Node calls to
   inspect, analyze or audit that relied on implied enabling now get an
   input error. Set `type_aware: true` in MCP or `typeAware.enabled`
   to `true` in Node. The MCP parameter references describe this rule,
