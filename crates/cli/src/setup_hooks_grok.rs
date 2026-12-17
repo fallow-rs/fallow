@@ -83,9 +83,21 @@ pub(super) fn update(
             handlers_preserved: preserved,
         });
     }
+    if mode == Mode::Uninstall && handlers.is_empty() {
+        hooks.remove(EVENT);
+        if hooks.is_empty() {
+            obj.remove("hooks");
+        }
+    }
     if !dry_run {
-        std::fs::write(path, serialize_settings(&config)?)
-            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        let empty = config == json!({"version": 1}) || config == json!({});
+        if mode == Mode::Uninstall && empty {
+            std::fs::remove_file(path)
+                .map_err(|e| format!("Failed to remove {}: {e}", path.display()))?;
+        } else {
+            std::fs::write(path, serialize_settings(&config)?)
+                .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        }
     }
     Ok(if existing.is_none() {
         SettingsOutcome::Created

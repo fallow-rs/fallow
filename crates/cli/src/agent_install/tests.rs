@@ -1101,6 +1101,7 @@ fn grok_hooks_run_from_the_user_config_directory() {
     let removed = hooks::uninstall(&user, &[Harness::Grok]);
     assert!(removed.iter().all(|row| row.status == StepStatus::Removed));
     assert!(!crate::setup_hooks::grok_status(home.path(), true).installed);
+    assert!(!path.exists());
 }
 
 #[cfg(unix)]

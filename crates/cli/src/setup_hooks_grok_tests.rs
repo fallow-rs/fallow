@@ -44,6 +44,20 @@ fn grok_hooks_return_permissions_for_shell_commands() {
     for cmd in ["git commit", "git push"] {
         assert_eq!(check(cmd, &[], "allow"), std::slice::from_ref(&root));
     }
+    // A v1 reader can decode PreToolUse but lack the shell-input operation.
+    // The large event forces the external reader path.
+    let old = root.join("node_modules/.bin/fallow");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fallow_engine::stub_executable::write_stub_executable(
+        &old,
+        r#"#!/bin/sh
+case "$1" in
+  hooks) [ "$3" = probe ] || exit 2; echo fallow-gate-json-v1 ;;
+  --version) echo 'fallow 9.0.0' ;;
+  audit) cat .stub-report; exit 1 ;;
+esac
+"#,
+    );
     let report = root.join(STUB_REPORT_FILE);
     let failing = serde_json::json!({
         "verdict":"fail",
@@ -53,16 +67,36 @@ fn grok_hooks_return_permissions_for_shell_commands() {
         ]}
     });
     std::fs::write(&report, failing.to_string()).unwrap();
+    check(&format!("git push # {}", "x".repeat(9000)), &[], "deny");
+    std::fs::remove_file(old).unwrap();
     for cmd in ["git commit", "git push", "git -c a.b=c push"] {
         check(cmd, &[], "deny");
     }
     for cmd in ["echo hello", "git log commit-message.txt", "git stash push"] {
         assert!(check(cmd, &[], "allow").is_empty());
     }
+    check("git push", &[("FALLOW_STUB_STATUS", "2")], "deny");
+    std::fs::write(&report, "{").unwrap();
     for status in ["2", "124"] {
         check("git push", &[("FALLOW_STUB_STATUS", status)], "allow");
     }
     check("git push", &[("PATH", "/usr/bin:/bin")], "allow");
+    let strict = run_gate_with_env(
+        &script,
+        &root,
+        home.path(),
+        &serde_json::json!({"cwd":root,"command":"git push"}),
+        &[("PATH", "/usr/bin:/bin"), ("FALLOW_GATE_STRICT", "1")],
+    );
+    let reply: serde_json::Value = serde_json::from_slice(&strict.output.stdout).unwrap();
+    assert_eq!(reply["permission"], "deny");
+    assert!(
+        reply["agent_message"]
+            .as_str()
+            .unwrap()
+            .contains("binary not found"),
+        "{reply}"
+    );
     std::fs::write(&report, "bad JSON").unwrap();
     check("git push", &[], "allow");
     std::fs::write(root.join(STUB_ERROR_MARKER), "").unwrap();

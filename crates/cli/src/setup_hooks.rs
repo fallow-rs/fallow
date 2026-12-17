@@ -397,7 +397,7 @@ impl Plan {
             Some(HookAgentArg::Claude) => (true, false, false),
             Some(HookAgentArg::Codex) => (false, true, false),
             Some(HookAgentArg::Grok) => (false, false, true),
-            None => auto_detect(&opts.scope_base()?, mode),
+            None => auto_detect(opts.root, mode),
         };
 
         let mut plan = Self::default();

@@ -101,6 +101,20 @@ if [ "$GATE_EVENT" = beforeShellExecution ]; then
   trap gate_permission EXIT
 fi
 
+# The permission trap reads the reason directly for an early block. An
+# audit runs in a subshell, so its parent collects the reason from stdout.
+gate_block() {
+  printf '%s\n' "$@" >&2
+  if [ "$GATE_EVENT" = beforeShellExecution ]; then
+    if [ "$BASH_SUBSHELL" -gt 0 ]; then
+      printf '%s\n' "$@"
+    else
+      GATE_MESSAGE="$(printf '%s\n' "$@")"
+    fi
+  fi
+  exit 2
+}
+
 # Sets GATE_OUT to $1 with each match of the pattern $2 replaced by $3. Bash
 # 3.2 needs time that grows with the square of the length for one
 # `${var//pattern/text}` on a long text, so the function works on chunks of
@@ -137,12 +151,9 @@ gate_skip_audit() {
   esac
   shopt -u nocasematch
   if [ -n "$strict" ]; then
-    {
-      echo "fallow-gate: blocked: $1, so the audit cannot run ($source)."
-      echo "fallow-gate: $2"
-      echo "fallow-gate: set FALLOW_GATE_STRICT=0 to skip the audit instead."
-    } >&2
-    exit 2
+    gate_block "fallow-gate: blocked: $1, so the audit cannot run ($source)." \
+      "fallow-gate: $2" \
+      "fallow-gate: set FALLOW_GATE_STRICT=0 to skip the audit instead."
   fi
   {
     echo "fallow-gate: $1, skipping audit. $2"
@@ -555,11 +566,8 @@ gate_block_target() {
       fi
     done
   fi
-  {
-    echo "fallow-gate: blocked: the git write targets ${name:-a tree} that holds the $1 of the gate ($program)."
-    echo "fallow-gate: the gate does not run a program from a tree that it audits, so the audit cannot run."
-  } >&2
-  exit 2
+  gate_block "fallow-gate: blocked: the git write targets ${name:-a tree} that holds the $1 of the gate ($program)." \
+    "fallow-gate: the gate does not run a program from a tree that it audits, so the audit cannot run."
 }
 
 # Blocks the command when the trees of the targets hold the fallow that the
@@ -785,6 +793,11 @@ gate_try_json_runner() {
   # A probe never gets the hook stdin, so a launcher cannot read the payload.
   probe="$(CDPATH='' cd -P "$anchor" && "$@" hooks gate-runtime probe </dev/null 2>/dev/null)" || return 1
   [ "$probe" = fallow-gate-json-v1 ] || return 1
+  # Older v1 readers only know the PreToolUse payload. Probe the shell
+  # operation with an empty object before selecting a reader for Grok Build.
+  if [ "$GATE_EVENT" = beforeShellExecution ]; then
+    (CDPATH='' cd -P "$anchor" && "$@" hooks gate-runtime shell-input <<<'{}' >/dev/null 2>&1) || return 1
+  fi
   GATE_JSON_DIR="$anchor"
   GATE_JSON_RUNNER=("$@")
 }
@@ -2024,11 +2037,8 @@ else
   else
     GATE_INPUT_READER=""
     if gate_input_can_write "$INPUT"; then
-      {
-        echo "fallow-gate: blocked: the hook input needs jq or a fallow outside the project to read it, and the command can be a git commit or push."
-        echo "fallow-gate: install jq, or install fallow outside the project."
-      } >&2
-      exit 2
+      gate_block "fallow-gate: blocked: the hook input needs jq or a fallow outside the project to read it, and the command can be a git commit or push." \
+        "fallow-gate: install jq, or install fallow outside the project."
     fi
     gate_skip_not_git_write
   fi
@@ -2074,11 +2084,8 @@ if [ -n "$SESSION_CWD" ] && [ -d "$SESSION_CWD" ]; then
     /* | [A-Za-z]:[\\/]*)
       if gate_excluded "${GATE_INPUT_READER%/*}" ||
         { gate_resolve_dir "${GATE_INPUT_READER%/*}" && gate_excluded "$RESOLVED"; }; then
-        {
-          echo "fallow-gate: blocked: the reader of the hook input ($GATE_INPUT_READER) lies in the session tree."
-          echo "fallow-gate: install jq or fallow outside the project."
-        } >&2
-        exit 2
+        gate_block "fallow-gate: blocked: the reader of the hook input ($GATE_INPUT_READER) lies in the session tree." \
+          "fallow-gate: install jq or fallow outside the project."
       fi
       ;;
   esac
@@ -2097,11 +2104,8 @@ if [ "$GIT_WRITE" -eq 0 ]; then
   gate_skip_not_git_write
 fi
 if [ "$GATE_CD_OVERFLOW" -eq 1 ]; then
-  {
-    echo "fallow-gate: blocked: the command has more than $GATE_CD_STEP_LIMIT cd or pushd steps, so the gate cannot follow the directory of the git write."
-    echo "fallow-gate: split the command."
-  } >&2
-  exit 2
+  gate_block "fallow-gate: blocked: the command has more than $GATE_CD_STEP_LIMIT cd or pushd steps, so the gate cannot follow the directory of the git write." \
+    "fallow-gate: split the command."
 fi
 GATE_CANDIDATE_BASE="$PWD"
 GATE_CANDIDATE_TEXT_BASE="$PWD"
@@ -2772,11 +2776,8 @@ run_audit() {
     RUNNER=(npx --no-install fallow)
     BIN_DESC="npx --no-install fallow"
   elif [ -n "$BROKEN_DESC" ]; then
-    {
-      echo "fallow-gate: blocked: $BROKEN_DESC cannot print its fallow version (${BROKEN_ERR:-no error output})."
-      echo "fallow-gate: the audit cannot run. Reinstall fallow, for example with the install command of the project package manager."
-    } >&2
-    exit 2
+    gate_block "fallow-gate: blocked: $BROKEN_DESC cannot print its fallow version (${BROKEN_ERR:-no error output})." \
+      "fallow-gate: the audit cannot run. Reinstall fallow, for example with the install command of the project package manager."
   else
     if [ "$GATE_SCOPE" = project ]; then
       gate_skip_audit "fallow binary not found (tried the node_modules/.bin of the install root, PATH, yarn and npx --no-install)" \
@@ -2797,14 +2798,11 @@ run_audit() {
   if [ -n "$MIN_VERSION" ] && [ -n "$VERSION" ]; then
     LOWER="$(printf '%s\n%s\n' "$MIN_VERSION" "$VERSION" | sort -V | head -n1)"
     if [ "$LOWER" != "$MIN_VERSION" ]; then
-      {
-        echo "fallow-gate: blocked: $BIN_DESC is fallow $VERSION, below required $MIN_VERSION."
-        echo "fallow-gate: older binaries reject the --gate-marker flag this gate passes"
-        echo "fallow-gate: (added in fallow v2.85.0), so the audit cannot run."
-        echo "fallow-gate: $BIN_FIX,"
-        echo "fallow-gate: or set FALLOW_GATE_MIN_VERSION= to disable."
-      } >&2
-      exit 2
+      gate_block "fallow-gate: blocked: $BIN_DESC is fallow $VERSION, below required $MIN_VERSION." \
+        "fallow-gate: older binaries reject the --gate-marker flag this gate passes" \
+        "fallow-gate: (added in fallow v2.85.0), so the audit cannot run." \
+        "fallow-gate: $BIN_FIX," \
+        "fallow-gate: or set FALLOW_GATE_MIN_VERSION= to disable."
     fi
   fi
 
@@ -2829,9 +2827,6 @@ run_audit() {
     STATUS=$?
   fi
 
-  if [ "$GATE_EVENT" = beforeShellExecution ] && [ "$STATUS" -gt 1 ]; then
-    gate_skip_audit "fallow audit exited $STATUS" "run fallow audit to see the error."
-  fi
   MSG=""
   if [ "${#GATE_JSON_RUNNER[@]}" -gt 0 ]; then
     GATE_RESULT="$(mktemp)" || gate_skip_audit "cannot create a temporary file" "$GATE_TMP_FIX"

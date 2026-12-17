@@ -404,12 +404,7 @@ fn surfaces(root: &Path, home: Option<&Path>) -> Vec<SurfaceStatus> {
     let inspection = inspect_hooks(root);
     let hooks = inspection.report;
     let runtime = GateRuntime::probe(root, &hooks);
-    rows.push(hook_row(
-        Some(Harness::Grok),
-        &hooks.grok,
-        false,
-        &runtime,
-    ));
+    rows.push(hook_row(Some(Harness::Grok), &hooks.grok, false, &runtime));
     rows.push(hook_row(
         Some(Harness::Claude),
         &hooks.claude,
