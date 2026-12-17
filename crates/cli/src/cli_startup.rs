@@ -468,6 +468,13 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
         .take_while(|arg| *arg != "--")
         .map(AsRef::as_ref)
         .collect::<Vec<_>>();
+    let replacement = |target: &str| {
+        if row.kind == Kind::Removed {
+            format!("`fallow {name}` was removed. {}", row.advice(target))
+        } else {
+            format!("`fallow {name}` moved to {target}.")
+        }
+    };
     let mut commands = Vec::new();
     for view in paths::views(row, &options) {
         let mut words = vec!["fallow"];
@@ -487,7 +494,8 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
             }
         }
         if let Err(reason) = filter_replacement(view.new, &mut words) {
-            return Some(format!("`fallow {name}` was removed. {reason}"));
+            let target = replacement(&format!("`fallow {}`", view.new));
+            return Some(format!("{target} {reason}"));
         }
         let line = words
             .into_iter()
@@ -502,10 +510,8 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     let target = commands.join(" and ");
     Some(if let Some(message) = hint {
         format!("{message} Run {target}.")
-    } else if row.kind == Kind::Removed {
-        format!("`fallow {name}` was removed. {}", row.advice(&target))
     } else {
-        format!("`fallow {name}` moved to {target}.")
+        replacement(&target)
     })
 }
 
@@ -1747,14 +1753,45 @@ mod tests {
             );
             assert_eq!(rejected, None, "{old}");
         }
-        let args = "fallow check --impact-closure a --baseline b --fail-on-baseline-growth"
+        for (options, reason) in [
+            (
+                "--baseline b --fail-on-baseline-growth",
+                "Split the command",
+            ),
+            ("--ci", "FALLOW_FORMAT"),
+            ("--baseline-base HEAD", "already invalid in version 3"),
+        ] {
+            let args = format!("fallow check --impact-closure a {options}")
+                .split_whitespace()
+                .map(Into::into)
+                .collect();
+            let error = parse_host_args(args, &[]).err().unwrap().to_string();
+            assert!(
+                error.contains("`fallow check` was removed. Use `fallow dead-code`."),
+                "{error}"
+            );
+            assert!(error.contains(reason), "{error}");
+            assert!(
+                !error.contains("fallow dead-code --impact-closure"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn affected_tests_hint_keeps_the_scope_decision_with_the_caller() {
+        let args = "fallow list --affected-tests --base HEAD --changed-workspaces HEAD"
             .split_whitespace()
             .map(Into::into)
             .collect();
         let error = parse_host_args(args, &[]).err().unwrap().to_string();
-        assert!(error.contains("Split the command"), "{error}");
         assert!(
-            !error.contains("Use `fallow dead-code --impact-closure"),
+            error.contains("`fallow list` moved to `fallow project info`"),
+            "{error}"
+        );
+        assert!(error.contains("--workspace <NAME>"), "{error}");
+        assert!(
+            !error.contains("fallow project info --affected-tests"),
             "{error}"
         );
     }

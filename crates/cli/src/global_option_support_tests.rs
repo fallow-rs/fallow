@@ -768,41 +768,6 @@ fn summary_formats_cover_each_analysis_command() {
     }
 }
 
-/// Options already refused by v3, or handled by the existing summary and
-/// output-format checks, need no removal by the shared migration table.
-fn previously_unavailable(command: &str, option: &str) -> bool {
-    match option {
-        "--report-only" | "--group" | "--json-file" => true,
-        "--summary" | "--lean" => command != "dead-code",
-        "--report-path-prefix" => command != "project info",
-        "--baseline"
-        | "--save-baseline"
-        | "--no-baseline"
-        | "--fail-on-baseline-growth"
-        | "--baseline-base" => !matches!(command, "dead-code" | "duplication"),
-        "--sarif-file" => !matches!(command, "dead-code" | "security"),
-        "--output-file" | "--ci" | "--no-findings-gate" | "--fail-on-findings" => {
-            matches!(command, "inspect" | "project info")
-        }
-        "--type-aware-project" => !matches!(command, "dead-code" | "inspect"),
-        "--regression-baseline" | "--save-regression-baseline" | "--fail-on-regression" => {
-            !matches!(command, "dead-code" | "project info")
-        }
-        "--tolerance" => matches!(command, "inspect" | "duplication"),
-        "--fail-on-parse-error" => matches!(command, "security" | "duplication"),
-        "--production"
-        | "--no-production"
-        | "--group-by"
-        | "--performance"
-        | "--no-package-baselines"
-        | "--include-entry-exports"
-        | "--fail-on-stale-baseline"
-        | "--show-cascade"
-        | "--explain-skipped" => command == "security",
-        _ => false,
-    }
-}
-
 #[test]
 fn migration_matches_shared_option_rejections_in_every_report_mode() {
     use crate::migrate::v4::unread::Target;
@@ -826,20 +791,40 @@ fn migration_matches_shared_option_rejections_in_every_report_mode() {
         let matches = Cli::command().try_get_matches_from(args).unwrap();
         let (_, leaf) = command_path(&matches);
         for row in GLOBAL_OPTION_SUPPORT {
+            if target == Target::Duplication
+                && !matches!(
+                    row.option,
+                    "--production"
+                        | "--no-production"
+                        | "--changed-since"
+                        | "--diff-file"
+                        | "--workspace"
+                        | "--changed-workspaces"
+                        | "--explain"
+                        | "--no-package-baselines"
+                        | "--type-aware"
+                        | "--no-type-aware"
+                        | "--type-aware-require"
+                )
+            {
+                continue;
+            }
             let support = row.support_for(command);
             let rejected = matches!(support, Support::Rejected { .. })
                 || modes::rejection(command, leaf, row.option).is_some();
             assert!(
-                command == "duplication" || rejected || !matches!(support, Support::Ignored { .. }),
+                rejected || !matches!(support, Support::Ignored { .. }),
                 "{command} {mode} {}",
                 row.option
             );
-            assert_eq!(
-                target.rejects(row.option),
-                rejected && !previously_unavailable(command, row.option),
-                "{command} {mode} {}",
-                row.option
-            );
+            for growth_gate in [false, true] {
+                assert_eq!(
+                    target.classify(row.option, growth_gate).is_some(),
+                    rejected,
+                    "{command} {mode} {}, growth gate {growth_gate}",
+                    row.option
+                );
+            }
         }
     }
 }

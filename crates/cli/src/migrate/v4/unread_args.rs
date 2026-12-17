@@ -1,7 +1,7 @@
 //! Changes to one invocation. Keep the byte offsets of the original script
 //! so quoting, command separators and unrelated options survive the edit.
 
-use super::super::unread::{Target, canonical};
+use super::super::unread::{Migration, Target, canonical};
 use super::{Change, Token, first_word, takes_value};
 
 fn word(token: Token<'_>) -> &str {
@@ -12,7 +12,7 @@ fn name(token: Token<'_>) -> &str {
     word(token).split('=').next().unwrap_or_default()
 }
 
-fn target(tokens: &[Token<'_>]) -> Option<Target> {
+pub(super) fn target(tokens: &[Token<'_>]) -> Option<Target> {
     let index = first_word(tokens)?;
     let command = word(tokens[index]);
     let command = if command == "project" {
@@ -102,9 +102,7 @@ fn quiet_trace(words: &[&str]) -> Result<&'static str, String> {
 
 /// Use the same argument boundaries for shell scripts and CLI replacement hints.
 pub fn removals<'a>(target: Target, words: &[&'a str]) -> Result<Vec<Removal<'a>>, String> {
-    if target == Target::ImpactClosure && words.contains(&"--fail-on-baseline-growth") {
-        return Err("Split the command into the trace and a separate `fallow dead-code` gate run. Version 4 rejects --fail-on-baseline-growth with --impact-closure.".into());
-    }
+    let growth_gate = words.contains(&"--fail-on-baseline-growth");
     let mut result = Vec::new();
     let mut args = words.iter().copied().enumerate().peekable();
     while let Some((first, word)) = args.next() {
@@ -116,9 +114,18 @@ pub fn removals<'a>(target: Target, words: &[&'a str]) -> Result<Vec<Removal<'a>
         } else {
             canonical(flag)
         };
-        if !target.rejects(option) {
-            continue;
-        }
+        let keep = match target.classify(option, growth_gate) {
+            None | Some(Migration::Unavailable) => continue,
+            Some(Migration::Manual(note)) => return Err(note.into()),
+            Some(Migration::SplitGate) => return Err(
+                "Split the command into the trace and a separate `fallow dead-code` gate run. Version 4 rejects --fail-on-baseline-growth with --impact-closure.".into(),
+            ),
+            Some(Migration::QuietTrace) => quiet_trace(words)?,
+            Some(Migration::Remove) if workspace && flag.starts_with("-q") => {
+                flag.split('w').next().unwrap_or_default()
+            }
+            Some(Migration::Remove) => "",
+        };
         let mut last = first;
         if takes_value(word) {
             if let Some((index, _)) =
@@ -129,13 +136,6 @@ pub fn removals<'a>(target: Target, words: &[&'a str]) -> Result<Vec<Removal<'a>
                 return Err(format!("Check the value of {flag} by hand."));
             }
         }
-        let keep = if option == "--ci" {
-            quiet_trace(words)?
-        } else if workspace && flag.starts_with("-q") {
-            flag.split('w').next().unwrap_or_default()
-        } else {
-            ""
-        };
         result.push(Removal {
             first,
             last,
@@ -176,14 +176,20 @@ mod tests {
             ),
             ("dupes --type-aware-require=complete", "duplication", 1),
             (
+                "inspect --file a --format json --summary",
+                "inspect --file a --format json",
+                1,
+            ),
+            ("list --summary", "project info", 1),
+            (
                 "list --format github-annotations --report-path-prefix app",
                 "project info --format github-annotations",
                 1,
             ),
             (
-                "dead-code --impact-closure a --summary --baseline b --baseline-base HEAD",
+                "dead-code --impact-closure a --summary --baseline b",
                 "dead-code --impact-closure a",
-                3,
+                2,
             ),
             (
                 "check --impact-closure=a --base main --fail-on-issues",
@@ -195,6 +201,24 @@ mod tests {
             assert_eq!(result.text, Some(format!("fallow {new}")), "{old}");
             assert_eq!(result.notices.len(), count, "{old}");
             assert_eq!(rewrite_command(&format!("fallow {new}")).text, None);
+        }
+    }
+
+    #[test]
+    fn invalid_scope_or_gate_keeps_the_entire_invocation() {
+        for (line, guidance) in [
+            (
+                "fallow list --affected-tests --base HEAD --changed-workspaces=HEAD --type-aware",
+                "--workspace <NAME>",
+            ),
+            (
+                "fallow check --impact-closure a --baseline b --baseline-base=main",
+                "already invalid in version 3",
+            ),
+        ] {
+            let result = rewrite_command(line);
+            assert!(result.text.is_none() && result.notices.is_empty(), "{line}");
+            assert!(result.skipped[0].contains(guidance), "{line}");
         }
     }
 
@@ -219,6 +243,7 @@ mod tests {
     fn never_drop_an_armed_gate_or_guess_a_dynamic_mode() {
         for line in [
             "fallow check --impact-closure a --base main --fail-on-baseline-growth",
+            "fallow check --impact-closure a --summary --baseline b --fail-on-baseline-growth --baseline-base HEAD",
             "fallow list --base main $MODE",
             "fallow inspect $TARGET --type-aware",
             "fallow security $FALLOW_ARGS",

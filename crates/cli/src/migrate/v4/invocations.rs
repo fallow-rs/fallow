@@ -636,7 +636,11 @@ fn summary_action(tokens: &[Token<'_>]) -> SummaryAction {
 }
 
 fn summary_changes(line: &str, tokens: &[Token<'_>]) -> Vec<Change> {
-    if !matches!(summary_action(tokens), SummaryAction::Remove) {
+    // The option migration owns the edit and the notice for these reports.
+    if !matches!(summary_action(tokens), SummaryAction::Remove)
+        || unread_args::target(tokens)
+            .is_some_and(|target| target.classify("--summary", false).is_some())
+    {
         return Vec::new();
     }
     tokens
