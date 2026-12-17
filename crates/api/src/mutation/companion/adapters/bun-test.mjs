@@ -228,6 +228,72 @@ const readLines = (path) =>
         .map((line) => JSON.parse(line))
     : [];
 
+// oxlint-disable-next-line no-control-regex -- XML 1.0 excludes these control characters
+const OMITTED_CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f]/u;
+// oxlint-disable-next-line no-control-regex -- only remove console color codes
+const COLOR_CODE = /\x1b\[[\d;]*m/gu;
+
+/** Keep the JUnit suite boundaries even when a name contains " > ". */
+const restoreControlCharacters = (parts, title) => {
+  let offset = 0;
+  const restored = [];
+  for (const part of parts) {
+    const start = offset;
+    for (let i = 0; i < part.length; i++) {
+      while (OMITTED_CONTROL.test(title[offset])) offset++;
+      if (title[offset++] !== part[i]) return parts;
+    }
+    while (OMITTED_CONTROL.test(title[offset])) offset++;
+    restored.push(title.slice(start, offset));
+    if (restored.length < parts.length) {
+      if (!title.startsWith(" > ", offset)) return parts;
+      offset += 3;
+    }
+  }
+  return /^(?: \[[\d.]+ms\])?\r?(?:\n|$)/u.test(title.slice(offset)) ? restored : parts;
+};
+
+/**
+ * Bun omits controls such as NUL from JUnit XML but prints them (#6865).
+ * Keep only results with these characters, in execution order. The stderr tail can
+ * lose early results in a large file.
+ */
+const trackControlNames = (stream) => {
+  const names = new Map();
+  let count = 0;
+  let pending = "";
+  let current = null;
+  const finish = () => {
+    if (current !== null && OMITTED_CONTROL.test(current)) names.set(count - 1, current);
+  };
+  stream.on("data", (chunk) => {
+    const lines = (pending + chunk).split("\n");
+    pending = lines.pop().slice(-MAX_BATCH_ARG_CHARS);
+    for (const line of lines) {
+      const plain = line.startsWith("\x1b[") ? line.replace(COLOR_CODE, "") : line;
+      const match = /^(?:\(pass\)|\(fail\)|✓|✗) (.*)$/su.exec(plain);
+      if (match) {
+        finish();
+        count++;
+        current = match[1];
+      } else if (current !== null && current.length < MAX_BATCH_ARG_CHARS) {
+        // A test title can span several lines.
+        current += "\n" + plain.slice(0, MAX_BATCH_ARG_CHARS);
+      }
+    }
+  });
+  return (cases) => {
+    finish();
+    if (names.size === 0) return;
+    const ran = cases.filter((entry) => hasRun(entry.status));
+    if (ran.length !== count) return;
+    for (const [index, title] of names) {
+      const entry = ran[index];
+      entry.parts = restoreControlCharacters(entry.parts, title);
+    }
+  };
+};
+
 /** Starts one `bun test` process and waits for it. */
 const spawnBun = (args, { cwd, env }) =>
   new Promise((resolveExit, rejectExit) => {
@@ -236,8 +302,11 @@ const spawnBun = (args, { cwd, env }) =>
       env,
       tailBytes: STDERR_TAIL_BYTES,
     });
+    const restoreNames = trackControlNames(child.stderr);
     child.on("error", rejectExit);
-    child.on("close", (code, signal) => resolveExit({ code, signal, stderr: stderr() }));
+    child.on("close", (code, signal) =>
+      resolveExit({ code, signal, stderr: stderr(), restoreNames }),
+    );
   });
 
 const hasFailedCase = (cases) => cases.some((testCase) => testCase.status === "fail");
@@ -382,6 +451,10 @@ const nodeOptions = (overlayPath, mutantId) => {
 const childEnv = (workDir, hits, mutantId, loopBudgetMs = null) => {
   const env = {
     ...process.env,
+    // Bun hides passing titles in agent sessions. Restore AGENT in the
+    // adapter preload.
+    AGENT: "0",
+    [CHILD_ENV.agent]: process.env.AGENT,
     [CHILD_ENV.overlay]: workDir.overlayPath,
     BUN_OPTIONS: bunOptions(workDir.overlayPath, mutantId),
     NODE_OPTIONS: nodeOptions(workDir.overlayPath, mutantId),
@@ -702,7 +775,9 @@ export const createAdapter = async (init) => {
       const durationMs = performance.now() - started;
       const incomplete = readFileSync(errorsPath, "utf8").trim();
       if (incomplete.length > 0) throw new CompanionError("overlay-incomplete", incomplete);
-      return { exit, junit: readJunit(junitPath), durationMs };
+      const junit = readJunit(junitPath);
+      exit.restoreNames(junit.cases);
+      return { exit, junit, durationMs };
     } finally {
       rmSync(junitPath, { force: true });
     }
