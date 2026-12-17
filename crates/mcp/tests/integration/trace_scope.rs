@@ -141,6 +141,10 @@ fn direct_and_code_mode_calls_reject_workspace_on_project_wide_traces() {
         ("trace", json!({"kind":"import-path","from":TEST,"to":FILE})),
         ("trace", json!({"kind":"error","trace":"Error: boom"})),
         ("trace", json!({"kind":"dependency","package_name":"lib"})),
+        (
+            "trace",
+            json!({"kind":"dependency","package_name":"lib","foo":1}),
+        ),
         ("trace", json!({"kind":"clone","file":FILE,"line":1})),
     ] {
         args["workspace"] = json!("a");

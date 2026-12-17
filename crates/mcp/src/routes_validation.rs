@@ -254,10 +254,6 @@ impl Group {
         field: &str,
         suggestion: Option<&ParamSuggestion>,
     ) -> String {
-        if self.name == "trace" && field == "workspace" {
-            return "No trace kind accepts 'workspace'. Remove 'workspace' to trace across the project."
-                .to_string();
-        }
         match suggestion {
             Some(s) if s.required_variants.is_empty() => format!(
                 "Unknown parameter '{field}' for {}. Did you mean '{}'?",
@@ -464,6 +460,12 @@ fn check_legacy_fields(
     schema: &Value,
     args: &Arguments,
 ) -> Result<(), ValidationError> {
+    if group.name == "trace" && args.contains_key("workspace") {
+        return Err(ValidationError::new(
+            "No trace kind accepts 'workspace'. Remove 'workspace' to trace across the project.",
+            "workspace",
+        ));
+    }
     if group.name == "audit" && args.contains_key("fail_on_warnings") {
         return Err(ValidationError::new(
             "Unknown parameter 'fail_on_warnings'. Use 'fail_on_findings'.",
