@@ -392,7 +392,7 @@ fn surfaces(root: &Path, home: Option<&Path>) -> Vec<SurfaceStatus> {
     rows.push(mcp_row(
         root,
         home,
-        Harness::Cursor,
+        Harness::Grok,
         &root.join(mcp::cursor_file()),
     ));
 
@@ -462,11 +462,11 @@ fn user_mcp_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
     for (harness, file) in [
         (Harness::Claude, ".claude.json"),
         (Harness::Codex, mcp::codex_file()),
-        (Harness::Cursor, mcp::cursor_file()),
+        (Harness::Grok, mcp::cursor_file()),
     ] {
         let path = home.join(file);
         // The project row already covers a home directory that is the root.
-        if harness == Harness::Cursor && home == root {
+        if harness == Harness::Grok && home == root {
             continue;
         }
         if linked_out_of_root(root, &path) {
@@ -895,6 +895,7 @@ fn render_human(report: &StatusReport) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "fallow setup agent status");
     let _ = writeln!(out, "  root: {}", report.root);
+    let mut name = super::human_harness_names();
     if report.evidence.is_empty() {
         let _ = writeln!(out, "  detected: none");
     } else {
@@ -902,7 +903,7 @@ fn render_human(report: &StatusReport) -> String {
             let _ = writeln!(
                 out,
                 "  detected: {} ({})",
-                detection.harness.as_str(),
+                name(detection.harness),
                 detection.evidence.join(", ")
             );
         }
@@ -910,7 +911,7 @@ fn render_human(report: &StatusReport) -> String {
     out.push('\n');
     for row in &report.surfaces {
         let label = match row.harness {
-            Some(harness) => format!("{} ({})", row.step.as_str(), harness.as_str()),
+            Some(harness) => format!("{} ({})", row.step.as_str(), name(harness)),
             None => row.step.as_str().to_string(),
         };
         let state = match row.state {

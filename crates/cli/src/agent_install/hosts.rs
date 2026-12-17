@@ -4,7 +4,7 @@
 //! session variables are set), separate from the vendor sniffing telemetry
 //! does. A harness is selected when any project, home, or session signal is
 //! present; nothing is fabricated when no signal exists. `AGENTS.md` is
-//! deliberately not a signal: Codex, Cursor, and fallow itself all write it,
+//! deliberately not a signal: Codex, Grok Build, and fallow itself all write it,
 //! so a harness-neutral install must not turn into a Codex detection on the
 //! next run.
 
@@ -50,14 +50,16 @@ pub fn detect_with(
             }
         }
         if let Some(home) = home {
-            let relative = home_signal(harness);
-            if home.join(relative).is_dir() {
-                evidence.push(format!("~/{relative}"));
+            for relative in home_signals(harness) {
+                if home.join(relative).is_dir() {
+                    evidence.push(format!("~/{relative}"));
+                }
             }
         }
-        let session = session_signal(harness);
-        if env_set(session) {
-            evidence.push(format!("${session}"));
+        for session in session_signals(harness) {
+            if env_set(session) {
+                evidence.push(format!("${session}"));
+            }
         }
         if !evidence.is_empty() {
             found.push(Detection { harness, evidence });
@@ -83,23 +85,28 @@ const fn project_signals(harness: Harness) -> &'static [(&'static str, SignalKin
             (".mcp.json", SignalKind::McpJson),
         ],
         Harness::Codex => &[(".codex", SignalKind::Dir)],
-        Harness::Cursor => &[(".cursor", SignalKind::Dir)],
+        Harness::Grok => &[(".cursor", SignalKind::Dir), (".grok", SignalKind::Dir)],
     }
 }
 
-const fn home_signal(harness: Harness) -> &'static str {
+const fn home_signals(harness: Harness) -> &'static [&'static str] {
     match harness {
-        Harness::Claude => ".claude",
-        Harness::Codex => ".codex",
-        Harness::Cursor => ".cursor",
+        Harness::Claude => &[".claude"],
+        Harness::Codex => &[".codex"],
+        Harness::Grok => &[".cursor", ".grok"],
     }
 }
 
 /// Environment variable each harness sets in the processes it spawns.
-pub const fn session_signal(harness: Harness) -> &'static str {
+const fn session_signals(harness: Harness) -> &'static [&'static str] {
     match harness {
-        Harness::Claude => "CLAUDECODE",
-        Harness::Codex => "CODEX_THREAD_ID",
-        Harness::Cursor => "CURSOR_AGENT",
+        Harness::Claude => &["CLAUDECODE"],
+        Harness::Codex => &["CODEX_THREAD_ID"],
+        Harness::Grok => &[
+            "CURSOR_AGENT",
+            "GROK_SESSION_ID",
+            "GROK_HOOK_EVENT",
+            "GROK_WORKSPACE_ROOT",
+        ],
     }
 }

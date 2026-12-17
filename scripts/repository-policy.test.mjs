@@ -1340,3 +1340,27 @@ test("integration-hub crates keep new suites inside tests/integration/main.rs", 
     [],
   );
 });
+
+test("Grok Build uses the current product name across the workspace", () => {
+  const legacy = "Cursor";
+  const result = spawnSync(
+    "git",
+    ["grep", "-Inw", legacy, "--", ".", ":!CHANGELOG.md", ":!**/CHANGELOG.md", ":!changelog.d/**"],
+    {
+      encoding: "utf8",
+    },
+  );
+  assert.ok(result.status === 0 || result.status === 1, result.stderr);
+  const violations = result.stdout.split("\n").filter((line) => {
+    if (line.startsWith("scripts/repository-policy.test.mjs:")) return false;
+    const text = line
+      .replaceAll(`formerly ${legacy}`, "")
+      .replaceAll(`${legacy} is now Grok Build. Use 'grok'.`, "")
+      .replaceAll(`Fallow: Inspect Symbol at ${legacy}`, "")
+      .replaceAll(`${legacy} past the last fully-consumed root template body`, "")
+      .replaceAll(/\b(?:std::io::|syn::buffer::)Cursor\b|\bCursor(?=::new\(|<'| \{)/gu, "")
+      .replaceAll(/use std::io::\{(?:BufReader, Cursor|Cursor, Write)\}/gu, "");
+    return new RegExp(`\\b${legacy}\\b`, "u").test(text);
+  });
+  assert.deepEqual(violations, []);
+});

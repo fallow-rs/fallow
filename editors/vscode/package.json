@@ -40,9 +40,9 @@
   "keywords": [
     "codebase-analyzer",
     "unused",
-    "exports",
-    "dependencies",
-    "duplication",
+    "cursor",
+    "grok",
+    "grok-build",
     "complexity",
     "typescript",
     "javascript",

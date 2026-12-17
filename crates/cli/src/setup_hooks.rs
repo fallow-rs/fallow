@@ -465,7 +465,7 @@ impl Plan {
 /// creating scaffolding we'd immediately try to remove.
 fn auto_detect(root: &Path, mode: Mode) -> (bool, bool) {
     let has_claude = root.join(".claude").is_dir();
-    // `AGENTS.md` is not a Codex signal: Cursor and fallow also write it, the
+    // `AGENTS.md` is not a Codex signal: Grok Build and fallow also write it, the
     // same rule as `agent_install::hosts`.
     // Uninstall still finds a block that an older fallow wrote without a
     // `.codex/` directory.

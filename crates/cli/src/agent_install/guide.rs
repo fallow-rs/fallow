@@ -71,7 +71,7 @@ fn gate_dirs(harnesses: &[Harness]) -> Vec<&'static str> {
         .filter_map(|harness| match harness {
             Harness::Claude => Some(CLAUDE_GATE_DIR),
             Harness::Codex => Some(CODEX_GATE_DIR),
-            Harness::Cursor => None,
+            Harness::Grok => None,
         })
         .collect()
 }

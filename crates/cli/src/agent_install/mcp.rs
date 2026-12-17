@@ -337,7 +337,7 @@ pub fn uninstall(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
 fn target_file(ctx: &Ctx, harness: Harness) -> Result<PathBuf, String> {
     match harness {
         Harness::Claude => Ok(ctx.root.join(CLAUDE_PROJECT_FILE)),
-        Harness::Cursor => Ok(ctx.scope_base()?.join(CURSOR_FILE)),
+        Harness::Grok => Ok(ctx.scope_base()?.join(CURSOR_FILE)),
         Harness::Codex => {
             if ctx.flags.contains(CtxFlags::USER)
                 && let Some(codex_home) = std::env::var_os("CODEX_HOME")
@@ -415,7 +415,7 @@ fn install_for(
             let approval = approval_after(ctx, &json);
             vec![json, approval]
         }
-        Harness::Cursor => {
+        Harness::Grok => {
             let mut entry = serde_json::json!({
                 "command": command.command,
                 "args": command.args,
@@ -451,7 +451,7 @@ fn uninstall_for(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
                 approval_step(ctx, Mode::Uninstall),
             ]
         }
-        Harness::Cursor => vec![json_step(ctx, harness, &path, ctx.scope(), None)],
+        Harness::Grok => vec![json_step(ctx, harness, &path, ctx.scope(), None)],
         Harness::Codex => vec![codex_step(ctx, &path, None, false)],
     }
 }
@@ -1250,7 +1250,7 @@ pub fn mcp_json_has_servers(path: &Path) -> bool {
 /// `Loaded(None)` is a file that parses and has no fallow entry.
 pub fn registered_command(path: &Path, harness: Harness) -> Existing<Option<McpCommand>> {
     load_existing(path, |text| match harness {
-        Harness::Claude | Harness::Cursor => {
+        Harness::Claude | Harness::Grok => {
             let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
             Ok(json_entry_command(&value, harness))
         }

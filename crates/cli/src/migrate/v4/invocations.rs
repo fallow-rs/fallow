@@ -470,12 +470,62 @@ fn invocation_changes(
 ) -> Result<Vec<Change>, String> {
     let tokens = options_part(tokens);
     let mut changes = renamed_names(line, tokens, preserve)?;
+    migrate_agent_harness(tokens, &mut changes)?;
     for change in selection_changes(line, tokens)? {
         // A selected architecture rule can change the target of `check`.
         changes.retain(|edit| edit.0 != change.0);
         changes.push(change);
     }
     Ok(changes)
+}
+
+fn migrate_agent_harness(tokens: &[Token<'_>], changes: &mut Vec<Change>) -> Result<(), String> {
+    let Some(mut index) = first_subcommand(tokens) else {
+        return Ok(());
+    };
+    if tokens[index].text == "setup" {
+        let Some(child) = first_word(&tokens[index + 1..]) else {
+            return Ok(());
+        };
+        index += child + 1;
+    }
+    if tokens[index].text != "agent" {
+        return Ok(());
+    }
+    let tail = &tokens[index + 1..];
+    let Some(action) = first_word(tail) else {
+        return Ok(());
+    };
+    if !matches!(tail[action].text, "install" | "uninstall") {
+        return Ok(());
+    }
+    let mut args = tail[action + 1..].iter();
+    while let Some(token) = args.next() {
+        let (end, value) = if token.text == "--harness" {
+            let Some(next) = args.next() else { break };
+            (next.end, next.text)
+        } else if let Some(value) = token.text.strip_prefix("--harness=") {
+            (token.end, value)
+        } else {
+            continue;
+        };
+        if value.contains(['$', '%', '`', '{', '*', '?']) {
+            return Err(
+                "Check the dynamic `--harness` value by hand. Replace `cursor` with `grok`."
+                    .to_owned(),
+            );
+        }
+        let mut start = end - value.len();
+        for part in value.split(',') {
+            let name = part.trim_matches(['\'', '"']);
+            if name == "cursor" {
+                let offset = start + part.find(name).unwrap_or_default();
+                changes.push((offset, offset + name.len(), "grok".to_owned()));
+            }
+            start += part.len() + 1;
+        }
+    }
+    Ok(())
 }
 
 fn is_command(word: &str) -> bool {

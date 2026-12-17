@@ -212,7 +212,7 @@ fn the_cloud_pull_names_the_agent_that_runs_the_server() {
     assert_ne!(result["isError"], true, "call must succeed: {result}");
     let request = request.lock().expect("request lock").to_lowercase();
     assert!(
-        request.contains("x-fallow-agent-source: cursor"),
+        request.contains("x-fallow-agent-source: grok_build"),
         "the read must carry the allowlisted agent source: {request}"
     );
 }

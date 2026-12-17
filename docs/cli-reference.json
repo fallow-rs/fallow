@@ -13136,9 +13136,9 @@
                       "hidden": false
                     },
                     {
-                      "name": "cursor",
+                      "name": "grok",
                       "aliases": [],
-                      "help": "Cursor",
+                      "help": "Grok Build",
                       "hidden": false
                     }
                   ],
@@ -13448,9 +13448,9 @@
                       "hidden": false
                     },
                     {
-                      "name": "cursor",
+                      "name": "grok",
                       "aliases": [],
-                      "help": "Cursor",
+                      "help": "Grok Build",
                       "hidden": false
                     }
                   ],
@@ -19862,7 +19862,7 @@
       "name": "FALLOW_AGENT_SOURCE",
       "group": "telemetry",
       "default": null,
-      "description": "Normalized coding agent vendor for telemetry classification (for example, claude_code, codex, cursor). Read only if telemetry is enabled."
+      "description": "Normalized coding agent vendor for telemetry classification (for example, claude_code, codex, grok_build). Read only if telemetry is enabled."
     },
     {
       "name": "DO_NOT_TRACK",

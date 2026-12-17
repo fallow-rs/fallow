@@ -42,18 +42,18 @@ pub enum Harness {
     Claude,
     /// OpenAI Codex CLI: `.codex/config.toml`, `.agents/skills/`, `.codex/hooks.json` gate, `AGENTS.md` block.
     Codex,
-    /// Cursor: `.cursor/mcp.json`, `.agents/skills/`, `AGENTS.md`.
-    Cursor,
+    /// Grok Build: `.cursor/mcp.json`, `.agents/skills/`, `AGENTS.md`.
+    Grok,
 }
 
 impl Harness {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Cursor];
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Grok];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
-            Self::Cursor => "cursor",
+            Self::Grok => "grok",
         }
     }
 
@@ -61,7 +61,7 @@ impl Harness {
         match self {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
-            Self::Cursor => "Cursor",
+            Self::Grok => "Grok Build",
         }
     }
 }
@@ -75,8 +75,8 @@ pub enum HarnessArg {
     Claude,
     /// OpenAI Codex CLI.
     Codex,
-    /// Cursor.
-    Cursor,
+    /// Grok Build.
+    Grok,
 }
 
 /// One installable piece. `--without` skips it.
@@ -463,7 +463,7 @@ fn select_harnesses(
             requested.iter().any(|arg| match arg {
                 HarnessArg::Claude => *harness == Harness::Claude,
                 HarnessArg::Codex => *harness == Harness::Codex,
-                HarnessArg::Cursor => *harness == Harness::Cursor,
+                HarnessArg::Grok => *harness == Harness::Grok,
                 HarnessArg::Auto => false,
             })
         })
@@ -758,7 +758,7 @@ fn next_actions(
         next.push(NextAction {
             id: "choose-harness",
             command: follow_up.claude_install(false),
-            reason: "No harness was detected; pass --harness claude, codex, or cursor to wire one explicitly."
+            reason: "No harness was detected; pass --harness claude, codex, or grok to wire one explicitly."
                 .to_string(),
             mutating: true,
         });
@@ -864,13 +864,31 @@ fn print_human(report: &Report) {
     eprint!("{}", render_human(report));
 }
 
+/// Expand the first Grok Build label once per human report.
+fn human_harness_names() -> impl FnMut(Harness) -> &'static str {
+    let mut seen_grok = false;
+    move |harness| {
+        if harness == Harness::Grok && !seen_grok {
+            seen_grok = true;
+            "grok (Grok Build, formerly Cursor)"
+        } else {
+            harness.as_str()
+        }
+    }
+}
+
 fn render_human(report: &Report) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     let suffix = if report.dry_run { " (dry run)" } else { "" };
     let _ = writeln!(out, "fallow setup agent {}{suffix}", report.mode.as_str());
     let _ = writeln!(out, "  root: {}", report.root);
-    let names: Vec<&str> = report.harnesses.iter().map(|h| h.as_str()).collect();
+    let names: Vec<&str> = report
+        .harnesses
+        .iter()
+        .copied()
+        .map(human_harness_names())
+        .collect();
     let origin = if report.detected {
         "detected"
     } else {

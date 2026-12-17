@@ -109,7 +109,7 @@ fn mcp_install_does_not_follow_a_symlinked_parent_directory() {
 
     let steps = mcp::install(
         &ctx(root.path(), Mode::Install),
-        &[Harness::Cursor, Harness::Codex],
+        &[Harness::Grok, Harness::Codex],
         Some(&command()),
         false,
     );
@@ -270,7 +270,7 @@ fn user_scope_writes_through_symlinked_dotfiles() {
             ..base
         }
     };
-    let mut steps = mcp::install(&user, &[Harness::Cursor], Some(&command()), false);
+    let mut steps = mcp::install(&user, &[Harness::Grok], Some(&command()), false);
     steps.extend(hooks::install(&user, &[Harness::Codex]));
 
     assert!(

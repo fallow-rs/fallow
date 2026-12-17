@@ -440,6 +440,12 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
         .take_while(|arg| *arg != "--")
         .map(AsRef::as_ref)
         .collect::<Vec<_>>();
+    if name == "agent"
+        && matches!(child.as_deref(), Some("install" | "uninstall"))
+        && let Some(message) = legacy_harness_hint(&options)
+    {
+        return Some(message);
+    }
     let mut commands = Vec::new();
     for view in paths::views(row, &options) {
         let mut words = vec!["fallow"];
@@ -476,6 +482,37 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     })
 }
 
+fn legacy_harness_hint(options: &[&str]) -> Option<String> {
+    options.iter().enumerate().find_map(|(index, option)| {
+        let list = match *option {
+            "--harness" => *options.get(index + 1)?,
+            other => other.strip_prefix("--harness=")?,
+        };
+        list.split(',').find_map(harness_hint)
+    })
+}
+
+fn harness_hint(value: &str) -> Option<String> {
+    matches!(value, "cursor" | "grok-build")
+        .then(|| format!("Unknown harness '{value}'. Cursor is now Grok Build. Use 'grok'."))
+}
+
+fn removed_value_hint(flag: &str, value: Option<&clap::error::ContextValue>) -> Option<String> {
+    let clap::error::ContextValue::String(value) = value? else {
+        return None;
+    };
+    match (flag, value.as_str()) {
+        ("--harness", _) => harness_hint(value),
+        ("--only-analyses" | "--skip-analyses", "check") => Some(format!(
+            "`{flag} check` was removed. Use `{flag} dead-code`."
+        )),
+        ("--only-analyses" | "--skip-analyses" | "--kind" | "--for", "dupes") => Some(format!(
+            "`{flag} dupes` was removed. Use `{flag} duplication`."
+        )),
+        _ => None,
+    }
+}
+
 /// Use clap's rejected argument so valid command options and path values pass through.
 fn migration_error(error: clap::Error) -> clap::Error {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
@@ -483,6 +520,9 @@ fn migration_error(error: clap::Error) -> clap::Error {
         return error;
     };
     let flag = argument.split([' ', '=']).next().unwrap_or_default();
+    if let Some(message) = removed_value_hint(flag, error.get(ContextKind::InvalidValue)) {
+        return clap::Error::raw(ErrorKind::InvalidValue, message);
+    }
     let hint = match flag {
         "--fail-on-issues" | "--fail-on-warnings" => "Use `--fail-on-findings`.".to_owned(),
         "--no-fail-on-warnings" => "Use `--no-fail-on-findings`.".to_owned(),
@@ -500,20 +540,6 @@ fn migration_error(error: clap::Error) -> clap::Error {
             if error.kind() == ErrorKind::UnknownArgument =>
         {
             format!("Use `fallow health {flag}`.")
-        }
-        "--only-analyses" | "--skip-analyses" if matches!(error.get(ContextKind::InvalidValue), Some(ContextValue::String(value)) if value == "check") =>
-        {
-            return clap::Error::raw(
-                ErrorKind::InvalidValue,
-                format!("`{flag} check` was removed. Use `{flag} dead-code`."),
-            );
-        }
-        "--only-analyses" | "--skip-analyses" | "--kind" | "--for" if matches!(error.get(ContextKind::InvalidValue), Some(ContextValue::String(value)) if value == "dupes") =>
-        {
-            return clap::Error::raw(
-                ErrorKind::InvalidValue,
-                format!("`{flag} dupes` was removed. Use `{flag} duplication`."),
-            );
         }
         "--only-analyses" | "--skip-analyses" if error.kind() == ErrorKind::InvalidValue => {
             if let (Some(ContextValue::String(value)), Some(ContextValue::Strings(allowed))) =
