@@ -360,10 +360,14 @@ async fn buffer_reopened_with_other_content_at_the_same_version_gets_no_publish(
 /// `(` and `)`: the `url` crate, and so Zed and Helix, leave them as they
 /// are. `Uri::from_file_path` encodes them.
 fn unencoded_lib_uri(server: &GatedServer) -> Uri {
-    // A Windows path has no leading `/` and uses `\` as separator.
-    let path = server.lib.display().to_string().replace('\\', "/");
-    let slash = if path.starts_with('/') { "" } else { "/" };
-    let uri: Uri = format!("file://{slash}{path}").parse().unwrap();
+    // Decode only the parentheses. Other characters of the temp path, such
+    // as a space, must stay encoded in a valid URI.
+    let uri: Uri = lib_uri(server)
+        .as_str()
+        .replace("%28", "(")
+        .replace("%29", ")")
+        .parse()
+        .unwrap();
     assert_ne!(uri, lib_uri(server), "the two spellings must differ");
     uri
 }
