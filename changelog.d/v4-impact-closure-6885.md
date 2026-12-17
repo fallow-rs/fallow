@@ -1,7 +1,7 @@
-### Fixed
+### Breaking
 
-- **Node and MCP reject `workspace` on impact closure.** Omit it from
-  `impactClosure({ file })` and from MCP `inspect` with `kind: "impact-closure"`.
-  Both trace consumers across the project. A workspace selection previously
-  validated package names without filtering the report.
+- **MCP impact closure rejects `workspace`.** When replacing the 3.x
+  `impact_closure` tool with `inspect` and `kind: "impact-closure"`, remove
+  `workspace` and rename `path` to `file`. The trace follows consumers
+  across the project.
   [#6885](https://github.com/fallow-rs/fallow/issues/6885)
