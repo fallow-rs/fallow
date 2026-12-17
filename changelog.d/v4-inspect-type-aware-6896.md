@@ -34,5 +34,6 @@
 ### Fixed
 
 - An audit can name a tsconfig added by the change. The base comparison
-  skips projects that did not exist yet. The completeness gate checks the
+  skips projects that did not exist yet and names them in one warning.
+  Findings in their files can count as inherited. The completeness gate checks the
   head evidence. [#6896](https://github.com/fallow-rs/fallow/issues/6896)

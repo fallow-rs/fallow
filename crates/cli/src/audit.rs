@@ -998,9 +998,21 @@ fn print_audit_warnings(
     {
         eprintln!("{message}");
     }
-    if let Some(warning) = outcome.type_aware_degrade_warning.as_deref()
-        && matches!(opts.output, fallow_config::OutputFormat::Human)
-        && !opts.flags.contains(AuditFlags::QUIET)
+    if !matches!(opts.output, fallow_config::OutputFormat::Human)
+        || opts.flags.contains(AuditFlags::QUIET)
+    {
+        return;
+    }
+    let skipped = outcome
+        .base_snapshot
+        .as_ref()
+        .and_then(AuditKeySnapshot::skipped_projects_warning);
+    for warning in [
+        skipped.as_deref(),
+        outcome.type_aware_degrade_warning.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
     {
         eprintln!(
             "{}",

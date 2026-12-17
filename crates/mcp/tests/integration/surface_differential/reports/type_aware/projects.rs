@@ -149,6 +149,27 @@ fn audit_with_project(source: &str, path: Option<&str>, remove: bool) -> Vec<Val
     reports
 }
 
+fn assert_base_warning(report: &Value, path: Option<&str>) {
+    let warnings: Vec<_> = report["_meta"]["type_aware"]["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|message| message.contains("audit base ran without"))
+        .collect();
+    if let Some(path) = path {
+        assert_eq!(
+            warnings.len(),
+            1,
+            "{}",
+            report["_meta"]["type_aware"]["warnings"]
+        );
+        assert!(warnings[0].contains(path) && warnings[0].contains("inherited"));
+    } else {
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+}
+
 #[test]
 fn audit_checks_paths_and_completeness_on_the_head() {
     let control = audit_with_project("config", None, false);
@@ -169,12 +190,18 @@ fn audit_checks_paths_and_completeness_on_the_head() {
                 report["gate_outcomes"]["type-aware-require"]["status"],
                 "pass"
             );
+            assert_base_warning(report, Some("alt.json"));
             assert_eq!(
                 report["_meta"]["type_aware"]["selected_tsconfigs"],
                 json!(["alt.json"])
             );
         }
+        for report in audit_with_project(source, Some("tsconfig.json"), false) {
+            assert_eq!(report["exit_code"], 0, "{source}: {}", report["message"]);
+            assert_base_warning(&report, None);
+        }
         for report in audit_with_project(source, Some("partial.json"), false) {
+            assert_base_warning(&report, Some("partial.json"));
             assert_eq!(report["exit_code"], 1, "{source}: {}", report["message"]);
             assert_eq!(
                 report["gate_outcomes"]["type-aware-require"]["status"],

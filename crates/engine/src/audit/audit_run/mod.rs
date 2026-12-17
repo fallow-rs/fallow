@@ -217,6 +217,23 @@ pub trait AuditAnalyses {
     fn range_marker_problems_mut(&mut self) -> &mut [RangeMarkerFinding];
     /// The health report, for the introduced flags.
     fn health_report_mut(&mut self) -> Option<&mut HealthReport>;
+    /// Named projects used by the base pass. A host whose view carries the
+    /// head policy supplies the base run's selection separately.
+    fn base_project_paths(&self) -> Vec<PathBuf> {
+        self.view()
+            .dead_code
+            .filter(|side| side.config.type_aware.enabled)
+            .map(|side| {
+                side.config
+                    .type_aware
+                    .projects
+                    .iter()
+                    .map(PathBuf::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Record the warning of a degraded type-aware comparison on the
     /// type-aware metadata of the run.
     fn record_type_aware_warning(&mut self, warning: &str);
@@ -1014,6 +1031,19 @@ fn lower_complexity_gate_severities<A: AuditAnalyses>(
     }
 }
 
+fn record_comparison_warnings(
+    analyses: &mut impl AuditAnalyses,
+    base: Option<&AuditKeySnapshot>,
+    degradation: Option<&str>,
+) {
+    if let Some(warning) = base.and_then(AuditKeySnapshot::skipped_projects_warning) {
+        analyses.record_type_aware_warning(&warning);
+    }
+    if let Some(warning) = degradation {
+        analyses.record_type_aware_warning(warning);
+    }
+}
+
 /// Compare head analyses with a base snapshot, decide the verdict, and set
 /// the introduced flags on the dead-code, complexity and styling findings.
 ///
@@ -1066,9 +1096,11 @@ pub fn attribute<A: AuditAnalyses>(
         )
     };
     let type_aware_degrade_warning = degrade_reason.map(type_aware_degrade_warning);
-    if let Some(warning) = type_aware_degrade_warning.as_deref() {
-        analyses.record_type_aware_warning(warning);
-    }
+    record_comparison_warnings(
+        analyses,
+        base_snapshot.as_ref(),
+        type_aware_degrade_warning.as_deref(),
+    );
 
     let (comparison, dupe_demotion_diff_source, result) = {
         let view = analyses.view();
@@ -1308,7 +1340,15 @@ fn base_snapshot_with_checkout<B: AuditBackend>(
     if let Some(focus) = base_focus.as_ref() {
         scope_dependency_findings_of(&mut base, focus);
     }
-    let snapshot = AuditKeySnapshot::from_view(&base.view());
+    let mut snapshot = AuditKeySnapshot::from_view(&base.view());
+    snapshot.skipped_projects = base
+        .base_project_paths()
+        .into_iter()
+        .filter(|path| !base_root.join(path).exists())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    snapshot.skipped_projects.sort();
+    snapshot.skipped_projects.dedup();
     Ok((snapshot, Some(checkout)))
 }
 

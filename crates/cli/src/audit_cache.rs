@@ -115,7 +115,8 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 38 drops React hook and prop weights from cognitive complexity.
 /// Version 39 stores measured coverage for the CRAP comparison.
 /// Version 40 stores invalid range marker and threshold override keys.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4000;
+/// Version 4001 retains missing base projects for the type-aware warning.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4001;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -147,6 +148,7 @@ pub(super) struct CachedAuditKeySnapshot {
     /// base must not be mistaken for one that made semantic claims.
     pub(super) type_aware_identity: Option<String>,
     pub(super) type_aware_gap_signature: Vec<String>,
+    pub(super) skipped_projects: Vec<String>,
     /// Pre-refinement syntactic dead-code keys of the base pass, `None` when
     /// the base ran without type-aware analysis (then `dead_code` is already
     /// syntactic). Persisted so the degraded attribution path compares true
@@ -369,6 +371,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
     Some(AuditKeySnapshot {
         type_aware_identity,
         type_aware_gap_signature: cached.type_aware_gap_signature,
+        skipped_projects: cached.skipped_projects,
         syntactic_dead_code: cached
             .syntactic_dead_code
             .map(|keys| keys.into_iter().collect()),
@@ -456,6 +459,7 @@ pub(super) fn cached_from_snapshot(
         base_sha: key.base_sha.clone(),
         type_aware_identity,
         type_aware_gap_signature: snapshot.type_aware_gap_signature.clone(),
+        skipped_projects: snapshot.skipped_projects.clone(),
         syntactic_dead_code: snapshot.syntactic_dead_code.as_ref().map(sorted_keys),
         dead_code: sorted_keys(&snapshot.dead_code),
         unscoped_dead_code: sorted_keys(&snapshot.unscoped_dead_code),
