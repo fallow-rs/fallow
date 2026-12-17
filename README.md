@@ -271,8 +271,20 @@ Thank you to everyone who contributes code, bug reports and ideas.
   <img src="https://raw.githubusercontent.com/fallow-rs/fallow/badges/contributors.png" alt="Contributors, including people who open issues. Follow the link for their names.">
 </a>
 
+## Sponsors
+
+Sponsored by [Neon](https://neon.com). If fallow helps your team, you can support its development through [GitHub Sponsors](https://github.com/sponsors/fallow-rs).
+
+<p>
+  <a href="https://neon.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/fallow-rs/fallow/main/assets/sponsors/neon-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/fallow-rs/fallow/main/assets/sponsors/neon-light.svg">
+      <img src="https://raw.githubusercontent.com/fallow-rs/fallow/main/assets/sponsors/neon-light.svg" alt="Sponsored by Neon" width="160">
+    </picture>
+  </a>
+</p>
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-If fallow helps you or your team, you can support its development through [GitHub Sponsors](https://github.com/sponsors/fallow-rs).
