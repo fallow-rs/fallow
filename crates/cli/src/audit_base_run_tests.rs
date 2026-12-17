@@ -263,7 +263,7 @@ fn a_flag_that_keeps_the_selection_keeps_the_base_key() {
 
 #[test]
 fn the_type_aware_environment_changes_the_base_key() {
-    let tmp = repo(&[]);
+    let tmp = repo(&[("tsconfig.app.json", "{}")]);
     let root = tmp.path();
     let config_path = None;
     let cache_dir = root.join(".fallow/cache");
