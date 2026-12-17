@@ -2930,6 +2930,11 @@ for worsened_mode in warn error; do
       "audit count: worsened error counts the worsened finding in the failure"
     [ "$WORSENED_EXIT" -ne 0 ] && pass "audit count: worsened error fails the pipeline" \
       || fail "audit count: worsened error fails the pipeline" "exit $WORSENED_EXIT"
+    OUT=$(run_generated_gitlab_fixture "$GATE_WORK" \
+      MOCK_GATE_ENVELOPE="$GATE_WORK/audit-worsened.json" \
+      FALLOW_COMMAND=audit FALLOW_FAIL_ON_ISSUES=false FALLOW_FAIL_ON_FINDINGS=true 2>&1) || true
+    assert_contains "$OUT" "Fallow audit failed" \
+      "audit count: explicit FALLOW_FAIL_ON_FINDINGS enforces the verdict"
   else
     assert_contains "$OUT" "Found 0 issues" \
       "audit count: worsened warn does not count the worsened finding"

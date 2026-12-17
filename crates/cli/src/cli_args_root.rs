@@ -431,14 +431,8 @@ pub struct Cli {
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_issues: bool,
 
-    /// Fail audit on counted warnings. On other analyses, use --fail-on-issues.
-    #[arg(
-        long,
-        global = true,
-        hide_short_help = true,
-        help_heading = "Gates",
-        conflicts_with = "no_findings_gate"
-    )]
+    /// Fail audit on counted warnings. On other analyses, this is equivalent to --fail-on-issues.
+    #[arg(long, global = true, hide_short_help = true, help_heading = "Gates")]
     pub fail_on_findings: bool,
 
     /// Disable default findings gates. Explicit thresholds and other gates still apply.

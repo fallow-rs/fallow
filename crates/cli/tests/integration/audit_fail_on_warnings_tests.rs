@@ -204,3 +204,21 @@ fn v359_audit_findings_policy_is_independent_of_ci_and_flag_position() {
     assert_eq!(code, 0);
     assert_eq!(json["gate_outcomes"]["audit-verdict"]["enforced"], false);
 }
+
+#[test]
+fn v359_rejects_conflicting_findings_flags_across_the_command() {
+    for flag in ["--ci", "--fail-on-findings"] {
+        for args in [
+            [flag, "audit", "--no-findings-gate"],
+            ["--no-findings-gate", "audit", flag],
+        ] {
+            let output = run_fallow_raw(&args);
+            assert_eq!(output.code, 2, "{args:?} {}", output.stderr);
+            assert!(
+                output.stderr.contains("--no-findings-gate"),
+                "{}",
+                output.stderr
+            );
+        }
+    }
+}

@@ -564,6 +564,8 @@ variables:
       fi
       if [ -n "${FALLOW_FINDINGS_GATE:-}" ]; then
         FALLOW_FAIL_ON_ISSUES="$FALLOW_FINDINGS_GATE"
+      elif [ "${FALLOW_COMMAND:-}" = "audit" ] && [ "${FALLOW_FAIL_ON_FINDINGS:-}" = "true" ]; then
+        FALLOW_FAIL_ON_ISSUES="true"
       fi
       RULE_LIST_FLAG=""
       FALLOW_ONLY_RULES="${FALLOW_ONLY_RULES:-}"

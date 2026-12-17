@@ -561,12 +561,7 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
         report::ci::pr_comment::set_workspace_marker_from_list(workspaces);
     }
 
-    if let Some(Command::Audit {
-        fail_on_warnings, ..
-    }) = &mut cli.command
-    {
-        *fail_on_warnings |= cli.fail_on_findings;
-    } else {
+    if !matches!(cli.command, Some(Command::Audit { .. })) {
         cli.fail_on_issues |= cli.fail_on_findings;
     }
     crate::gates::set_no_findings_gate(cli.no_findings_gate);
@@ -574,8 +569,12 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
     if !bridged && !fmt.quiet {
         v4_warnings::warn(&root, &matches);
     }
-    let rejected_option =
-        crate::global_option_support::rejected_option(&root, &matches, fmt.output);
+    // Global options can straddle the command, so check the merged arguments.
+    let rejected_option = if cli.no_findings_gate && (cli.fail_on_findings || cli.ci) {
+        Some("Do not combine --no-findings-gate with --fail-on-findings or --ci.".into())
+    } else {
+        crate::global_option_support::rejected_option(&root, &matches, fmt.output)
+    };
     Ok((cli, fmt, rejected_option))
 }
 
@@ -753,10 +752,11 @@ fn curated_subcommand_help(command_path: &str) -> Option<String> {
 
 fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
     let exit_code = u8::try_from(err.exit_code()).unwrap_or(INVALID_INPUT.get());
+    let mut argv: Vec<_> = std::env::args_os().collect();
+    accept_v4_path(&mut argv);
     let mut filtered_err = None;
     if err.kind() == clap::error::ErrorKind::DisplayHelp
-        && let Some(request) =
-            crate::subcommand_help::subcommand_help_request(std::env::args_os().skip(1))
+        && let Some(request) = crate::subcommand_help::subcommand_help_request(argv.iter().skip(1))
     {
         if let Some(curated) = curated_subcommand_help(&request.command_path) {
             print!("{curated}");
@@ -765,7 +765,7 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
         filtered_err = crate::subcommand_help::filtered_help_error(&request);
     } else if err.kind() == clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand {
         filtered_err =
-            crate::subcommand_help::filtered_missing_subcommand_error(std::env::args_os().skip(1));
+            crate::subcommand_help::filtered_missing_subcommand_error(argv.into_iter().skip(1));
     }
     let err = filtered_err.as_ref().unwrap_or(err);
 

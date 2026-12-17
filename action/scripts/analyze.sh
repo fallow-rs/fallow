@@ -102,6 +102,8 @@ if [ -n "${INPUT_SKIP_ANALYSES:-}" ]; then
 fi
 if [ -n "${INPUT_FINDINGS_GATE:-}" ]; then
   INPUT_FAIL_ON_ISSUES="$INPUT_FINDINGS_GATE"
+elif [ "${INPUT_COMMAND:-}" = "audit" ] && [ "${INPUT_FAIL_ON_FINDINGS:-}" = "true" ]; then
+  INPUT_FAIL_ON_ISSUES="true"
 fi
 
 # Add `--only-rules` or `--skip-rules` for the dead-code and architecture
