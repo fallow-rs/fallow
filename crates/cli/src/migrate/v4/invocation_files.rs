@@ -1047,6 +1047,7 @@ fn rewrite_step(
     let selected = command_line.and_then(|i| key_line(&lines[i]).map(|key| key.value.to_owned()));
     let command = command_line
         .and_then(|index| key_line(&lines[index]).and_then(|key| Command::parse(key.value)));
+    let expand = wrapper_args::expand_structured(selected.as_deref(), lines, step);
     let mut new_command = None;
     for &index in step {
         let line = lines[index].clone();
@@ -1086,8 +1087,7 @@ fn rewrite_step(
         let replacement = if key.key == "issue-types" {
             issue_types_input(&line, &key, command).map_err(|note| notes.push((index + 1, note)))
         } else {
-            Ok(renamed_input(&line, &key, selected.as_deref(), index, mode)
-                .map(|text| (text, None)))
+            Ok(renamed_input(&line, &key, expand, index, mode).map(|text| (text, None)))
         };
         if let Ok(Some((text, moved))) = replacement {
             lines[index] = text;
@@ -1125,7 +1125,7 @@ fn rewrite_step(
 fn renamed_input(
     line: &str,
     key: &KeyLine<'_>,
-    command: Option<&str>,
+    expand: bool,
     index: usize,
     mode: &mut CommandMode,
 ) -> Option<String> {
@@ -1139,7 +1139,7 @@ fn renamed_input(
             } else {
                 "skip-analyses"
             };
-            let value = mode.analysis_input(command, key.value, index);
+            let value = mode.analysis_input(expand, key.value, index);
             Some(render(line, key, new_key, &value))
         }
         _ => None,
@@ -1204,13 +1204,8 @@ fn gitlab_document(
         mode,
     );
     let shared = referenced(source, "FALLOW_ARGS");
-    // A selector in the defaults can run with a different command in each job.
-    let shared_selection = root
-        .get("variables")
-        .map(|vars| mapping_lines(source, vars))
-        .filter(|indices| wrapper_args::has_selector(&lines, indices))
-        .and_then(|indices| indices.first().copied());
-    for indices in groups.inputs {
+    let selections = wrapper_args::shared_selection(source, root, &lines, &groups.inputs);
+    for (indices, shared_selection) in groups.inputs.into_iter().zip(selections) {
         let usage = shared_args.and_then(|args| {
             indices
                 .iter()
@@ -1220,7 +1215,7 @@ fn gitlab_document(
             &mut lines,
             &indices,
             ["FALLOW_COMMAND", "FALLOW_ARGS"],
-            shared || usage.is_some() || shared_selection.is_some_and(|i| indices.contains(&i)),
+            shared || usage.is_some() || shared_selection,
             notes,
         );
         if let Some((index, gitlab_audit::ArgumentUse::Local(note))) = usage {
@@ -1273,6 +1268,7 @@ fn rewrite_variables(
             .filter(|key| key.key == "FALLOW_COMMAND")
             .map(|key| key.value.to_owned())
     });
+    let expand = wrapper_args::expand_structured(command_name.as_deref(), lines, indices);
     for &index in indices {
         let line = lines[index].clone();
         let Some(key) = key_line(&line) else { continue };
@@ -1320,7 +1316,7 @@ fn rewrite_variables(
                     ));
                     continue;
                 }
-                mode.analysis_input(command_name.as_deref(), key.value, index)
+                mode.analysis_input(expand, key.value, index)
             }
             "FALLOW_ISSUE_TYPES" => match gitlab_rules(command_name.as_deref(), key.value) {
                 Ok(names) => names,

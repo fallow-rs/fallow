@@ -1,7 +1,10 @@
 //! Extra CLI arguments in a GitHub Action step or GitLab variables mapping.
 
-use super::super::{invocations, unread::Target};
-use super::{CommandMode, Note, dynamic_value, key_line, render};
+use super::super::{analysis_selection::selector, invocations};
+use super::{
+    CommandMode, Note, dynamic_value, key_line, mapping_lines, render, support::yaml::YamlNode,
+};
+use rustc_hash::FxHashSet;
 
 fn can_rewrite(
     args: &str,
@@ -50,6 +53,7 @@ fn can_rewrite(
                     | "--no-type-aware"
                     | "--type-aware-require"
                     | "--type-aware-project"
+                    | "--no-findings-gate"
                     | "--no-package-baselines"
                     | "--explain"
             )
@@ -66,65 +70,142 @@ fn can_rewrite(
     false
 }
 
-/// Only literal selectors can justify removing another input. Extra arguments
-/// may add more passes or select a brief, which always uses all three passes.
-fn selection(lines: &[String], indices: &[usize], args: &str) -> Option<String> {
+fn selector_flag(key: &str) -> Option<&'static str> {
+    match key {
+        "only" | "only-analyses" | "FALLOW_ONLY" | "FALLOW_ONLY_ANALYSES" => {
+            Some("--only-analyses")
+        }
+        "skip" | "skip-analyses" | "FALLOW_SKIP" | "FALLOW_SKIP_ANALYSES" => {
+            Some("--skip-analyses")
+        }
+        _ => None,
+    }
+}
+
+/// A structured selector and repeated flags in the extra arguments form
+/// one selection. An expression or conflicting input needs a manual check.
+fn selection(lines: &[String], indices: &[usize]) -> Option<String> {
     let mut list = String::new();
-    for &index in indices {
-        let Some(key) = key_line(&lines[index]) else {
+    for key in indices.iter().filter_map(|&i| key_line(&lines[i])) {
+        let Some(flag) = selector_flag(key.key) else {
             continue;
         };
-        let flag = match key.key {
-            "only" | "only-analyses" | "FALLOW_ONLY" | "FALLOW_ONLY_ANALYSES" => "--only-analyses",
-            "skip" | "skip-analyses" | "FALLOW_SKIP" | "FALLOW_SKIP_ANALYSES" => "--skip-analyses",
-            k if k == args => {
-                if dynamic_value(key.value)
-                    || key.value.split_whitespace().any(|arg| {
-                        arg.starts_with("--only")
-                            || arg.starts_with("--skip")
-                            || arg.starts_with("--walkthrough")
-                            || arg == "--brief"
-                    })
-                {
-                    return None;
-                }
-                continue;
-            }
-            _ => continue,
-        };
+        if key.value.is_empty() {
+            continue;
+        }
         if dynamic_value(key.value) || !list.is_empty() || key.value.contains(char::is_whitespace) {
             return None;
         }
         list = format!("{flag}={}", key.value);
     }
-    (!list.is_empty()).then_some(list)
+    Some(list)
 }
 
-pub(super) fn has_selector(lines: &[String], indices: &[usize]) -> bool {
+pub(super) fn expand_structured(
+    command: Option<&str>,
+    lines: &[String],
+    indices: &[usize],
+) -> bool {
+    if !matches!(command, None | Some("" | "fallow")) {
+        return false;
+    }
+    let Some(list) = selection(lines, indices) else {
+        return false;
+    };
+    let mut words = vec![list.as_str()];
+    for key in indices.iter().filter_map(|&i| key_line(&lines[i])) {
+        if matches!(key.key, "args" | "FALLOW_ARGS") {
+            words.extend(key.value.split_whitespace());
+        }
+    }
+    super::super::unread::architecture_change(&words).is_some()
+}
+
+fn selector_source(key: &super::KeyLine<'_>) -> Option<&'static str> {
+    if matches!(key.key, "args" | "FALLOW_ARGS") {
+        let mut words = key
+            .value
+            .split_whitespace()
+            .take_while(|word| *word != "--");
+        return (dynamic_value(key.value)
+            || words.any(|arg| {
+                super::super::unread::audit_view(arg)
+                    || selector(arg.split('=').next().unwrap_or_default()).is_some()
+            }))
+        .then_some("args");
+    }
+    selector_flag(key.key)
+}
+
+fn has_selector(lines: &[String], indices: &[usize]) -> bool {
     indices
         .iter()
         .filter_map(|&i| key_line(&lines[i]))
-        .any(|key| match key.key {
-            "only"
-            | "only-analyses"
-            | "skip"
-            | "skip-analyses"
-            | "FALLOW_ONLY"
-            | "FALLOW_SKIP"
-            | "FALLOW_ONLY_ANALYSES"
-            | "FALLOW_SKIP_ANALYSES" => true,
-            "args" | "FALLOW_ARGS" => key
-                .value
-                .split_whitespace()
-                .take_while(|word| *word != "--")
-                .any(|arg| {
-                    super::super::analysis_selection::selector(
-                        arg.split('=').next().unwrap_or_default(),
-                    )
-                    .is_some()
-                }),
-            _ => false,
+        .any(|key| selector_source(&key).is_some())
+}
+
+/// A parent can supply an audit view or an additional selector. Leave
+/// settings shared through templates and their children for manual review.
+fn template_lines(source: &str, root: YamlNode<'_>) -> FxHashSet<usize> {
+    let mut shared = FxHashSet::default();
+    let Some(jobs) = root.as_mapping() else {
+        return shared;
+    };
+    let mut parents = FxHashSet::default();
+    for parent in jobs.values().filter_map(|job| job.get("extends")) {
+        if let Some(items) = parent.as_sequence() {
+            parents.extend(items.filter_map(|item| item.as_str()));
+        } else if let Some(name) = parent.as_str() {
+            parents.insert(name);
+        }
+    }
+    for (key, job) in jobs.iter() {
+        let name = key.as_str().unwrap_or_default();
+        if (name.starts_with('.') || parents.contains(name) || job.get("extends").is_some())
+            && let Some(vars) = job.get("variables")
+        {
+            shared.extend(mapping_lines(source, vars));
+        }
+    }
+    shared
+}
+
+fn inherits_selector(lines: &[String], defaults: &[usize], group: &[usize]) -> bool {
+    for key in defaults.iter().filter_map(|&i| key_line(&lines[i])) {
+        let Some(source) = selector_source(&key) else {
+            continue;
+        };
+        let mut local = group.iter().filter_map(|&i| key_line(&lines[i]));
+        if !local.any(|input| key.key == input.key || selector_flag(input.key) == Some(source)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Compute inheritance before renaming any keys or clearing job overrides.
+pub(super) fn shared_selection(
+    source: &str,
+    root: YamlNode<'_>,
+    lines: &[String],
+    groups: &[Vec<usize>],
+) -> Vec<bool> {
+    let templates = template_lines(source, root);
+    let defaults = root
+        .get("variables")
+        .map(|vars| mapping_lines(source, vars))
+        .unwrap_or_default();
+    let any_selector = groups.iter().any(|group| has_selector(lines, group));
+    groups
+        .iter()
+        .map(|group| {
+            if defaults.first().is_some_and(|index| group.contains(index)) {
+                return any_selector;
+            }
+            group.iter().any(|line| templates.contains(line))
+                || inherits_selector(lines, &defaults, group)
         })
+        .collect()
 }
 
 fn type_aware_input(key: &str) -> bool {
@@ -146,16 +227,9 @@ fn note_shared_selection(lines: &[String], indices: &[usize], notes: &mut Vec<No
 }
 
 impl CommandMode {
-    pub(super) fn analysis_input(
-        &mut self,
-        command: Option<&str>,
-        value: &str,
-        index: usize,
-    ) -> String {
+    pub(super) fn analysis_input(&mut self, expand: bool, value: &str, index: usize) -> String {
         let mut mapped = invocations::analysis_list(value);
-        if matches!(command, None | Some("" | "fallow"))
-            && super::super::unread::architecture_change(&["--only-analyses", value]).is_some()
-        {
+        if expand && mapped.split(',').any(|name| name == "dead-code") {
             mapped.push_str(",architecture");
             self.notices.push((
                 index + 1,
@@ -204,52 +278,46 @@ impl CommandMode {
         let selected = selected
             .as_deref()
             .or_else(|| (args == "args").then_some(""));
-        let list = selection(lines, indices, args);
-        let unknown = shared || selected.is_none_or(dynamic_value);
-        if unknown && has_selector(lines, indices) {
+        let list = selection(lines, indices);
+        let unknown = shared || selected.is_none_or(dynamic_value) || list.is_none();
+        if shared || (unknown && has_selector(lines, indices)) {
             note_shared_selection(lines, indices, notes);
         }
-        let mut prefix = selected.unwrap_or_default().to_owned();
-        let mut no_reader = false;
-        if let Some(list) = list.filter(|_| !unknown && matches!(prefix.as_str(), "" | "audit")) {
-            let path = if prefix.is_empty() { "fallow" } else { "audit" };
-            no_reader = Target::from_command(path, |_| false).is_some_and(|target| {
-                matches!(
-                    target.with_selection(path, &[&list]),
-                    Target::WithoutReader(_)
-                )
-            });
-            prefix.push(' ');
-            prefix.push_str(&list);
-        }
-        for &index in indices {
-            let line = &lines[index];
-            let Some(key) = key_line(line).filter(|key| key.key == args) else {
-                continue;
-            };
+        let extra = indices.iter().find_map(|&i| {
+            key_line(&lines[i])
+                .filter(|key| key.key == args)
+                .map(|key| (i, key))
+        });
+        if let Some((index, key)) = &extra {
             if !can_rewrite(args, key.value, selected, unknown, index + 1, notes) {
-                continue;
+                return;
             }
-            let (value, removed, skips_readers) =
-                match invocations::wrapper_args(&prefix, key.value) {
-                    Ok(result) => result,
-                    Err(note) => {
-                        notes.push((index + 1, note));
-                        continue;
-                    }
-                };
-            no_reader |= skips_readers;
+        } else if unknown || list.as_deref() == Some("") {
+            return;
+        }
+        let command = selected.unwrap_or_default();
+        let list = list.as_deref().unwrap_or_default();
+        let value = extra.as_ref().map_or("", |(_, key)| key.value);
+        let (value, removed, no_reader) = match invocations::wrapper_args(command, list, value) {
+            Ok(result) => result,
+            Err(note) => {
+                if let Some((index, _)) = extra {
+                    notes.push((index + 1, note));
+                }
+                return;
+            }
+        };
+        if let Some((index, key)) = extra {
             self.notices
                 .extend(removed.into_iter().map(|note| (index + 1, note)));
-            if value == key.value {
-                continue;
+            if value != key.value {
+                let value = if value.is_empty() && key.quote.is_empty() {
+                    "\"\""
+                } else {
+                    &value
+                };
+                lines[index] = render(&lines[index], &key, args, value);
             }
-            let value = if value.is_empty() && key.quote.is_empty() {
-                "\"\""
-            } else {
-                &value
-            };
-            lines[index] = render(line, &key, args, value);
         }
         if no_reader {
             self.remove_unused_type_aware(lines, indices);
@@ -260,6 +328,49 @@ impl CommandMode {
 #[cfg(test)]
 mod tests {
     use super::CommandMode;
+
+    #[test]
+    fn gitlab_inherited_type_aware_settings_need_a_review_in_either_direction() {
+        for (global, local, line) in [
+            (
+                "FALLOW_ARGS: '--brief'",
+                "FALLOW_TYPE_AWARE: 'true'\n    FALLOW_COMMAND: audit\n    FALLOW_ONLY_ANALYSES: health",
+                6,
+            ),
+            (
+                "FALLOW_TYPE_AWARE: 'true'",
+                "FALLOW_ONLY_ANALYSES: health",
+                3,
+            ),
+            (
+                "FALLOW_SKIP_ANALYSES: dead-code",
+                "FALLOW_TYPE_AWARE: 'false'",
+                6,
+            ),
+        ] {
+            let source = format!(
+                "variables:\n  FALLOW_COMMAND: audit\n  {global}\njob:\n  variables:\n    {local}\n"
+            );
+            let mut notes = Vec::new();
+            let doc = super::super::yaml_document(&source, &mut notes).unwrap();
+            assert_eq!(
+                super::super::gitlab_document(
+                    &source,
+                    doc.root(),
+                    None,
+                    &mut notes,
+                    &mut CommandMode::default()
+                ),
+                source
+            );
+            assert!(
+                notes
+                    .iter()
+                    .any(|(at, note)| *at == line && note.contains("FALLOW_TYPE_AWARE")),
+                "{notes:?}"
+            );
+        }
+    }
 
     #[test]
     fn remove_literal_options_only_for_a_known_command() {

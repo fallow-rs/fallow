@@ -164,6 +164,30 @@ fn check_modes(modes: &[(&str, &str, &str)]) {
     check_fixture(&Fixture::new(), modes);
 }
 
+fn option_in<'a>(mode: &str, line: &'a str) -> &'a str {
+    line["fallow ".len() + mode.len() + 1..]
+        .split([' ', '='])
+        .next()
+        .unwrap()
+}
+
+fn assert_removal_notice(mode: &str, before: &str, stderr: &str) {
+    let option = option_in(mode, before);
+    let count = stderr
+        .lines()
+        .filter(|line| {
+            let Some((flag, command)) = line
+                .strip_prefix("warning: ")
+                .and_then(|s| s.split_once(" has no effect on fallow "))
+            else {
+                return false;
+            };
+            canonical(flag) == canonical(option) && command.ends_with(". Version 4 rejects it.")
+        })
+        .count();
+    assert_eq!(count, 1, "{before}: {stderr}");
+}
+
 fn check_fixture(fixture: &Fixture, modes: &[(&str, &str, &str)]) {
     let names = options();
     let scripts = tempfile::tempdir().unwrap();
@@ -185,16 +209,16 @@ fn check_fixture(fixture: &Fixture, modes: &[(&str, &str, &str)]) {
                     } else {
                         assert_eq!(after, case.after, "{before}");
                     }
-                    fixture.assert_equivalent(old, before, &case.after);
+                    let stderr = fixture.assert_equivalent(old, before, &case.after);
+                    if case.migration == Migration::Remove {
+                        assert_removal_notice(old, before, &stderr);
+                    }
                 }
                 Migration::Applied => {
                     assert_eq!(after, before.replacen(old, new, 1), "{before}");
                     let stderr = fixture.assert_equivalent(old, before, &case.after);
                     let command = old.split(" packages/").next().unwrap();
-                    let option = before["fallow ".len() + old.len() + 1..]
-                        .split([' ', '='])
-                        .next()
-                        .unwrap();
+                    let option = option_in(old, before);
                     let expected = format!(
                         "warning: {option} has no effect on fallow {command}. Version 4 applies it. Remove the option to keep this result after the upgrade."
                     );
@@ -220,6 +244,57 @@ fn check_fixture(fixture: &Fixture, modes: &[(&str, &str, &str)]) {
                     fixture.accepted(old, before, None);
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn findings_gate_notices_follow_the_invoked_command_path() {
+    let fixture = Fixture::new();
+    for (mode, args, warning, rejected) in [
+        ("workspaces", "", true, false),
+        ("project workspaces", "", false, true),
+        ("list --workspaces", "", false, true),
+        ("project boundaries", "", false, true),
+        ("fix", "--dry-run", true, false),
+        ("rule-pack list", "", true, false),
+        ("config rule-pack list", "", true, false),
+        ("suppressions", "", true, false),
+        ("project suppressions", "", true, false),
+        ("trace-error", "stack.txt", true, false),
+        ("trace error", "stack.txt", true, false),
+        ("decision-surface", "--base main", true, false),
+        ("audit --decisions", "--base main", true, false),
+        ("audit", "--base main", false, false),
+        ("health", "", false, false),
+    ] {
+        for invocation in [
+            format!("--no-findings-gate {mode}"),
+            format!("{mode} --no-findings-gate"),
+        ] {
+            let line = format!("fallow {invocation} --format json {args}");
+            let output = fixture.invoke(&line, None);
+            if rejected {
+                assert_eq!(output.code, 2, "{line}: {}", output.stdout);
+            } else {
+                assert!(matches!(output.code, 0 | 1), "{line}: {}", output.stdout);
+            }
+            let expected = format!(
+                "warning: --no-findings-gate has no effect on fallow {mode}. Version 4 rejects it."
+            );
+            let notices: Vec<_> = output
+                .stderr
+                .lines()
+                .filter(|line| line.starts_with("warning: --no-findings-gate "))
+                .collect();
+            assert_eq!(
+                notices,
+                warning
+                    .then_some(expected.as_str())
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+                "{line}"
+            );
         }
     }
 }

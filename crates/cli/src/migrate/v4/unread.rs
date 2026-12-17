@@ -6,8 +6,8 @@ mod scope;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
-    Scope(scope::Report),
-    WithoutReader(scope::Report),
+    Scope(scope::Options),
+    WithoutReader(scope::Options),
     Security,
     Duplication,
     Info,
@@ -35,6 +35,20 @@ pub enum Migration {
     SplitGate,
 }
 
+/// These views replace the ordinary audit selection.
+pub(super) fn audit_view(arg: &str) -> bool {
+    matches!(
+        arg.split('=').next(),
+        Some(
+            "--brief"
+                | "--walkthrough"
+                | "--walkthrough-guide"
+                | "--walkthrough-file"
+                | "--decisions"
+        )
+    )
+}
+
 impl Target {
     pub fn from_command(command: &str, has: impl Fn(&str) -> bool) -> Option<Self> {
         // Replacement hints can supply a mode as part of the command path.
@@ -44,7 +58,7 @@ impl Target {
             "security" => Some(Self::Security),
             "duplication" | "dupes" if !has("--trace") => Some(Self::Duplication),
             "list" if has("--boundaries") || has("--workspaces") => {
-                scope::Report::from_command(command, has).map(Self::Scope)
+                scope::Options::from_command(command, has).map(Self::Scope)
             }
             "list" | "project info" if has("--entry-weight") => Some(Self::EntryWeight),
             "list" | "project info" if has("--affected-tests") => Some(Self::AffectedTests),
@@ -52,7 +66,7 @@ impl Target {
             "inspect" if has("--symbol") => Some(Self::InspectSymbol),
             "inspect" if has("--file") => Some(Self::InspectFile),
             "dead-code" | "check" if has("--impact-closure") => Some(Self::ImpactClosure),
-            _ => scope::Report::from_command(command, has).map(Self::Scope),
+            _ => scope::Options::from_command(command, has).map(Self::Scope),
         }
     }
 
@@ -65,22 +79,7 @@ impl Target {
         };
         let kind = match command {
             "fallow" | "baselines prune" | "config baselines prune" => RunCommand::Combined,
-            "audit"
-                if !args.iter().any(|arg| {
-                    matches!(
-                        arg.split('=').next(),
-                        Some(
-                            "--brief"
-                                | "--walkthrough"
-                                | "--walkthrough-guide"
-                                | "--walkthrough-file"
-                                | "--decisions"
-                        )
-                    )
-                }) =>
-            {
-                RunCommand::Audit
-            }
+            "audit" if !args.iter().any(|arg| audit_view(arg)) => RunCommand::Audit,
             _ => return self,
         };
         if super::analysis_selection::Selection::parse(args)
@@ -96,7 +95,13 @@ impl Target {
         use Migration::{Manual, QuietTrace, SplitGate};
         use Target::{AffectedTests, ImpactClosure};
         match (self, option) {
-            (Self::WithoutReader(scope::Report::Analysis), "--type-aware-project") => None,
+            (
+                Self::WithoutReader(scope::Options {
+                    report: scope::Report::Analysis,
+                    ..
+                }),
+                "--type-aware-project",
+            ) => None,
             (
                 Self::WithoutReader(_),
                 "--type-aware"

@@ -251,14 +251,15 @@ impl Fixture {
         // Watch has no natural exit. Stop each process after its first complete frame.
         if mode == "watch" {
             let frame = |line: &str| {
-                let report = crate::watch_workspace_diagnostics_tests::read_frame(
+                let (report, stderr) = crate::watch_workspace_diagnostics_tests::read_frame(
                     self.isolated_command(line),
                 );
                 assert!(files == snapshot(root), "{line} changed project files");
-                comparable(&report.to_string())
+                (comparable(&report.to_string()), stderr)
             };
-            assert_eq!(frame(before), frame(after), "{before} -> {after}");
-            return String::new();
+            let (original, stderr) = frame(before);
+            assert_eq!(original, frame(after).0, "{before} -> {after}");
+            return stderr;
         }
         let service = local_service(mode);
         let endpoint = service.as_ref().map(|(endpoint, _)| endpoint.as_str());

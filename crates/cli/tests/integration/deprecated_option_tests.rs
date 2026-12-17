@@ -199,6 +199,8 @@ fn unread_option_notices_follow_the_command_mode_and_respect_quiet() {
         "inspect --symbol src/a.ts:a --no-type-aware",
         "dead-code --baseline b.json",
         "security --type-aware --quiet",
+        "dupes --ci --no-type-aware",
+        "audit --ci --base HEAD --no-package-baselines",
     ] {
         let stderr = invoke(line);
         assert!(
@@ -210,7 +212,12 @@ fn unread_option_notices_follow_the_command_mode_and_respect_quiet() {
 }
 
 fn check_closure_notices(invoke: impl Fn(&str) -> String) {
-    let stderr = invoke("dead-code --impact-closure src/a.ts --ci");
+    let stderr = invoke(
+        "dead-code --impact-closure src/a.ts --ci --type-aware --baseline b.json --fail-on-baseline-growth",
+    );
+    assert!(!stderr.contains("Version 4 rejects it."), "{stderr}");
+    assert!(!stderr.contains("Version 4 rejects --baseline"), "{stderr}");
+    assert!(!stderr.contains("separate `fallow dead-code`"), "{stderr}");
     assert!(
         stderr.contains("Version 4 rejects --ci on fallow dead-code --impact-closure"),
         "{stderr}"

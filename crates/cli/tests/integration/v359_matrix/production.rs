@@ -43,6 +43,58 @@ fn mutation_variable_warns_on_run_and_verification() {
     check_env(&fixture, "mutation verify-tests", "--base HEAD");
 }
 
+#[test]
+fn explicit_production_flags_override_the_environment_after_upgrade() {
+    let fixture = Fixture::new();
+    for (mode, flag, requested) in [
+        ("plugin-check", "--no-production", "1"),
+        (
+            "trace packages/core/src/helpers.ts:internalUsed",
+            "--production",
+            "0",
+        ),
+        #[cfg(feature = "coverage")]
+        (
+            "coverage upload-inventory --dry-run --project-id sample/app --allow-dirty",
+            "--production",
+            "0",
+        ),
+        #[cfg(feature = "coverage")]
+        (
+            "coverage upload-static-findings --dry-run --project-id sample/app --allow-dirty",
+            "--no-production",
+            "1",
+        ),
+    ] {
+        fixture.prepare(
+            mode,
+            if requested == "0" {
+                "--no-production"
+            } else {
+                ""
+            },
+        );
+        let mut cmd = command(
+            fixture.project.path(),
+            fixture.home.path(),
+            &format!("fallow {mode} {flag} --format json"),
+        );
+        cmd.env("FALLOW_PRODUCTION", requested);
+        let output = execute_command(cmd);
+        assert!(
+            matches!(output.code, 0 | 1),
+            "{mode}: {} {}",
+            output.stdout,
+            output.stderr
+        );
+        assert!(
+            !output.stderr.contains("warning: FALLOW_PRODUCTION"),
+            "{mode}: {}",
+            output.stderr
+        );
+    }
+}
+
 fn check_env(fixture: &Fixture, mode: &str, args: &str) {
     let root = fixture.project.path();
     for variable in ["FALLOW_PRODUCTION", "FALLOW_PRODUCTION_DEAD_CODE"] {

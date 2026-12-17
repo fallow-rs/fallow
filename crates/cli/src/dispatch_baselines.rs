@@ -69,7 +69,7 @@ pub(super) fn dispatch_baselines_command(
     if targets.dead_code.is_none() && targets.health.is_none() && targets.dupes.is_none() {
         return emit_input_error(&missing_targets_message(&only_kinds), output);
     }
-    let replay = build_replay_flags(dispatch, subcommand);
+    let replay = build_replay_flags(dispatch, subcommand, &targets);
     let coverage_inputs = match resolve_coverage_inputs(
         coverage.as_deref(),
         coverage_root.as_deref(),
@@ -108,6 +108,7 @@ pub(super) fn dispatch_baselines_command(
 fn build_replay_flags<'a>(
     dispatch: &DispatchContext<'a>,
     subcommand: &'a BaselinesCli,
+    targets: &baselines::BaselineTargets,
 ) -> baselines::PruneReplayFlags<'a> {
     let cli = dispatch.cli;
     let BaselinesCli::Prune {
@@ -135,7 +136,7 @@ fn build_replay_flags<'a>(
         coverage: coverage.as_deref(),
         coverage_root: coverage_root.as_deref(),
     };
-    if crate::cli_startup::duplication_only_prune() {
+    if targets.dead_code.is_none() && targets.health.is_none() {
         if !dispatch.quiet {
             crate::cli_startup::warn_duplication_prune(cli);
         }

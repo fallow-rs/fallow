@@ -154,15 +154,6 @@ fn selection_ignores_types(command: &str, args: &[&str]) -> bool {
     })
 }
 
-pub fn duplication_only_prune() -> bool {
-    let raw: Vec<_> = std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    let args: Vec<_> = raw.iter().map(String::as_str).collect();
-    selection_ignores_types("baselines prune", &args)
-}
-
 pub fn warn_duplication_prune(cli: &crate::Cli) {
     warn_type_aware_flags(cli, "this prune runs only the duplication analysis", true);
 }
@@ -201,8 +192,11 @@ pub fn warn_production_env(
     let requested = [EnvVar::ProductionDeadCode, EnvVar::Production]
         .into_iter()
         .find_map(|var| inputs.env().bool(var).set().map(|value| (var, value)));
+    // Explicit switches take precedence over either variable in version 4.
     if let Some((variable, value)) = requested
         && value != *run.production(PlannedAnalysis::DeadCode).value()
+        && !supplied("--production")
+        && !supplied("--no-production")
     {
         let invoked = super::first_subcommand_token(
             std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
@@ -220,7 +214,7 @@ pub fn warn_production_env(
     }
 }
 
-pub(super) fn warn_unread(root: &Command, matches: &ArgMatches, bridged: bool) {
+pub(super) fn warn_unread(root: &Command, matches: &ArgMatches, bridged: bool, quiet: bool) {
     let Some((name, sub)) = matches.subcommand() else {
         return;
     };
@@ -249,6 +243,9 @@ pub(super) fn warn_unread(root: &Command, matches: &ArgMatches, bridged: bool) {
         let Some(long) = arg.get_long() else { continue };
         let option = format!("--{long}");
         let migration = target.classify(canonical(&option), growth_gate);
+        if quiet && migration != Some(Migration::QuietTrace) {
+            continue;
+        }
         let option = match option.as_str() {
             "--changed-since" if supplied("--base") => "--base",
             "--report-path-prefix" if supplied("--annotations-path-prefix") => {
@@ -278,7 +275,7 @@ pub(super) fn warn_unread(root: &Command, matches: &ArgMatches, bridged: bool) {
             _ => {}
         }
     }
-    if target == Target::ImpactClosure && growth_gate {
+    if !quiet && target == Target::ImpactClosure && growth_gate {
         eprintln!("Run the baseline growth gate in a separate `fallow dead-code` command.");
     }
 }
