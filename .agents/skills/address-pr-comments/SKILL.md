@@ -15,6 +15,10 @@ Workflow:
    evidence level from `docs/development/quality-gates.md`.
 3. Sort each comment into one group:
    - Act on: the check shows the problem. Only these comments change code.
+     A wrong result that the pull request did not cause also needs observed
+     reach (see "Reach evidence for a wrong result" in
+     `docs/development/quality-gates.md`). Without it, put the comment in
+     Noted.
    - Consider: valid, but it has a cost or changes scope. Ask the maintainer.
    - Noted: true, but no change is necessary now.
    - Dismissed: wrong, a preference, or missing context. Give one reason.

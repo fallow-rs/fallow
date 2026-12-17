@@ -385,7 +385,7 @@ The `Commit messages` check fails a pull request that has a commit without a sig
 1. Fork the repository
 2. Create a feature branch from `main`
 3. Make your changes with conventional commit messages
-4. Prove every feature or fix with a reproduction or test that fails without the change. Commit a new permanent test only when it clears the keep bar in [`docs/development/quality-gates.md`](docs/development/quality-gates.md#test-evidence), and record the proof in the pull request test plan. Ensure `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` pass
+4. Prove every feature or fix with a reproduction or test that fails without the change. Commit a new permanent test only when it clears the keep bar in [`docs/development/quality-gates.md`](docs/development/quality-gates.md#test-evidence), and record the proof in the pull request test plan. For a false positive, a false negative or another wrong result, show that a real project has it: link the report, or name the public project and the command. A fixture alone is not enough (see [reach evidence](docs/development/quality-gates.md#reach-evidence-for-a-wrong-result)). Ensure `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` pass
 5. For a user-visible change, add a changelog fragment: a new file in
    [`changelog.d/`](changelog.d/README.md). Do not edit `CHANGELOG.md`. The
    release collects the fragments into it.
@@ -419,7 +419,7 @@ Issues that an agent helped to write are welcome. Read the issue before you post
 
 - **Bug reports**: [Open an issue](https://github.com/fallow-rs/fallow/issues/new?template=bug_report.yml) with reproduction steps
 - **Feature requests**: [Open an issue](https://github.com/fallow-rs/fallow/issues/new?template=feature_request.yml) describing the problem and proposed solution
-- **False positives**: Include the fallow output and a minimal reproduction
+- **False positives**: Include the fallow output, a minimal reproduction, and the project that showed the problem
 
 ## Documentation
 

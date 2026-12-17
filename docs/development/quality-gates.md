@@ -860,6 +860,48 @@ branch. When it does not fail the same way there, treat the failure as caused
 by the change. For a failed CI run, use the `also on main` result of the
 `ship` monitor script.
 
+### Reach evidence for a wrong result
+
+A wrong result is a false positive, a false negative, or a wrong value in the
+output. Its reach has one of two levels:
+
+- observed: a user report from a real project shows it, or a run of current
+  `main` on a public real project shows it. Record the report link, or the
+  project, its revision, the command and the wrong output;
+- constructed: only a generated, fuzzed or hand-written fixture shows it.
+
+A source match in a real project is only a lead. It becomes observed reach
+when a run of current `main` on that project shows the wrong result. When a
+report gives only a reduced fixture, ask the reporter which project showed
+it before you classify the report.
+
+Do not land a fix for a wrong result with constructed reach. Such a fix costs
+review time, new code paths and often a cache version bump, and it has no
+known user. Apply these rules:
+
+1. Before you file an issue for a wrong result, show observed reach. A
+   generator, a fuzzer or code reading can find the candidate. Then run
+   current `main` on public projects that can have the shape. File the issue
+   only when a run shows the wrong result. Else drop the finding.
+2. In triage, close an open issue with constructed reach as `Not planned`.
+   Keep the fixture in the close comment, and state that a real project with
+   the shape reopens the issue.
+3. In review, mark a fix of a wrong result with constructed reach as
+   `BLOCK`.
+
+These defects need no observed reach:
+
+- a crash, a panic, a hang or unbounded memory;
+- a security finding;
+- an autofix that damages code;
+- a contradiction between two Fallow surfaces that the drift harness or
+  another invariant test on `main` shows (see [`drift-contract.md`](drift-contract.md));
+- a regression that the change under review causes.
+
+A fix of an observed wrong result also covers the other shapes with the same
+root cause, also when only fixtures show those shapes. A different root cause
+in the same code path needs its own observed reach.
+
 ### Test evidence
 
 - Proof is not a permanent test. Record fix proof in the pull request test
