@@ -420,42 +420,38 @@ pub(super) fn add_baselines(
             duplication_mode(config.duplicates.mode),
             clones,
         )? {
-            // All readers of a shared container must propose the same edit.
-            edit.after = if source.get("version").is_some() {
-                content.trim_end().to_owned()
-            } else if kind == BaselineKind::DeadCode {
-                let mut document: Value =
-                    serde_json::from_str(&content).map_err(|e| e.to_string())?;
-                let section = &mut document["dead_code"];
-                let data: fallow_engine::baseline::BaselineData =
-                    serde_json::from_value(section.clone()).map_err(|e| e.to_string())?;
-                let mut canonical = json!({"settings":section["settings"]});
-                if let (Some(target), Value::Object(fields)) =
-                    (canonical.as_object_mut(), json!(data))
-                {
-                    target.extend(fields);
-                }
-                *section = canonical;
-                serde_json::to_string_pretty(&document).map_err(|e| e.to_string())?
-            } else if kind == BaselineKind::Health {
-                let mut document: Value =
-                    serde_json::from_str(&content).map_err(|e| e.to_string())?;
-                if let Some(fields) = document
-                    .pointer_mut("/health/settings/thresholds")
-                    .and_then(Value::as_object_mut)
-                {
-                    for key in ["ignore", "crap_coverage", "inline_threshold_overrides"] {
-                        if let Some(value) = fields.shift_remove(key) {
-                            fields.insert(key.into(), value);
-                        }
-                    }
-                }
-                serde_json::to_string_pretty(&document).map_err(|e| e.to_string())?
-            } else {
-                content.trim_end().to_owned()
-            };
+            edit.after = render_baseline(&content, kind, source.get("version").is_some())?;
             plan.add(edit)?;
         }
     }
     Ok(saved_symlinks)
+}
+
+/// Use v4 field order for previews. A shared container already has one
+/// upgrade for all sections, independent of the analysis that reads it.
+fn render_baseline(content: &str, kind: BaselineKind, container: bool) -> Result<String, String> {
+    if container || kind == BaselineKind::Dupes {
+        return Ok(content.trim_end().to_owned());
+    }
+    let mut document: Value = serde_json::from_str(content).map_err(|e| e.to_string())?;
+    if kind == BaselineKind::DeadCode {
+        let section = &mut document["dead_code"];
+        let data: fallow_engine::baseline::BaselineData =
+            serde_json::from_value(section.clone()).map_err(|e| e.to_string())?;
+        let mut canonical = json!({"settings":section["settings"]});
+        if let (Some(target), Value::Object(fields)) = (canonical.as_object_mut(), json!(data)) {
+            target.extend(fields);
+        }
+        *section = canonical;
+    } else if let Some(fields) = document
+        .pointer_mut("/health/settings/thresholds")
+        .and_then(Value::as_object_mut)
+    {
+        for key in ["ignore", "crap_coverage", "inline_threshold_overrides"] {
+            if let Some(value) = fields.shift_remove(key) {
+                fields.insert(key.into(), value);
+            }
+        }
+    }
+    serde_json::to_string_pretty(&document).map_err(|e| e.to_string())
 }
