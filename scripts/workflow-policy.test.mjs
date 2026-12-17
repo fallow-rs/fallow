@@ -1589,8 +1589,8 @@ test("release stages the fallow npm root for maintainer approval", () => {
     "the staged branch must end by skipping the direct publish",
   );
   assert.match(npmPublish, /grep -q '\^npm error code E409\$'/u);
-  assert.match(npmPublish, /node-version: '26\.13\.0'/u);
-  assert.match(npmPublish, /run: test "\$\(npm --version\)" = 11\.20\.0/u);
+  assert.match(npmPublish, /node-version: '26\.15\.1'/u);
+  assert.match(npmPublish, /run: test "\$\(npm --version\)" = 11\.21\.3/u);
   assert.doesNotMatch(npmPublish, /npm install -g/u);
   assert.match(security, /Stage the `fallow` npm root, never publish it from the workflow/u);
   assert.match(security, /exactly one `npm stage publish` call/u);
