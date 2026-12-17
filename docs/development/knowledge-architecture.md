@@ -7,8 +7,8 @@ published user documentation. Each fact has one authored source.
 
 | Surface | Canonical source | Consumers |
 |---|---|---|
-| Open-source maintainer knowledge | `fallow/docs/` | Humans, Codex, Claude |
-| Maintainer workflows | `fallow/.agents/skills/` | Codex directly, generated Claude adapters |
+| Open-source maintainer knowledge | `fallow/docs/` | Humans, Codex, Claude, OpenCode, Gemini CLI, Antigravity, Copilot |
+| Maintainer workflows | `fallow/.agents/skills/` | Agent Skills hosts directly (Codex, OpenCode, Gemini CLI, Antigravity, Copilot), generated Claude adapters |
 | Shared reviewer constraints | `fallow/.agents/rules/` | Maintainer skills, with durable facts routed to `docs/` |
 | Claude runtime constraints | `fallow/.claude/rules/` | Claude, with durable facts routed to `docs/` |
 | Public CLI, config, MCP, and output contracts | Public Fallow source and generated schemas | Public docs, skills, integrations, private consumers |

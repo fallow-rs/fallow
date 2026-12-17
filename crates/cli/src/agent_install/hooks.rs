@@ -27,6 +27,27 @@ fn run(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
                     .detail("Grok Build uses a different beforeShellExecution hook contract. It still reads AGENTS.md"),
             ];
         }
+        Harness::Opencode => {
+            return vec![
+                StepReport::new(Some(harness), Step::Hooks, StepStatus::Skipped, ctx.scope())
+                    .reason(Reason::UnsupportedHarness)
+                    .detail("OpenCode uses JavaScript/TypeScript plugins under .opencode/plugins/ instead of a shell PreToolUse hook. It still reads AGENTS.md"),
+            ];
+        }
+        Harness::Gemini => {
+            return vec![
+                StepReport::new(Some(harness), Step::Hooks, StepStatus::Skipped, ctx.scope())
+                    .reason(Reason::UnsupportedHarness)
+                    .detail("Gemini CLI uses a different BeforeTool hook contract in .gemini/settings.json. It still reads AGENTS.md through GEMINI.md"),
+            ];
+        }
+        Harness::Copilot => {
+            return vec![
+                StepReport::new(Some(harness), Step::Hooks, StepStatus::Skipped, ctx.scope())
+                    .reason(Reason::UnsupportedHarness)
+                    .detail("GitHub Copilot uses a different .github/hooks contract. It still reads AGENTS.md"),
+            ];
+        }
     };
     let opts = SetupHooksOptions {
         root: &ctx.root,
