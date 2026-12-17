@@ -92,6 +92,23 @@ mod license;
 mod list;
 mod log_writer;
 mod migrate;
+/// The live CLI integration tests exercise the same migration decisions as the binary.
+#[doc(hidden)]
+pub mod migration_options {
+    use super::migrate::v4::unread::Target;
+    pub use super::migrate::v4::unread::{Migration, canonical};
+
+    /// Classify an option on the command and mode supplied by a live CLI test.
+    #[must_use]
+    pub fn classify(command: &str, args: &[&str], option: &str) -> Option<Migration> {
+        let has = |flag: &str| args.contains(&flag);
+        let target = Target::from_command(command, has)
+            .or_else(|| Target::from_command(command.split_ascii_whitespace().next()?, has))?;
+        target
+            .with_selection(command, args)
+            .classify(option, option == "--fail-on-baseline-growth")
+    }
+}
 mod mutation_authored_saved;
 mod mutation_cli;
 mod mutation_human;

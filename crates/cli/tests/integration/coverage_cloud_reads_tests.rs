@@ -301,7 +301,7 @@ fn analyze_cloud_without_repo_path_keeps_the_suffix_fallback() {
     assert_eq!(first_finding_function(&output).as_deref(), Some("covered"));
 }
 
-const REVIEW_PACKET_BODY: &str = r#"{"data":{"schema_version":"fallow-review-packet-v1","repo":"acme/web","actionable":true,"functions":[{"file_path":"/app/src/a.ts","repo_path":"src/a.ts","function_name":"a","hit_count":12}]}}"#;
+pub const REVIEW_PACKET_BODY: &str = r#"{"data":{"schema_version":"fallow-review-packet-v1","repo":"acme/web","actionable":true,"functions":[{"file_path":"/app/src/a.ts","repo_path":"src/a.ts","function_name":"a","hit_count":12}]}}"#;
 
 #[test]
 fn review_packet_posts_explicit_files_and_functions() {

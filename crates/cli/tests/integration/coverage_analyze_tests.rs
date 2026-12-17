@@ -39,7 +39,7 @@ fn serve_once_status(
     (format!("http://{addr}"), request, handle)
 }
 
-fn cloud_body() -> &'static str {
+pub fn cloud_body() -> &'static str {
     r#"{
       "data": {
         "repo": "acme/web",

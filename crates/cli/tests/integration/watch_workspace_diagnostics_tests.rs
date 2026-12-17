@@ -16,9 +16,15 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Read stdout of `fallow watch` until it holds one complete JSON value.
 fn first_watch_frame(root: &std::path::Path) -> serde_json::Value {
-    let mut child = fallow_command()
+    let mut command = fallow_command();
+    command
         .args(["--root", root.to_str().expect("utf8 path")])
-        .args(["watch", "--format", "json", "--quiet", "--no-cache"])
+        .args(["watch", "--format", "json", "--quiet", "--no-cache"]);
+    read_frame(command)
+}
+
+pub fn read_frame(mut command: std::process::Command) -> serde_json::Value {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

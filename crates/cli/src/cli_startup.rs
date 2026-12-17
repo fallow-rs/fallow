@@ -525,6 +525,9 @@ fn parse_command_line() -> Result<ParsedCommandLine, clap::Error> {
 
 #[path = "v4_warnings.rs"]
 mod v4_warnings;
+pub use v4_warnings::{
+    duplication_only_prune, warn_duplication_prune, warn_production_env, warn_type_aware_selection,
+};
 
 fn warn_deprecated_options(entries: &[&crate::schema::deprecations::Deprecation], quiet: bool) {
     if quiet {

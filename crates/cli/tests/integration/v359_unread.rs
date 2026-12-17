@@ -4,56 +4,25 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{
-    CommandOutput, canonical_report, commit_all, copy_fixture, execute_command, fallow_command,
-    git, parse_json, required_array, run_fallow_raw,
-};
+use crate::common::{parse_json, required_array, run_fallow_raw};
 use serde_json::Value;
 
-#[path = "../../src/migrate/v4/unread.rs"]
-mod unread;
-use unread::{Migration, Target, canonical};
+use fallow_cli::migration_options::{Migration, canonical, classify};
 
-fn run(root: &Path, line: &str) -> CommandOutput {
-    let mut cmd = fallow_command();
-    cmd.current_dir(root)
-        .args(line.split_ascii_whitespace().skip(1))
-        .args(["--no-cache", "--threads", "1"]);
-    execute_command(cmd)
-}
+#[path = "v359_matrix/architecture.rs"]
+mod architecture;
+#[path = "v359_matrix/fixture.rs"]
+mod fixture;
+#[path = "v359_matrix/inputs.rs"]
+mod inputs;
+#[path = "v359_matrix/modes.rs"]
+mod modes;
+#[path = "v359_matrix/production.rs"]
+mod production;
+#[path = "v359_matrix/selection.rs"]
+mod selection;
 
-fn accepted(root: &Path, line: &str) -> CommandOutput {
-    let output = run(root, line);
-    assert!(
-        matches!(output.code, 0 | 1),
-        "{line}: {}\n{}",
-        output.stderr,
-        output.stdout
-    );
-    output
-}
-
-fn assert_equivalent(root: &Path, before: &str, after: &str) {
-    let original = accepted(root, before);
-    // All candidate output options point here. The committed input baseline
-    // has a different name so even an empty output file is observable.
-    assert!(
-        !root.join("report.json").try_exists().unwrap(),
-        "{before} wrote report.json"
-    );
-    let migrated = accepted(root, after);
-    assert_eq!(original.code, migrated.code, "{before} -> {after}");
-    if before.ends_with("--format json") {
-        // Elapsed times and telemetry run IDs change in nested inspect reports too.
-        assert_eq!(
-            canonical_report(&original),
-            canonical_report(&migrated),
-            "{before} -> {after}"
-        );
-    } else {
-        assert_eq!(original.stdout, migrated.stdout, "{before} -> {after}");
-    }
-}
+use fixture::{Fixture, run};
 
 fn options() -> Vec<String> {
     let reference = parse_json(&run_fallow_raw(&["schema", "--cli-reference"]));
@@ -71,7 +40,7 @@ fn options() -> Vec<String> {
     names
 }
 
-fn argument(target: Target, option: &str) -> String {
+fn argument(mode: &str, option: &str) -> String {
     let value = match canonical(option) {
         "--type-aware-require" => " complete",
         "--type-aware-project" => " tsconfig.json",
@@ -79,7 +48,8 @@ fn argument(target: Target, option: &str) -> String {
         "--group-by" => " package",
         "--group" => " core",
         "--tolerance" => " 0",
-        "--changed-since" | "--changed-workspaces" | "--baseline-base" => " HEAD",
+        "--changed-since" | "--changed-workspaces" => " main",
+        "--baseline-base" => " HEAD",
         "--workspace" => " @myorg/core",
         "--report-path-prefix" => " packages",
         "--diff-file" => " change.diff",
@@ -91,7 +61,7 @@ fn argument(target: Target, option: &str) -> String {
         | "--save-regression-baseline"
         | "--regression-baseline" => " report.json",
         "--full-tables" => " --lean",
-        "--fail-on-baseline-growth" if target == Target::ImpactClosure => {
+        "--fail-on-baseline-growth" if mode.contains("--impact-closure") => {
             " --baseline baseline.json --baseline-base HEAD"
         }
         _ => "",
@@ -105,58 +75,54 @@ struct Case {
     migration: Migration,
 }
 
-fn cases() -> Vec<Case> {
-    let names = options();
+fn cases(old: &str, new: &str, args: &str, names: &[String]) -> Vec<Case> {
     let mut cases = Vec::new();
-    for mode in [
-        "security",
-        "dupes",
-        "list --files",
-        "list --entry-weight",
-        "list --affected-tests --base HEAD",
-        "inspect --file packages/core/src/helpers.ts",
-        "inspect --symbol packages/core/src/helpers.ts:internalUsed",
-        "dead-code --impact-closure packages/core/src/helpers.ts",
-    ] {
-        let command = mode.split_ascii_whitespace().next().unwrap();
-        let target = Target::from_command(command, |flag| {
-            mode.split_ascii_whitespace().any(|arg| arg == flag)
-        })
-        .unwrap();
-        let replacement =
-            mode.replacen("list", "project info", 1)
-                .replacen("dupes", "duplication", 1);
-        for name in &names {
-            let option = canonical(name);
-            let Some(migration) = target.classify(option, option == "--fail-on-baseline-growth")
-            else {
-                continue;
-            };
-            let format = if option == "--report-path-prefix" {
-                "github-annotations"
-            } else {
-                "json"
-            };
-            let keep = if matches!(migration, Migration::QuietTrace) {
-                " --quiet"
-            } else {
-                ""
-            };
+    let command = old.split(" --").next().unwrap();
+    let words: Vec<_> = old.split_ascii_whitespace().collect();
+    for name in names {
+        let option = canonical(name);
+        let Some(migration) = classify(command, &words, option) else {
+            continue;
+        };
+        let format = if option == "--report-path-prefix" {
+            " --format github-annotations"
+        } else if args.contains("--format") {
+            ""
+        } else {
+            " --format json"
+        };
+        let keep = if matches!(migration, Migration::QuietTrace) {
+            " --quiet"
+        } else {
+            ""
+        };
+        let tail = if args.is_empty() {
+            String::new()
+        } else {
+            format!(" {args}")
+        };
+        let argument = argument(old, name);
+        let mut add = |value: &str| {
             cases.push(Case {
-                before: format!("fallow {mode} {} --format {format}", argument(target, name)),
-                after: format!("fallow {replacement}{keep} --format {format}"),
+                before: format!("fallow {old} {value}{format}{tail}"),
+                after: format!("fallow {new}{keep}{format}{tail}"),
                 migration,
             });
+        };
+        add(&argument);
+        if migration == Migration::Applied && argument.contains(' ') {
+            add(&argument.replacen(' ', "=", 1));
         }
     }
+    assert!(!cases.is_empty(), "{old}");
     cases
 }
 
-fn migrate(root: &Path, cases: &[Case]) -> Value {
+fn migrate<'a>(root: &Path, lines: impl IntoIterator<Item = &'a str>) -> Value {
     let path = root.join("package.json");
-    let mut package: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    for (index, case) in cases.iter().enumerate() {
-        package["scripts"][index.to_string()] = Value::String(case.before.clone());
+    let mut package = serde_json::json!({"name":"bridge","scripts":{}});
+    for (index, line) in lines.into_iter().enumerate() {
+        package["scripts"][index.to_string()] = Value::String(line.to_owned());
     }
     fs::write(&path, serde_json::to_vec_pretty(&package).unwrap()).unwrap();
     let output = run(root, "fallow migrate v4 --write --format json");
@@ -165,49 +131,94 @@ fn migrate(root: &Path, cases: &[Case]) -> Value {
 }
 
 #[test]
-fn every_migration_cell_matches_the_v3_command() {
-    let dir = copy_fixture("workspace-cross-imports");
-    let root = dir.path();
-    git(root, &["init", "-b", "main"]);
-    fs::write(root.join("tsconfig.json"), "{}").unwrap();
-    fs::write(
-        root.join("change.diff"),
-        "--- a/packages/core/src/helpers.ts\n+++ b/packages/core/src/helpers.ts\n\
-         @@ -0,0 +1 @@\n+export const x = 1;\n",
-    )
-    .unwrap();
-    accepted(
-        root,
-        "fallow dead-code --save-baseline baseline.json --format json",
-    );
-    commit_all(root, "baseline");
-    let cases = cases();
-    assert!(!cases.is_empty());
-    let package = migrate(root, &cases);
-    for (index, case) in cases.iter().enumerate() {
-        let before = &case.before;
-        let after = package["scripts"][index.to_string()].as_str().unwrap();
-        let config = if before.contains("type-aware") {
-            r#"{"typeAware":{"enabled":true}}"#
-        } else {
-            "{}"
-        };
-        fs::write(root.join(".fallowrc.json"), config).unwrap();
-        match case.migration {
-            Migration::Remove | Migration::QuietTrace => {
-                assert_eq!(after, case.after, "{before}");
-                assert_equivalent(root, before, after);
-            }
-            Migration::Unavailable | Migration::Manual(_) => {
-                let output = run(root, before);
-                assert_eq!(output.code, 2, "{before}: {}", output.stderr);
-                if matches!(case.migration, Migration::Manual(_)) {
-                    assert_eq!(before, after);
+fn analysis_and_listing_options() {
+    check_modes(&[
+        ("security", "security", ""),
+        ("dupes", "duplication", ""),
+        ("list --files", "project info --files", ""),
+        ("list --entry-weight", "project info --entry-weight", ""),
+        (
+            "list --affected-tests",
+            "project info --affected-tests",
+            "--base HEAD",
+        ),
+        (
+            "inspect --file packages/core/src/helpers.ts",
+            "inspect --file packages/core/src/helpers.ts",
+            "",
+        ),
+        (
+            "inspect --symbol packages/core/src/helpers.ts:internalUsed",
+            "inspect --symbol packages/core/src/helpers.ts:internalUsed",
+            "",
+        ),
+        (
+            "dead-code --impact-closure packages/core/src/helpers.ts",
+            "dead-code --impact-closure packages/core/src/helpers.ts",
+            "",
+        ),
+    ]);
+}
+
+fn check_modes(modes: &[(&str, &str, &str)]) {
+    check_fixture(&Fixture::new(), modes);
+}
+
+fn check_fixture(fixture: &Fixture, modes: &[(&str, &str, &str)]) {
+    let names = options();
+    let scripts = tempfile::tempdir().unwrap();
+    for &(old, new, args) in modes {
+        let cases = cases(old, new, args, &names);
+        let package = migrate(
+            scripts.path(),
+            cases.iter().map(|case| case.before.as_str()),
+        );
+        for (index, case) in cases.iter().enumerate() {
+            let before = &case.before;
+            let after = package["scripts"][index.to_string()].as_str().unwrap();
+            fixture.prepare(old, before);
+            match case.migration {
+                Migration::Remove | Migration::QuietTrace => {
+                    // setup-hooks always needs a human choice of replacement.
+                    if old == "setup-hooks" {
+                        assert_eq!(before, after);
+                    } else {
+                        assert_eq!(after, case.after, "{before}");
+                    }
+                    fixture.assert_equivalent(old, before, &case.after);
                 }
-            }
-            Migration::SplitGate => {
-                assert_eq!(before, after);
-                accepted(root, before);
+                Migration::Applied => {
+                    assert_eq!(after, before.replacen(old, new, 1), "{before}");
+                    let stderr = fixture.assert_equivalent(old, before, &case.after);
+                    let command = old.split(" packages/").next().unwrap();
+                    let option = before["fallow ".len() + old.len() + 1..]
+                        .split([' ', '='])
+                        .next()
+                        .unwrap();
+                    let expected = format!(
+                        "warning: {option} has no effect on fallow {command}. Version 4 applies it. Remove the option to keep this result after the upgrade."
+                    );
+                    assert_eq!(
+                        stderr.lines().filter(|&line| line == expected).count(),
+                        1,
+                        "{before}: {stderr}"
+                    );
+                }
+                Migration::Unavailable | Migration::Manual(_) => {
+                    let output = fixture.invoke(before, None);
+                    assert_eq!(
+                        output.code, 2,
+                        "{before}: {} {}",
+                        output.stderr, output.stdout
+                    );
+                    if matches!(case.migration, Migration::Manual(_)) {
+                        assert_eq!(before, after);
+                    }
+                }
+                Migration::SplitGate => {
+                    assert_eq!(before, after);
+                    fixture.accepted(old, before, None);
+                }
             }
         }
     }

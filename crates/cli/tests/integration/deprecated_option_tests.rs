@@ -136,6 +136,32 @@ fn unread_option_notices_follow_the_command_mode_and_respect_quiet() {
         crate::common::execute_command(cmd).stderr
     };
     for (line, option, command) in [
+        ("--workspace app config", "--workspace", "config"),
+        (
+            "config show --resolved --explain",
+            "--explain",
+            "config show --resolved",
+        ),
+        (
+            "--explain audit --decisions --base HEAD",
+            "--explain",
+            "audit --decisions",
+        ),
+        (
+            "config rule-pack list --production",
+            "--production",
+            "config rule-pack list",
+        ),
+        (
+            "security survivors --candidates f --verdicts g --workspace app",
+            "--workspace",
+            "security survivors",
+        ),
+        (
+            "trace --dependency dep --explain",
+            "--explain",
+            "trace --dependency",
+        ),
         ("--base=HEAD list --files", "--base", "list"),
         (
             "project info --workspace app",
@@ -145,9 +171,14 @@ fn unread_option_notices_follow_the_command_mode_and_respect_quiet() {
         ("--type-aware security", "--type-aware", "security"),
         ("dupes --no-type-aware", "--no-type-aware", "dupes"),
         (
-            "inspect --file src/a.ts --type-aware",
-            "--type-aware",
-            "inspect --file",
+            "audit --walkthrough --explain",
+            "--explain",
+            "audit --walkthrough",
+        ),
+        (
+            "dead-code --trace-file src/a.ts --workspace app",
+            "--workspace",
+            "dead-code --trace-file",
         ),
     ] {
         let stderr = invoke(line);
@@ -160,6 +191,9 @@ fn unread_option_notices_follow_the_command_mode_and_respect_quiet() {
         );
     }
     for line in [
+        "config --resolved --production",
+        "config cache status --production",
+        "audit --base HEAD --explain",
         "list --entry-weight --base HEAD",
         "list --affected-tests --base HEAD --workspace app",
         "inspect --symbol src/a.ts:a --no-type-aware",
@@ -172,6 +206,10 @@ fn unread_option_notices_follow_the_command_mode_and_respect_quiet() {
             "{line}: {stderr}"
         );
     }
+    check_closure_notices(invoke);
+}
+
+fn check_closure_notices(invoke: impl Fn(&str) -> String) {
     let stderr = invoke("dead-code --impact-closure src/a.ts --ci");
     assert!(
         stderr.contains("Version 4 rejects --ci on fallow dead-code --impact-closure"),

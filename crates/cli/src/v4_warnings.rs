@@ -1,5 +1,6 @@
 //! Migration notices for deprecated spellings and options that a command ignores.
 
+use crate::migrate::v4::paths;
 use crate::migrate::v4::unread::{Migration, Target, canonical};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Command};
@@ -104,17 +105,142 @@ fn warn_combined_options(root: &Command, matches: &ArgMatches) {
     }
 }
 
+/// Emit one notice per explicit flag on the resolved run. In particular,
+/// the two revisions of an audit share the same selection.
+pub fn warn_type_aware_selection(
+    dispatch: &crate::DispatchContext<'_>,
+    command: fallow_config::RunCommand,
+    plan: fallow_config::RunPlan,
+) {
+    use fallow_config::RunCommand;
+    if dispatch.quiet {
+        return;
+    }
+    let raw: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let args: Vec<_> = raw.iter().map(String::as_str).collect();
+    if command == RunCommand::Combined
+        && let Some((option, value)) = crate::migrate::v4::unread::architecture_change(&args)
+    {
+        eprintln!(
+            "warning: In version 4, {value} in {option} no longer includes the architecture report. Add architecture to the list to keep today's result."
+        );
+    }
+    let name = match command {
+        RunCommand::Combined => "fallow",
+        RunCommand::Audit => "audit",
+    };
+    let no_reader = selection_ignores_types(name, &args);
+    if command.reads_type_aware(plan.dead_code.runs(), plan.health.runs())
+        || (!no_reader && command == RunCommand::Combined)
+    {
+        return;
+    }
+    let reason = match command {
+        RunCommand::Combined => "this run skips the dead-code and health analyses",
+        RunCommand::Audit => "this audit skips the dead-code analysis",
+    };
+    warn_type_aware_flags(dispatch.cli, reason, command == RunCommand::Audit);
+}
+
+fn selection_ignores_types(command: &str, args: &[&str]) -> bool {
+    Target::from_command(command, |flag| args.contains(&flag)).is_some_and(|target| {
+        target
+            .with_selection(command, args)
+            .classify("--type-aware", false)
+            == Some(Migration::Remove)
+    })
+}
+
+pub fn duplication_only_prune() -> bool {
+    let raw: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let args: Vec<_> = raw.iter().map(String::as_str).collect();
+    selection_ignores_types("baselines prune", &args)
+}
+
+pub fn warn_duplication_prune(cli: &crate::Cli) {
+    warn_type_aware_flags(cli, "this prune runs only the duplication analysis", true);
+}
+
+fn warn_type_aware_flags(cli: &crate::Cli, reason: &str, accepts_project: bool) {
+    for (flag, explicit) in [
+        ("--type-aware", cli.type_aware),
+        ("--no-type-aware", cli.no_type_aware),
+        ("--type-aware-require", cli.type_aware_require.is_some()),
+        (
+            "--type-aware-project",
+            accepts_project && !cli.type_aware_project.is_empty(),
+        ),
+    ] {
+        if explicit {
+            eprintln!(
+                "warning: {flag} has no effect, because {reason}. Version 4 rejects it. Remove the option."
+            );
+        }
+    }
+}
+
+/// Compare the original input with the resolved run. The latter retains
+/// only the variables that the command actually reads.
+pub fn warn_production_env(
+    inputs: Option<&fallow_config::RunInputs>,
+    run: &fallow_engine::resolved_run::ResolvedRun,
+    quiet: bool,
+    command: &str,
+) {
+    use fallow_config::{EnvVar, PlannedAnalysis};
+    if quiet {
+        return;
+    }
+    let Some(inputs) = inputs else { return };
+    let requested = [EnvVar::ProductionDeadCode, EnvVar::Production]
+        .into_iter()
+        .find_map(|var| inputs.env().bool(var).set().map(|value| (var, value)));
+    if let Some((variable, value)) = requested
+        && value != *run.production(PlannedAnalysis::DeadCode).value()
+    {
+        let invoked = super::first_subcommand_token(
+            std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
+        );
+        let command = match (command, invoked.as_deref()) {
+            ("trace error", Some("trace-error")) => "trace-error",
+            ("rule-pack test", Some("config")) => "config rule-pack test",
+            ("plugin-check", Some("config")) => "config plugins",
+            _ => command,
+        };
+        eprintln!(
+            "warning: {} has no effect on fallow {command}. Version 4 applies it.",
+            variable.name()
+        );
+    }
+}
+
 pub(super) fn warn_unread(root: &Command, matches: &ArgMatches, bridged: bool) {
     let Some((name, sub)) = matches.subcommand() else {
         return;
     };
-    let Some(target) = Target::from_command(name, |flag| {
+    let mut path = name.to_owned();
+    let mut leaf = sub;
+    while let Some((child, next)) = leaf.subcommand() {
+        path.push(' ');
+        path.push_str(child);
+        leaf = next;
+    }
+    let has = |flag: &str| {
         let id = flag.trim_start_matches("--").replace('-', "_");
-        sub.value_source(&id) == Some(ValueSource::CommandLine)
-    }) else {
+        sub.try_contains_id(&id).unwrap_or(false)
+            && sub.value_source(&id) == Some(ValueSource::CommandLine)
+    };
+    let Some(target) = Target::from_command(&path, has).or_else(|| Target::from_command(name, has))
+    else {
         return;
     };
-    let command = mode_name(target, name, bridged);
+    let command = mode_name(target, &path, bridged, has);
     let growth_gate = matches.get_flag("fail_on_baseline_growth");
     for arg in root.get_arguments().filter(|arg| arg.is_global_set()) {
         if matches.value_source(arg.get_id().as_str()) != Some(ValueSource::CommandLine) {
@@ -136,6 +262,11 @@ pub(super) fn warn_unread(root: &Command, matches: &ArgMatches, bridged: bool) {
                     "warning: {option} has no effect on fallow {command}. Version 4 rejects it."
                 );
             }
+            Some(Migration::Applied) => {
+                eprintln!(
+                    "warning: {option} has no effect on fallow {command}. Version 4 applies it. Remove the option to keep this result after the upgrade."
+                );
+            }
             Some(Migration::QuietTrace) => {
                 eprintln!(
                     "warning: Version 4 rejects {option} on fallow {command}. Use --quiet with --format human or --format json."
@@ -152,18 +283,63 @@ pub(super) fn warn_unread(root: &Command, matches: &ArgMatches, bridged: bool) {
     }
 }
 
-fn mode_name(target: Target, name: &str, bridged: bool) -> &str {
-    match target {
-        Target::Info if bridged => "project info",
-        Target::EntryWeight if bridged => "project info --entry-weight",
-        Target::AffectedTests if bridged => "project info --affected-tests",
+fn scope_mode(name: &str, has: impl Fn(&str) -> bool) -> Option<String> {
+    let modes: &[&str] = match name {
+        "list" => &["--boundaries", "--workspaces"],
+        "config" => &["--resolved"],
+        "trace" => &["--dependency", "--path"],
+        "dead-code" => &[
+            "--trace-file",
+            "--trace-dependency",
+            "--trace",
+            "--symbol-impact",
+        ],
+        "dupes" => &["--trace"],
+        "audit" => &[
+            "--walkthrough",
+            "--walkthrough-guide",
+            "--walkthrough-file",
+            "--brief",
+        ],
+        "flags" => &["--retirement"],
+        _ => return None,
+    };
+    modes
+        .iter()
+        .find(|mode| has(mode))
+        .map(|mode| format!("{name} {mode}"))
+}
+
+fn mode_name(target: Target, name: &str, bridged: bool, has: impl Fn(&str) -> bool) -> String {
+    let scope = scope_mode(name, has);
+    let path = match target {
+        Target::Scope(_) => scope.as_deref().unwrap_or(name),
         Target::EntryWeight => "list --entry-weight",
         Target::AffectedTests => "list --affected-tests",
         Target::InspectFile => "inspect --file",
         Target::InspectSymbol => "inspect --symbol",
         Target::ImpactClosure => "dead-code --impact-closure",
         _ => name,
+    };
+    if bridged {
+        for row in paths::ROWS {
+            if path == row.old {
+                return row.new.to_owned();
+            }
+            if let Some(child) = path
+                .strip_prefix(row.old)
+                .and_then(|rest| rest.strip_prefix(' '))
+            {
+                let child = row
+                    .children
+                    .iter()
+                    .find(|(old, _)| *old == child)
+                    .map_or(child, |(_, new)| new);
+                return format!("{} {child}", row.new);
+            }
+        }
     }
+    path.to_owned()
 }
 
 fn supplied(option: &str) -> bool {

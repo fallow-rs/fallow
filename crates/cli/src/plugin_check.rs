@@ -43,6 +43,12 @@ pub fn run_plugin_check(dispatch: &crate::DispatchContext<'_>) -> ExitCode {
         Ok(run) => run,
         Err(code) => return code,
     };
+    crate::cli_startup::warn_production_env(
+        dispatch.run_inputs,
+        &run,
+        dispatch.quiet,
+        "plugin-check",
+    );
     let doc = match build_plugin_check_doc(dispatch.root, &run) {
         Ok(doc) => doc,
         Err(e) => return emit_input_error(&e, output),

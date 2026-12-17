@@ -1,8 +1,13 @@
 //! Global options that stop working in v4. Both CLI versions use this list
 //! when rewriting scripts, including options before the command name.
 
+#[path = "unread_scope.rs"]
+mod scope;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    Scope(scope::Report),
+    WithoutReader(scope::Report),
     Security,
     Duplication,
     Info,
@@ -13,9 +18,11 @@ pub enum Target {
     ImpactClosure,
 }
 
-/// How to handle an option that version 4 rejects on this report.
+/// How to migrate an option whose behavior changes on this report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Migration {
+    /// Version 4 applies an option that version 3 ignored.
+    Applied,
     /// Version 3 accepted the option without using it.
     Remove,
     /// Version 3 already refused this option.
@@ -30,18 +37,58 @@ pub enum Migration {
 
 impl Target {
     pub fn from_command(command: &str, has: impl Fn(&str) -> bool) -> Option<Self> {
+        // Replacement hints can supply a mode as part of the command path.
+        let (command, mode) = command.split_once(" --").unwrap_or((command, ""));
+        let has = |flag: &str| flag.strip_prefix("--") == Some(mode) || has(flag);
         match command {
             "security" => Some(Self::Security),
-            "duplication" | "dupes" => Some(Self::Duplication),
-            "list" if has("--boundaries") || has("--workspaces") => None,
+            "duplication" | "dupes" if !has("--trace") => Some(Self::Duplication),
+            "list" if has("--boundaries") || has("--workspaces") => {
+                scope::Report::from_command(command, has).map(Self::Scope)
+            }
             "list" | "project info" if has("--entry-weight") => Some(Self::EntryWeight),
             "list" | "project info" if has("--affected-tests") => Some(Self::AffectedTests),
             "list" | "project info" => Some(Self::Info),
             "inspect" if has("--symbol") => Some(Self::InspectSymbol),
             "inspect" if has("--file") => Some(Self::InspectFile),
             "dead-code" | "check" if has("--impact-closure") => Some(Self::ImpactClosure),
-            _ => None,
+            _ => scope::Report::from_command(command, has).map(Self::Scope),
         }
+    }
+
+    /// Only a literal selection can prove that the migrated invocation has no
+    /// semantic pass. The brief and walkthrough always run every analysis.
+    pub fn with_selection(self, command: &str, args: &[&str]) -> Self {
+        use super::support::RunCommand;
+        let Self::Scope(report) = self else {
+            return self;
+        };
+        let kind = match command {
+            "fallow" | "baselines prune" | "config baselines prune" => RunCommand::Combined,
+            "audit"
+                if !args.iter().any(|arg| {
+                    matches!(
+                        arg.split('=').next(),
+                        Some(
+                            "--brief"
+                                | "--walkthrough"
+                                | "--walkthrough-guide"
+                                | "--walkthrough-file"
+                                | "--decisions"
+                        )
+                    )
+                }) =>
+            {
+                RunCommand::Audit
+            }
+            _ => return self,
+        };
+        if super::analysis_selection::Selection::parse(args)
+            .is_some_and(|s| !s.reads_type_aware(kind))
+        {
+            return Self::WithoutReader(report);
+        }
+        self
     }
 
     /// Classify a canonical option before making any edits to the invocation.
@@ -49,6 +96,22 @@ impl Target {
         use Migration::{Manual, QuietTrace, SplitGate};
         use Target::{AffectedTests, ImpactClosure};
         match (self, option) {
+            (Self::WithoutReader(scope::Report::Analysis), "--type-aware-project") => None,
+            (
+                Self::WithoutReader(_),
+                "--type-aware"
+                | "--no-type-aware"
+                | "--type-aware-project"
+                | "--type-aware-require",
+            ) => Some(Migration::Remove),
+            (Self::Scope(report) | Self::WithoutReader(report), _) => report.classify(option),
+            (
+                Self::InspectFile,
+                "--type-aware"
+                | "--no-type-aware"
+                | "--type-aware-project"
+                | "--type-aware-require",
+            ) => Some(Migration::Applied),
             (ImpactClosure, "--baseline" | "--baseline-base" | "--changed-since")
                 if growth_gate =>
             {
@@ -79,8 +142,15 @@ impl Target {
             (Duplication, _) => None,
             (
                 ImpactClosure,
-                "--lean" | "--full-tables" | "--baseline" | "--save-baseline" | "--no-baseline"
-                | "--sarif-file" | "--fail-on-findings" | "--no-findings-gate",
+                "--lean"
+                | "--full-tables"
+                | "--baseline"
+                | "--save-baseline"
+                | "--no-baseline"
+                | "--sarif-file"
+                | "--fail-on-findings"
+                | "--no-findings-gate"
+                | "--type-aware-project",
             )
             | (Info | EntryWeight | AffectedTests, "--report-path-prefix")
             | (Info | EntryWeight | ImpactClosure, "--workspace")
@@ -91,7 +161,6 @@ impl Target {
             )
             | (Security | Info | AffectedTests | ImpactClosure, "--tolerance")
             | (AffectedTests, "--production" | "--no-production")
-            | (InspectFile | ImpactClosure, "--type-aware-project")
             | (Info | EntryWeight | AffectedTests | InspectFile | InspectSymbol, "--performance")
             | (_, "--baseline-mode") => Some(Remove),
             (
@@ -110,7 +179,7 @@ impl Target {
                 "--ci" | "--fail-on-findings" | "--no-findings-gate" | "--sarif-file"
                 | "--output-file",
             )
-            | (Info | AffectedTests | InspectFile | ImpactClosure, "--report-only")
+            | (Info | AffectedTests | ImpactClosure, "--report-only")
             | (InspectFile | InspectSymbol | ImpactClosure, "--report-path-prefix")
             | (Security | Info | EntryWeight | AffectedTests, "--type-aware-project")
             | (
@@ -132,7 +201,7 @@ impl Target {
                 | "--show-cascade",
             ) => Some(Unavailable),
             (_, "--type-aware" | "--no-type-aware" | "--type-aware-require") => {
-                (self != InspectSymbol).then_some(Remove)
+                (!matches!(self, InspectFile | InspectSymbol)).then_some(Remove)
             }
             (_, "--json-file") => (self != Security).then_some(Unavailable),
             (
@@ -154,6 +223,13 @@ impl Target {
         }
     }
 }
+
+/// The first bare selector that needs architecture to keep the version 3 reports.
+pub fn architecture_change<'a>(args: &[&'a str]) -> Option<(&'a str, &'a str)> {
+    super::analysis_selection::Selection::parse(args)?.architecture_change()
+}
+
+pub(super) const ARCHITECTURE_NOTICE: &str = "Added architecture to keep the version 3 reports. The selector alone cannot identify the intended version. If this list was written for version 4, keep the original list.";
 
 pub fn canonical(name: &str) -> &str {
     match name {
