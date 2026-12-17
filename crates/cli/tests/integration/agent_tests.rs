@@ -699,7 +699,7 @@ fn grok_harness_has_one_cli_and_json_spelling() {
     let report = crate::common::parse_json(&output);
     assert_eq!(report["harnesses"], serde_json::json!(["grok"]));
     assert!(dir.join(".cursor/mcp.json").is_file());
-    assert_eq!(fs::read_dir(dir.join(".grok")).unwrap().count(), 0);
+    assert!(dir.join(".grok/skills/fallow/SKILL.md").is_file());
     let status = run_agent(&dir, &home, &["status"]);
     let report = crate::common::parse_json(&status);
     let rows = report["surfaces"].as_array().unwrap();

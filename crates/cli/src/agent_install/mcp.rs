@@ -334,7 +334,7 @@ pub fn uninstall(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
         .collect()
 }
 
-fn target_file(ctx: &Ctx, harness: Harness) -> Result<PathBuf, String> {
+pub(super) fn target_file(ctx: &Ctx, harness: Harness) -> Result<PathBuf, String> {
     match harness {
         Harness::Claude => Ok(ctx.root.join(CLAUDE_PROJECT_FILE)),
         Harness::Grok => Ok(ctx.scope_base()?.join(CURSOR_FILE)),

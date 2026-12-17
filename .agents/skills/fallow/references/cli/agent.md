@@ -7,10 +7,11 @@ Steps per harness:
 | Step | Claude Code | Codex | Grok Build |
 |---|---|---|---|
 | `guide` | `AGENTS.md` guide; `CLAUDE.md` gains an `@AGENTS.md` import (created when absent, appended as a marked block otherwise) | `AGENTS.md` guide | `AGENTS.md` guide (Grok Build reads it) |
-
-| `skill` | `.claude/skills/fallow/` and `.claude/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` |
+| `skill` | `.claude/skills/fallow/` and `.claude/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` | Both skills in `.agents/skills/` for the Agents Window and `.grok/skills/` for the terminal |
 | `mcp` | `mcpServers.fallow` in `.mcp.json` (`--approve` also lists it in `.claude/settings.local.json`) | `[mcp_servers.fallow]` in `.codex/config.toml` (applies once the project is trusted; the `codex mcp add` next step works immediately) | `mcpServers.fallow` in `.cursor/mcp.json` |
 | `hooks` | `.claude/settings.json` PreToolUse gate plus `.claude/hooks/fallow-gate.sh` | `.codex/hooks.json` PreToolUse gate plus `.codex/hooks/fallow-gate.sh` (Codex runs it after you trust it in `/hooks`), and a marked routing block in `AGENTS.md` | `.cursor/hooks.json` beforeShellExecution gate plus `.cursor/hooks/fallow-gate.sh` |
+
+With `--user`, both Grok Build interfaces use only `~/.agents/skills/`. Uninstall keeps a shared skill while another harness uses it. Status reports local edits to a managed `SKILL.md` as `edited`. Review the edits before you use `--force` to replace or remove the skill.
 
 The guide is a starter `AGENTS.md` with the task map when the file is absent. An existing `AGENTS.md` gets a marked block with the commit and push gate and a pointer to the `fallow` skill, which has the task map.
 
@@ -57,7 +58,7 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
 }
 ```
 
-`status` values: `written`, `removed`, `unchanged`, `skipped`, `refused`, `failed`. Exit code 2 when any step is `refused` or `failed`; every other step still runs. `kind` is `agent-install`, `agent-uninstall`, or `agent-status`; `schema_version` is `2`; `agent status` reports `surfaces[]` with `installed`, `stale`, `absent`, or `foreign`. `next_actions` is deliberately not `next_steps`: entries flagged `mutating: true` write harness config when run, unlike the read-only `next_steps[]` of the analysis commands.
+`status` values: `written`, `removed`, `unchanged`, `skipped`, `refused`, `failed`. Exit code 2 when any step is `refused` or `failed`; every other step still runs. `kind` is `agent-install`, `agent-uninstall`, or `agent-status`; `schema_version` is `2`. `fallow setup agent status` reports `surfaces[]` with `installed`, `stale`, `edited`, `absent`, or `foreign`. `next_actions` is deliberately not `next_steps`: entries flagged `mutating: true` write harness config when run, unlike the read-only `next_steps[]` of the analysis commands.
 
 ## Examples
 

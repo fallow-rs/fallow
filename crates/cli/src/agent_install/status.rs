@@ -17,6 +17,8 @@ enum SurfaceState {
     Installed,
     /// Installed by an older fallow; rerun `setup agent install` to refresh.
     Stale,
+    /// A managed skill with local edits. Replacement requires --force.
+    Edited,
     Absent,
     /// Present but not written by fallow.
     Foreign,
@@ -361,12 +363,12 @@ fn surfaces(root: &Path, home: Option<&Path>) -> Vec<SurfaceStatus> {
     let claude_md = root.join("CLAUDE.md");
     rows.push(claude_import_row(root, home, &claude_md));
 
-    for (harness, name, dir) in skill_dirs(root) {
+    for (harness, name, dir) in skill_dirs(root, false) {
         rows.push(skill_row(root, home, harness, name, &dir));
     }
     if let Some(home) = home {
         let user_scope = home != root;
-        for (harness, name, dir) in skill_dirs(home) {
+        for (harness, name, dir) in skill_dirs(home, true) {
             if skill::inspect(&dir) != skill::SkillState::Absent {
                 let mut row = skill_row(root, Some(home), harness, name, &dir);
                 row.user_scope = user_scope;
@@ -560,9 +562,8 @@ fn user_gate_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
 }
 
 /// Every released skill directory under `base`, harness-neutral first.
-fn skill_dirs(base: &Path) -> Vec<(Option<Harness>, &'static str, PathBuf)> {
-    [(None, ".agents"), (Some(Harness::Claude), ".claude")]
-        .into_iter()
+fn skill_dirs(base: &Path, user: bool) -> Vec<(Option<Harness>, &'static str, PathBuf)> {
+    skill::roots(user)
         .flat_map(|(harness, host)| {
             skill::RELEASED_SKILLS.iter().map(move |released| {
                 (
@@ -654,8 +655,20 @@ fn skill_row(
             SurfaceState::Foreign,
             Some(format!("skill named {name} without a fallow marker")),
         ),
-        skill::SkillState::Managed { flavor, version } => {
-            let state = if version == env!("CARGO_PKG_VERSION") {
+        skill::SkillState::Managed {
+            flavor,
+            version,
+            owners,
+            modified,
+        } => {
+            let readers = if owners.is_empty() {
+                String::new()
+            } else {
+                format!(", read by {}", owners.join(", "))
+            };
+            let state = if modified {
+                SurfaceState::Edited
+            } else if version == env!("CARGO_PKG_VERSION") {
                 SurfaceState::Installed
             } else {
                 SurfaceState::Stale
@@ -663,11 +676,12 @@ fn skill_row(
             (
                 state,
                 Some(format!(
-                    "{} skill from fallow {version}",
+                    "{} skill from fallow {version}{readers}{}",
                     match flavor {
                         skill::Flavor::Stub => "pointer",
                         skill::Flavor::Embedded => "embedded",
-                    }
+                    },
+                    if modified { " (modified)" } else { "" }
                 )),
             )
         }
@@ -820,15 +834,15 @@ fn status_next_actions(surfaces: &[SurfaceStatus], root_arg: Option<&str>) -> Ve
         ("agent-install-force", "", "project", false),
         ("agent-install-user-force", " --user", "user-scope", true),
     ] {
-        if surfaces
-            .iter()
-            .any(|row| row.user_scope == matches_scope && row.state == SurfaceState::Foreign)
-        {
+        if surfaces.iter().any(|row| {
+            row.user_scope == matches_scope
+                && matches!(row.state, SurfaceState::Foreign | SurfaceState::Edited)
+        }) {
             next.push(NextAction {
                 id,
                 command: format!("fallow setup agent install{user_flag} --force{scope}"),
                 reason: format!(
-                    "Foreign {scope_name} surfaces were not written by fallow; --force replaces them, otherwise they are left alone."
+                    "Review foreign files and edited skills in the {scope_name} scope before using --force. This command replaces them."
                 ),
                 mutating: true,
             });
@@ -927,6 +941,7 @@ fn render_human(report: &StatusReport) -> String {
         let state = match row.state {
             SurfaceState::Installed => "installed",
             SurfaceState::Stale => "stale",
+            SurfaceState::Edited => "edited",
             SurfaceState::Absent => "absent",
             SurfaceState::Foreign => "foreign",
         };
@@ -959,6 +974,54 @@ mod tests {
     use super::*;
     use crate::agent_install::MARKER_PREFIX;
     use crate::setup_hooks::HookSurfaceStatus;
+
+    #[test]
+    fn claude_and_grok_report_managed_skills_and_servers_and_partial_drift() {
+        use crate::agent_install::{Mode, tests};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let ctx = tests::ctx(root, Mode::Install);
+        let harnesses = &[Harness::Claude, Harness::Grok];
+        skill::install(&ctx, harnesses);
+        mcp::install(&ctx, harnesses, Some(&tests::npx_fallow_command()), true);
+        let rows = surfaces(root, None);
+        let state = |rows: &[SurfaceStatus], path: &str| {
+            rows.iter().find(|row| row.path == path).unwrap().state
+        };
+        let terminal = ".grok/skills/fallow";
+        let shared = ".agents/skills/fallow";
+        for path in [
+            terminal,
+            shared,
+            ".claude/skills/fallow",
+            ".mcp.json",
+            ".cursor/mcp.json",
+        ] {
+            assert_eq!(state(&rows, path), SurfaceState::Installed, "{path}");
+        }
+        let file = root.join(terminal).join("SKILL.md");
+        let original = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, format!("{original}\nedit")).unwrap();
+        let edited = surfaces(root, None);
+        assert_eq!(
+            serde_json::to_value(state(&edited, terminal)).unwrap(),
+            "edited"
+        );
+        assert!(
+            status_next_actions(&edited, None)
+                .iter()
+                .any(|action| action.id == "agent-install-force")
+        );
+        std::fs::write(&file, "foreign").unwrap();
+        assert_eq!(
+            state(&surfaces(root, None), terminal),
+            SurfaceState::Foreign
+        );
+        std::fs::remove_file(file).unwrap();
+        let rows = surfaces(root, None);
+        assert_eq!(state(&rows, terminal), SurfaceState::Absent);
+        assert_eq!(state(&rows, shared), SurfaceState::Installed);
+    }
 
     fn codex_gate_row(rows: &[SurfaceStatus]) -> &SurfaceStatus {
         rows.iter()

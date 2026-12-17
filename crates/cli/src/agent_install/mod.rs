@@ -42,7 +42,7 @@ pub enum Harness {
     Claude,
     /// OpenAI Codex CLI: `.codex/config.toml`, `.agents/skills/`, `.codex/hooks.json` gate, `AGENTS.md` block.
     Codex,
-    /// Grok Build: `.cursor/mcp.json`, `.agents/skills/`, `AGENTS.md`.
+    /// Grok Build: `.cursor/mcp.json`, `.agents/skills/`, project `.grok/skills/`, `AGENTS.md`.
     Grok,
 }
 
@@ -85,7 +85,7 @@ pub enum HarnessArg {
 pub enum Step {
     /// `AGENTS.md` scaffold or checks block, plus the `CLAUDE.md` import for Claude Code.
     Guide,
-    /// The fallow skills under `.claude/skills/` or `.agents/skills/`.
+    /// The fallow skills under `.claude/skills/`, `.agents/skills/`, or project `.grok/skills/`.
     Skill,
     /// MCP server registration for the harness.
     Mcp,
@@ -130,7 +130,7 @@ pub enum Reason {
     UnsupportedHarness,
     /// The step is project-only and `--user` was passed.
     UserScopeUnsupported,
-    /// An existing hook script has no fallow marker.
+    /// A hook script has no fallow marker or a managed SKILL.md has local edits.
     UserEdited,
     /// The file is not valid JSON.
     InvalidJson,

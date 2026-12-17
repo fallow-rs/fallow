@@ -88,12 +88,25 @@ impl Flavor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SkillState {
     Absent,
-    Managed { flavor: Flavor, version: String },
+    Managed {
+        flavor: Flavor,
+        version: String,
+        owners: Vec<String>,
+        /// Only SKILL.md is hashed. Embedded reference files are not checked.
+        modified: bool,
+    },
     Foreign,
 }
 
-/// Where one skill goes for a set of harnesses. Codex and Grok Build share the
-/// cross-harness `.agents/skills/` root; Claude Code reads `.claude/skills/`.
+/// Grok Build uses the shared root in its Agents Window and at user scope.
+/// Its terminal also needs a dedicated project root.
+pub fn roots(user: bool) -> impl Iterator<Item = (Option<Harness>, &'static str)> {
+    [(None, ".agents"), (Some(Harness::Claude), ".claude")]
+        .into_iter()
+        .chain((!user).then_some((Some(Harness::Grok), ".grok")))
+}
+
+/// Where one skill goes for a set of harnesses.
 #[derive(Clone, Debug)]
 pub struct Target {
     pub skill: &'static ReleasedSkill,
@@ -111,25 +124,19 @@ pub fn targets(ctx: &Ctx, harnesses: &[Harness]) -> Result<Vec<Target>, String> 
         .copied()
         .filter(|h| matches!(h, Harness::Codex | Harness::Grok))
         .collect();
-    if harnesses.is_empty() || !neutral.is_empty() {
+    for (harness, host) in roots(ctx.flags.contains(CtxFlags::USER)) {
+        let covers = match harness {
+            None if harnesses.is_empty() || !neutral.is_empty() => neutral.clone(),
+            Some(h) if harnesses.contains(&h) => vec![h],
+            _ => continue,
+        };
         for skill in RELEASED_SKILLS {
             targets.push(Target {
                 skill,
-                harness: None,
-                dir: base.join(".agents").join("skills").join(skill.name),
+                harness,
+                dir: base.join(host).join("skills").join(skill.name),
                 scope: ctx.scope(),
-                covers: neutral.clone(),
-            });
-        }
-    }
-    if harnesses.contains(&Harness::Claude) {
-        for skill in RELEASED_SKILLS {
-            targets.push(Target {
-                skill,
-                harness: Some(Harness::Claude),
-                dir: base.join(".claude").join("skills").join(skill.name),
-                scope: ctx.scope(),
-                covers: vec![Harness::Claude],
+                covers: covers.clone(),
             });
         }
     }
@@ -270,7 +277,7 @@ impl Source {
     }
 
     /// Files to write, relative to the skill directory.
-    fn files(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
+    fn files(&self, owners: &[String]) -> Result<Vec<(String, Vec<u8>)>, String> {
         match self {
             Self::Stub {
                 skill,
@@ -279,7 +286,7 @@ impl Source {
             } => {
                 let mut files = vec![(
                     "SKILL.md".to_string(),
-                    stub_skill(skill, frontmatter).into_bytes(),
+                    with_marker(&stub_skill(skill, frontmatter), Flavor::Stub, owners).into_bytes(),
                 )];
                 if let Some(yaml) = openai_yaml {
                     files.push(("agents/openai.yaml".to_string(), yaml.clone().into_bytes()));
@@ -296,7 +303,7 @@ impl Source {
                     if file.path == "SKILL.md" {
                         let text = String::from_utf8(bytes)
                             .map_err(|e| format!("embedded SKILL.md is not UTF-8: {e}"))?;
-                        bytes = with_marker(&text, Flavor::Embedded).into_bytes();
+                        bytes = with_marker(&text, Flavor::Embedded, owners).into_bytes();
                     }
                     Ok((file.path.to_string(), bytes))
                 })
@@ -385,14 +392,6 @@ fn read_package_file(package: &Path, path: &Path) -> PackageFile {
     }
 }
 
-fn marker_line(flavor: Flavor) -> String {
-    format!(
-        "<!-- {MARKER_PREFIX} {MARKER_VERSION} skill={} version={} -->",
-        flavor.as_str(),
-        env!("CARGO_PKG_VERSION")
-    )
-}
-
 /// The YAML frontmatter block including both `---` fences and the trailing
 /// newline, or `None` when the text does not start with one.
 fn frontmatter_block(text: &str) -> Option<&str> {
@@ -403,8 +402,18 @@ fn frontmatter_block(text: &str) -> Option<&str> {
 
 /// Insert the marker line right after the frontmatter (or at the top when
 /// there is none) so the frontmatter parser of every harness stays happy.
-fn with_marker(text: &str, flavor: Flavor) -> String {
-    let marker = marker_line(flavor);
+fn with_marker(text: &str, flavor: Flavor, owners: &[String]) -> String {
+    let readers = if owners.is_empty() {
+        String::new()
+    } else {
+        format!(" owners={}", owners.join(","))
+    };
+    let marker = format!(
+        "<!-- {MARKER_PREFIX} {MARKER_VERSION} skill={} version={}{readers} sha256={} -->",
+        flavor.as_str(),
+        env!("CARGO_PKG_VERSION"),
+        super::guide::content_hash(&text.replace("\r\n", "\n")),
+    );
     match frontmatter_block(text) {
         Some(front) => format!("{front}{marker}\n{}", &text[front.len()..]),
         None => format!("{marker}\n{text}"),
@@ -414,14 +423,12 @@ fn with_marker(text: &str, flavor: Flavor) -> String {
 fn stub_skill(skill: &ReleasedSkill, frontmatter: &str) -> String {
     let shipped = skill.node_modules_dir();
     let mut text = format!(
-        "{frontmatter}{}\n\n# {}\n\n\
+        "{frontmatter}\n# {}\n\n\
 This pointer skill was written by `fallow setup agent install`. The complete, version-matched skill ships inside the installed npm package:\n\n\
 - `{shipped}/SKILL.md` (start here)\n\
 - `{shipped}/references/` ({})\n\n\
 Read that `SKILL.md` before running fallow. Resolve current flags from `fallow --help` and `fallow <command> --help`, never from memory.\n",
-        marker_line(Flavor::Stub),
-        skill.title,
-        skill.references,
+        skill.title, skill.references,
     );
     if skill.task_map {
         text.push_str("\n## Fallow task map\n\n");
@@ -435,21 +442,108 @@ pub fn inspect(dir: &Path) -> SkillState {
     let Ok(Some(text)) = read_optional_text(&dir.join("SKILL.md")) else {
         return SkillState::Absent;
     };
-    parse_marker(&text).map_or(SkillState::Foreign, |(flavor, version)| {
-        SkillState::Managed { flavor, version }
-    })
+    parse_marker(&text).unwrap_or(SkillState::Foreign)
 }
 
-fn parse_marker(text: &str) -> Option<(Flavor, String)> {
+fn parse_marker(text: &str) -> Option<SkillState> {
     let prefix = format!("<!-- {MARKER_PREFIX} {MARKER_VERSION} skill=");
     let line = text
         .lines()
         .take(40)
         .find(|line| line.starts_with(&prefix))?;
-    let rest = line.strip_prefix(&prefix)?;
-    let (flavor, rest) = rest.split_once(' ')?;
-    let version = rest.strip_prefix("version=")?.strip_suffix(" -->")?;
-    Some((Flavor::parse(flavor)?, version.to_string()))
+    let rest = line.strip_prefix(&prefix)?.strip_suffix(" -->")?;
+    let (flavor, rest) = rest.split_once(" version=")?;
+    let (metadata, modified) = if let Some((metadata, digest)) = rest.split_once(" sha256=") {
+        let body = text
+            .replace("\r\n", "\n")
+            .replacen(&format!("{line}\n"), "", 1);
+        (metadata, super::guide::content_hash(&body) != digest)
+    } else {
+        (rest, false)
+    };
+    let (version, owners) = metadata
+        .split_once(" owners=")
+        .map_or((metadata, Vec::new()), |(version, names)| {
+            (version, names.split(',').map(str::to_owned).collect())
+        });
+    Some(SkillState::Managed {
+        flavor: Flavor::parse(flavor)?,
+        version: version.to_owned(),
+        owners,
+        modified,
+    })
+}
+
+/// A harness can link its skill directory to the shared root. Compare the
+/// nearest existing ancestors when the skill has not been installed yet.
+fn uses_shared_root(ctx: &Ctx, target: &Target) -> bool {
+    if target.harness.is_none() {
+        return true;
+    }
+    let Ok(base) = ctx.scope_base() else {
+        return false;
+    };
+    let shared = base
+        .join(".agents/skills")
+        .join(target.skill.name)
+        .join("SKILL.md");
+    if ctx.symlink_on([shared.as_path()]).is_some() {
+        return false;
+    }
+    let file = target.dir.join("SKILL.md");
+    for (a, b) in shared.ancestors().zip(file.ancestors()) {
+        if a == base {
+            break;
+        }
+        if let (Ok(left), Ok(right)) = (dunce::canonicalize(a), dunce::canonicalize(b)) {
+            return left == right;
+        }
+    }
+    false
+}
+
+/// Skills can be installed without MCP or hooks. Keep their owners on the
+/// shared copy so separate installs and partial uninstalls compose.
+fn shared_owners(ctx: &Ctx, state: &SkillState) -> Vec<String> {
+    let SkillState::Managed { owners, .. } = state else {
+        return Vec::new();
+    };
+    if !owners.is_empty() {
+        return owners.clone();
+    }
+    // Older markers have no owners. Only registrations in this scope count.
+    [Harness::Codex, Harness::Grok]
+        .into_iter()
+        .filter_map(|harness| {
+            let path = super::mcp::target_file(ctx, harness).ok()?;
+            if ctx.symlink_on([path.as_path()]).is_some() {
+                return None;
+            }
+            let crate::state_file::Existing::Loaded(Some(command)) =
+                super::mcp::registered_command(&path, harness)
+            else {
+                return None;
+            };
+            super::mcp::registered_is_managed(&command).then(|| harness.as_str().to_owned())
+        })
+        .collect()
+}
+
+fn install_owners(ctx: &Ctx, target: &Target, state: &SkillState) -> Vec<String> {
+    if !uses_shared_root(ctx, target) {
+        return Vec::new();
+    }
+    let mut owners = shared_owners(ctx, state);
+    owners.extend(target.covers.iter().map(|h| h.as_str().to_owned()));
+    owners.sort_unstable();
+    owners.dedup();
+    owners
+}
+
+fn edited_skill(base: StepReport) -> StepReport {
+    base.with_status(StepStatus::Refused)
+        .reason(Reason::UserEdited)
+        .detail("SKILL.md has local edits. Review them before using --force to replace or remove the skill.")
 }
 
 fn install_one(ctx: &Ctx, target: &Target, source: &Source) -> StepReport {
@@ -474,7 +568,11 @@ fn install_one(ctx: &Ctx, target: &Target, source: &Source) -> StepReport {
         )),
     };
 
-    match inspect(&target.dir) {
+    let state = inspect(&target.dir);
+    match state {
+        SkillState::Managed { modified: true, .. } if !ctx.flags.contains(CtxFlags::FORCE) => {
+            return edited_skill(base);
+        }
         SkillState::Foreign if !ctx.flags.contains(CtxFlags::FORCE) => {
             return base
                 .with_status(StepStatus::Refused)
@@ -487,7 +585,8 @@ fn install_one(ctx: &Ctx, target: &Target, source: &Source) -> StepReport {
         SkillState::Absent | SkillState::Managed { .. } | SkillState::Foreign => {}
     }
 
-    let files = match source.files() {
+    let owners = install_owners(ctx, target, &state);
+    let files = match source.files(&owners) {
         Ok(files) => files,
         Err(message) => {
             return StepReport::failed(target.harness, Step::Skill, target.scope, message)
@@ -626,6 +725,45 @@ fn symlink_in(ctx: &Ctx, target: &Target) -> Option<PathBuf> {
     ctx.symlink_on(std::iter::once(target.dir.as_path()).chain(files.iter().map(PathBuf::as_path)))
 }
 
+fn keep_shared(
+    ctx: &Ctx,
+    target: &Target,
+    base: StepReport,
+    state: &SkillState,
+    remaining: &str,
+) -> StepReport {
+    let kept = base.detail(format!("still used by {remaining}"));
+    let SkillState::Managed { owners, .. } = state else {
+        return kept.with_status(StepStatus::Unchanged);
+    };
+    let recorded = owners.join(",");
+    if recorded.is_empty() || recorded == remaining {
+        return kept.with_status(StepStatus::Unchanged);
+    }
+    let path = target.dir.join("SKILL.md");
+    let update = std::fs::read_to_string(&path).and_then(|text| {
+        let updated = text.replacen(
+            &format!(" owners={recorded} sha256="),
+            &format!(" owners={remaining} sha256="),
+            1,
+        );
+        if updated == text {
+            return Ok(StepStatus::Unchanged);
+        }
+        if !ctx.flags.contains(CtxFlags::DRY_RUN) {
+            std::fs::write(&path, updated)?;
+        }
+        Ok(StepStatus::Written)
+    });
+    match update {
+        Ok(status) => kept.with_status(status),
+        Err(error) => {
+            StepReport::failed(target.harness, Step::Skill, target.scope, error.to_string())
+                .path(ctx, &path)
+        }
+    }
+}
+
 fn uninstall_one(ctx: &Ctx, target: &Target) -> StepReport {
     let base = StepReport::new(
         target.harness,
@@ -637,7 +775,8 @@ fn uninstall_one(ctx: &Ctx, target: &Target) -> StepReport {
     if let Some(link) = symlink_in(ctx, target) {
         return base.symlinked(ctx, &link);
     }
-    match inspect(&target.dir) {
+    let state = inspect(&target.dir);
+    match state {
         SkillState::Absent => {
             return base
                 .with_status(StepStatus::Unchanged)
@@ -650,6 +789,29 @@ fn uninstall_one(ctx: &Ctx, target: &Target) -> StepReport {
                 .detail("not written by fallow; left untouched (pass --force to remove)");
         }
         SkillState::Managed { .. } | SkillState::Foreign => {}
+    }
+    if uses_shared_root(ctx, target) {
+        // With no detected harness, remove known owners only. Newer versions
+        // can register other readers of the same skill.
+        let covers = if target.covers.is_empty() {
+            &Harness::ALL[..]
+        } else {
+            &target.covers
+        };
+        let owners = shared_owners(ctx, &state);
+        let remaining: Vec<_> = owners
+            .iter()
+            .filter(|name| !covers.iter().any(|h| h.as_str() == *name))
+            .map(String::as_str)
+            .collect();
+        if !remaining.is_empty() {
+            return keep_shared(ctx, target, base, &state, &remaining.join(","));
+        }
+    }
+    if matches!(state, SkillState::Managed { modified: true, .. })
+        && !ctx.flags.contains(CtxFlags::FORCE)
+    {
+        return edited_skill(base);
     }
     if ctx.flags.contains(CtxFlags::DRY_RUN) {
         return base;
