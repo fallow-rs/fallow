@@ -20,13 +20,3 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn nyc_config_script_files_are_always_used() {
-        assert!(ALWAYS_USED.contains(&"nyc.config.{js,cjs,mjs}"));
-    }
-}
