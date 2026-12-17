@@ -36,7 +36,27 @@ pub(super) fn command(root: &Path, home: &Path, line: &str) -> Command {
     if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
         cmd.env("LLVM_PROFILE_FILE", profile);
     }
+    if cfg!(windows) {
+        windows_environment(&mut cmd, home);
+    }
     cmd
+}
+
+/// Give a child on Windows the system and per-user folders that it needs.
+fn windows_environment(cmd: &mut Command, home: &Path) {
+    // Without `SystemRoot`, Winsock fails to load (os error 10106) and Node
+    // aborts at start because its random number source fails.
+    for name in ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT"] {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
+    // Fallow reads the user config folder from `APPDATA` and the companion
+    // store from `LOCALAPPDATA`. Point both, and the temp folder, at the home.
+    cmd.env("APPDATA", home.join("AppData").join("Roaming"))
+        .env("LOCALAPPDATA", home.join("AppData").join("Local"))
+        .env("TEMP", home)
+        .env("TMP", home);
 }
 
 pub(super) fn run(root: &Path, line: &str) -> CommandOutput {
@@ -232,6 +252,8 @@ impl Fixture {
             "license activate" => Some((3, "the token looks truncated")),
             "license refresh" => Some((7, "no license found")),
             "license status" => Some((3, r#""state":"missing""#)),
+            // Setup has no bundle for Windows and stops before it reads the archive.
+            "type-aware setup" if cfg!(windows) => Some((3, "has no bundle for Windows")),
             "type-aware setup" => Some((2, "cannot read missing.tar.gz")),
             "similar-code" => Some((3, "Similar-code companion")),
             _ => None,

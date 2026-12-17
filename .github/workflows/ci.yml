@@ -235,6 +235,7 @@ jobs:
               - 'crates/cli/tests/integration/exit_code_tests.rs'
               - 'crates/cli/tests/integration/global_option_support_tests.rs'
               - 'crates/cli/tests/integration/regression_flag_scope_tests.rs'
+              - 'crates/cli/tests/integration/v359_matrix/fixture.rs'
               - 'crates/cli/src/agent_install/mcp.rs'
               - 'crates/cli/src/agent_install/mod.rs'
               - 'crates/cli/src/agent_install/status.rs'
