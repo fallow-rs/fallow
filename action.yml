@@ -27,7 +27,7 @@ inputs:
     required: false
     default: 'false'
   production:
-    description: 'Production mode: exclude test/dev files, only analyze start/build scripts. `true` passes `--production`. `false` keeps the config value `production`, which is off by default.'
+    description: 'Security rejects true. Production mode: exclude test/dev files, only analyze start/build scripts. `true` passes `--production`. `false` keeps the config value `production`, which is off by default.'
     required: false
     default: 'false'
   production-dead-code:
@@ -65,13 +65,13 @@ inputs:
     required: false
     default: 'true'
   baseline:
-    description: 'Path to a v4 baseline container. The selected analyses read their sections.'
+    description: 'Security rejects this input. Path to a v4 baseline container. The selected analyses read their sections.'
     required: false
   save-baseline:
     description: 'Save the current findings as a baseline file. The dead-code, architecture, duplication and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow dupes --save-baseline dupes-baseline.json`. The fix, audit and security commands reject it with exit 2.'
     required: false
   fail-on-stale-baseline:
-    description: 'Pass --fail-on-stale-baseline to the CLI. An incomplete required comparison fails the run.'
+    description: 'Security rejects true. Pass --fail-on-stale-baseline to the CLI. An incomplete required comparison fails the run.'
     required: false
     default: 'false'
   version:
@@ -338,7 +338,7 @@ inputs:
     required: false
     default: ''
   type-aware:
-    description: 'Enable optional project-wide TypeScript semantic evidence. Does not emit compiler diagnostics or generic typed lint findings. Accepts true, false, or auto (default). auto provisions the exact-version fallow-type-aware sidecar when the project fallow config enables typeAware and lets the config drive the analysis. true also passes --type-aware; false skips sidecar provisioning and passes --no-type-aware.'
+    description: 'Enable TypeScript semantic evidence for the combined run, dead-code, architecture, health, audit and fix. Security and duplication skip this input. Does not emit compiler diagnostics or generic typed lint findings. Accepts true, false, or auto (default). auto provisions the exact-version fallow-type-aware sidecar when the project fallow config enables typeAware and lets the config drive the analysis. true passes --type-aware. false skips sidecar provisioning and passes --no-type-aware.'
     required: false
     default: 'auto'
   type-aware-projects:
@@ -347,8 +347,8 @@ inputs:
     required: false
     default: ''
   type-aware-require:
-    description: 'Fallow v4 removed type-aware-require. Use .fallowrc typeAware.require.'
-    deprecationMessage: 'Fallow v4 removed type-aware-require. Use .fallowrc typeAware.require.'
+    description: 'Security and duplication skip type-aware-require. For other commands, set typeAware.require in .fallowrc.'
+    deprecationMessage: 'Security and duplication skip type-aware-require. For other commands, set typeAware.require in .fallowrc.'
     required: false
     default: ''
   # Audit-specific inputs
@@ -568,6 +568,7 @@ runs:
       shell: bash
       env:
         FALLOW_VERSION: ${{ inputs.version }}
+        INPUT_COMMAND: ${{ inputs.command }}
         INPUT_ROOT: ${{ inputs.root }}
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_TYPE_AWARE: ${{ inputs.type-aware }}

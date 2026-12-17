@@ -93,3 +93,31 @@ else
 fi
 assert_contains "$(cat "$RUNNER_TMP/argv")" "--fail-on-findings" "pass the audit findings switch"
 assert_contains "$(cat "$gate_output")" "$failed_key=audit-verdict" "publish the failed audit gate"
+
+# Exercise the generated GitLab runner and the Action against the same argv.
+for command in security duplication dead-code; do
+  for setting in true false; do
+    rm -f "$RUNNER_TMP/argv"
+    out=$(run_health_gate "$RUNNER_TMP/0.json" "$command" "${prefix}TYPE_AWARE=$setting")
+    if [ "$?" != 0 ] || [ ! -s "$RUNNER_TMP/argv" ]; then
+      fail "$command with type-aware=$setting" "$out"
+    elif [ "$command" = dead-code ]; then
+      flag=--type-aware
+      if [ "$setting" = false ]; then flag=--no-type-aware; fi
+      assert_contains "$(cat "$RUNNER_TMP/argv")" "$flag" "$command uses $flag"
+    else
+      assert_not_contains "$(cat "$RUNNER_TMP/argv")" "type-aware" "$command skips type-aware=$setting"
+    fi
+  done
+done
+for setting in PRODUCTION BASELINE SAVE_BASELINE FAIL_ON_STALE_BASELINE; do
+  rm -f "$RUNNER_TMP/argv"
+  out=$(run_health_gate "$RUNNER_TMP/0.json" security "${prefix}${setting}=true")
+  if [ "$?" = 2 ] && [ ! -e "$RUNNER_TMP/argv" ]; then
+    label="${prefix}${setting}"
+    if [ "$prefix" = INPUT_ ]; then label=$(printf '%s' "$setting" | tr '[:upper:]_' '[:lower:]-'); fi
+    assert_contains "$out" "security does not accept $label" "security rejects $label"
+  else
+    fail "security rejects $setting before analysis" "$out"
+  fi
+done

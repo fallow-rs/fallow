@@ -186,6 +186,7 @@ fn security_rejects_the_analysis_options() {
         (&["--include-entry-exports"], "--include-entry-exports"),
         (&["--show-cascade"], "--show-cascade"),
         (&["--performance"], "--performance"),
+        (&["--tolerance", "2"], "--tolerance"),
     ] {
         let mut argv = vec!["security"];
         argv.extend_from_slice(args);
@@ -195,7 +196,6 @@ fn security_rejects_the_analysis_options() {
             "{argv:?}"
         );
     }
-    assert_eq!(rejection(&["security", "--tolerance", "2"]), None);
 }
 
 #[test]
@@ -335,7 +335,6 @@ fn analysis_commands_without_a_regression_baseline_reject_the_regression_options
         rejection(&["project", "info", "--entry-weight", "--fail-on-regression"]),
         None
     );
-    assert_eq!(rejection(&["security", "--tolerance", "2"]), None);
 }
 
 /// The pairs of a file option and a command that ignore the option on
@@ -418,13 +417,7 @@ fn lean_applies_to_the_commands_with_a_lean_envelope() {
     ] {
         assert_eq!(rejection(accepted), None, "{accepted:?}");
     }
-    for command in [
-        "duplication",
-        "audit",
-        "architecture",
-        "project info",
-        "doctor",
-    ] {
+    for command in ["duplication", "audit", "architecture", "doctor"] {
         assert_eq!(
             rejection(
                 &command
@@ -772,5 +765,122 @@ fn summary_formats_cover_each_analysis_command() {
                 );
             }
         }
+    }
+}
+
+/// Options already refused by v3, or handled by the existing summary and
+/// output-format checks, need no removal by the shared migration table.
+fn previously_unavailable(command: &str, option: &str) -> bool {
+    match option {
+        "--report-only" | "--group" | "--json-file" => true,
+        "--summary" | "--lean" => command != "dead-code",
+        "--report-path-prefix" => command != "project info",
+        "--baseline"
+        | "--save-baseline"
+        | "--no-baseline"
+        | "--fail-on-baseline-growth"
+        | "--baseline-base" => !matches!(command, "dead-code" | "duplication"),
+        "--sarif-file" => !matches!(command, "dead-code" | "security"),
+        "--output-file" | "--ci" | "--no-findings-gate" | "--fail-on-findings" => {
+            matches!(command, "inspect" | "project info")
+        }
+        "--type-aware-project" => !matches!(command, "dead-code" | "inspect"),
+        "--regression-baseline" | "--save-regression-baseline" | "--fail-on-regression" => {
+            !matches!(command, "dead-code" | "project info")
+        }
+        "--tolerance" => matches!(command, "inspect" | "duplication"),
+        "--fail-on-parse-error" => matches!(command, "security" | "duplication"),
+        "--production"
+        | "--no-production"
+        | "--group-by"
+        | "--performance"
+        | "--no-package-baselines"
+        | "--include-entry-exports"
+        | "--fail-on-stale-baseline"
+        | "--show-cascade"
+        | "--explain-skipped" => command == "security",
+        _ => false,
+    }
+}
+
+#[test]
+fn migration_matches_shared_option_rejections_in_every_report_mode() {
+    use crate::migrate::v4::unread::Target;
+    for (command, mode) in [
+        ("security", ""),
+        ("duplication", ""),
+        ("project info", ""),
+        ("project info", "--entry-weight"),
+        ("project info", "--affected-tests"),
+        ("inspect", "--file src/index.ts"),
+        ("inspect", "--symbol src/index.ts:main"),
+        ("dead-code", "--impact-closure src/index.ts"),
+    ] {
+        let target = Target::from_command(command, |flag| {
+            mode.split_whitespace().any(|arg| arg == flag)
+        })
+        .unwrap();
+        let args = std::iter::once("fallow")
+            .chain(command.split_whitespace())
+            .chain(mode.split_whitespace());
+        let matches = Cli::command().try_get_matches_from(args).unwrap();
+        let (_, leaf) = command_path(&matches);
+        for row in GLOBAL_OPTION_SUPPORT {
+            let support = row.support_for(command);
+            let rejected = matches!(support, Support::Rejected { .. })
+                || modes::rejection(command, leaf, row.option).is_some();
+            assert!(
+                command == "duplication" || rejected || !matches!(support, Support::Ignored { .. }),
+                "{command} {mode} {}",
+                row.option
+            );
+            assert_eq!(
+                target.rejects(row.option),
+                rejected && !previously_unavailable(command, row.option),
+                "{command} {mode} {}",
+                row.option
+            );
+        }
+    }
+}
+
+#[test]
+fn mode_checks_use_explicit_values_even_before_the_command() {
+    for (args, command, option) in [
+        ("--base main project info", "project info", "--base"),
+        (
+            "--workspace pkg project info --entry-weight",
+            "project info",
+            "--workspace",
+        ),
+        ("project info --tolerance 0", "project info", "--tolerance"),
+        (
+            "inspect --file a --no-type-aware",
+            "inspect",
+            "--no-type-aware",
+        ),
+        (
+            "dead-code --impact-closure a --fail-on-baseline-growth",
+            "dead-code --impact-closure",
+            "--fail-on-baseline-growth",
+        ),
+    ] {
+        let message = rejection(&args.split_whitespace().collect::<Vec<_>>()).unwrap();
+        assert!(
+            message.contains(command) && message.contains(option),
+            "{message}"
+        );
+    }
+    for args in [
+        "project info --entry-weight --base main --tolerance 0",
+        "project info --affected-tests --workspace pkg --base main",
+        "inspect --symbol a:x --type-aware --type-aware-require complete --report-only",
+        "dead-code --fail-on-baseline-growth --baseline b.json",
+    ] {
+        assert_eq!(
+            rejection(&args.split_whitespace().collect::<Vec<_>>()),
+            None,
+            "{args}"
+        );
     }
 }

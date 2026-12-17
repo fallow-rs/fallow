@@ -257,6 +257,16 @@ OUT=$(INPUT_ROOT="$INSTALL_TMP/empty" INPUT_TYPE_AWARE=true FALLOW_VERSION="" FA
 assert_contains "$OUT" "Type-aware sidecar enabled via the action 'type-aware' input" "sidecar: input true forces provisioning"
 assert_contains "$OUT" "fallow-type-aware@" "sidecar: input true installs sidecar"
 
+for command in security duplication; do
+  OUT=$(INPUT_COMMAND="$command" INPUT_ROOT="$INSTALL_TMP/ta-jsonc" INPUT_TYPE_AWARE=true FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
+  assert_not_contains "$OUT" "fallow-type-aware@" "sidecar: $command skips provisioning"
+  if INPUT_COMMAND="$command" INPUT_TYPE_AWARE_REQUIRE=complete bash "$DIR/../scripts/removed-inputs.sh"; then
+    pass "$command skips type-aware-require"
+  else
+    fail "$command skips type-aware-require" "unexpected rejection"
+  fi
+done
+
 OUT=$(INPUT_ROOT="$INSTALL_TMP/ta-jsonc" INPUT_TYPE_AWARE=false FALLOW_VERSION="" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
 assert_not_contains "$OUT" "fallow-type-aware@" "sidecar: input false wins over enabled config"
 

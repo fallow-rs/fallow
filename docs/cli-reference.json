@@ -638,7 +638,14 @@
             "status": "supported",
             "command": "health"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -678,8 +685,30 @@
           {
             "status": "supported",
             "command": "health"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -753,8 +782,26 @@
             "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow inspect` does not read <option> (--base).",
+            "command": "inspect"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "project info": {
+            "requires_any": [
+              "--entry-weight",
+              "--affected-tests"
+            ]
+          },
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -788,6 +835,16 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow security`.",
             "command": "security"
           },
@@ -801,7 +858,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -858,6 +922,16 @@
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
             "command": "project impact statusline"
           },
           {
@@ -870,7 +944,14 @@
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
             "command": "migrate"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -904,10 +985,27 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -1026,7 +1124,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -1075,6 +1180,21 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           },
@@ -1083,7 +1203,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -1207,7 +1334,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -1284,7 +1418,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -1331,7 +1472,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "project info": {
+            "conflicts_with": [
+              "--affected-tests"
+            ]
+          }
+        }
       }
     },
     {
@@ -1380,7 +1528,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "project info": {
+            "conflicts_with": [
+              "--affected-tests"
+            ]
+          }
+        }
       }
     },
     {
@@ -1419,7 +1574,19 @@
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "project info": {
+            "requires_any": [
+              "--affected-tests"
+            ]
+          },
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -1455,10 +1622,27 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -1527,6 +1711,16 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow security`.",
             "command": "security"
           },
@@ -1540,7 +1734,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -1613,6 +1814,16 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           },
@@ -1626,7 +1837,14 @@
             "message": "<option> is not valid with `fallow <command>`.",
             "command": "security blind-spots"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -1660,6 +1878,16 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow security`.",
             "command": "security"
           },
@@ -1673,7 +1901,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -1788,7 +2023,14 @@
             "message": "Use --summary with --format human or --format json. Remove --summary for other formats.",
             "command": "security"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -1935,7 +2177,14 @@
             "message": "<option> is not valid with `fallow <command>`.",
             "command": "security blind-spots"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -2082,7 +2331,14 @@
             "message": "<option> is not valid with `fallow <command>`.",
             "command": "security blind-spots"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -2153,7 +2409,14 @@
             "message": "<option> is not valid with `fallow <command>`.",
             "command": "security blind-spots"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -2252,7 +2515,24 @@
             "message": "<option> is not valid with `fallow <command>`.",
             "command": "security blind-spots"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "project info": {
+            "requires_any": [
+              "--entry-weight"
+            ]
+          },
+          "inspect": {
+            "requires_any": [
+              "--symbol"
+            ]
+          },
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -2428,7 +2708,14 @@
             "message": "<option> is not valid with `fallow <command>`.",
             "command": "security blind-spots"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -2501,7 +2788,14 @@
             "message": "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication`, `fallow health`, `fallow audit` or `fallow security`.",
             "command": "security blind-spots"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -2752,6 +3046,16 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           },
@@ -2760,7 +3064,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -2843,7 +3154,19 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "project info": {
+            "requires_any": [
+              "--entry-weight"
+            ]
+          },
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -2877,6 +3200,16 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow security`.",
             "command": "security"
           },
@@ -2885,7 +3218,14 @@
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -2962,7 +3302,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3041,7 +3388,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3085,6 +3439,16 @@
           },
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow security`.",
             "command": "security"
           },
@@ -3093,7 +3457,14 @@
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3164,8 +3535,8 @@
             "command": "audit"
           },
           {
-            "status": "ignored",
-            "reason": "`fallow security` has no regression gate, and `--tolerance` sets only the gate.",
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
             "command": "security"
           },
           {
@@ -3178,7 +3549,19 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "project info": {
+            "requires_any": [
+              "--entry-weight"
+            ]
+          },
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3267,7 +3650,19 @@
             "status": "supported",
             "command": "migrate v4"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "project info": {
+            "requires_any": [
+              "--entry-weight"
+            ]
+          },
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3352,7 +3747,19 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "project info": {
+            "requires_any": [
+              "--entry-weight"
+            ]
+          },
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3386,6 +3793,16 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow security`.",
             "command": "security"
           },
@@ -3399,7 +3816,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3433,6 +3857,16 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow security`.",
             "command": "security"
           },
@@ -3446,7 +3880,14 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3480,6 +3921,21 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "duplication"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           },
@@ -3488,7 +3944,19 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "inspect": {
+            "requires_any": [
+              "--symbol"
+            ]
+          },
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3524,6 +3992,21 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "duplication"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           },
@@ -3532,7 +4015,19 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "inspect": {
+            "requires_any": [
+              "--symbol"
+            ]
+          },
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3617,7 +4112,19 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "inspect": {
+            "requires_any": [
+              "--symbol"
+            ]
+          },
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3666,6 +4173,21 @@
         "commands": [
           {
             "status": "rejected",
+            "message": "<option> is not valid with `fallow security`.",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "duplication"
+          },
+          {
+            "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           },
@@ -3674,7 +4196,19 @@
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
           }
-        ]
+        ],
+        "mode_restrictions": {
+          "inspect": {
+            "requires_any": [
+              "--symbol"
+            ]
+          },
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure"
+            ]
+          }
+        }
       }
     },
     {
@@ -3782,6 +4316,16 @@
           "status": "supported"
         },
         "commands": [
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "project info"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "inspect"
+          },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow security`.",

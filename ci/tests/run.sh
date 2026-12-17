@@ -129,6 +129,12 @@ for report in "$FIXTURES"/*.json; do
     fail "v4 report" "$report has no protocol_version 1"
   fi
 done
+for command in security duplication; do
+  out=$(FALLOW_COMMAND="$command" FALLOW_TYPE_AWARE=true FALLOW_TYPE_AWARE_REQUIRE=complete FALLOW_INSTALL_DRY_RUN=true /bin/sh -c "$GITLAB_INSTALL_SCRIPT" 2>&1)
+  assert_contains "$out" "DRY RUN: npm install" "$command skips FALLOW_TYPE_AWARE_REQUIRE"
+  assert_not_contains "$out" "fallow-type-aware@" "$command skips provisioning"
+done
+
 while read -r setting hint; do
   out=$(env "$setting" FALLOW_INSTALL_DRY_RUN=true /bin/sh -c "$GITLAB_INSTALL_SCRIPT" 2>&1)
   if [ "$?" = 2 ] && [[ "$out" == *"$hint"* ]]; then

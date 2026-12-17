@@ -32,6 +32,9 @@ use serde_json::{Value, json};
 
 use crate::cli_format::Format;
 
+#[path = "global_option_modes.rs"]
+mod modes;
+
 /// The command name that the table uses for a run without a subcommand.
 pub const BARE_RUN: &str = "fallow";
 
@@ -128,10 +131,12 @@ impl GlobalOptionSupport {
                 value
             })
             .collect();
-        json!({
+        let mut support = json!({
             "default": support_json(self.default),
             "commands": commands,
-        })
+        });
+        modes::describe(self.option, &mut support);
+        support
     }
 }
 
@@ -228,8 +233,6 @@ const SARIF_OTHER_MESSAGE: &str = "This command does not write a SARIF file, so 
 const NO_PROJECT_ROOT_REASON: &str = "The command reads no project. It accepts `--root` because a caller can pass it to each command.";
 const AUDIT_CACHE_CONFIG_REASON: &str = "`fallow config cache` removes cache folders without the config, so a config that does not load cannot block the cleanup.";
 const FULL_TABLES_REASON: &str = "`--full-tables` changes only the health tables of `--lean`.";
-const SECURITY_TOLERANCE_REASON: &str =
-    "`fallow security` has no regression gate, and `--tolerance` sets only the gate.";
 const DOCTOR_NO_CACHE_REASON: &str =
     "`fallow doctor` does not write or reuse analysis caches. It accepts `--no-cache` as a no-op.";
 const DOCTOR_THREADS_REASON: &str =
@@ -238,6 +241,15 @@ const DOCTOR_THREADS_REASON: &str =
 // Command groups.
 
 const SECURITY: &[CommandSupport] = &[rejected("security", SECURITY_MESSAGE)];
+const LIST_AND_INSPECT: &[CommandSupport] = &[
+    rejected("project info", NOT_READ_MESSAGE),
+    rejected("inspect", NOT_READ_MESSAGE),
+];
+const NO_SEMANTICS: &[CommandSupport] = &[
+    rejected("security", SECURITY_MESSAGE),
+    rejected("project info", NOT_READ_MESSAGE),
+    rejected("duplication", NOT_READ_MESSAGE),
+];
 const DOCTOR: &[CommandSupport] = &[rejected("doctor", DOCTOR_MESSAGE)];
 const SIMILAR_CODE: &[CommandSupport] = &[rejected("similar-code", SIMILAR_CODE_MESSAGE)];
 
@@ -478,16 +490,33 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         default: Support::Ignored {
             reason: FULL_TABLES_REASON,
         },
-        commands: &[&[supported(BARE_RUN), supported("health")]],
+        commands: &[
+            &[supported(BARE_RUN), supported("health")],
+            SECURITY,
+            LIST_AND_INSPECT,
+        ],
     },
     row("--quiet", &[]),
-    row("--changed-since", &[DOCTOR]),
-    row("--no-package-baselines", &[SECURITY, DOCTOR, SIMILAR_CODE]),
+    row(
+        "--changed-since",
+        &[
+            DOCTOR,
+            &[rejected(
+                "inspect",
+                "`fallow inspect` does not read <option> (--base).",
+            )],
+        ],
+    ),
+    row(
+        "--no-package-baselines",
+        &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
+    ),
     row(
         "--diff-file",
         &[
             DOCTOR,
             NO_PROJECT_COMMANDS,
+            LIST_AND_INSPECT,
             &[
                 rejected("project impact statusline", NOT_READ_MESSAGE),
                 rejected("setup ci-template", NOT_READ_MESSAGE),
@@ -495,7 +524,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             ],
         ],
     ),
-    row("--diff-stdin", &[DOCTOR]),
+    row("--diff-stdin", &[LIST_AND_INSPECT, DOCTOR]),
     row("--max-file-size", &[DOCTOR]),
     baseline_row(
         "--baseline",
@@ -517,7 +546,10 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SIMILAR_CODE,
         ],
     ),
-    row("--baseline-mode", &[DOCTOR, SIMILAR_CODE]),
+    row(
+        "--baseline-mode",
+        &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
+    ),
     row("--parent-run", &[DOCTOR, SIMILAR_CODE]),
     baseline_row(
         "--save-baseline",
@@ -532,8 +564,11 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     row("--production", &[SECURITY, DOCTOR, SIMILAR_CODE]),
     row("--no-production", &[SECURITY, DOCTOR, SIMILAR_CODE]),
     row("--workspace", &[DOCTOR]),
-    row("--changed-workspaces", &[DOCTOR]),
-    row("--group-by", &[SECURITY, DOCTOR, SIMILAR_CODE]),
+    row("--changed-workspaces", &[LIST_AND_INSPECT, DOCTOR]),
+    row(
+        "--group-by",
+        &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
+    ),
     GlobalOptionSupport {
         option: "--group",
         default: Support::Rejected {
@@ -541,8 +576,14 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         },
         commands: &[&[supported("health")]],
     },
-    row("--explain", &[DOCTOR, SECURITY_SUBCOMMANDS]),
-    row("--explain-skipped", &[SECURITY, DOCTOR, SIMILAR_CODE]),
+    row(
+        "--explain",
+        &[LIST_AND_INSPECT, DOCTOR, SECURITY_SUBCOMMANDS],
+    ),
+    row(
+        "--explain-skipped",
+        &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
+    ),
     GlobalOptionSupport {
         option: "--summary",
         default: Support::Rejected {
@@ -679,12 +720,18 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             ],
         ],
     ),
-    row("--report-path-prefix", &[DOCTOR, SIMILAR_CODE]),
+    row(
+        "--report-path-prefix",
+        &[LIST_AND_INSPECT, DOCTOR, SIMILAR_CODE],
+    ),
     regression_row(
         "--fail-on-regression",
         &[REGRESSION_COMMANDS, SECURITY, DOCTOR, SIMILAR_CODE],
     ),
-    row("--fail-on-stale-baseline", &[SECURITY, DOCTOR]),
+    row(
+        "--fail-on-stale-baseline",
+        &[LIST_AND_INSPECT, SECURITY, DOCTOR],
+    ),
     baseline_row(
         "--fail-on-baseline-growth",
         &[
@@ -712,6 +759,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
                 rejected("duplication", PARSE_ERROR_MESSAGE),
                 rejected("fix", PARSE_ERROR_MESSAGE),
             ],
+            LIST_AND_INSPECT,
             SECURITY,
             DOCTOR,
         ],
@@ -732,28 +780,35 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     ),
     regression_row(
         "--tolerance",
-        &[
-            REGRESSION_COMMANDS,
-            &[ignored("security", SECURITY_TOLERANCE_REASON)],
-            DOCTOR,
-            SIMILAR_CODE,
-        ],
+        &[REGRESSION_COMMANDS, SECURITY, DOCTOR, SIMILAR_CODE],
     ),
-    row("--include-entry-exports", &[SECURITY, DOCTOR, SIMILAR_CODE]),
-    row("--show-cascade", &[SECURITY, DOCTOR, SIMILAR_CODE]),
-    row("--type-aware", &[DOCTOR, SIMILAR_CODE]),
-    row("--no-type-aware", &[DOCTOR, SIMILAR_CODE]),
+    row(
+        "--include-entry-exports",
+        &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
+    ),
+    row(
+        "--show-cascade",
+        &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
+    ),
+    row("--type-aware", &[NO_SEMANTICS, DOCTOR, SIMILAR_CODE]),
+    row("--no-type-aware", &[NO_SEMANTICS, DOCTOR, SIMILAR_CODE]),
     not_read_row(
         "--type-aware-project",
         &[TYPE_AWARE_PROJECT_COMMANDS, DOCTOR, SIMILAR_CODE],
     ),
-    row("--type-aware-require", &[DOCTOR, SIMILAR_CODE]),
+    row(
+        "--type-aware-require",
+        &[NO_SEMANTICS, DOCTOR, SIMILAR_CODE],
+    ),
     row(
         "--no-cache",
         &[&[ignored("doctor", DOCTOR_NO_CACHE_REASON)]],
     ),
     row("--threads", &[&[ignored("doctor", DOCTOR_THREADS_REASON)]]),
-    row("--performance", &[SECURITY, DOCTOR, SIMILAR_CODE]),
+    row(
+        "--performance",
+        &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
+    ),
 ];
 
 /// The row of `option`, a long option such as `--save-baseline`.
@@ -801,6 +856,13 @@ pub fn rejected_option(
         } else {
             row.lookup(command)
         };
+        let id = global_arg_id(root, row.option)?;
+        if leaf.value_source(id) != Some(ValueSource::CommandLine) {
+            return None;
+        }
+        if let Some(message) = modes::rejection(command, leaf, row.option) {
+            return Some(message);
+        }
         let message = match support {
             Support::Rejected { message } => message,
             Support::SupportedWithFormats { formats, message }
@@ -810,10 +872,14 @@ pub fn rejected_option(
             }
             _ => return None,
         };
-        let id = global_arg_id(root, row.option)?;
-        (leaf.value_source(id) == Some(ValueSource::CommandLine)).then(|| {
-            render(message, row.option, decided_by).replace("<formats>", &formats_text(support))
-        })
+        let message = render(message, row.option, decided_by)
+            .replace("<formats>", &formats_text(support));
+        if matches!(command, "security" | "inspect" | "project info")
+            && (!message.contains(command) || !message.contains(row.option))
+        {
+            return Some(format!("`fallow {command}` does not accept {}. {message}", row.option));
+        }
+        Some(message)
     })
 }
 
