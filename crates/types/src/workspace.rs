@@ -39,7 +39,9 @@ mod production_text;
 mod run_notices;
 
 pub use config_entry::{OVERRIDE_REASON_BASE_RULE_OFF, OVERRIDE_REASON_PROJECT_LEVEL};
-pub use merge::{dedupe_workspace_diagnostics, merge_workspace_diagnostics};
+pub use merge::{
+    dedupe_workspace_diagnostics, merge_workspace_diagnostic_slices, merge_workspace_diagnostics,
+};
 pub use override_glob_text::{
     OVERRIDE_GLOB_REASON_DIRECTORY, OVERRIDE_GLOB_REASON_GLOB_UNMATCHED,
     OVERRIDE_GLOB_REASON_NOT_A_PATH, OVERRIDE_GLOB_REASON_PATH_NOT_FOUND,

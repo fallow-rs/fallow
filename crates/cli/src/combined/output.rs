@@ -1024,23 +1024,18 @@ fn print_combined_json(
 fn combined_workspace_diagnostics(
     input: &CombinedJsonPrintInput<'_>,
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
-    [
+    let slices: [&[fallow_config::WorkspaceDiagnostic]; 3] = [
         input
             .check_result
-            .map(|result| result.workspace_diagnostics.clone()),
+            .map_or(&[][..], |result| result.workspace_diagnostics.as_slice()),
         input
             .health_result
-            .map(|result| result.workspace_diagnostics.clone()),
+            .map_or(&[][..], |result| result.workspace_diagnostics.as_slice()),
         input
             .duplication_result
-            .map(|result| result.workspace_diagnostics.clone()),
-    ]
-    .into_iter()
-    .flatten()
-    .fold(
-        Vec::new(),
-        fallow_types::workspace::merge_workspace_diagnostics,
-    )
+            .map_or(&[][..], |result| result.workspace_diagnostics.as_slice()),
+    ];
+    fallow_types::workspace::merge_workspace_diagnostic_slices(&slices)
 }
 
 fn build_combined_json_output(
