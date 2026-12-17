@@ -5,8 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::common::{
-    CommandOutput, commit_all, copy_fixture, execute_command, fallow_command, git, parse_json,
-    required_array, run_fallow_raw,
+    CommandOutput, canonical_report, commit_all, copy_fixture, execute_command, fallow_command,
+    git, parse_json, required_array, run_fallow_raw,
 };
 use serde_json::Value;
 
@@ -22,7 +22,7 @@ fn run(root: &Path, line: &str) -> CommandOutput {
     execute_command(cmd)
 }
 
-fn accepted(root: &Path, line: &str) {
+fn accepted(root: &Path, line: &str) -> CommandOutput {
     let output = run(root, line);
     assert!(
         matches!(output.code, 0 | 1),
@@ -30,6 +30,29 @@ fn accepted(root: &Path, line: &str) {
         output.stderr,
         output.stdout
     );
+    output
+}
+
+fn assert_equivalent(root: &Path, before: &str, after: &str) {
+    let original = accepted(root, before);
+    // All candidate output options point here. The committed input baseline
+    // has a different name so even an empty output file is observable.
+    assert!(
+        !root.join("report.json").try_exists().unwrap(),
+        "{before} wrote report.json"
+    );
+    let migrated = accepted(root, after);
+    assert_eq!(original.code, migrated.code, "{before} -> {after}");
+    if before.ends_with("--format json") {
+        // Elapsed times and telemetry run IDs change in nested inspect reports too.
+        assert_eq!(
+            canonical_report(&original),
+            canonical_report(&migrated),
+            "{before} -> {after}"
+        );
+    } else {
+        assert_eq!(original.stdout, migrated.stdout, "{before} -> {after}");
+    }
 }
 
 fn options() -> Vec<String> {
@@ -173,8 +196,7 @@ fn every_migration_cell_matches_the_v3_command() {
         match case.migration {
             Migration::Remove | Migration::QuietTrace => {
                 assert_eq!(after, case.after, "{before}");
-                accepted(root, before);
-                accepted(root, after);
+                assert_equivalent(root, before, after);
             }
             Migration::Unavailable | Migration::Manual(_) => {
                 let output = run(root, before);
