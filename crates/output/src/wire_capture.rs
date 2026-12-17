@@ -87,6 +87,13 @@ impl SiteCapture {
             _ => {}
         }
     }
+
+    #[expect(
+        clippy::unused_self,
+        clippy::needless_pass_by_ref_mut,
+        reason = "matches impl_scalar_tee macro signature"
+    )]
+    const fn record_bool(&mut self, _key: &str, _v: bool) {}
 }
 
 #[derive(Default)]
@@ -104,6 +111,7 @@ struct RowMeta {
     token: Option<String>,
     exceeded: Option<String>,
     code: Option<String>,
+    missing_reason: bool,
 }
 
 impl RowMeta {
@@ -123,6 +131,7 @@ impl RowMeta {
         self.token = None;
         self.exceeded = None;
         self.code = None;
+        self.missing_reason = false;
     }
 
     fn record_root_str(&mut self, key: &str, v: &str) {
@@ -145,6 +154,12 @@ impl RowMeta {
 
     const fn record_root_u64(&mut self, key: &str, v: u64) {
         self.root_site.record_u64(key, v);
+    }
+
+    const fn record_root_bool(&mut self, key: &str, v: bool) {
+        if matches!(key.as_bytes(), b"missing_reason") {
+            self.missing_reason = v;
+        }
     }
 
     fn active_site(&self) -> &SiteCapture {
@@ -217,6 +232,7 @@ pub fn write_compact_wire_row<W: Write, T: Serialize>(
             .as_deref()
             .and_then(styling_rule_code)
             .unwrap_or(default_rule),
+        (_, "stale_suppressions") if scratch.meta.missing_reason => "missing-suppression-reason",
         _ => default_rule,
     };
 
@@ -503,7 +519,7 @@ macro_rules! forward_variants_to_json {
 }
 
 macro_rules! impl_scalar_tee {
-    ($name:ident, $target:ident, $target_ty:ty, $rec_str:ident, $rec_u64:ident) => {
+    ($name:ident, $target:ident, $target_ty:ty, $rec_str:ident, $rec_u64:ident, $rec_bool:ident) => {
         struct $name<'a> {
             buf: &'a mut Vec<u8>,
             key: &'a str,
@@ -526,6 +542,7 @@ macro_rules! impl_scalar_tee {
             forward_variants_to_json!();
 
             fn serialize_bool(self, v: bool) -> Result<(), Self::Error> {
+                self.$target.$rec_bool(self.key, v);
                 serde_json::to_writer(&mut *self.buf, &v)
             }
             fn serialize_i8(self, v: i8) -> Result<(), Self::Error> {
@@ -848,6 +865,7 @@ fn is_root_scalar_key(key: &str) -> bool {
                 | "token"
                 | "exceeded"
                 | "code"
+                | "missing_reason"
         )
 }
 
@@ -1158,9 +1176,17 @@ impl_scalar_tee!(
     meta,
     RowMeta,
     record_root_str,
-    record_root_u64
+    record_root_u64,
+    record_root_bool
 );
-impl_scalar_tee!(SiteScalarTee, site, SiteCapture, record_str, record_u64);
+impl_scalar_tee!(
+    SiteScalarTee,
+    site,
+    SiteCapture,
+    record_str,
+    record_u64,
+    record_bool
+);
 
 struct SiteObjTee<'a> {
     buf: &'a mut Vec<u8>,

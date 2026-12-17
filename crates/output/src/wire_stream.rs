@@ -496,9 +496,10 @@ macro_rules! for_each_check_family {
                 "dynamic_segment_name_conflicts" => {
                     $on_slice!(meta, &$results.dynamic_segment_name_conflicts)
                 }
+                "prop_drilling_chains" => $on_slice!(meta, &$results.prop_drilling_chains),
                 "thin_wrappers" => $on_slice!(meta, &$results.thin_wrappers),
                 "duplicate_prop_shapes" => $on_slice!(meta, &$results.duplicate_prop_shapes),
-                _ => {}
+                other => unreachable!("unhandled result finding key: {other}"),
             }
         }
     }};
@@ -1206,12 +1207,13 @@ fn write_combined_check_section<W: Write>(
         workspace_diagnostics: Vec::new(),
         next_steps: Vec::new(),
     });
+    let dc_total: usize = counts.values().sum();
     let mut summary = serde_json::to_value(&output.summary)?;
     if let Value::Object(map) = &mut summary {
         for &key in ARCHITECTURE_RESULT_KEYS {
             map.shift_remove(key);
         }
-        map.insert("total_findings".into(), json!(check_total));
+        map.insert("total_findings".into(), json!(dc_total));
         map.insert("by_rule".into(), serde_json::to_value(counts)?);
     }
 
