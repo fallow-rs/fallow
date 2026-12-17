@@ -424,7 +424,10 @@ fn resolve_with(
     load: impl FnOnce(&Context<'_>, Option<&Given<PathBuf>>) -> Result<Loaded, ResolveError>,
 ) -> Result<ResolvedRun, ResolveError> {
     let surface = inputs.surface();
-    let (env, env_read, env_ignored) = split_env(inputs.env(), surface, inputs.command);
+    let env = inputs
+        .env()
+        .clone()
+        .retain(|var| applies(var, surface, inputs.command));
     let removed = EnvVar::RemovedProductionDuplication;
     if env.get(removed).is_some() {
         return Err(ResolveError::input(
@@ -465,6 +468,12 @@ fn resolve_with(
         }
         Err(err) => return Err(err),
     };
+    let env = loaded.selected_env(inputs.command, env);
+    let (env_read, env_ignored) = inputs
+        .env()
+        .set_vars()
+        .partition(|var| env.get(*var).is_some());
+    let type_aware = loaded.type_aware(inputs, &env);
     let Loaded {
         snapshot,
         file,
@@ -472,7 +481,6 @@ fn resolve_with(
         config_snapshot,
         decisions,
         settings,
-        type_aware,
         mut off,
         mut on,
     } = loaded;
@@ -516,20 +524,6 @@ fn resolve_with(
         notices,
         inputs: Box::new(inputs.clone()),
     })
-}
-
-/// The snapshot without the variables that the run does not read, and the
-/// set variables that the run reads and ignores.
-fn split_env(
-    env: &EnvSnapshot,
-    surface: Surface,
-    command: CommandKind,
-) -> (EnvSnapshot, Vec<EnvVar>, Vec<EnvVar>) {
-    let (read, ignored) = env
-        .set_vars()
-        .partition(|var| applies(*var, surface, command));
-    let kept = env.clone().retain(|var| applies(var, surface, command));
-    (kept, read, ignored)
 }
 
 fn resolve_root(inputs: &RunInputs) -> Result<Sourced<PathBuf>, ResolveError> {
@@ -613,9 +607,44 @@ struct Loaded {
     config_snapshot: ConfigChainSnapshot,
     decisions: PerAnalysis<AnalysisDecision>,
     settings: RunSettings,
-    type_aware: TypeAwareDecision,
     off: Option<ModeEntry>,
     on: Option<ModeEntry>,
+}
+
+impl Loaded {
+    /// The plan can exclude every pass that reads the type-aware variables.
+    /// Filter them before recording the environment and resolving the settings.
+    fn selected_env(&self, command: CommandKind, env: EnvSnapshot) -> EnvSnapshot {
+        if matches!(
+            command,
+            CommandKind::Combined | CommandKind::Audit | CommandKind::Duplication
+        ) && !run_command(command).reads_type_aware(
+            self.decisions.dead_code.selection.value().runs(),
+            self.decisions.health.selection.value().runs(),
+        ) {
+            env.retain(|var| {
+                !matches!(
+                    var,
+                    EnvVar::TypeAware | EnvVar::TypeAwareProjects | EnvVar::TypeAwareRequire
+                )
+            })
+        } else {
+            env
+        }
+    }
+
+    fn type_aware(&self, inputs: &RunInputs, env: &EnvSnapshot) -> TypeAwareDecision {
+        super::type_aware::decision(
+            inputs.command,
+            &inputs.type_aware,
+            env,
+            TypeAwareConfigInput {
+                section: &self.file.type_aware,
+                audit: self.file.audit.type_aware,
+                file: self.config_file.value().as_deref(),
+            },
+        )
+    }
 }
 
 impl Context<'_> {
@@ -771,16 +800,6 @@ impl Context<'_> {
             |entry| entry.config.cache_dir.clone(),
         );
         settings.cache_dir = settings.cache_dir.map(|_| cache_dir);
-        let type_aware = super::type_aware::decision(
-            self.inputs.command,
-            &self.inputs.type_aware,
-            self.env,
-            TypeAwareConfigInput {
-                section: &file.type_aware,
-                audit: file.audit.type_aware,
-                file: path.as_deref(),
-            },
-        );
         Ok(Loaded {
             file,
             config_file,
@@ -788,7 +807,6 @@ impl Context<'_> {
             config_snapshot: ConfigChainSnapshot::default(),
             decisions,
             settings,
-            type_aware,
             off,
             on,
         })
@@ -905,13 +923,17 @@ impl Context<'_> {
     }
 }
 
-/// The run request of a command and its selection input.
-fn run_request(command: CommandKind, selection: &SelectionInput) -> RunRequest {
-    let run_command = if command == CommandKind::Audit {
+pub(super) fn run_command(command: CommandKind) -> RunCommand {
+    if command == CommandKind::Audit {
         RunCommand::Audit
     } else {
         RunCommand::Combined
-    };
+    }
+}
+
+/// The run request of a command and its selection input.
+fn run_request(command: CommandKind, selection: &SelectionInput) -> RunRequest {
+    let run_command = run_command(command);
     match selection {
         SelectionInput::Lists { only, skip, .. } => RunRequest::from_lists(run_command, only, skip),
         SelectionInput::Booleans {

@@ -1337,6 +1337,7 @@ impl FallowConfig {
         let mut config: Self = serde_json::from_value(merged)
             .map_err(|_| miette::miette!("Invalid config after resolving project paths"))?;
         config.outside_keys = original.outside_keys;
+        config.type_aware.require_explicit = original.type_aware.require_explicit;
         config.paths = paths;
         config.check_merged_values()?;
         Ok(config)
@@ -1506,6 +1507,7 @@ impl FallowConfig {
         }
         validate_rule_names(path, &merged, local_values)?;
 
+        let require_explicit = merged.pointer("/typeAware/require").is_some();
         let mut config: Self = serde_json::from_value(merged).map_err(|e| {
             if super::outside_root::has_outside(local_values) {
                 return super::outside_root::merged_error(path, local_values);
@@ -1515,6 +1517,7 @@ impl FallowConfig {
             miette::miette!("{reason} in {}{hint}", path.display())
         })?;
         config.outside_keys = outside_keys;
+        config.type_aware.require_explicit = require_explicit;
         warn_on_unknown_workspace_keys(path, config.workspaces.as_ref(), &config.outside_keys);
         config.check_merged_values()?;
         Ok(config)

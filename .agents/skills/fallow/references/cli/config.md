@@ -16,7 +16,7 @@ fallow config show --resolved --for audit   # each decision of an audit run and 
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--path` | `bool` | `false` | Print only the config file path (one line, no JSON) |
-| `--resolved` | `bool` | `false` | Print each decision of a run and its cause as JSON: for each analysis whether it runs and its production mode, and the run settings, each with the flag, environment variable, config key or default that gave it. Environment variables show by name only |
+| `--resolved` | `bool` | `false` | Print each decision of a run and its source as JSON, including the selected analyses, production modes, `settings.type_aware_require` and `settings.type_aware_projects`. Environment variables show by name only. Invalid type-aware settings that the run reads cause exit code 2 |
 | `--for` | `combined\|audit\|dead-code\|duplication\|health` | - | The command whose rules `--resolved` applies. Without it, the rules of the bare `fallow` run apply |
 | `--only-analyses` | `dead-code\|duplication\|health\|architecture` | - | With `--resolved`: run only these analyses, as `--only-analyses` of the bare run or of `fallow audit` does |
 | `--skip-analyses` | `dead-code\|duplication\|health\|architecture` | - | With `--resolved`: skip these analyses, as `--skip-analyses` of the bare run or of `fallow audit` does |

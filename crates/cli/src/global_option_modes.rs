@@ -71,6 +71,7 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
             | "--no-package-baselines"
             | "--type-aware"
             | "--no-type-aware"
+            | "--type-aware-project"
             | "--type-aware-require",
         ) => Some(Requires(&["--resolved"])),
         (PROJECT, "--changed-since") => Some(Requires(&["--entry-weight", "--affected-tests"])),

@@ -41580,7 +41580,29 @@
               "type": "null"
             }
           ],
-          "description": "Whether the run refines its findings with the type-aware companion.\n`null` when `FALLOW_TYPE_AWARE` or `FALLOW_TYPE_AWARE_REQUIRE` has a\nvalue that the run cannot use."
+          "description": "Whether the run refines its findings with the type-aware companion.\nThe three type-aware decisions are null for invalid inputs. The CLI\nrejects those inputs before printing the view."
+        },
+        "type_aware_require": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Sourced_for_TypeAwareRequire"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the run handles incomplete type-aware analysis."
+        },
+        "type_aware_projects": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Sourced_for_Array_of_string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The TypeScript project configs used for type-aware analysis."
         },
         "audit_base": {
           "anyOf": [
@@ -48957,6 +48979,70 @@
         }
       ],
       "description": "Why no selected test covers a changed file."
+    },
+    "Sourced_for_TypeAwareRequire": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "description": "The value.",
+          "$ref": "#/definitions/TypeAwareRequire"
+        },
+        "source": {
+          "description": "The input that gave the value.",
+          "$ref": "#/definitions/Source"
+        },
+        "scope": {
+          "description": "The scope of that input.",
+          "$ref": "#/definitions/Scope"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "scope"
+      ],
+      "description": "A value with the input that gave it and the scope of that input."
+    },
+    "TypeAwareRequire": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "best-effort",
+          "description": "Keep conservative findings and report type-aware analysis gaps without failing the gate (default)."
+        },
+        {
+          "type": "string",
+          "const": "complete",
+          "description": "Fail the gate if any requested type-aware query is incomplete."
+        }
+      ],
+      "description": "Completeness policy for opt-in type-aware analysis."
+    },
+    "Sourced_for_Array_of_string": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The value."
+        },
+        "source": {
+          "description": "The input that gave the value.",
+          "$ref": "#/definitions/Source"
+        },
+        "scope": {
+          "description": "The scope of that input.",
+          "$ref": "#/definitions/Scope"
+        }
+      },
+      "required": [
+        "value",
+        "source",
+        "scope"
+      ],
+      "description": "A value with the input that gave it and the scope of that input."
     },
     "FindingLocation": {
       "type": "object",

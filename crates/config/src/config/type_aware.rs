@@ -49,6 +49,12 @@ pub struct TypeAwareConfig {
     /// Whether incomplete type-aware analysis only warns (`best-effort`, default) or fails the gate (`complete`).
     #[serde(default, skip_serializing_if = "is_default_type_aware_require")]
     pub require: TypeAwareRequire,
+    /// Whether the merged file sets `typeAware.require`, even to its default.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    #[doc(hidden)]
+    pub require_explicit: bool,
+
     /// Project-root-relative source files or globs that select the public API entry points of the type-coupling scope (default: `[]`).
     ///
     /// Use this (for example, `["src/api/index.ts"]`) for an application with no `exports`, `main`, `module` or `types` field. When the list is set, the coupling query uses only these files and does not read `package.json`. A pattern that selects no file is reported as an unresolved entry point. The runtime `entry` setting does not select an API entry point. A single `*` matches within one path segment; use `**` to match across directories.

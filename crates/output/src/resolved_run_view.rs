@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use fallow_config::{CommandKind, Surface};
+use fallow_config::{CommandKind, Surface, TypeAwareRequire};
 use fallow_types::sourced::Sourced;
 use serde::Serialize;
 
@@ -114,9 +114,13 @@ pub struct RunSettingsView {
     /// Whether the run reports unused exports of entry files.
     pub include_entry_exports: Sourced<bool>,
     /// Whether the run refines its findings with the type-aware companion.
-    /// `null` when `FALLOW_TYPE_AWARE` or `FALLOW_TYPE_AWARE_REQUIRE` has a
-    /// value that the run cannot use.
+    /// The three type-aware decisions are null for invalid inputs. The CLI
+    /// rejects those inputs before printing the view.
     pub type_aware: Option<Sourced<bool>>,
+    /// How the run handles incomplete type-aware analysis.
+    pub type_aware_require: Option<Sourced<TypeAwareRequire>>,
+    /// The TypeScript project configs used for type-aware analysis.
+    pub type_aware_projects: Option<Sourced<Vec<PathBuf>>>,
     /// The base ref of an audit that the caller or `FALLOW_AUDIT_BASE`
     /// names. `null` when the audit detects the base, and for another
     /// command.

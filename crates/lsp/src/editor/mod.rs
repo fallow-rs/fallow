@@ -365,6 +365,7 @@ impl EditorAnalysisSession {
                         .map(|path| path.to_string_lossy().into_owned())
                         .collect(),
                     require: *type_aware.require.value(),
+                    require_explicit: dead_code.config().type_aware.require_explicit,
                     api_entry_points: dead_code.config().type_aware.api_entry_points.clone(),
                 }),
                 ..Default::default()

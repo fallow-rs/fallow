@@ -895,6 +895,11 @@ fn mode_checks_use_explicit_values_even_before_the_command() {
             "security blind-spots",
             "--no-production",
         ),
+        (
+            "--type-aware-project tsconfig.json config show",
+            "config show",
+            "--type-aware-project",
+        ),
         ("--base main project info", "project info", "--base"),
         (
             "--workspace pkg project info --entry-weight",
@@ -915,6 +920,7 @@ fn mode_checks_use_explicit_values_even_before_the_command() {
         );
     }
     for args in [
+        "config show --resolved --type-aware-project tsconfig.json",
         "project info --entry-weight --base main --tolerance 0",
         "project info --affected-tests --workspace pkg --base main",
         "inspect --file a --no-type-aware --report-only",

@@ -128,13 +128,8 @@ impl super::ResolvedRun {
         dead_code: bool,
         health: bool,
     ) -> Result<bool, String> {
-        use fallow_config::RunCommand;
         use fallow_types::sourced::Origin;
-        let command = if self.command() == CommandKind::Audit {
-            RunCommand::Audit
-        } else {
-            RunCommand::Combined
-        };
+        let command = super::resolve::run_command(self.command());
         if command.reads_type_aware(dead_code, health) {
             return Ok(true);
         }
@@ -283,7 +278,10 @@ pub(super) fn decision(
     let require = match (&given.require, env_require) {
         (Some(given), _) => given_value(given),
         (None, Some(require)) => sourced(require, environment(EnvVar::TypeAwareRequire)),
-        (None, None) if config.section.require != TypeAwareRequire::BestEffort => {
+        (None, None)
+            if config.section.require_explicit
+                || config.section.require != TypeAwareRequire::BestEffort =>
+        {
             sourced(config.section.require, config_key("typeAware.require"))
         }
         (None, None) => sourced(

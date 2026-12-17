@@ -4652,6 +4652,10 @@
           },
           {
             "status": "supported",
+            "command": "config show"
+          },
+          {
+            "status": "supported",
             "command": "config baselines"
           },
           {
@@ -4669,10 +4673,6 @@
           {
             "status": "supported",
             "command": "watch"
-          },
-          {
-            "status": "supported",
-            "command": "config show"
           },
           {
             "status": "rejected",
@@ -4755,6 +4755,10 @@
           },
           {
             "status": "supported",
+            "command": "config show"
+          },
+          {
+            "status": "supported",
             "command": "config baselines"
           },
           {
@@ -4772,10 +4776,6 @@
           {
             "status": "supported",
             "command": "watch"
-          },
-          {
-            "status": "supported",
-            "command": "config show"
           },
           {
             "status": "rejected",
@@ -4859,6 +4859,10 @@
           },
           {
             "status": "supported",
+            "command": "config show"
+          },
+          {
+            "status": "supported",
             "command": "config baselines"
           },
           {
@@ -4892,6 +4896,11 @@
           "dead-code": {
             "conflicts_with": [
               "--impact-closure"
+            ]
+          },
+          "config show": {
+            "requires_any": [
+              "--resolved"
             ]
           }
         }
@@ -4964,6 +4973,10 @@
           },
           {
             "status": "supported",
+            "command": "config show"
+          },
+          {
+            "status": "supported",
             "command": "config baselines"
           },
           {
@@ -4981,10 +4994,6 @@
           {
             "status": "supported",
             "command": "watch"
-          },
-          {
-            "status": "supported",
-            "command": "config show"
           },
           {
             "status": "rejected",
@@ -15212,7 +15221,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "Print each decision of a run and its cause as JSON: for each analysis whether it runs and its production mode, and the run settings, each with the flag, environment variable, config key or default that gave it. Environment variables show by name only",
+              "help": "Print each decision of a run and its source as JSON, including the selected analyses, production modes, `settings.type_aware_require` and `settings.type_aware_projects`. Environment variables show by name only. Invalid type-aware settings that the run reads cause exit code 2",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

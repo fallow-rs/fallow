@@ -34,6 +34,7 @@ impl ResolvedRun {
     pub fn view(&self) -> ResolvedRunView {
         let settings = &self.settings;
         let audit_base = self.audit_base();
+        let type_aware = self.type_aware().ok();
         ResolvedRunView {
             schema_version: RESOLVED_RUN_VIEW_SCHEMA_VERSION,
             kind: ResolvedRunKind::ResolvedRun,
@@ -55,10 +56,9 @@ impl ResolvedRun {
                 cache_max_size_mb: cloned(&settings.cache_max_size_mb),
                 package_baselines: cloned(&settings.package_baselines),
                 include_entry_exports: cloned(&settings.include_entry_exports),
-                type_aware: self
-                    .type_aware()
-                    .ok()
-                    .map(|type_aware| type_aware.enabled.clone()),
+                type_aware: type_aware.map(|setting| cloned(&setting.enabled)),
+                type_aware_require: type_aware.map(|setting| cloned(&setting.require)),
+                type_aware_projects: type_aware.map(|setting| cloned(&setting.projects)),
                 audit_base: audit_base.named,
                 audit_base_fallback: audit_base.fallback,
             },
