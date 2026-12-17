@@ -295,7 +295,7 @@ async fn a_tool_that_is_not_a_task_tool_answers_synchronously_for_a_task_client(
         .request(
             1,
             "tools/call",
-            serde_json::json!({ "name": "project", "arguments": {"view":"suppressions"} }),
+            serde_json::json!({ "name": "project", "arguments": {"kind":"suppressions"} }),
             true,
         )
         .await;
@@ -314,7 +314,7 @@ async fn tasks_cancel_kills_the_subprocess_and_the_task_settles_as_cancelled() {
     let mut client = Client::start(&binary);
 
     std::fs::write(temp.path().join("Cargo.toml"), "[workspace]").unwrap();
-    let created = client.request(1, "tools/call",serde_json::json!({"name":"mutation","arguments":{"action":"plan","all":true,"root":temp.path()}}), true).await;
+    let created = client.request(1, "tools/call",serde_json::json!({"name":"mutation","arguments":{"kind":"plan","all":true,"root":temp.path()}}), true).await;
     let task_id = created["result"]["taskId"]
         .as_str()
         .expect("a task id")

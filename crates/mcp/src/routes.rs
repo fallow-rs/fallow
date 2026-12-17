@@ -28,7 +28,6 @@ pub static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
     vec![
         Group::new(
             "analyze",
-            "kind",
             &[
                 ("combined", schema::<CombinedParams>),
                 ("dead-code", schema::<AnalyzeParams>),
@@ -40,7 +39,6 @@ pub static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
         ),
         Group::new(
             "audit",
-            "view",
             &[
                 ("report", schema::<AuditParams>),
                 ("brief", schema::<AuditParams>),
@@ -49,7 +47,6 @@ pub static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
         ),
         Group::new(
             "inspect",
-            "kind",
             &[
                 ("target", schema::<InspectTargetParams>),
                 ("file", schema::<TraceFileParams>),
@@ -59,7 +56,6 @@ pub static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
         ),
         Group::new(
             "trace",
-            "kind",
             &[
                 ("symbol", schema::<SemanticSymbolParams>),
                 ("import-path", schema::<TraceImportPathParams>),
@@ -69,14 +65,13 @@ pub static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
                 ("symbol-impact", schema::<SemanticImpactParams>),
             ],
         ),
-        Group::new("guard", "", &[("", schema::<GuardParams>)]),
-        Group::new("fix_preview", "", &[("", schema::<FixParams>)]),
-        Group::new("fix_apply", "", &[("", schema::<FixParams>)]),
-        Group::new("explain", "", &[("", schema::<ExplainParams>)]),
-        Group::new("security", "", &[("", schema::<SecurityCandidatesParams>)]),
+        Group::new("guard", &[("", schema::<GuardParams>)]),
+        Group::new("fix_preview", &[("", schema::<FixParams>)]),
+        Group::new("fix_apply", &[("", schema::<FixParams>)]),
+        Group::new("explain", &[("", schema::<ExplainParams>)]),
+        Group::new("security", &[("", schema::<SecurityCandidatesParams>)]),
         Group::new(
             "mutation",
-            "action",
             &[
                 ("plan", schema::<MutationPlanParams>),
                 ("inspect", schema::<MutationInspectParams>),
@@ -85,7 +80,6 @@ pub static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
         ),
         Group::new(
             "similar_code",
-            "action",
             &[
                 ("find", schema::<FindSimilarCodeParams>),
                 ("inspect", schema::<InspectSimilarCodeParams>),
@@ -93,7 +87,6 @@ pub static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
         ),
         Group::new(
             "coverage",
-            "view",
             &[
                 ("summary", schema::<CheckRuntimeCoverageParams>),
                 ("hot-paths", schema::<CheckRuntimeCoverageParams>),
@@ -110,15 +103,14 @@ pub static GROUPS: LazyLock<Vec<Group>> = LazyLock::new(|| {
         ),
         Group::new(
             "project",
-            "view",
             &[
                 ("info", schema::<ProjectInfoParams>),
                 ("boundaries", schema::<ListBoundariesParams>),
                 ("suppressions", schema::<ListSuppressionsParams>),
             ],
         ),
-        Group::new("code_execute", "", &[("", schema::<CodeExecuteParams>)]),
-        Group::new("feedback", "", &[("", schema::<SubmitFeedbackParams>)]),
+        Group::new("code_execute", &[("", schema::<CodeExecuteParams>)]),
+        Group::new("feedback", &[("", schema::<SubmitFeedbackParams>)]),
     ]
 });
 fn schema<T: JsonSchema>() -> Value {
@@ -126,7 +118,8 @@ fn schema<T: JsonSchema>() -> Value {
 }
 
 impl Group {
-    fn new(name: &'static str, key: &'static str, variants: &[(&'static str, Schema)]) -> Self {
+    fn new(name: &'static str, variants: &[(&'static str, Schema)]) -> Self {
+        let key = if variants.len() > 1 { "kind" } else { "" };
         let variants = variants
             .iter()
             .map(|&(variant, build)| {

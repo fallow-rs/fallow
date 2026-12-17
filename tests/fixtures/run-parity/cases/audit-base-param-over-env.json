@@ -11,7 +11,7 @@
       "tool": "audit",
       "params": {
         "base": "release",
-        "view": "report"
+        "kind": "report"
       }
     },
     "cli": {

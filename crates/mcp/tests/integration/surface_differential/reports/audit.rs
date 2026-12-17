@@ -31,7 +31,7 @@ fn inherited_finding(gate: &str) -> Value {
 
 #[test]
 fn brief() {
-    let report = audit(&["--brief"], json!({"view":"brief"}));
+    let report = audit(&["--brief"], json!({"kind":"brief"}));
     assert_eq!(report["kind"], "audit-brief");
     assert_eq!(report["exit_code"], 0);
 }
@@ -155,7 +155,7 @@ fn brief_without_changes() {
         &run,
         &["audit", "--explain", "--brief", "--base", "HEAD"],
         "audit",
-        json!({"base":"HEAD","view":"brief"}),
+        json!({"base":"HEAD","kind":"brief"}),
     );
     assert_eq!(report["changed_files_count"], 0);
 }
@@ -164,7 +164,7 @@ fn brief_without_changes() {
 fn brief_gate_all() {
     let report = audit(
         &["--brief", "--gate", "all"],
-        json!({"view":"brief","gate":"all"}),
+        json!({"kind":"brief","gate":"all"}),
     );
     assert_eq!(report["attribution"]["gate"], "all");
 }
@@ -173,7 +173,7 @@ fn brief_gate_all() {
 fn brief_keeps_all_configured_sections() {
     let report = audit(
         &["--brief", "--only-analyses", "health"],
-        json!({"view":"brief","only_analyses":["health"]}),
+        json!({"kind":"brief","only_analyses":["health"]}),
     );
     for section in ["dead_code", "health", "duplication"] {
         assert!(report[section].is_object(), "{section}");

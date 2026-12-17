@@ -133,7 +133,7 @@ Field purposes:
 | `result_count_bucket` | Coarse result volume, one of `0`, `1-9`, `10-99`, `100+`, or `unknown`. Exact counts, paths, finding names, rule ids, and snippets are never uploaded. |
 | `report_truncated` / `truncation_reason` | Whether a report, comment, or MCP output path hit a size limit and why. Reasons are `comment_limit`, `max_items`, `size_limit`, or `unknown`. |
 | `cache_state` | Segment combined code-quality review durations into cold, warm, partial, or unknown cache states without uploading cache paths, cache directories, raw counts, or exact timings. |
-| `mcp_operation` | Identify a known kind, action or view for this MCP tool. |
+| `mcp_operation` | Identify a known kind for this MCP tool. |
 | `mcp_tool` | Attribute MCP usage to a specific tool, from a fixed allowlist of tool names. |
 | `has_parent_run` | Segment explicit follow-up runs without exposing the parent-run token. |
 | `run_role` | Separate root runs, follow-up runs, and unknown parent-run state using the allowlist `root`, `followup`, `unknown`. |
@@ -142,11 +142,11 @@ Field purposes:
 ## Integration surfaces
 
 MCP events use `integration_surface: mcp`. The `mcp_tool` field names the tool.
-The `mcp_operation` field gives the registered kind, action or view, if present.
+The `mcp_operation` field gives the registered kind, if present.
 
 - For every completed MCP tool call (in-process, signed extension, or `code_execute` snippet), the server runs `fallow telemetry record` through the signed Connect extension after the response. A task gets its event when it ends. Validation refusals, root-scope refusals, and retired v3 tool names (mapped to their static v4 replacement) record a failed event with `failure_reason: validation`. Signed extensions (`fallow-coverage` and `fallow-connect feedback`) do not emit separate workflow events. The command applies the same consent rules as CLI runs.
 - The event gives the workflow, duration bucket and outcome. Failed calls map structured error codes, exit codes, and MCP invalid-parameter errors to the allowlisted `failure_reason` without reading error prose. Successful calls set `report_truncated: false`; over-limit refusals (`FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`) and Code Mode `max_output_bytes` caps (including a host `output_limit` refusal caught by a snippet) set `report_truncated: true` and `truncation_reason: size_limit`. For dead code, architecture, duplication, health and audit reports, the server reads a count from the report. The recorder converts the count to `findings_present` and `result_count_bucket`. A health report with only coverage gaps has no count.
-- For `audit`, the views `report`, `brief` and `decision-surface` set `audit_mode` to `gate`, `brief` and `decision_surface`, respectively. Server-recorded MCP events have no scale fields.
+- For `audit`, the kinds `report`, `brief` and `decision-surface` set `audit_mode` to `gate`, `brief` and `decision_surface`, respectively. Server-recorded MCP events have no scale fields.
 
 All this work happens after the answer, so telemetry never delays a tool call. The server runs `fallow telemetry record` only while `fallow telemetry status` reports `on` or `inspect`. It reads that state at most once every ten minutes. When `DO_NOT_TRACK` or `FALLOW_TELEMETRY_DISABLED` holds an opt-out value, it reads nothing and runs nothing. With telemetry off, the server starts no `record` process.
 

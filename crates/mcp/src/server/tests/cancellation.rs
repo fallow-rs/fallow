@@ -180,7 +180,7 @@ async fn cancel_tool_call(name: &str, arguments: serde_json::Value) -> (u32, boo
 async fn a_client_cancel_kills_the_subprocess_of_a_direct_tool_call() {
     let (pid, exited) = cancel_tool_call(
         "coverage",
-        serde_json::json!({"view":"cloud-context","repo":"owner/project"}),
+        serde_json::json!({"kind":"cloud-context","repo":"owner/project"}),
     )
     .await;
     assert!(
@@ -201,7 +201,7 @@ async fn a_client_cancel_kills_the_subprocess_of_a_code_mode_host_call() {
     let (pid, exited) = cancel_tool_call(
         "code_execute",
         serde_json::json!({
-            "code": "return fallow.coverage({view:'cloud-context',repo:'owner/project'});",
+            "code": "return fallow.coverage({kind:'cloud-context',repo:'owner/project'});",
             "root": project.path().to_string_lossy(),
             "timeout_ms": 30_000
         }),

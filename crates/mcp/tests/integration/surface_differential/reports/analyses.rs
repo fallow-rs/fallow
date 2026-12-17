@@ -36,13 +36,13 @@ fn file_filters() {
         &run,
         &["project", "info", "--files", "--entry-points", "--plugins"],
         "project",
-        json!({"view":"info","sections":["files","entry_points","plugins"]}),
+        json!({"kind":"info","sections":["files","entry_points","plugins"]}),
     );
     compare(
         &run,
         &["project", "boundaries"],
         "project",
-        json!({"view":"info","sections":["boundaries"]}),
+        json!({"kind":"info","sections":["boundaries"]}),
     );
 }
 
@@ -181,7 +181,7 @@ fn suppressions() {
         &run,
         &["project", "suppressions", "--file", "src/a.ts"],
         "project",
-        json!({"view":"suppressions","files":["src/a.ts"]}),
+        json!({"kind":"suppressions","files":["src/a.ts"]}),
     );
     assert_eq!(report["files"].as_array().unwrap().len(), 1);
 }
@@ -253,13 +253,13 @@ fn mutation_plan() {
         &run,
         &["mutation", "--plan", "--all"],
         "mutation",
-        json!({"action":"plan","all":true}),
+        json!({"kind":"plan","all":true}),
     );
     compare(
         &run,
         &["mutation", "--plan", "src"],
         "mutation",
-        json!({"action":"plan","paths":["src"]}),
+        json!({"kind":"plan","paths":["src"]}),
     );
 }
 
@@ -280,7 +280,7 @@ fn mutation_tasks() {
         &run,
         &["mutation", "tasks", "--report", "saved.json"],
         "mutation",
-        json!({"action":"tasks","report":"saved.json"}),
+        json!({"kind":"tasks","report":"saved.json"}),
     );
     assert_eq!(report["tasks"][0]["mutant_id"], id);
 }
@@ -293,7 +293,7 @@ fn mutation_inspect() {
         &run,
         &["mutation", "inspect", &id, "--report", "saved.json"],
         "mutation",
-        json!({"action":"inspect","report":"saved.json","mutant_id":id}),
+        json!({"kind":"inspect","report":"saved.json","mutant_id":id}),
     );
     assert_eq!(report["mutant_id"], id);
 }
@@ -412,7 +412,7 @@ fn summary_preserves_counts_and_gate_outcomes() {
         (
             "audit",
             vec!["audit", "--brief", "--base", &run.base],
-            json!({"view":"brief","base":run.base}),
+            json!({"kind":"brief","base":run.base}),
         ),
     ] {
         let full = super::cli(&run.root, &args);

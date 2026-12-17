@@ -103,10 +103,7 @@ fn telemetry_result_field_purposes() -> Vec<(&'static str, &'static str)> {
             "cache_state",
             "Segments combined code-quality review durations into cold, warm, partial, or unknown cache states without uploading cache paths or raw counts.",
         ),
-        (
-            "mcp_operation",
-            "The registered kind, action or view of the MCP tool.",
-        ),
+        ("mcp_operation", "The registered kind of the MCP tool."),
         (
             "mcp_tool",
             "Which MCP tool an agent called, from a fixed allowlist, so MCP usage is attributable per tool.",

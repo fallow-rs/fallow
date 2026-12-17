@@ -471,7 +471,7 @@ in `warnings`. Offline analyses run in the server. Remove
 an incompatible `protocol_version`, check the path in
 `FALLOW_MCP_PROTOCOL_MISMATCH` and install the matching version. In `fallow schema` and `npm/fallow/capabilities.json`,
 use `mcp_tools.tools[].cli_commands` to find the CLI command for each
-`kind`, `view` or `action`. The `cli_command` field gives one example.
+`kind`. The `cli_command` field gives one example.
 
 ### Counts without individual findings
 
@@ -489,7 +489,7 @@ introduced and inherited findings. For dead code, architecture, duplication
 and health, `--group-by` adds counts for each group.
 
 In MCP and Code Mode, set `summary: true` on any `analyze` kind, on
-`audit` with view `report` or `brief`, or on `security`. The Node
+`audit` with kind `report` or `brief`, or on `security`. The Node
 `analyze` and `audit` functions accept the same option. For example,
 `analyze({kind: "health", summary: true})` returns the counts without
 the list of functions. Omit the option to get the full report.
@@ -514,10 +514,10 @@ names and gives the replacement.
 | --- | --- | --- |
 | `inspect` with `kind: "impact-closure"` | `path` | `file` |
 | `analyze` with `kind: "dead-code"` or `kind: "architecture"` | `file` | `files` |
-| `project` with `view: "suppressions"` | `file` | `files` |
+| `project` with `kind: "suppressions"` | `file` | `files` |
 | `security` | `paths` | `files` |
-| `similar_code` with `action: "find"` | `paths` | `files` |
-| `project` with `view: "info"` | `files: true` | `sections: ["files"]` |
+| `similar_code` with `kind: "find"` | `paths` | `files` |
+| `project` with `kind: "info"` | `files: true` | `sections: ["files"]` |
 
 For project information, `sections` can include `entry_points`, `files`,
 `plugins` and `boundaries`. Replace the four boolean parameters with one
@@ -534,39 +534,39 @@ move from `check_health` to `analyze` with `kind: "health"`.
 | V3 tool | V4 call |
 | --- | --- |
 | `analyze` | `analyze` with `kind = dead-code` |
-| `audit` | `audit` with `view = report` |
+| `audit` | `audit` with `kind = report` |
 | `check_architecture` | `analyze` with `kind = architecture` |
 | `check_changed` | `analyze` with `kind = dead-code` and `changed_since` |
 | `check_health` | `analyze` with `kind = health` |
-| `check_runtime_coverage` | `coverage` with `view = summary` |
+| `check_runtime_coverage` | `coverage` with `kind = summary` |
 | `code_execute` | `code_execute` with the v4 host names |
-| `decision_surface` | `audit` with `view = decision-surface` |
+| `decision_surface` | `audit` with `kind = decision-surface` |
 | `fallow_explain` | `explain` with `rule` |
 | `feature_flags` | `analyze` with `kind = flags` |
 | `find_dupes` | `analyze` with `kind = duplication` |
-| `find_similar_code` | `similar_code` with `action = find` |
+| `find_similar_code` | `similar_code` with `kind = find` |
 | `fix_apply` | `fix_apply` with `plan` from `fix_preview` |
 | `fix_preview` | `fix_preview` |
-| `get_blast_radius` | `coverage` with `view = blast-radius` |
-| `get_cleanup_candidates` | `coverage` with `view = cleanup-candidates` |
-| `get_cloud_deployment_changes` | `coverage` with `view = cloud-deployment-changes` |
-| `get_cloud_review_packet` | `coverage` with `view = cloud-review-packet` |
-| `get_cloud_runtime_context` | `coverage` with `view = cloud-context` |
-| `get_hot_paths` | `coverage` with `view = hot-paths` |
-| `get_importance` | `coverage` with `view = importance` |
+| `get_blast_radius` | `coverage` with `kind = blast-radius` |
+| `get_cleanup_candidates` | `coverage` with `kind = cleanup-candidates` |
+| `get_cloud_deployment_changes` | `coverage` with `kind = cloud-deployment-changes` |
+| `get_cloud_review_packet` | `coverage` with `kind = cloud-review-packet` |
+| `get_cloud_runtime_context` | `coverage` with `kind = cloud-context` |
+| `get_hot_paths` | `coverage` with `kind = hot-paths` |
+| `get_importance` | `coverage` with `kind = importance` |
 | `get_token_blast_radius` | `analyze` with `kind = health` and `css = true` |
 | `guard` | `guard` |
 | `impact` | Run `fallow project impact` in the CLI. |
 | `impact_all` | Run `fallow project impact --all` in the CLI. |
 | `impact_closure` | `inspect` with `kind = impact-closure` |
-| `inspect_similar_code` | `similar_code` with `action = inspect` |
+| `inspect_similar_code` | `similar_code` with `kind = inspect` |
 | `inspect_target` | `inspect` with `kind = target` |
-| `list_boundaries` | `project` with `view = boundaries` |
-| `list_suppressions` | `project` with `view = suppressions` |
-| `mutation_inspect` | `mutation` with `action = inspect` |
-| `mutation_plan` | `mutation` with `action = plan` |
-| `mutation_tasks` | `mutation` with `action = tasks` |
-| `project_info` | `project` with `view = info` |
+| `list_boundaries` | `project` with `kind = boundaries` |
+| `list_suppressions` | `project` with `kind = suppressions` |
+| `mutation_inspect` | `mutation` with `kind = inspect` |
+| `mutation_plan` | `mutation` with `kind = plan` |
+| `mutation_tasks` | `mutation` with `kind = tasks` |
+| `project_info` | `project` with `kind = info` |
 | `recommend` | Run `fallow setup recommend` in the CLI. |
 | `security_candidates` | `security` with `candidates = true` |
 | `submit_feedback` | `feedback` |

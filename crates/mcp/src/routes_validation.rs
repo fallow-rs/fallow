@@ -6,9 +6,6 @@ use crate::nearest::nearest_names;
 
 use super::{Arguments, GROUPS, Group};
 
-/// Selector keys used across v4 multi-variant tools.
-const SELECTOR_KEYS: [&str; 3] = ["kind", "view", "action"];
-
 /// A structured validation refusal carrying the human-readable message and the
 /// offending parameter or selector context for the error envelope.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +77,7 @@ impl Group {
         check_legacy_fields(self, kind, schema, args)?;
         if self.name == "audit" && kind == "decision-surface" && args.contains_key("summary") {
             return Err(ValidationError::new(
-                "Use 'summary' with audit view report or brief, any analyze kind, or security.",
+                "Use 'summary' with audit kind report or brief, any analyze kind, or security.",
                 "summary",
             ));
         }
@@ -96,6 +93,14 @@ impl Group {
     ) -> Result<(&'static str, &'a Value), ValidationError> {
         if self.key.is_empty() {
             return Ok((self.variants[0].0, &self.variants[0].1));
+        }
+        for old in ["view", "action"] {
+            if args.contains_key(old) {
+                return Err(ValidationError::new(
+                    format!("Unknown parameter '{old}'. Use 'kind'."),
+                    old,
+                ));
+            }
         }
         let choices = self.choices_list();
         match args.get(self.key) {
@@ -126,9 +131,6 @@ impl Group {
                 Err(ValidationError::new(message, self.key))
             }
             None => {
-                if let Some(err) = self.check_selector_key_swap(args) {
-                    return Err(err);
-                }
                 if self.needs_choice() {
                     return Err(ValidationError::new(
                         format!(
@@ -164,59 +166,12 @@ impl Group {
         nearest_names(&normalized, candidates, 1).into_iter().next()
     }
 
-    fn check_selector_key_swap(&self, args: &Arguments) -> Option<ValidationError> {
-        if self.key.is_empty() {
-            return None;
-        }
-        for wrong_key in SELECTOR_KEYS {
-            if wrong_key == self.key {
-                continue;
-            }
-            let Some(value) = args.get(wrong_key) else {
-                continue;
-            };
-            // Never flag a key that is an actual parameter on any variant of this group.
-            if self
-                .variants
-                .iter()
-                .any(|(_, s)| s["properties"].get(wrong_key).is_some())
-            {
-                continue;
-            }
-            if let Some(raw) = value.as_str()
-                && let Some(matched) = self.suggest_variant(raw)
-            {
-                return Some(ValidationError::new(
-                    format!(
-                        "{} selects with {}. Pass {} = {matched}.",
-                        self.name, self.key, self.key
-                    ),
-                    wrong_key,
-                ));
-            }
-            return Some(ValidationError::new(
-                format!(
-                    "{} selects with {}, not '{wrong_key}'. Choose one of {}.",
-                    self.name,
-                    self.key,
-                    self.choices_list()
-                ),
-                wrong_key,
-            ));
-        }
-        None
-    }
-
     fn check_unknown_parameters(
         &self,
         _kind: &str,
         schema: &Value,
         args: &Arguments,
     ) -> Result<(), ValidationError> {
-        if let Some(err) = self.check_selector_key_swap(args) {
-            return Err(err);
-        }
-
         let mut wrong_variant: Vec<(&str, Vec<&'static str>)> = Vec::new();
         let mut unknown: Vec<(&str, Option<ParamSuggestion>)> = Vec::new();
 
@@ -528,7 +483,7 @@ fn check_legacy_fields(
                 format!("Unknown parameter '{old}'. Use '{analysis_name}'.")
             } else {
                 format!(
-                    "Unknown parameter '{old}' for audit (view = {kind}). Use '{analysis_name}' with view = report or brief."
+                    "Unknown parameter '{old}' for audit (kind = {kind}). Use '{analysis_name}' with kind = report or brief."
                 )
             };
             return Err(ValidationError::new(message, old));

@@ -56,7 +56,7 @@ const CHECK_HEALTH_SECTIONS: &[ToolGuideSection] = &[
     ToolGuideSection {
         topic: "top",
         summary: "Which lists `top` cuts, and how large a bounded result is.",
-        detail: r"`top` keeps the first N rows of `findings`, `file_scores`, `hotspots`, `large_functions` and `targets`, in the project report and in each group. With runtime coverage, it also cuts `runtime_coverage.findings`, `hot_paths`, `blast_radius` and `importance`. `large_functions_omitted` counts the large functions that the cut removed. The opt-in sections `coverage_gaps`, `prop_drilling_chains` and the CSS styling findings have no cut. Without `top`, the runtime-coverage tools return the full report, which is millions of characters on a mid-size project and over the server cap. Set `top: 20` on `coverage` with `view = summary` to limit the response.",
+        detail: r"`top` keeps the first N rows of `findings`, `file_scores`, `hotspots`, `large_functions` and `targets`, in the project report and in each group. With runtime coverage, it also cuts `runtime_coverage.findings`, `hot_paths`, `blast_radius` and `importance`. `large_functions_omitted` counts the large functions that the cut removed. The opt-in sections `coverage_gaps`, `prop_drilling_chains` and the CSS styling findings have no cut. Without `top`, the runtime-coverage tools return the full report, which is millions of characters on a mid-size project and over the server cap. Set `top: 20` on `coverage` with `kind = summary` to limit the response.",
     },
     ToolGuideSection {
         topic: "group_by",
@@ -207,7 +207,7 @@ const GET_CLOUD_RUNTIME_CONTEXT_SECTIONS: &[ToolGuideSection] = &[
         summary: "Where the key comes from and what an absent one returns.",
         detail: r#"The key never travels in a tool call. The CLI that the tool runs reads `FALLOW_API_KEY` in the MCP server process environment, else the key that `fallow cloud login` stored on the machine. A whitespace-only key counts as absent. Restart the server after exporting a new value. The server does not inherit later changes to its launch environment.
 
-A call without a key stops before the analysis starts. It returns `isError` and a body carrying `error: true`, `exit_code: 2`, `code: "cloud_api_key_missing"`, and the same remediation sentence the CLI prints for `coverage analyze --cloud`. This refusal does not justify retrying with different parameters: the tool cannot answer without a key. For a local report, call `coverage` with `view = summary` and a `coverage` path."#,
+A call without a key stops before the analysis starts. It returns `isError` and a body carrying `error: true`, `exit_code: 2`, `code: "cloud_api_key_missing"`, and the same remediation sentence the CLI prints for `coverage analyze --cloud`. This refusal does not justify retrying with different parameters: the tool cannot answer without a key. For a local report, call `coverage` with `kind = summary` and a `coverage` path."#,
     },
     ToolGuideSection {
         topic: "root",
@@ -393,7 +393,7 @@ fn guide(tool: &'static str, detail: &'static str, sections: &[&[ToolGuideSectio
 
 pub const TRACE_HINT: &str = r#"For syntactic traces, call inspect with {kind:"export",file,export_name} or {kind:"file",file}. For a syntactic target report, set type_aware to false and omit type_aware_projects and type_aware_require. The trace kinds symbol and symbol-impact need the TypeScript companion. Other trace kinds are import-path, dependency, clone and error."#;
 
-pub const MUTATION_HINT: &str = r#"Use action "plan" with changed_since, paths or all to list mutants without running tests. The paths list accepts files and directories. This action saves no report. Use "inspect" with mutant_id or "tasks" for open tasks after a completed run. Both read the last report by default. Use the same root and config as the run. Set report to a saved report path to select another run. Only "inspect" also accepts a saved plan JSON path in report."#;
+pub const MUTATION_HINT: &str = r#"Use kind "plan" with changed_since, paths or all to list mutants without running tests. The paths list accepts files and directories. Planning saves no report. Use "inspect" with mutant_id or "tasks" for open tasks after a completed run. Both read the last report by default. Use the same root and config as the run. Set report to a saved report path to select another run. Only "inspect" also accepts a saved plan JSON path in report."#;
 
 const FIX_HINT: &str = "After approval, pass the entire fix_preview report object as plan to fix_apply. Include protocol_version, fixes and the nested plan. Use the same root and scope. The server sets no_cache to true for fix_apply.";
 
@@ -421,7 +421,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "audit",
-            "Choose a full report, a brief or the decisions that need review. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks. Values for view are report, brief, decision-surface.",
+            "Choose a full report, a brief or the decisions that need review. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks. Values for kind are report, brief, decision-surface.",
             &[AUDIT_SECTIONS],
         ),
         guide(
@@ -458,12 +458,12 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         guide("mutation", MUTATION_HINT, &[MUTATION_TASKS_SECTIONS]),
         guide(
             "similar_code",
-            "Use files to list individual files. Directories do not match. The local model must be ready. Verify each candidate before you edit code. Values for action are find, inspect.",
+            "Use files to list individual files. Directories do not match. The local model must be ready. Verify each candidate before you edit code. Values for kind are find, inspect.",
             &[],
         ),
         guide(
             "coverage",
-            "Local views use a coverage capture. Cloud views require a key. Values for view are summary, hot-paths, blast-radius, importance, cleanup-candidates, cloud-context, cloud-review-packet, cloud-deployment-changes.",
+            "Local views use a coverage capture. Cloud views require a key. Values for kind are summary, hot-paths, blast-radius, importance, cleanup-candidates, cloud-context, cloud-review-packet, cloud-deployment-changes.",
             &[
                 GET_CLOUD_RUNTIME_CONTEXT_SECTIONS,
                 GET_CLOUD_REVIEW_PACKET_SECTIONS,
@@ -471,7 +471,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "project",
-            "For info (default), use the sections list to select entry_points, files, plugins or boundaries. Use files to filter suppressions by individual file. Values for view are info, boundaries, suppressions.",
+            "For info (default), use the sections list to select entry_points, files, plugins or boundaries. Use files to filter suppressions by individual file. Values for kind are info, boundaries, suppressions.",
             &[],
         ),
         guide(

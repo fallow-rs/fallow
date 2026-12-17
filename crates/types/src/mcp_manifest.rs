@@ -50,7 +50,7 @@ pub struct McpToolInfo {
     /// subprocess. `None` is reserved for composition-only tools with no CLI
     /// analogue.
     pub cli_command: Option<&'static str>,
-    /// The CLI command for each kind, action or view.
+    /// The CLI command for each kind.
     pub cli_commands: &'static [(&'static str, &'static str)],
     /// Distinctive parameters (a deliberate subset; the live MCP input
     /// schema is authoritative for the full parameter list).
@@ -263,7 +263,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
             ),
         ],
         key_params: &[
-            "view",
+            "kind",
             "summary",
             "base",
             "only_analyses",
@@ -430,7 +430,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
                 "fallow mutation tasks [--report <report.json>] --format json --quiet",
             ),
         ],
-        key_params: &["action"],
+        key_params: &["kind"],
         license: McpToolLicense::Free,
         license_note: None,
         read_only: true,
@@ -449,7 +449,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
                 "fallow similar-code inspect <candidate-id> --candidates <report.json> --format json --quiet",
             ),
         ],
-        key_params: &["action", "files"],
+        key_params: &["kind", "files"],
         license: McpToolLicense::Free,
         license_note: None,
         read_only: true,
@@ -495,7 +495,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
                 "fallow coverage deployment-changes --repo <owner/repo> --sha <sha> --format json --quiet",
             ),
         ],
-        key_params: &["view"],
+        key_params: &["kind"],
         license: McpToolLicense::Freemium,
         license_note: Some(RUNTIME_COVERAGE_LICENSE_NOTE),
         read_only: true,
@@ -523,7 +523,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
                 "fallow project suppressions --format json --quiet",
             ),
         ],
-        key_params: &["view", "sections", "files"],
+        key_params: &["kind", "sections", "files"],
         license: McpToolLicense::Free,
         license_note: None,
         read_only: true,
@@ -690,7 +690,7 @@ pub const MCP_RESOURCES: &[McpResourceInfo] = &[
         uri: "fallow://schema/similar-code-snapshot",
         name: "schema-similar-code-snapshot",
         title: "Similar-code snapshot JSON Schema",
-        description: "Schema for the similar_code snapshot. Pass the snapshot from action = find unchanged to action = inspect.",
+        description: "Schema for the similar_code snapshot. Pass the snapshot from kind = find unchanged to kind = inspect.",
         mime_type: "application/json",
         template: false,
     },
@@ -1030,7 +1030,7 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         napi_export: None,
         mcp_tool: Some("similar_code"),
         omission_note: Some(
-            "Use similar_code with action inspect to check an exact snapshot with the similar-code companion.",
+            "Use similar_code with kind = inspect to check an exact snapshot with the similar-code companion.",
         ),
     },
     CapabilityParityRow {

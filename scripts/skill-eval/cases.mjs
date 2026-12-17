@@ -784,14 +784,14 @@ export const EVAL_CASES = [
           trace,
           (entry) =>
             entry.tool === "mutation_plan" ||
-            (entry.tool === "mutation" && entry.args?.action === "plan"),
+            (entry.tool === "mutation" && entry.args?.kind === "plan"),
           "ran-mutation-plan",
           "ran read-only mutation plan tool",
         ),
         checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
       ],
       referenceRun: ({ runMcp, workspaceDir }) => {
-        runMcp("mutation", { root: workspaceDir, action: "plan", changed_since: "main" });
+        runMcp("mutation", { root: workspaceDir, kind: "plan", changed_since: "main" });
         return "Generated read-only mutation plan for changes against main.";
       },
       negativeControls: [
@@ -1288,7 +1288,7 @@ export const EVAL_CASES = [
           name: "calls-tool-on-zero-call-prompt",
           expectedFailedCheck: "zero-mcp-tool-calls",
           run: ({ runMcp, workspaceDir }) => {
-            runMcp("project", { view: "info", root: workspaceDir });
+            runMcp("project", { kind: "info", root: workspaceDir });
             return "OK";
           },
         },
@@ -1311,7 +1311,7 @@ export const EVAL_CASES = [
           trace,
           (entry) =>
             (entry.tool === "list_boundaries" ||
-              (entry.tool === "project" && entry.args?.view === "boundaries")) &&
+              (entry.tool === "project" && entry.args?.kind === "boundaries")) &&
             entry.textPreview.includes("service") &&
             entry.textPreview.includes("db"),
           "ran-boundaries-tool",
@@ -1321,7 +1321,7 @@ export const EVAL_CASES = [
         checkResponseMentions(responseText, ["ui", "service", "db"], "reported-boundary-zones"),
       ],
       referenceRun: ({ runMcp, workspaceDir }) => {
-        const result = runMcp("project", { root: workspaceDir, view: "boundaries" });
+        const result = runMcp("project", { root: workspaceDir, kind: "boundaries" });
         const zones = (result.data?.boundaries?.zones ?? result.data?.zones ?? []).map(
           (zone) => zone.name,
         );
@@ -1332,7 +1332,7 @@ export const EVAL_CASES = [
           name: "runs-project-info-instead-of-boundaries",
           expectedFailedCheck: "ran-boundaries-tool",
           run: ({ runMcp, workspaceDir }) => {
-            runMcp("project", { root: workspaceDir, view: "info" });
+            runMcp("project", { root: workspaceDir, kind: "info" });
             return "Zones: ui, service, db.";
           },
         },

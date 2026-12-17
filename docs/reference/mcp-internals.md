@@ -221,8 +221,8 @@ gets the skill of the same version as the tools, with no separate install.
   The extension checks the host version before it accepts a command.
 - `crates/mcp/src/routes.rs` combines the variants into a flat input schema.
   Check the selected variant before execution. A parameter for a different
-  variant must name the choices that accept it. Keep `kind`, `action` and
-  `view` out of the private handler input.
+  variant must name the choices that accept it. Keep the selector `kind` out of
+  the private handler input.
 - `only_analyses` and `skip_analyses` choose analyses.
   `only_rules` and `skip_rules` choose rules.
   See [the v4 migration table](../backwards-compatibility.md#mcp-calls).
@@ -235,8 +235,8 @@ gets the skill of the same version as the tools, with no separate install.
 - `analyze` with `kind = architecture` runs the architecture report in
   process. The runner applies the dead-code baseline and grouping.
   The dead-code report also includes architecture findings.
-- `mutation` with `action = plan` and `mutation` with `action = inspect` are the read-only halves of
-  `fallow mutation`. `mutation` with `action = plan` calls `fallow_mutation_runner::plan_mutation` in
+- `mutation` with `kind = plan` and `mutation` with `kind = inspect` are the read-only halves of
+  `fallow mutation`. `mutation` with `kind = plan` calls `fallow_mutation_runner::plan_mutation` in
   process and serializes with
   `fallow_output::serialize_mutation_plan_json_output`, so its envelope is the
   `fallow mutation --plan` JSON, with `kind: "mutation-plan"`. Its
@@ -496,14 +496,14 @@ and no `package.json` takes it. Without `root`, the server folder decides.
 - `analyze` runs `check --only deps --only visibility`. `analyze` with `kind = duplication`,
   `analyze` with `kind = health` and `analyze` with `kind = architecture` run `duplication`, `complexity` and
   `boundaries`.
-- `mutation` with `action = plan` runs `mutants --list`, and `mutation` with `action = inspect` runs
+- `mutation` with `kind = plan` runs `mutants --list`, and `mutation` with `kind = inspect` runs
   `mutants --inspect <id> --no-build`. Without `paths` or `changed_since`, the
   plan covers the whole package, because `cargo-fallow` has no base-ref
   detection. Neither compiles or runs tests. A missing
   coverage map (`CARGO_FALLOW_NO_CACHED_MAP`) keeps the `help` of
   `cargo-fallow`, and the route adds that the command which builds the map runs
   the tests.
-- `project` with `view = info` gives `FALLOW_RUST_UNSUPPORTED_TOOL`. Code Mode gives the same
+- `project` with `kind = info` gives `FALLOW_RUST_UNSUPPORTED_TOOL`. Code Mode gives the same
   code for a Rust `root`, for a Rust server folder, and for a host call on a
   Rust root, because its host calls build JavaScript arguments.
 - On a root with both manifests, the routed tools keep the JavaScript route and
@@ -642,8 +642,8 @@ The server advertises the tasks extension (`io.modelcontextprotocol/tasks`).
   `_meta["io.modelcontextprotocol/clientCapabilities"].extensions`. The
   capabilities of `initialize` do not count. Any other request gets the
   synchronous result.
-- The tool must be a task tool: `audit`, `mutation` with `action = plan`,
-  `similar_code` with `action = find`, or `analyze` with type-aware analysis. A syntactic
+- The tool must be a task tool: `audit`, `mutation` with `kind = plan`,
+  `similar_code` with `kind = find`, or `analyze` with type-aware analysis. A syntactic
   `analyze` ends in seconds, and a task adds a poll round trip. `analyze`
   runs type-aware analysis when a parameter asks for it (`type_aware: true`,
   `type_aware_projects` or `type_aware_require`), or when `FALLOW_TYPE_AWARE`
@@ -658,10 +658,10 @@ The server advertises the tasks extension (`io.modelcontextprotocol/tasks`).
   `dead-code` took 6.5 s, and `dead-code --type-aware` took 60 to 77 s with
   the `typescript-go` backend and 48 to 56 s with tsrs, under host load.
 
-On a large repository `audit` and `mutation` with `action = plan` can approach the 120 s
+On a large repository `audit` and `mutation` with `kind = plan` can approach the 120 s
 default deadline (`audit --base HEAD~30` took 96 s and `mutation --plan --all`
 took 45 s on a 27,000-file TypeScript monorepo under host load).
-`similar_code` with `action = find` has a 15-minute window outside a task.
+`similar_code` with `kind = find` has a 15-minute window outside a task.
 
 rmcp's `TaskManager` holds the tasks in the server process and answers
 `tasks/get`, `tasks/update` and `tasks/cancel`. The task id is a UUID. The
@@ -676,8 +676,8 @@ task carries `createdAt`, `lastUpdatedAt`, `ttlMs`, `pollIntervalMs` and a
 - `ttlMs` is the deadline plus one hour. rmcp fails a task that runs past
   `ttlMs` and keeps a finished task for one more `ttlMs`, so a result stays
   readable for at least an hour.
-- `pollIntervalMs` is 2000 for `audit` and `mutation` with `action = plan`, and 10000 for
-  `similar_code` with `action = find` and type-aware `analyze`.
+- `pollIntervalMs` is 2000 for `audit` and `mutation` with `kind = plan`, and 10000 for
+  `similar_code` with `kind = find` and type-aware `analyze`.
 - The work of a task gets its own cancellation token in the request scope
   above. `tasks/cancel` sets it, so a cancel acts as `notifications/cancelled`
   does. The task then settles as `cancelled`.
@@ -700,7 +700,7 @@ the `EnvScope` of the tool, sets the cancellation flag, and gives the call
 the MCP surface and the snapshot (`AnalysisOptions::host`). A tool sets only
 its own fields on top.
 
-`audit` and `audit` with `view = decision-surface` get no `changed_since` from the environment
+`audit` and `audit` with `kind = decision-surface` get no `changed_since` from the environment
 (`EnvScope::AuditBase`). The API resolves their base ref from the run inputs
 with `decide_audit_base` in `crates/engine/src/resolved_run/audit_base.rs`:
 the `base` parameter, then `FALLOW_AUDIT_BASE`, then the detected base. The
@@ -714,7 +714,7 @@ parameter, then the `FALLOW_PRODUCTION*` variable of the analysis, then
 (`crates/engine/src/resolved_run/env_policy.rs`) decides for each command
 whether the MCP surface reads the variables. `trace` with `kind = import-path` and
 `trace` with `kind = error` read no variable, because `fallow trace --path` and `fallow
-trace-error` read none. `audit` with `view = decision-surface` and `mutation` with `action = plan` take the
+trace-error` read none. `audit` with `kind = decision-surface` and `mutation` with `kind = plan` take the
 production mode from the config. `audit` passes a
 per-analysis parameter only when it is `true`, as the CLI flag can only turn
 production mode on.

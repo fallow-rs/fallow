@@ -732,7 +732,7 @@
       "section": "mcp-resources",
       "row": "fallow://schema/similar-code-snapshot",
       "column": "Description",
-      "seed": "Schema for the similar_code snapshot. Pass the snapshot from action = find unchanged to action = inspect."
+      "seed": "Schema for the similar_code snapshot. Pass the snapshot from kind = find unchanged to kind = inspect."
     },
     {
       "section": "mcp-resources",

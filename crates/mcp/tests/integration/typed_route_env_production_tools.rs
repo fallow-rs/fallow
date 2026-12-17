@@ -121,7 +121,7 @@ fn list_boundaries_typed_route_reads_fallow_production() {
         &env,
         "project",
         root,
-        &serde_json::json!({"view":"boundaries", }),
+        &serde_json::json!({"kind":"boundaries", }),
     );
     assert_eq!(zone_file_count(&cli), 2, "the CLI leaves the test file out");
     assert_eq!(zone_file_count(&typed), zone_file_count(&cli));
@@ -146,7 +146,7 @@ fn list_boundaries_typed_route_lets_an_off_fallow_production_beat_the_config() {
         &env,
         "project",
         root,
-        &serde_json::json!({"view":"boundaries", }),
+        &serde_json::json!({"kind":"boundaries", }),
     );
     assert_eq!(
         zone_file_count(&cli),
@@ -637,7 +637,7 @@ fn project_info_typed_route_reads_fallow_production() {
         &env,
         "project",
         root,
-        &serde_json::json!({"view":"info", "sections": ["files"]}),
+        &serde_json::json!({"kind":"info", "sections": ["files"]}),
     );
     assert_eq!(
         cli["file_count"], 2,
@@ -668,7 +668,7 @@ fn decision_surface_typed_route_ignores_fallow_production() {
     let root = project.path();
     write_changed_test_file_project(root);
 
-    let base = serde_json::json!({"view":"decision-surface","base": "HEAD"});
+    let base = serde_json::json!({"kind":"decision-surface","base": "HEAD"});
     let with_env = typed_json(&[("FALLOW_PRODUCTION", "1")], "audit", root, &base);
     let without_env = typed_json(&[("FALLOW_PRODUCTION", "")], "audit", root, &base);
     assert!(

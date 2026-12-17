@@ -109,7 +109,7 @@ exec "$REPORT_CLI" "$@"
     ]);
     let executable = Path::new(env!("CARGO_BIN_EXE_fallow-mcp"));
     let sibling = binary.with_file_name("fallow-mcp");
-    let mut server = if tool == "similar_code" && params["action"] == "find" {
+    let mut server = if tool == "similar_code" && params["kind"] == "find" {
         if fs::hard_link(executable, &sibling).is_err() {
             fs::copy(executable, &sibling).unwrap();
         }
@@ -139,8 +139,8 @@ fn compare(checkout: &Checkout, args: &[&str], tool: &str, params: Value) -> Val
         for (field, value) in params.as_object().unwrap() {
             match field.as_str() {
                 "type_aware" => options["typeAware"] = json!({"enabled":value}),
-                "view" if tool == "audit" => options["view"] = value.clone(),
-                "include_fragments" | "view" => (),
+                "kind" if tool == "audit" => options["view"] = value.clone(),
+                "include_fragments" => (),
                 "kind" if tool == "inspect" => (),
                 "target" if tool == "inspect" && value["type"] == "symbol" => {
                     options["target"] = json!({"type":"symbol","file":value["file"],"exportName":value["export_name"]});

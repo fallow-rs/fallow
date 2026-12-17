@@ -131,7 +131,7 @@ fn runtime_views_use_the_signed_provider() {
         ),
         (
             "coverage",
-            json!({"root":run.root,"view":"summary","coverage":coverage}),
+            json!({"root":run.root,"kind":"summary","coverage":coverage}),
         ),
     ] {
         let reply = server.call_tool(name, &args);

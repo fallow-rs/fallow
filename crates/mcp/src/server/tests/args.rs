@@ -451,7 +451,7 @@ fn inspect_similar_code_names_a_malformed_snapshot_refusal() {
     assert!(
         body["help"]
             .as_str()
-            .is_some_and(|help| help.contains("action = find")
+            .is_some_and(|help| help.contains("kind = find")
                 && help.contains("fallow://schema/similar-code-snapshot")),
         "{body}"
     );

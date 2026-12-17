@@ -180,21 +180,21 @@ const tasks = [
     "entry points",
     "List the project entry points.",
     ["project_info", { entry_points: true }],
-    ["project", { view: "info", sections: ["entry_points"] }],
+    ["project", { kind: "info", sections: ["entry_points"] }],
     (r) => "entry_point_count" in r && "entry_points" in r,
   ),
   task(
     "list boundaries",
     "List the configured architecture boundary zones and rules.",
     ["list_boundaries", {}],
-    ["project", { view: "boundaries" }],
+    ["project", { kind: "boundaries" }],
     kindIs("list-boundaries"),
   ),
   task(
     "suppressions",
     "List existing inline suppressions.",
     ["list_suppressions", {}],
-    ["project", { view: "suppressions" }],
+    ["project", { kind: "suppressions" }],
     kindIs("suppression-inventory"),
   ),
   task(
@@ -216,15 +216,16 @@ const matchesReport = (entry, matches) => {
 const v4Defaults = new Map([
   ["analyze", { kind: "combined" }],
   ["inspect", { kind: "target" }],
-  ["project", { view: "info" }],
-  ["audit", { view: "report" }],
+  ["project", { kind: "info" }],
+  ["audit", { kind: "report" }],
 ]);
 
 export const d3Operation = (version, tool, args) => {
-  const { kind, view, target } = { ...(version === "v4" && v4Defaults.get(tool)), ...args };
+  // A rejected selector must not earn credit for the default operation.
+  if (version === "v4" && (args?.view !== undefined || args?.action !== undefined)) return {};
+  const { kind, target } = { ...(version === "v4" && v4Defaults.get(tool)), ...args };
   return {
     ...(kind !== undefined ? { kind } : {}),
-    ...(view !== undefined ? { view } : {}),
     ...(target?.type !== undefined ? { targetType: target.type } : {}),
   };
 };

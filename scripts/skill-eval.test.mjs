@@ -843,7 +843,7 @@ test("MCP proxy confines root to the fixture workspace even when FALLOW_MCP_ALLO
       workspaceDir,
     });
     const { runMcp } = createMcpSessionRunner({ proxyConfig, workspaceDir });
-    const res = runMcp("project", { view: "info", root: outsideDir });
+    const res = runMcp("project", { kind: "info", root: outsideDir });
     assert.equal(res.isError, true, "outside root must be refused");
     assert.equal(res.data?.code, "FALLOW_MCP_ROOT_OUTSIDE_SCOPE");
   } finally {

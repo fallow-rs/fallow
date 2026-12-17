@@ -44,7 +44,7 @@ mod tests;
 const PROJECT_INFO_RUST_HELP: &str =
     "Call analyze with kind = dead-code for dependency and visibility findings.";
 
-const MUTATION_TASKS_RUST_HELP: &str = "Call mutation with action = inspect for one mutant.";
+const MUTATION_TASKS_RUST_HELP: &str = "Call mutation with kind = inspect for one mutant.";
 
 /// Result size, in characters, that a large-result tool asks the host to
 /// keep in the conversation.
@@ -464,7 +464,7 @@ impl FallowMcp {
     ) -> Result<CallToolResult, McpError> {
         if rust_manifest(params.0.root.as_deref()).is_some() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
-                unsupported_tool_body("mutation with action = tasks", MUTATION_TASKS_RUST_HELP),
+                unsupported_tool_body("mutation with kind = tasks", MUTATION_TASKS_RUST_HELP),
             )]));
         }
         let root = params.0.root.clone();
@@ -536,7 +536,7 @@ impl FallowMcp {
     ) -> Result<CallToolResult, McpError> {
         if rust_manifest(params.0.root.as_deref()).is_some() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
-                unsupported_tool_body("project with view = info", PROJECT_INFO_RUST_HELP),
+                unsupported_tool_body("project with kind = info", PROJECT_INFO_RUST_HELP),
             )]));
         }
         run_project_info(params.0).await
@@ -601,7 +601,7 @@ impl FallowMcp {
         self.dispatch("analyze", params.0).await
     }
 
-    /// Review a diff and check gates against a Git base. Choose a full report, a brief or the decisions that need review. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks. See fallow://tools/audit for diff_risk.
+    /// Review a diff and check gates against a Git base. Set kind to report (default), brief or decision-surface. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks. See fallow://tools/audit for diff_risk.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn audit(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("audit", params.0).await
@@ -663,13 +663,13 @@ impl FallowMcp {
         self.dispatch("security", params.0).await
     }
 
-    /// Use action "plan" to list mutants without tests. The paths list accepts files and directories. "inspect" needs mutant_id and a saved report or plan file. "tasks" needs a completed run. No action runs tests.
+    /// Use kind "plan" to list mutants without tests. The paths list accepts files and directories. "inspect" needs mutant_id and a saved report or plan file. "tasks" needs a completed run. None runs tests.
     #[tool(annotations(read_only_hint = true, open_world_hint = true))]
     async fn mutation(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("mutation", params.0).await
     }
 
-    /// Find semantically similar code or inspect one candidate. Use files to list individual files. Directories do not match. The local model must be ready. Verify each candidate before you edit code.
+    /// Use kind "find" for similar code or "inspect" for one candidate. Use files to list individual files. Directories do not match. The local model must be ready. Verify each candidate before you edit code.
     #[tool(annotations(read_only_hint = true, open_world_hint = true))]
     async fn similar_code(
         &self,
@@ -678,13 +678,13 @@ impl FallowMcp {
         self.dispatch("similar_code", params.0).await
     }
 
-    /// Check runtime coverage, hot paths, blast radius, importance and cleanup candidates. Local views use a coverage capture. Cloud views require a key.
+    /// Check runtime coverage, hot paths, blast radius, importance and cleanup candidates. The default kind is summary. Local reports use a coverage capture. Cloud reports require a key.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn coverage(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("coverage", params.0).await
     }
 
-    /// List project entry points, plugins, architecture boundaries or suppressions. For info (default), use the sections list to select entry_points, files, plugins or boundaries. Use files to filter suppressions by individual file. To find violations, use analyze with kind = architecture. See fallow://tools/project.
+    /// List project entry points, plugins, architecture boundaries or suppressions. For kind "info" (default), use the sections list to select entry_points, files, plugins or boundaries. Use files to filter suppressions by individual file. To find violations, use analyze with kind = architecture. See fallow://tools/project.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn project(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("project", params.0).await
