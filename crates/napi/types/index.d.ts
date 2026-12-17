@@ -1,5 +1,5 @@
-import type { ArchitectureGroupedOutput, ArchitectureGroupedOutputSummary, CheckGroupedOutput, CheckGroupedOutputSummary, AuditOutput, AuditOutputSummary, CombinedOutput, CombinedOutputSummary, FallowOutput, ImpactClosureTrace, ListBoundariesOutput, WorkspacesOutput } from "./output-contract";
-export type { SimilarCodeAction, SimilarCodeDiagnostic, SimilarCodeGeneration, SimilarCodeSkip } from "./output-contract";
+import type { ArchitectureGroupedOutput, ArchitectureGroupedOutputSummary, CheckGroupedOutput, CheckGroupedOutputSummary, AuditOutput, AuditOutputSummary, CombinedOutput, CombinedOutputSummary, FallowOutput, ImpactClosureTrace, ProjectReport } from "./output-contract";
+export type { ProjectReport, SimilarCodeAction, SimilarCodeDiagnostic, SimilarCodeGeneration, SimilarCodeSkip } from "./output-contract";
 
 export interface AnalysisOptions {
   root?: string;
@@ -318,19 +318,6 @@ export interface SecurityOptions extends ReportInput, Pick<AnalysisOptions, "dif
 export interface ProjectOptions extends ReportInput, Pick<AnalysisOptions, "production"> {
   /** Omit to include files, entry points, plugins, and workspace information. */
   sections?: ("files" | "entry_points" | "plugins" | "boundaries")[];
-}
-
-export interface ProjectReport extends Pick<WorkspacesOutput, "protocol_version" | "schema_version" | "type_aware" | "exit_code"> {
-  kind?: "list-boundaries";
-  boundaries?: ListBoundariesOutput["boundaries"];
-  files?: string[];
-  file_count?: number;
-  entry_points?: { path: string; source: string; script?: string }[];
-  entry_point_count?: number;
-  plugins?: { name: string }[];
-  workspace_count?: number;
-  workspaces?: WorkspacesOutput["workspaces"];
-  workspace_diagnostics?: WorkspacesOutput["workspace_diagnostics"];
 }
 
 export interface ImpactClosureOptions extends ReportInput, Pick<AnalysisOptions, "production"> {

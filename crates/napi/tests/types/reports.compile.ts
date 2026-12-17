@@ -1,16 +1,26 @@
-import { impactClosure, project, security } from "../../index.js";
+import { impactClosure, project, type ProjectReport, security } from "../../index.js";
 
 async function consume(file: string, summary: boolean) {
   const full = await security({ files: [file] });
   const counts = await security({ summary: true });
   const either = await security({ summary });
   const info = await project({ sections: ["files", "entry_points"] });
+  const mixed: ProjectReport = await project({ sections: ["boundaries", "files"] });
+  const projectKind: "project-info" | "list-boundaries" = mixed.kind;
+  if (mixed.kind === "list-boundaries") {
+    const files: string[] | undefined = mixed.files;
+    void [mixed.boundaries.configured, files];
+  } else {
+    // @ts-expect-error Only list-boundaries reports include boundaries.
+    void mixed.boundaries;
+  }
   const trace = await impactClosure({ file, production: true });
   const kind: "trace" = trace.kind;
   void [
     full.findings[0]?.rule,
     counts.summary.security_findings,
     either.gate_outcomes,
+    projectKind,
     info.files?.length,
     info.entry_points?.[0]?.path,
     trace.affected_not_shown,

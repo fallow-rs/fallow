@@ -68,6 +68,11 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
         "`fallow coverage analyze --format json`. Required current\n`schema_version: 1` plus `version`, `elapsed_ms`, `runtime_coverage`.",
     ),
     (
+        "project-info",
+        &["ProjectInfoOutput"],
+        "`fallow project info --format json`. Includes the selected project sections.",
+    ),
+    (
         "list-boundaries",
         &["ListBoundariesOutput"],
         "`fallow project boundaries --format json`. Required `boundaries`\nsub-object.",

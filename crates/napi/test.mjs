@@ -586,7 +586,10 @@ for (const kind of [
     enforced: false,
   });
   assert.equal(advisory.exit_code, 0);
+  const defaults = await project({ root: fixture });
+  assert.equal(defaults.kind, "project-info");
   const info = await project({ root: fixture, sections: ["files"] });
+  assert.equal(info.kind, "project-info");
   assert.equal(info.file_count, info.files.length);
   assert.ok(info.files.includes(file));
   assert.equal("entry_points" in info, false);
@@ -594,9 +597,15 @@ for (const kind of [
   assert.equal(entries.entry_point_count, entries.entry_points.length);
   assert.ok(Array.isArray(entries.plugins));
   assert.equal("files" in entries, false);
+  const mixed = await project({ root: fixture, sections: ["boundaries", "files", "plugins"] });
+  assert.equal(mixed.kind, "list-boundaries");
+  assert.deepEqual(mixed.files, info.files);
+  assert.deepEqual(mixed.plugins, entries.plugins);
+  assert.equal(typeof mixed.boundaries.configured, "boolean");
+  assert.equal(validator({ ...mixed, files: [42] }), false);
   const closure = await impactClosure({ root: fixture, noCache: true, file });
   assert.equal(closure.seed, file);
-  for (const report of [full, counts, closure]) {
+  for (const report of [full, counts, defaults, info, entries, mixed, closure]) {
     assert.ok(validator(report), JSON.stringify(validator.errors));
   }
   for (const key of ["files", "entryPoints", "plugins", "boundaries"]) {

@@ -278,8 +278,33 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
     for name in ["ExportTrace", "ClassMemberTrace", "SemanticSymbolImpact"] {
         defs[name]["properties"]["gate_outcomes"] = reference("GateOutcomes");
     }
+    project_reports(defs)?;
     headers(defs);
     project_summaries(defs)
+}
+
+/// A selection containing boundaries keeps the boundary discriminator and
+/// can include the other project sections alongside the required listing.
+fn project_reports(defs: &mut Definitions) -> Result<(), String> {
+    remove(&mut defs["ProjectInfoOutput"], "boundaries");
+    let sections = defs["ProjectInfoOutput"]["properties"]
+        .as_object()
+        .ok_or("missing project sections")?
+        .clone();
+    for (name, section) in sections {
+        if name != "kind" {
+            defs["ListBoundariesOutput"]["properties"][name] = section;
+        }
+    }
+    let reports: Vec<_> = super::FALLOW_OUTPUT_VARIANTS
+        .iter()
+        .filter(|(kind, _, _)| matches!(*kind, "project-info" | "list-boundaries"))
+        .map(|(kind, names, description)| {
+            super::root_variants::fallow_output_variant_schema(kind, names, description)
+        })
+        .collect();
+    defs.insert("ProjectReport".into(), json!({"oneOf": reports}));
+    Ok(())
 }
 
 fn counts_schema(mut schema: Value) -> Result<Value, String> {

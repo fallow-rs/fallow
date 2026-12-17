@@ -472,6 +472,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "BoundariesListRule",
     "BoundariesListZone",
     "BoundariesListing",
+    "ProjectInfoOutput",
     "ListBoundariesOutput",
     "WorkspaceInfo",
     "WorkspacesOutput",
@@ -1151,8 +1152,9 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<ReviewReconcileSchema>();
 }
 
-/// Register the `fallow project boundaries --format json` envelope.
+/// Register the project listings and their shared sections.
 fn register_list_boundaries_definitions(generator: &mut schemars::SchemaGenerator) {
+    let _ = generator.subschema_for::<fallow_output::output_contracts::ListOutput>();
     let _ = generator.subschema_for::<ListBoundariesOutput>();
     let _ = generator.subschema_for::<WorkspacesOutput>();
     let _ = generator.subschema_for::<WorkspaceInfo>();

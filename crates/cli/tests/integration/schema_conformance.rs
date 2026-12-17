@@ -221,6 +221,7 @@ fn cli_json_documents_conform_to_output_schema() {
     let root = fixture.path();
     let schema = load_schema_root();
 
+    run_and_validate(&schema, root, &["project", "info"], "project-info");
     run_and_validate(&schema, root, &["fix", "--dry-run"], "fix");
     run_and_validate(
         &schema,

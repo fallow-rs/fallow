@@ -77,7 +77,7 @@ An empty `skipRules` list excludes none.
 The shared options for `security`, `project`, and `impactClosure` are `root`, `configPath`, `allowRemoteExtends`, `noCache`, and `threads`.
 
 - `security` also accepts `diffFile`, `changedSince`, `workspace`, `changedWorkspaces`, and `explain`. Set production mode in the project config.
-- `project` also accepts `production`. The default project report has no `kind` field.
+- `project` also accepts `production`. The default report has `kind: "project-info"`. If `sections` includes `"boundaries"`, the report has `kind: "list-boundaries"` and includes any other selected sections.
 - `impactClosure` also accepts `production`. It follows dependencies across all workspaces in the project.
 
 See the declarations for the options of each analysis. Where supported, `diffFile` accepts a path to a unified diff file. Only the CLI reads diffs from stdin.

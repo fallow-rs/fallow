@@ -498,12 +498,13 @@ async function generateOutputContract() {
   flattenRefSiblings(parsed);
   // With the root title stripped, jstt uses the second arg as the name of the
   // top-level union type.
-  // Include the row types that the editor uses to render findings.
+  // Include the editor finding rows and the Node project report union.
   // Reference the row definitions during generation, then remove the extra
   // branch from the public root union.
   const wrappers = Object.keys(parsed.definitions).filter(
     (name) => parsed.definitions[name + "Details"],
   );
+  wrappers.push("ProjectReport");
   parsed.definitions.EditorRows = {
     type: "object",
     properties: Object.fromEntries(

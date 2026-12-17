@@ -3,48 +3,59 @@
 use crate::root_envelopes::serialize_named_json_output;
 use serde::Serialize;
 
-/// Plain body emitted by `fallow project info --format json` before an optional
-/// command-specific root envelope is attached.
+/// Sections selected by `fallow project info --format json`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "ProjectInfoOutput"))]
 pub struct ListOutput<Boundaries, Diagnostic> {
     /// Active plugins; present for `--plugins`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<ListPluginOutput>"))]
     pub plugins: Option<Vec<ListPluginOutput>>,
     /// Number of analyzable files; present for `--files`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "usize"))]
     pub file_count: Option<usize>,
     /// Analyzable file paths relative to the root; present for `--files`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
     pub files: Option<Vec<String>>,
     /// Number of entry points; present for `--entry-points`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "usize"))]
     pub entry_point_count: Option<usize>,
     /// Detected entry points; present for `--entry-points`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<ListEntryPointOutput>"))]
     pub entry_points: Option<Vec<ListEntryPointOutput>>,
-    /// Boundary listing; present for `--boundaries`.
+    /// Boundary listing when the selection includes boundaries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Boundaries"))]
     pub boundaries: Option<Boundaries>,
     /// Startup import weight per runtime entry point; present for
     /// `--entry-weight`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "crate::EntryWeightListing"))]
     pub entry_weight: Option<crate::EntryWeightListing>,
     /// Advisory test selection for a diff; present for `--affected-tests`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "crate::AffectedTestsListing"))]
     pub affected_tests: Option<crate::AffectedTestsListing>,
-    /// Number of workspace packages; present for `--workspaces`.
+    /// Number of workspace packages in the default report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "usize"))]
     pub workspace_count: Option<usize>,
-    /// Workspace packages; present for `--workspaces`.
+    /// Workspace packages in the default report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<WorkspaceInfo>"))]
     pub workspaces: Option<Vec<WorkspaceInfo>>,
-    /// Workspace-discovery diagnostics; present for `--workspaces`. Also
+    /// Workspace discovery diagnostics in the default report. Also
     /// carries the plugin stage's `plugin-config-unreadable` and
     /// `plugin-effect-not-modeled` entries when that stage ran (for
     /// `--plugins` or `--entry-points`) and recorded one, so it is present on
-    /// such a listing even without `--workspaces`.
+    /// such a listing even without the workspace section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "Vec<Diagnostic>"))]
     pub workspace_diagnostics: Option<Vec<Diagnostic>>,
 }
 
@@ -67,6 +78,7 @@ pub struct ListEntryPointOutput {
     /// The package.json script key that runs the file, e.g. `build`, when
     /// `source` is `package.json script`. Absent for every other source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub script: Option<String>,
 }
 

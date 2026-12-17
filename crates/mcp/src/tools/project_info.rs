@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(json["files"][0], "src/index.ts");
         assert_eq!(json["entry_point_count"], 1);
         assert_eq!(json["workspace_count"], 0);
-        assert!(json.get("kind").is_none());
+        assert_eq!(json["kind"], "project-info");
     }
 }
 

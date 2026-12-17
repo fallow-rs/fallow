@@ -298,7 +298,7 @@ pub fn run_project_info(
         let envelope = if boundaries.is_some() {
             ListJsonEnvelope::Boundaries
         } else {
-            ListJsonEnvelope::Plain
+            ListJsonEnvelope::ProjectInfo
         };
 
         Ok(ProjectInfoProgrammaticOutput {
@@ -802,7 +802,7 @@ mod tests {
     }
 
     #[test]
-    fn project_info_default_sections_match_plain_list_contract() {
+    fn project_info_default_sections_match_the_report_contract() {
         let project = tempfile::tempdir().expect("project");
         std::fs::write(
             project.path().join("package.json"),
@@ -833,7 +833,7 @@ mod tests {
         assert_eq!(output["files"][0], "src/index.ts");
         assert_eq!(output["entry_point_count"], 1);
         assert_eq!(output["workspace_count"], 0);
-        assert!(output.get("kind").is_none());
+        assert_eq!(output["kind"], "project-info");
     }
 
     #[test]
