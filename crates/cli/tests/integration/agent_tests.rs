@@ -69,23 +69,18 @@ fn grok_alias_and_detection_keep_cursor_reports_and_paths() {
     let home = dir.join("home");
     fs::create_dir_all(&home).unwrap();
     fs::create_dir(dir.join(".grok")).unwrap();
-    let status = run_agent(&dir, &home, &["status", "--harness", "grok"]);
+    let status = run_agent(&dir, &home, &["status"]);
     let json = crate::common::parse_json(&status);
     assert_eq!(
         json["evidence"],
         serde_json::json!([{"harness":"cursor","evidence":[".grok"]}])
     );
     assert!(
-        json["next_actions"][0]["command"]
-            .as_str()
+        json["surfaces"]
+            .as_array()
             .unwrap()
-            .contains("--harness cursor")
-    );
-    let rows = json["surfaces"].as_array().unwrap();
-    assert!(rows.iter().any(|r| r["harness"] == "cursor"));
-    assert!(
-        rows.iter()
-            .all(|r| r["harness"].is_null() || r["harness"] == "cursor")
+            .iter()
+            .any(|r| r["harness"] == "cursor")
     );
 
     let install = run_agent(&dir, &home, &["install", "--harness=grok"]);

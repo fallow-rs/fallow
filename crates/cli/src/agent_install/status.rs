@@ -307,35 +307,25 @@ struct StatusReport {
 pub fn run_agent_status(
     root: &Path,
     root_explicit: bool,
-    requested: &[super::HarnessArg],
     output: fallow_config::OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     let root = resolve_root(root, root_explicit);
     let home = fallow_process::HostPaths::from_env().home;
-    let (selected, auto, mut evidence) = super::select_harnesses(requested, &root, home.as_deref());
-    let includes = |harness| requested.is_empty() || selected.contains(&harness);
-    evidence.retain(|d| includes(d.harness));
-    let mut surfaces = surfaces(&root, home.as_deref());
-    surfaces.retain(|row| row.harness.is_none_or(includes));
-    if includes(Harness::Codex)
-        && root.join(".codex/hooks/fallow-gate.sh").is_file()
+    let surfaces = surfaces(&root, home.as_deref());
+    if root.join(".codex/hooks/fallow-gate.sh").is_file()
         && mcp::is_nested_repository(&root, home.as_deref())
     {
         eprintln!("{}", mcp::NESTED_CODEX_GATE_WARNING);
     }
     let root_arg = root_explicit.then(|| super::root_arg(&root));
-    let next_actions = status_next_actions(
-        &surfaces,
-        root_arg.as_deref(),
-        if auto { &[] } else { &selected },
-    );
+    let next_actions = status_next_actions(&surfaces, root_arg.as_deref());
     let report = StatusReport {
         kind: "agent-status",
         schema_version: SCHEMA_VERSION,
         fallow_version: env!("CARGO_PKG_VERSION"),
         root: root.display().to_string().replace('\\', "/"),
-        evidence,
+        evidence: hosts::detect(&root, home.as_deref()),
         surfaces,
         next_actions,
     };
@@ -774,16 +764,7 @@ fn hook_row(
     }
 }
 
-fn status_next_actions(
-    surfaces: &[SurfaceStatus],
-    root_arg: Option<&str>,
-    harnesses: &[Harness],
-) -> Vec<NextAction> {
-    let mut selection = String::new();
-    for harness in harnesses {
-        selection.push_str(" --harness ");
-        selection.push_str(harness.as_str());
-    }
+fn status_next_actions(surfaces: &[SurfaceStatus], root_arg: Option<&str>) -> Vec<NextAction> {
     let scope = root_arg.unwrap_or_default();
     let mut next: Vec<NextAction> = Vec::new();
     for (id, user_flag, scope_name, matches_scope) in [
@@ -796,7 +777,7 @@ fn status_next_actions(
         }) {
             next.push(NextAction {
                 id,
-                command: format!("fallow agent install{selection}{user_flag} --dry-run{scope}"),
+                command: format!("fallow agent install{user_flag} --dry-run{scope}"),
                 reason: format!(
                     "Shows what agent install{user_flag} would write for the absent or stale {scope_name} surfaces above; drop --dry-run to apply."
                 ),
@@ -815,7 +796,7 @@ fn status_next_actions(
         {
             next.push(NextAction {
                 id,
-                command: format!("fallow agent install{selection}{user_flag} --force{scope}"),
+                command: format!("fallow agent install{user_flag} --force{scope}"),
                 reason: format!(
                     "Foreign {scope_name} surfaces were not written by fallow; --force replaces them, otherwise they are left alone."
                 ),
@@ -1063,7 +1044,7 @@ mod tests {
             row.detail
         );
 
-        let actions = status_next_actions(&[row], None, &[]);
+        let actions = status_next_actions(&[row], None);
         let jq = actions
             .iter()
             .find(|action| action.id == "gate-requires-jq")
@@ -1099,7 +1080,7 @@ mod tests {
                 assert_eq!(row.state, SurfaceState::Stale);
                 assert_eq!(row.blocker, Some(GateBlocker::JsonReaderMissing));
                 assert!(
-                    status_next_actions(&[row], None, &[])
+                    status_next_actions(&[row], None)
                         .iter()
                         .any(|action| action.id == "gate-json-reader")
                 );
@@ -1125,7 +1106,7 @@ mod tests {
             Some(GateBlocker::PathVersion("3.17.0".to_string()))
         );
 
-        let actions = status_next_actions(&[row], None, &[]);
+        let actions = status_next_actions(&[row], None);
         let drift = actions
             .iter()
             .find(|action| action.id == "gate-path-version")
@@ -1147,7 +1128,7 @@ mod tests {
         assert_eq!(row.state, SurfaceState::Absent);
         assert_eq!(row.blocker, None);
         assert!(
-            status_next_actions(&[row], None, &[]).iter().all(|action| {
+            status_next_actions(&[row], None).iter().all(|action| {
                 action.id != "gate-requires-jq" && action.id != "gate-path-version"
             })
         );
@@ -1447,7 +1428,7 @@ mod tests {
         std::fs::write(agents_skill.join("SKILL.md"), "# Foreign skill\n").unwrap();
 
         let rows = surfaces(project.path(), Some(home.path()));
-        let actions = status_next_actions(&rows, None, &[]);
+        let actions = status_next_actions(&rows, None);
 
         assert_eq!(
             actions
@@ -1488,7 +1469,7 @@ mod tests {
                 user_scope: true,
             },
         ];
-        let user_only_actions = status_next_actions(&user_only_stale, Some(" --root /repo"), &[]);
+        let user_only_actions = status_next_actions(&user_only_stale, Some(" --root /repo"));
         assert!(!user_only_actions.iter().any(|a| a.id == "agent-install"));
         assert_eq!(
             user_only_actions

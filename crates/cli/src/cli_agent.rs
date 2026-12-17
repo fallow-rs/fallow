@@ -52,11 +52,7 @@ pub enum AgentCli {
     },
 
     /// Show whether coding-agent files and hooks are installed, stale, absent, or foreign.
-    Status {
-        /// Show only these agents and shared files (repeatable). Omit to show all agents.
-        #[arg(long, value_enum, value_delimiter = ',')]
-        harness: Vec<HarnessArg>,
-    },
+    Status,
 
     /// Remove fallow-managed coding-agent files, skills, MCP entries, and hooks. Deletes fallow-created files only if unmodified, and removes only managed blocks from shared files.
     Uninstall {
@@ -123,9 +119,7 @@ pub fn run_agent_command(
             output,
             json_style,
         ),
-        AgentCli::Status { harness } => {
-            run_agent_status(root, root_explicit, &harness, output, json_style)
-        }
+        AgentCli::Status => run_agent_status(root, root_explicit, output, json_style),
         AgentCli::Uninstall {
             harness,
             user,

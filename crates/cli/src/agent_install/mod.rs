@@ -67,8 +67,8 @@ impl Harness {
 
     const fn report_name(self, first: bool) -> &'static str {
         match self {
-            Self::Cursor if first => "Grok Build (formerly Cursor)",
-            Self::Cursor => self.display_name(),
+            Self::Cursor if first => "grok (Grok Build, formerly Cursor)",
+            Self::Cursor => "grok",
             _ => self.as_str(),
         }
     }
