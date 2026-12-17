@@ -165,10 +165,13 @@ fn effective_config(
         plan.notes.push(format!("Inherited rules.coverage-gaps is off in {parent}. In v4 this also disables --coverage-gaps. Remove the setting in the extended config to keep the v3 flag behavior."));
     }
     for package in packages {
-        let shown = package.strip_prefix(&plan.root).unwrap_or(&package);
+        let shown = package
+            .strip_prefix(&plan.root)
+            .unwrap_or(&package)
+            .to_string_lossy()
+            .replace('\\', "/");
         plan.notes.push(format!(
-            "The extended package config {} uses v3 names. V4 refuses it until the package publishes a v4 config.",
-            shown.display()
+            "The extended package config {shown} uses v3 names. V4 refuses it until the package publishes a v4 config."
         ));
     }
     Ok((merged, coverage_parent))
