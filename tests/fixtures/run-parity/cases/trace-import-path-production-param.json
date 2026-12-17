@@ -61,11 +61,11 @@
       }
     },
     "cli": {
-      "reason": "fallow trace --path reads the production mode from the config only and ignores --production",
+      "reason": "The CLI names the flag --production",
       "expected": {
         "analyses.dead_code.production": {
-          "value": false,
-          "source": "default:production-off"
+          "value": true,
+          "source": "given:--production"
         }
       }
     }

@@ -231,6 +231,8 @@ fn coverage_environment_names(capability: Option<&str>) -> Vec<&'static str> {
     }
     if capability.is_none() {
         names.extend([
+            fallow_config::EnvVar::Production.name(),
+            fallow_config::EnvVar::ProductionDeadCode.name(),
             "FALLOW_RUNTIME_COVERAGE_SOURCE",
             "EMAIL",
             "GITHUB_REPOSITORY",

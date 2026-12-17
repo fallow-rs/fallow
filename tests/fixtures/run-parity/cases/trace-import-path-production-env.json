@@ -41,8 +41,19 @@
     "surface": "<row>",
     "command": "trace-path",
     "analyses.dead_code.production": {
-      "value": false,
-      "source": "default:production-off"
+      "value": true,
+      "source": "environment:FALLOW_PRODUCTION"
+    }
+  },
+  "deviations": {
+    "api": {
+      "reason": "The Rust API reads no production environment variables",
+      "expected": {
+        "analyses.dead_code.production": {
+          "value": false,
+          "source": "default:production-off"
+        }
+      }
     }
   }
 }

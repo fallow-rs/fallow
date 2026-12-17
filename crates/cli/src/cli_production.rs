@@ -69,7 +69,6 @@ impl crate::DispatchContext<'_> {
                     if self.cli.explain {
                         crate::runtime_support::explain_config_paths(run.config());
                     }
-                    self.note_inert_production(run);
                 }
                 Ok(run)
             }
@@ -116,26 +115,6 @@ impl crate::DispatchContext<'_> {
     ) -> Result<crate::dispatch::ResolvedHealthCoverageInputs, ExitCode> {
         let health = || Ok(self.finish_run(pending)?.config().health.clone());
         crate::dispatch::resolve_coverage_inputs(coverage, coverage_root, self.output, health)
-    }
-
-    /// `--production` on a trace of a path, a re-export chain or an error
-    /// has no effect: these commands read the production mode from the
-    /// config only.
-    fn note_inert_production(&self, run: &ResolvedRun) {
-        let reads_config_only = matches!(
-            run.command(),
-            CommandKind::TracePath | CommandKind::TraceChain | CommandKind::TraceError
-        );
-        if self.cli.production && reads_config_only {
-            crate::report::notices::record_inert_flag(
-                run.root().value(),
-                "--production",
-                PlannedAnalysis::DeadCode,
-                crate::report::notices::InertReason::NotReadByCommand,
-                self.output,
-                self.quiet,
-            );
-        }
     }
 
     fn emit_resolve_error(&self, err: &ResolveError) -> ExitCode {

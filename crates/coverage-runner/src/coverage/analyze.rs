@@ -336,8 +336,7 @@ pub(super) struct StaticIndex {
     pub(super) importers: FxHashMap<String, Vec<String>>,
 }
 
-/// The static index of the project. Without `--production`, the config
-/// decides the production mode, as in `fallow dead-code`.
+/// The static index uses the dead-code production mode of the command.
 fn build_static_index(ctx: &RunContext<'_>, production: bool) -> Result<StaticIndex, ExitCode> {
     let command = command_run(ctx, production)?;
     let production = *command.production(PlannedAnalysis::DeadCode).value();

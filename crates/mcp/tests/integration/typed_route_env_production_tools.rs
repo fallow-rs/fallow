@@ -202,35 +202,32 @@ fn list_boundaries_typed_route_lets_an_off_fallow_production_beat_the_config() {
     assert_eq!(zone_file_count(&typed), zone_file_count(&cli));
 }
 
-/// `fallow trace --path` ignores the production variables, so the typed
-/// `trace import-path` route must ignore them too.
 #[test]
-fn trace_import_path_ignores_fallow_production_like_the_cli() {
+fn trace_import_path_reads_fallow_production_like_the_cli() {
     let project = tempfile::tempdir().expect("project dir");
     let root = project.path();
     write_zone_project(root);
+    write(root, "src/app/start.ts", "import './a.test';\n");
     let env = [("FALLOW_PRODUCTION", "1")];
 
     let cli = cli_json(
         root,
         &env,
-        &["trace", "--path", "src/app/a.test.ts", "src/app/b.ts"],
+        &["trace", "--path", "src/app/start.ts", "src/app/b.ts"],
     );
     let typed = typed_json(
         &env,
         "trace",
         root,
-        &serde_json::json!({"kind":"import-path", "from": "src/app/a.test.ts", "to": "src/app/b.ts"}),
+        &serde_json::json!({"kind":"import-path", "from": "src/app/start.ts", "to": "src/app/b.ts"}),
     );
-    assert_eq!(cli["reachable"], true, "{cli}");
+    assert_eq!(cli["reachable"], false, "{cli}");
     assert_eq!(typed["reachable"], cli["reachable"], "{typed}");
     assert_eq!(typed["hops"], cli["hops"], "{typed}");
 }
 
-/// `fallow trace-error` ignores the production variables, so the typed
-/// `trace error` route must ignore them too.
 #[test]
-fn trace_error_ignores_fallow_production_like_the_cli() {
+fn trace_error_reads_fallow_production_like_the_cli() {
     let project = tempfile::tempdir().expect("project dir");
     write_zone_project(project.path());
     let root = std::fs::canonicalize(project.path()).expect("canonical root");
@@ -254,7 +251,7 @@ fn trace_error_ignores_fallow_production_like_the_cli() {
         &root,
         &serde_json::json!({"kind":"error", "trace": trace}),
     );
-    assert_eq!(cli["frames"][0]["origin"], "in_project", "{cli}");
+    assert_eq!(cli["frames"][0]["origin"], "out_of_corpus", "{cli}");
     assert_eq!(typed["frames"][0]["origin"], cli["frames"][0]["origin"]);
     assert_eq!(
         typed["frames"][0]["resolution"],

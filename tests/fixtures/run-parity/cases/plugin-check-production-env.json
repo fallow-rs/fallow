@@ -1,5 +1,5 @@
 {
-  "name": "plugin-check-production-env-ignored",
+  "name": "plugin-check-production-env",
   "files": {
     ".fallowrc.json": "{\"production\":true}",
     "package.json": "{}"
@@ -35,8 +35,8 @@
     "surface": "<row>",
     "command": "plugin-check",
     "analyses.dead_code.production": {
-      "value": true,
-      "source": "config-file:production"
+      "value": false,
+      "source": "environment:FALLOW_PRODUCTION"
     }
   }
 }

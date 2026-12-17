@@ -1,0 +1,4 @@
+### Breaking
+
+- **Production settings can change which files a command analyzes.** `trace FILE:SYMBOL`, `trace --path`, `trace error`, `coverage analyze`, `coverage upload-inventory`, `coverage upload-static-findings`, `config rule-pack test`, `config plugins`, `mutation` (including `--plan`), `mutation test-run` and `mutation verify-tests` now honor `--production` or `--no-production` first, then `FALLOW_PRODUCTION_DEAD_CODE`, then `FALLOW_PRODUCTION`, then config. A job that sets `FALLOW_PRODUCTION` against its config can change the exit code of `mutation verify-tests` because production mode excludes test files. Unset the variables to keep the configured scope.
+- MCP import-path and error traces and mutation plans now read the production variables. The MCP `coverage` tool with `kind = cloud-context` also honors `production: false` when the environment or config enables production mode.

@@ -1,5 +1,5 @@
 {
-  "name": "mutation-production-env-ignored",
+  "name": "mutation-production-env",
   "files": {
     ".fallowrc.json": "{\"production\":true}",
     "package.json": "{}"
@@ -27,15 +27,30 @@
       "entry": "mutation"
     },
     "mcp": {
-      "not_expressible": "The mutation tools run the API with a production setting of their own"
+      "tool": "mutation",
+      "params": {
+        "kind": "plan",
+        "all": true
+      }
     }
   },
   "expected": {
     "surface": "<row>",
     "command": "mutation",
     "analyses.dead_code.production": {
-      "value": true,
-      "source": "config-file:production"
+      "value": false,
+      "source": "environment:FALLOW_PRODUCTION"
+    }
+  },
+  "deviations": {
+    "api": {
+      "reason": "The Rust API reads no production environment variables",
+      "expected": {
+        "analyses.dead_code.production": {
+          "value": true,
+          "source": "config-file:production"
+        }
+      }
     }
   }
 }

@@ -38,11 +38,11 @@ pub(super) fn dispatch_mutation_command(
             return error::emit_programmatic_error(&error, dispatch.output, dispatch.json_style);
         }
     };
-    let config = if matches!(
+    let (config, production) = if matches!(
         subcommand,
         Some(mutation_cli::MutationSubcommand::Inspect(_))
     ) {
-        fallow_config::MutationConfig::default()
+        (fallow_config::MutationConfig::default(), None)
     } else {
         // The command printed no `loaded config` line before it resolved a run.
         match (DispatchContext {
@@ -51,7 +51,12 @@ pub(super) fn dispatch_mutation_command(
         })
         .resolve_run()
         {
-            Ok(run) => run.config().mutation.clone(),
+            // The signed mutation runner receives a restricted environment.
+            // Pass the same resolved scope to the linked runner and the extension.
+            Ok(run) => (
+                run.config().mutation.clone(),
+                Some(run.production_modes().dead_code),
+            ),
             Err(code) => return code,
         }
     };
@@ -60,7 +65,7 @@ pub(super) fn dispatch_mutation_command(
         command,
     }) = subcommand
     {
-        let input = mutation_input(dispatch, config, *run_args, None);
+        let input = mutation_input(dispatch, config, production, *run_args, None);
         return crate::mutation_test_run::run(
             &input,
             &command,
@@ -69,7 +74,7 @@ pub(super) fn dispatch_mutation_command(
         );
     }
     mutation_cli::run(
-        &mutation_input(dispatch, config, args, subcommand),
+        &mutation_input(dispatch, config, production, args, subcommand),
         #[cfg(not(feature = "mutation"))]
         &extension,
     )
@@ -79,6 +84,7 @@ pub(super) fn dispatch_mutation_command(
 fn mutation_input<'a>(
     dispatch: &DispatchContext<'a>,
     config: fallow_config::MutationConfig,
+    production: Option<bool>,
     args: mutation_cli::MutationArgs,
     subcommand: Option<mutation_cli::MutationSubcommand>,
 ) -> mutation_cli::MutationCliInput<'a> {
@@ -91,6 +97,7 @@ fn mutation_input<'a>(
         output_file: cli.output_file.as_deref(),
         allow_remote_extends: cli.allow_remote_extends,
         no_cache: cli.no_cache,
+        production,
         threads: dispatch.threads,
         changed_since: cli.changed_since.as_deref(),
         diff_file: cli.diff_file.as_deref(),
@@ -222,6 +229,7 @@ mod tests {
         let input = mutation_input(
             &dispatch,
             fallow_config::MutationConfig::default(),
+            None,
             *args,
             subcommand,
         );

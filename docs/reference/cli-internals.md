@@ -149,7 +149,7 @@ discovered file names the path itself.
 
 The bare run, `audit`, `decision-surface`, `dead-code`, `architecture`,
 `duplication`, `health`, `list`, `workspaces`, `fix`, `watch`, `viz`, `flags`,
-`suppressions`, `trace`, `trace-error`, `security`, `inspect`, `coverage
+`suppressions`, `trace`, `trace error`, `security`, `inspect`, `coverage
 analyze`, the coverage uploads, `guard`, `rule-pack list` and `rule-pack test`,
 `baselines prune`, `plugin-check`, `mutation` and `similar-code` resolve one
 run:
@@ -200,12 +200,12 @@ run:
    symbol, and passes `--allow-remote-extends` to each child process.
    `coverage analyze`, `coverage upload-inventory` and
    `coverage upload-static-findings` resolve through `coverage::RunContext`,
-   which clones the run inputs of the command line. Without `--production`,
-   `coverage analyze` reads the production mode from the config.
-   `coverage upload-inventory` and `coverage upload-static-findings` read the
-   global `--production` and `--no-production` flags. `mutation`
-   and `similar-code` use the companion clients with the host from
+   which clones the run inputs of the command line. All three use the
+   dead-code production mode from the flags, environment and config.
+   `mutation` and `similar-code` use the companion clients with the host from
    `run_inputs::cli_host`, so their runs resolve as `Surface::Cli`.
+   Mutation planning, execution, `test-run` and `verify-tests` forward the
+   resolved production mode to the runner through `production_override`.
 7. The base side of `fallow security --gate newly-reachable` resolves with
    `fallow_engine::resolved_run::resolve_base_run` and `BaseConfig::BaseCopy`,
    so it reads the config file of the base commit.
@@ -1676,20 +1676,19 @@ Shared invariants (`crates/cli/src/base_worktree.rs`):
 
 ## Trace targets
 
-- `fallow trace` has three targets. `dispatch_trace_command`
+- `fallow trace` has four targets. `dispatch_trace_command`
   (`crates/cli/src/dispatch.rs`) runs `trace_path::run_trace_path` for `--path`
   and `trace_chain::run_trace` for a `FILE:SYMBOL`. `--dependency` goes to
   `dispatch_trace_dependency` and `trace_dependency::run_trace_dependency`.
+  `trace error` calls `trace_error::run_trace_error`.
 - `fallow trace --dependency` and `fallow dead-code --trace-dependency` build
   the base `DependencyTrace` with one engine function,
   `fallow_engine::trace::build_dependency_trace`. The programmatic API uses
   it too. Do not add a fourth copy of the source, credit and manifest steps.
-- The dependency runner honors `--production`, `--no-production`, the
-  `FALLOW_PRODUCTION*` variables and `--workspace` as `fallow dead-code` does:
-  the resolver decides the production mode of the `TraceDependency` run, and
-  the workspace scope is validated with `check::resolve_workspace_scope`. The
-  scope does not narrow the trace. The `--path`, symbol and `trace-error`
-  runners read the production mode from the config only.
+- All four trace modes honor `--production` and `--no-production`, then
+  `FALLOW_PRODUCTION_DEAD_CODE`, then `FALLOW_PRODUCTION`, then config.
+  The dependency runner validates `--workspace` with
+  `check::resolve_workspace_scope`. The scope does not narrow the trace.
 - The usage walk (`crates/engine/src/trace_usage_impl.rs`) reads
   `ModuleInfo.import_binding_references`, `imported_call_sites`, imports,
   re-exports, dynamic imports and `require` calls. It needs modules that

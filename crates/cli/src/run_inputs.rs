@@ -7,8 +7,8 @@
 //! variables that the CLI reads for the command, and the config.
 
 use fallow_config::{
-    CommandKind, EnvSnapshot, HostInputs, OutputFormat, PlannedAnalysis, RunInputs, SelectionInput,
-    Surface, TypeAwareInputs,
+    CommandKind, EnvSnapshot, EnvVar, HostInputs, OutputFormat, PlannedAnalysis, RunInputs,
+    SelectionInput, Surface, TypeAwareInputs,
 };
 use fallow_types::sourced::{Given, Origin};
 
@@ -123,7 +123,7 @@ fn command_route(cli: &Cli) -> Option<CommandRoute> {
 fn analysis_route(command: &Command) -> Option<CommandRoute> {
     use CommandKind as Kind;
     use PlannedAnalysis::{DeadCode, Duplication, Health};
-    use ProductionRule::{ConfigOnly, Full};
+    use ProductionRule::Full;
     let route = match command {
         Command::Check(_) | Command::Architecture(_) => {
             CommandRoute::single(Kind::DeadCode, DeadCode, Full)
@@ -179,12 +179,7 @@ fn analysis_route(command: &Command) -> Option<CommandRoute> {
             } else {
                 Kind::TraceChain
             };
-            let production = if kind == Kind::TraceDependency {
-                Full
-            } else {
-                ConfigOnly
-            };
-            CommandRoute::single(kind, DeadCode, production)
+            CommandRoute::single(kind, DeadCode, Full)
         }
         Command::Config(crate::cli_args::ConfigCli::Show(args)) if args.resolved => {
             config_view_route(args)
@@ -224,6 +219,22 @@ fn config_view_route(args: &crate::cli_args::ConfigArgs) -> CommandRoute {
 const fn dead_code_kind(command: &Command) -> Option<CommandKind> {
     let kind = match command {
         Command::Runtime(cmd) if cmd.inventory_upload() => CommandKind::CoverageUpload,
+        Command::Runtime(cmd) if matches!(cmd.kind(), Some(CommandKind::CoverageAnalyze)) => {
+            CommandKind::CoverageAnalyze
+        }
+        Command::Config(crate::cli_args::ConfigCli::RulePack {
+            subcommand: RulePackCli::Test { .. },
+        }) => CommandKind::RulePack,
+        Command::Config(crate::cli_args::ConfigCli::Plugins) => CommandKind::PluginCheck,
+        Command::Mutation {
+            subcommand:
+                None
+                | Some(
+                    crate::mutation_cli::MutationSubcommand::TestRun { .. }
+                    | crate::mutation_cli::MutationSubcommand::VerifyTests,
+                ),
+            ..
+        } => CommandKind::Mutation,
         Command::Project(
             crate::cli_args::ProjectCli::Info(_)
             | crate::cli_args::ProjectCli::Workspaces { .. }
@@ -248,11 +259,10 @@ const fn config_only_kind(command: &Command) -> Option<CommandKind> {
         Command::Runtime(cmd) => return cmd.kind(),
         Command::Guard { .. } => CommandKind::Guard,
         Command::Config(crate::cli_args::ConfigCli::RulePack {
-            subcommand: RulePackCli::List | RulePackCli::Test { .. },
+            subcommand: RulePackCli::List,
         }) => CommandKind::RulePack,
         Command::Mutation { .. } => CommandKind::Mutation,
         Command::SimilarCode { .. } => CommandKind::SimilarCode,
-        Command::Config(crate::cli_args::ConfigCli::Plugins) => CommandKind::PluginCheck,
         Command::Doctor => CommandKind::Doctor,
         _ => return None,
     };
@@ -323,6 +333,21 @@ const fn writes_fix_edits(cli: &Cli) -> bool {
 /// two fields after the call.
 pub fn command_run_inputs(cli: &Cli, env: EnvSnapshot) -> Option<RunInputs> {
     let route = command_route(cli)?;
+    // Some subcommands share a command kind with an analysis, for example
+    // rule-pack list and test. Only the analysis reads production overrides.
+    let env = match route.production {
+        ProductionRule::Full => env,
+        ProductionRule::ConfigOnly => env.retain(|var| {
+            !matches!(
+                var,
+                EnvVar::Production
+                    | EnvVar::ProductionDeadCode
+                    | EnvVar::ProductionHealth
+                    | EnvVar::ProductionDuplication
+                    | EnvVar::RemovedProductionDuplication
+            )
+        }),
+    };
     let mut inputs = RunInputs::new(Surface::Cli, env, route.command, route.selection);
     inputs.root = cli.root.clone().map(|root| given(root, "--root"));
     inputs.config_path = cli.config.clone().map(|path| given(path, "--config"));
@@ -339,26 +364,19 @@ pub fn command_run_inputs(cli: &Cli, env: EnvSnapshot) -> Option<RunInputs> {
         .no_package_baselines
         .then(|| given(false, "--no-package-baselines"));
     inputs.include_entry_exports = flag_on(cli.include_entry_exports, "--include-entry-exports");
-    match route.production {
-        ProductionRule::Full => {
-            inputs.production = if cli.production {
-                Some(given(true, "--production"))
-            } else if cli.no_production {
-                Some(given(false, "--no-production"))
-            } else {
-                None
-            };
-            let [dead_code, health, duplication] = per_analysis_flags(cli);
-            inputs.production_dead_code = flag_on(dead_code, "--production-dead-code");
-            inputs.production_health = flag_on(health, "--production-health");
-            inputs.production_duplication = flag_on(duplication, "--production-duplication");
-        }
-        ProductionRule::ConfigOnly => {
-            inputs.production = flag_on(
-                coverage_analyze_production(cli.command.as_ref()),
+    if route.production == ProductionRule::Full {
+        inputs.production = if cli.no_production {
+            Some(given(false, "--no-production"))
+        } else {
+            flag_on(
+                cli.production || coverage_analyze_production(cli.command.as_ref()),
                 "--production",
-            );
-        }
+            )
+        };
+        let [dead_code, health, duplication] = per_analysis_flags(cli);
+        inputs.production_dead_code = flag_on(dead_code, "--production-dead-code");
+        inputs.production_health = flag_on(health, "--production-health");
+        inputs.production_duplication = flag_on(duplication, "--production-duplication");
     }
     // `project info --affected-tests` reads the test files, which production mode
     // removes, so the listing always analyzes the whole project.

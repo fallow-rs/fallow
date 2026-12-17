@@ -153,7 +153,7 @@ fn audit_baselines(
             run.root().value(),
             "--duplication-baseline",
             fallow_config::PlannedAnalysis::Duplication,
-            crate::report::notices::InertReason::OffByConfig("duplication.enabled"),
+            "duplication.enabled",
             output,
             dispatch.quiet,
         );

@@ -49,15 +49,6 @@ const fn note_kind(kind: &WorkspaceDiagnosticKind) -> bool {
         )
 }
 
-/// The reason of an inert flag.
-#[derive(Debug, Clone, Copy)]
-pub enum InertReason {
-    /// The config key turns the analysis off.
-    OffByConfig(&'static str),
-    /// The command does not read the flag.
-    NotReadByCommand,
-}
-
 /// Record that `flag` had no effect on `analysis` of the run at `root`: the
 /// notice goes into the workspace diagnostics of the root, which every
 /// analysis of the run folds into its output, and prints as a note.
@@ -65,22 +56,18 @@ pub fn record_inert_flag(
     root: &Path,
     flag: &str,
     analysis: PlannedAnalysis,
-    reason: InertReason,
+    config_key: &str,
     output: OutputFormat,
     quiet: bool,
 ) {
-    let (reason, key) = match reason {
-        InertReason::OffByConfig(key) => ("off-by-config", Some(key.to_owned())),
-        InertReason::NotReadByCommand => ("not-read-by-command", None),
-    };
     let notice = WorkspaceDiagnostic::new(
         root,
         root.to_path_buf(),
         WorkspaceDiagnosticKind::InertFlag {
             flag: flag.to_owned(),
             analysis: analysis.wire_name().to_owned(),
-            reason: reason.to_owned(),
-            key,
+            reason: "off-by-config".to_owned(),
+            key: Some(config_key.to_owned()),
         },
     )
     .into_root_relative(root);

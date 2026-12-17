@@ -33,6 +33,39 @@ fn vitest_project() -> tempfile::TempDir {
     dir
 }
 
+#[test]
+fn mutation_test_run_production_precedence() {
+    let project = vitest_project();
+    super::command_production_rule_tests::production_cases(
+        project.path(),
+        |mut cmd, production| {
+            cmd.args([
+                "mutation",
+                "test-run",
+                "--all",
+                "--",
+                "sh",
+                "-c",
+                r#"printf %s "$FALLOW_MUTATION_TEST_RUN""#,
+            ]);
+            let output = crate::common::execute_command(cmd);
+            assert_eq!(output.code, 0, "{}", output.stderr);
+            if production {
+                assert!(output.stdout.is_empty(), "{}", output.stdout);
+                assert!(
+                    output.stderr.contains("no covered mutant"),
+                    "{}",
+                    output.stderr
+                );
+            } else {
+                let plan: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&output.stdout).expect("plan")).expect("json");
+                assert!(plan["path_map"].get("src/add.js").is_some(), "{plan}");
+            }
+        },
+    );
+}
+
 /// Runs the wrapper in `root` with a shell command that prints the plan
 /// variable and exits with `code`.
 fn test_run(root: &Path, scope: &[&str], code: u8) -> CommandOutput {

@@ -291,25 +291,62 @@ production_rows! {
     env_policy_production_mcp_combined: Mcp, Combined, true;
     env_policy_production_cli_list: Cli, List, true;
     env_policy_production_mcp_flags: Mcp, Flags, true;
-    env_policy_production_cli_trace_dependency: Cli, TraceDependency, true;
-    env_policy_production_mcp_trace_dependency: Mcp, TraceDependency, true;
     env_policy_production_cli_baselines_prune: Cli, BaselinesPrune, true;
-    env_policy_production_cli_trace_path: Cli, TracePath, false;
-    env_policy_production_mcp_trace_path: Mcp, TracePath, false;
-    env_policy_production_mcp_trace_error: Mcp, TraceError, false;
-    env_policy_production_cli_trace_chain: Cli, TraceChain, false;
-    env_policy_production_mcp_trace_chain: Mcp, TraceChain, true;
     env_policy_production_cli_security: Cli, Security, false;
     env_policy_production_cli_inspect: Cli, Inspect, true;
     env_policy_production_mcp_inspect: Mcp, Inspect, false;
-    env_policy_production_cli_coverage_analyze: Cli, CoverageAnalyze, false;
-    env_policy_production_cli_coverage_upload: Cli, CoverageUpload, false;
     env_policy_production_cli_doctor: Cli, Doctor, false;
     env_policy_production_mcp_decision_surface: Mcp, DecisionSurface, false;
-    env_policy_production_mcp_mutation: Mcp, Mutation, false;
     env_policy_production_lsp_editor: Lsp, Editor, false;
     env_policy_production_api_combined: Api, Combined, false;
     env_policy_production_node_combined: Node, Combined, false;
+}
+
+#[test]
+fn production_precedence_on_dead_code_commands() {
+    use CommandKind as Kind;
+    for config in [false, true] {
+        let file = format!(r#"{{"production":{config}}}"#);
+        let (_dir, root) = project(&[(".fallowrc.json", &file)]);
+        for (command, surface) in [
+            (Kind::TraceChain, Surface::Cli),
+            (Kind::TracePath, Surface::Cli),
+            (Kind::TraceError, Surface::Cli),
+            (Kind::TraceDependency, Surface::Cli),
+            (Kind::CoverageAnalyze, Surface::Cli),
+            (Kind::CoverageUpload, Surface::Cli),
+            (Kind::RulePack, Surface::Cli),
+            (Kind::PluginCheck, Surface::Cli),
+            (Kind::Mutation, Surface::Cli),
+            (Kind::TraceChain, Surface::Mcp),
+            (Kind::TracePath, Surface::Mcp),
+            (Kind::TraceError, Surface::Mcp),
+            (Kind::TraceDependency, Surface::Mcp),
+            (Kind::CoverageAnalyze, Surface::Mcp),
+            (Kind::Mutation, Surface::Mcp),
+        ] {
+            for variable in [None, Some(false), Some(true)] {
+                let pairs = variable.map(|on| ("FALLOW_PRODUCTION", if on { "1" } else { "0" }));
+                let env = EnvSnapshot::from_pairs(pairs.as_slice(), Some(&root));
+                let mut input = inputs(
+                    &root,
+                    surface,
+                    env,
+                    command,
+                    SelectionInput::Single(PlannedAnalysis::DeadCode),
+                );
+                for option in [None, Some(false), Some(true)] {
+                    input.production = option.map(given);
+                    let run = resolve_run(&input).expect("run resolves");
+                    assert_eq!(
+                        dead_code_config(&run).production(),
+                        option.or(variable).unwrap_or(config),
+                        "{surface:?} {command:?} option={option:?} env={variable:?} config={config}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// A run of `command` on `surface` with one variable set.

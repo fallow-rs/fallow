@@ -467,11 +467,9 @@ const TEST_ONLY_BODY: &str = r#"{
   }
 }"#;
 
-/// Without `--production`, the config decides the production mode, as in
-/// `fallow dead-code`. Production mode drops the test file, so the evidence
-/// says that only a test references the function.
+/// Only the production analysis needs the full-tree comparison to find the test caller.
 #[test]
-fn coverage_analyze_reads_production_from_the_config() {
+fn coverage_analyze_production_precedence() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -495,30 +493,25 @@ fn coverage_analyze_reads_production_from_the_config() {
         "import { handler } from './helpers';\n\nexport const main = (input: string) => handler(input);\n",
     )
     .unwrap();
-    std::fs::write(root.join(".fallowrc.json"), r#"{"production": true}"#).unwrap();
     crate::common::git(root, &["init", "-q"]);
-    let (endpoint, _request, handle) = serve_once(TEST_ONLY_BODY);
-    let output = std::process::Command::new(fallow_bin())
-        .args(["coverage", "analyze", "--cloud", "--repo", "acme/web"])
-        .args(["--api-endpoint", &endpoint, "--format", "json", "--quiet"])
-        .arg("--root")
-        .arg(root)
-        .env("NO_COLOR", "1")
-        .env("RUST_LOG", "")
-        .env("FALLOW_API_KEY", "fallow_live_test")
-        .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE")
-        .env_remove("FALLOW_PRODUCTION")
-        .output()
-        .expect("run fallow");
-    handle.join().expect("server joins");
-    let command_output = crate::common::CommandOutput::from_process(output);
-    assert_eq!(command_output.code, 0, "stderr={}", command_output.stderr);
-    let json = crate::common::parse_analysis(&command_output);
-    assert_eq!(
-        json.pointer("/runtime_coverage/findings/0/evidence/test_only_reference"),
-        Some(&serde_json::json!(true)),
-        "{json}"
-    );
+    super::command_production_rule_tests::production_cases(root, |mut cmd, production| {
+        let (endpoint, _request, handle) = serve_once(TEST_ONLY_BODY);
+        cmd.args(["coverage", "analyze", "--cloud", "--repo", "acme/web"])
+            .args(["--api-endpoint", &endpoint, "--format", "json", "--quiet"])
+            .env("FALLOW_API_KEY", "fallow_live_test")
+            .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE");
+        let output = crate::common::execute_command(cmd);
+        assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+        handle.join().expect("server joins");
+        let json = crate::common::parse_analysis(&output);
+        let finding = &json["runtime_coverage"]["findings"][0];
+        assert_eq!(finding["function"], "resetForTests", "{json}");
+        assert_eq!(
+            finding["evidence"]["test_only_reference"],
+            serde_json::json!(production.then_some(true)),
+            "{json}"
+        );
+    });
 }
 
 /// `--output-file` writes the report of `coverage analyze` to the file, for
