@@ -214,6 +214,7 @@ pub(super) fn load_config_file_with_options(
     if load_options.allow_remote_extends && load_options.remote_fetcher.is_none() {
         load_options = load_options.with_remote_fetcher(Arc::new(HttpRemoteExtendsFetcher));
     }
+    load_options.analysis_root = Some(root.to_owned());
     let file = load_config_file_unchecked(root, config_path, load_options)?;
     file.config.record_outside_values(root);
     if let Err(errors) = file.config.check_file_path_keys_inside(root) {

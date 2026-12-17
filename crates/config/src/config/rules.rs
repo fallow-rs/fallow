@@ -1851,6 +1851,9 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
 /// alias, a boundary code, or a v4 security rule code or group.
 #[must_use]
 pub fn is_known_rule_name(name: &str) -> bool {
+    if super::rule_keys::V4_ONLY.contains(&name) {
+        return true;
+    }
     KNOWN_RULE_NAMES.contains(&name) || is_v4_security_rule_name(name)
 }
 

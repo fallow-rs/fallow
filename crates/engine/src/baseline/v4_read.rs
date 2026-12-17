@@ -253,6 +253,8 @@ fn shorten_fingerprints(section: &mut Map<String, Value>) {
 /// A v4 health section keeps only the counts per function. A v3 run in count
 /// mode compares counts per file, so add their sum for each file.
 fn restore_health_counts(section: &mut Map<String, Value>) {
+    // Version 3 uses the saved counts and does not apply version 4 anchor budgets.
+    section.remove("anchors");
     section.insert("file_lines_categories".into(), true.into());
     if section.contains_key("finding_counts") {
         return;
@@ -308,7 +310,7 @@ mod tests {
                     "stale-suppression:a.ts:comment:coverage-gaps:file",
                     "stale-suppression:a.ts:comment:unused-export:file"]},
             "health":{"settings":{"mode":"identity","production":false,"type_aware":false,
-                "thresholds":{}},"identity_finding_counts":{
+                "thresholds":{}},"anchors":[],"identity_finding_counts":{
                     "a.ts\u{0}run":{"complexity_high":{"count":2}},
                     "a.ts\u{0}stop":{"complexity_high":{"count":1},"file_lines_high":{"count":1}}},
                 "target_keys":[]},
@@ -326,6 +328,7 @@ mod tests {
         );
         let health = view(&file, BaselineKind::Health);
         assert_eq!(health["kind"], "health");
+        assert!(health.get("anchors").is_none());
         assert_eq!(health["file_lines_categories"], true);
         assert_eq!(
             health["finding_counts"],

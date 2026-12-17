@@ -1,0 +1,19 @@
+{
+  "files": {
+    ".fallowrc.json": "{\"duplicates\":{\"ignoredClones\":42}}\n"
+  },
+  "default": {
+    "exit": 2,
+    "output": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
+      "error": true,
+      "message": "Invalid duplication.ignoredClones: invalid type: integer `42`, expected a sequence",
+      "exit_code": 2
+    }
+  }
+}

@@ -182,9 +182,12 @@ pub(super) fn audit_css_enabled(
 pub(super) fn audit_fail_on_warnings(
     config: &fallow_config::AuditConfig,
     args: &AuditDispatchArgs,
+    fail_on_findings: bool,
 ) -> audit::FailOnWarnings {
     if args.no_fail_on_warnings {
         audit::FailOnWarnings::Off
+    } else if fail_on_findings {
+        audit::FailOnWarnings::FindingsFlag
     } else if args.fail_on_warnings {
         audit::FailOnWarnings::Flag
     } else if config.fail_on_warnings == Some(true) {

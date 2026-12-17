@@ -9,6 +9,8 @@ use super::FallowConfig;
 
 #[path = "parsing_extends.rs"]
 pub(super) mod extends_entry;
+#[path = "migration_input.rs"]
+mod migration_input;
 #[cfg(test)]
 use extends_entry::MAX_EXTENDS_ENTRIES;
 use extends_entry::{
@@ -54,6 +56,8 @@ pub trait RemoteExtendsFetcher: Send + Sync + std::fmt::Debug {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ConfigLoadOptions {
+    /// Analysis root for warnings about paths in ancestor configs.
+    pub analysis_root: Option<PathBuf>,
     /// Permit `https://` entries in the config inheritance graph.
     pub allow_remote_extends: bool,
     /// The time limit of the fetch of one remote `extends` entry. The host
@@ -71,6 +75,7 @@ impl ConfigLoadOptions {
     pub const fn new(allow_remote_extends: bool) -> Self {
         Self {
             allow_remote_extends,
+            analysis_root: None,
             remote_fetcher: None,
             extends_timeout: Duration::from_secs(DEFAULT_URL_TIMEOUT_SECS),
         }
@@ -1306,65 +1311,12 @@ impl FallowConfig {
     ) -> Result<Self, miette::Report> {
         let mut resolver = ExtendsResolver::new(options);
         let merged = resolver.resolve_local(path, 0)?;
+        super::path_base::warn_narrow_root(
+            resolver.options.analysis_root.as_deref(),
+            path,
+            &merged,
+        );
         Self::from_merged(path, merged, &resolver.local_values)
-    }
-
-    /// Return the merged keys before typed deserialization for config upgrades.
-    /// Keep authored rule aliases and mode names that the current binary cannot load.
-    ///
-    /// # Errors
-    ///
-    /// Refuse remote and outside sources. A migration can write settings from
-    /// the merged document to disk, so each source must be in the project.
-    /// Also refuse an extended config for which `needs_upgrade` is true: the
-    /// migration of the child does not edit that file. An extended config in
-    /// `node_modules` belongs to a package, so its path is returned instead.
-    pub fn migration_input(
-        root: &Path,
-        path: &Path,
-        needs_upgrade: &dyn Fn(&serde_json::Value) -> bool,
-    ) -> Result<(serde_json::Value, Vec<std::path::PathBuf>), miette::Report> {
-        let mut packages = Vec::new();
-        let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(false));
-        let merged = resolver.resolve_local(path, 0)?;
-        for source in resolver.local_values.iter().skip(1) {
-            if !source.path.starts_with(root) {
-                return Err(miette::miette!(
-                    "Cannot migrate a config with an extends source outside the project"
-                ));
-            }
-            let value = &source.value;
-            let threshold = value["duplicates"]["threshold"].as_f64();
-            if threshold == Some(0.0)
-                || (threshold.is_some() && merged["duplicates"]["threshold"].as_f64() == Some(0.0))
-            {
-                return Err(miette::miette!(
-                    "Remove the inherited duplicates.threshold before migrating a disabled v3 gate"
-                ));
-            }
-            super::rule_keys::check_migration_security_inheritance(
-                &resolver.local_values,
-                source,
-                &merged,
-            )?;
-            let old_paths = ["deadCodeBaseline", "healthBaseline", "dupesBaseline"]
-                .iter()
-                .any(|key| value["audit"].get(key).is_some());
-            let package = source
-                .path
-                .components()
-                .any(|part| part.as_os_str() == "node_modules");
-            let needs_upgrade = needs_upgrade(source.authored());
-            if package && !old_paths && value.get("regression").is_none() && needs_upgrade {
-                packages.push(source.path.clone());
-            } else if old_paths || value.get("regression").is_some() || needs_upgrade {
-                return Err(miette::miette!(
-                    "Migrate the extended config {} first with fallow migrate v4 --config <path>",
-                    source.path.display()
-                ));
-            }
-        }
-        Ok((merged, packages))
     }
 
     /// The local files that a load of the config file at `path` reads.
@@ -1428,6 +1380,7 @@ impl FallowConfig {
                 rules.contains_key("private-type-leaks") || rules.contains_key("private-type-leak")
             });
         let mut merged = merged;
+        super::v4_names::ignore_v4_settings(&mut merged, true);
         super::v4_names::accept_v4_duplication_mode(&mut merged);
         let mut config: Self = serde_json::from_value(merged.clone()).map_err(|e| {
             if outside {

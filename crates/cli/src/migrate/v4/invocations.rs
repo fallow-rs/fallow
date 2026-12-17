@@ -4,6 +4,8 @@
 //! it maps one command line, one Action input or one GitLab variable to its
 //! new form. `invocation_files.rs` applies it to project files.
 
+use super::paths;
+
 /// A v3 rule flag (without `--`) and the v4 rule names that select the same
 /// findings. A dead-code flag of an architecture rule has `architecture` set:
 /// v4 `dead-code` takes no architecture rule.
@@ -193,6 +195,8 @@ pub fn analysis_list(list: &str) -> String {
 pub struct Rewrite {
     /// The new text, or `None` when nothing changed.
     pub text: Option<String>,
+    /// Changes to the verdict of a migrated command.
+    pub notices: Vec<String>,
     /// The Fallow invocations that the rewrite had to leave unchanged.
     pub skipped: Vec<String>,
 }
@@ -327,11 +331,13 @@ const SUBCOMMANDS: &[&str] = &[
     "security",
     "flags",
     "explain",
-    "list",
+    "setup",
+    "config",
+    "project",
+    "help",
     "watch",
     "init",
     "migrate",
-    "baselines",
 ];
 
 /// One text change: replace `start..end` with `text`.
@@ -349,7 +355,7 @@ fn invocation_text<'a>(line: &'a str, tokens: &[Token<'_>]) -> &'a str {
 fn selects(tokens: &[Token<'_>]) -> bool {
     tokens
         .iter()
-        .find(|token| SUBCOMMANDS.contains(&token.text))
+        .find(|token| is_command(token.text))
         .is_none_or(|token| {
             Command::parse(token.text).is_some() || ANALYSIS_COMMANDS.contains(&token.text)
         })
@@ -368,39 +374,417 @@ fn options_part<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
     &tokens[..end]
 }
 
+/// The literal root and optional config of each Fallow command.
+pub(super) fn project_paths(script: &str) -> Vec<(String, Option<String>)> {
+    let script = script.replace("\\\r\n", "").replace("\\\n", "");
+    let mut paths = Vec::new();
+    for tokens in script.lines().flat_map(commands) {
+        let Some(start) = tokens.iter().position(|token| is_fallow(token.text)) else {
+            continue;
+        };
+        if !command_position(&tokens[..start]) {
+            continue;
+        }
+        let mut words = options_part(&tokens[start + 1..]).iter().map(|t| t.text);
+        let mut root = None;
+        let mut config = None;
+        while let Some(word) = words.next() {
+            let (flag, value) = word.split_once('=').map_or_else(
+                || {
+                    (
+                        word,
+                        if takes_value(word) {
+                            words.next()
+                        } else {
+                            None
+                        },
+                    )
+                },
+                |(key, value)| (key, Some(value)),
+            );
+            let value = value.map(|s| s.trim_matches(['\'', '"']).to_owned());
+            match flag {
+                "--root" => root = value,
+                "--config" => config = value,
+                _ => {}
+            }
+        }
+        paths.push((root.unwrap_or_else(|| ".".into()), config));
+    }
+    paths
+}
+
+fn requests(script: &str, selected: impl Fn(&[Token<'_>]) -> bool) -> bool {
+    let script = script.replace("\\\r\n", "").replace("\\\n", "");
+    script.lines().any(|line| {
+        commands(line).into_iter().any(|tokens| {
+            let Some(start) = tokens.iter().position(|token| is_fallow(token.text)) else {
+                return false;
+            };
+            if !command_position(&tokens[..start]) {
+                return false;
+            }
+            selected(options_part(&tokens[start + 1..]))
+        })
+    })
+}
+
+pub(super) fn selects_coverage(script: &str) -> bool {
+    script.contains("--coverage-gaps")
+        && requests(script, |args| {
+            args.iter().any(|token| token.text == "--coverage-gaps")
+        })
+}
+
+/// Recognize a literal selection, including a script already using v4 flags.
+pub(super) fn selects_private_leak(script: &str) -> bool {
+    script.contains("private-type-leak")
+        && requests(script, |args| {
+            args.iter().enumerate().any(|(i, token)| {
+                let item = token.text;
+                if item == "--private-type-leaks" {
+                    return true;
+                }
+                let value = if item == "--only-rules" {
+                    args.get(i + 1).map(|next| next.text)
+                } else {
+                    item.strip_prefix("--only-rules=")
+                };
+                value.is_some_and(private_leak_list)
+            })
+        })
+}
+
+pub(super) fn private_leak_list(value: &str) -> bool {
+    value
+        .trim_matches(['\'', '"'])
+        .split(',')
+        .any(|name| matches!(name.trim(), "private-type-leak" | "private-type-leaks"))
+}
+
 /// The changes for one Fallow invocation in `tokens` after the launcher.
-fn invocation_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
+fn invocation_changes(
+    line: &str,
+    tokens: &[Token<'_>],
+    preserve: bool,
+) -> Result<Vec<Change>, String> {
     let tokens = options_part(tokens);
-    let mut changes = renamed_names(tokens);
-    changes.extend(selection_changes(line, tokens)?);
+    let mut changes = renamed_names(line, tokens, preserve)?;
+    for change in selection_changes(line, tokens)? {
+        // A selected architecture rule can change the target of `check`.
+        changes.retain(|edit| edit.0 != change.0);
+        changes.push(change);
+    }
     Ok(changes)
 }
 
-/// The renames that do not depend on the command: `--fail-on-issues`
-/// becomes `--fail-on-findings`, and the subcommand `dupes` becomes
-/// `duplication`.
-fn renamed_names(tokens: &[Token<'_>]) -> Vec<Change> {
-    let mut changes = Vec::new();
-    let subcommand = first_subcommand(tokens);
+fn migrate_agent_harness(tokens: &[Token<'_>], changes: &mut Vec<Change>) -> Result<(), String> {
+    let Some(mut index) = first_subcommand(tokens) else {
+        return Ok(());
+    };
+    if tokens[index].text == "setup" {
+        let Some(child) = first_word(&tokens[index + 1..]) else {
+            return Ok(());
+        };
+        index += child + 1;
+    }
+    if tokens[index].text != "agent" {
+        return Ok(());
+    }
+    let tail = &tokens[index + 1..];
+    let Some(action) = first_word(tail) else {
+        return Ok(());
+    };
+    if !matches!(tail[action].text, "install" | "uninstall") {
+        return Ok(());
+    }
+    let mut args = tail[action + 1..].iter();
+    while let Some(token) = args.next() {
+        let (end, value) = if token.text == "--harness" {
+            let Some(next) = args.next() else { break };
+            (next.end, next.text)
+        } else if let Some(value) = token.text.strip_prefix("--harness=") {
+            (token.end, value)
+        } else {
+            continue;
+        };
+        if value.contains(['$', '%', '`', '{', '*', '?']) {
+            return Err(
+                "uses a variable or dynamic `--harness` value. Replace `cursor` with `grok`"
+                    .to_owned(),
+            );
+        }
+        let mut start = end - value.len();
+        for part in value.split(',') {
+            let name = part.trim_matches(['\'', '"']);
+            if name == "cursor" {
+                let offset = start + part.find(name).unwrap_or_default();
+                changes.push((offset, offset + name.len(), "grok".to_owned()));
+            }
+            start += part.len() + 1;
+        }
+    }
+    Ok(())
+}
+
+fn is_command(word: &str) -> bool {
+    SUBCOMMANDS.contains(&word) || paths::lookup(word).is_some()
+}
+
+fn unsupported_decision_option<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
+    let mut args = tokens.iter();
+    while let Some(arg) = args.next() {
+        let flag = arg.text.split('=').next().unwrap_or_default();
+        if flag != "--summary" && !paths::decision_option(flag) {
+            return Some(arg.text);
+        }
+        if takes_value(arg.text) || arg.text == "--max-decisions" {
+            args.next();
+        }
+    }
+    None
+}
+
+fn is_audit(tokens: &[Token<'_>]) -> bool {
+    first_subcommand(tokens).is_some_and(|index| tokens[index].text == "audit")
+}
+
+fn explicit_audit_policy(tokens: &[Token<'_>]) -> Option<bool> {
+    tokens.iter().find_map(|token| match token.text {
+        "--fail-on-warnings" | "--fail-on-findings" => Some(true),
+        "--no-fail-on-warnings" | "--no-fail-on-findings" => Some(false),
+        _ => None,
+    })
+}
+
+/// An explicit format takes precedence over the SARIF default of `--ci`.
+fn ci_output_flags(tokens: &[Token<'_>]) -> &'static str {
+    let format = tokens.iter().any(|token| {
+        token.text == "--format"
+            || token.text.starts_with("--format=")
+            || token.text.starts_with("-f")
+    });
+    let quiet = tokens
+        .iter()
+        .any(|token| matches!(token.text, "-q" | "--quiet"));
+    match (format, quiet) {
+        (false, false) => "--format sarif --quiet",
+        (false, true) => "--format sarif",
+        (true, false) => "--quiet",
+        (true, true) => "",
+    }
+}
+
+pub(super) const SUMMARY_NOTE: &str = "Check the output format. With `--summary`, v4 exits 2 for formats other than human and JSON, including SARIF, CodeClimate, GitHub annotations, GitHub summary and review formats. Keep the flag for security in human or JSON output and for other human analyses except flags and audit";
+
+/// An explicit format overrides the SARIF default of `--ci`.
+fn summary_format<'a>(tokens: &[Token<'a>]) -> &'a str {
+    let mut format = None;
     for (index, token) in tokens.iter().enumerate() {
-        if let Some(rest) = token.text.strip_prefix("--fail-on-issues")
-            && (rest.is_empty() || rest.starts_with('='))
+        let word = token.text;
+        if matches!(word, "--format" | "--output" | "-f") {
+            format = tokens.get(index + 1).map(|token| token.text);
+        } else if let Some(value) = word
+            .strip_prefix("--format=")
+            .or_else(|| word.strip_prefix("--output="))
+            .or_else(|| word.strip_prefix("-f"))
         {
-            changes.push((token.start, token.end, format!("--fail-on-findings{rest}")));
-        } else if Some(index) == subcommand && token.text == "dupes" {
-            changes.push((token.start, token.end, "duplication".to_owned()));
+            format = Some(value.trim_start_matches('='));
+        }
+    }
+    if let Some(value) = format {
+        value.trim_matches(['\'', '"'])
+    } else if tokens.iter().any(|token| token.text == "--ci") {
+        "sarif"
+    } else {
+        "human"
+    }
+}
+
+enum SummaryAction {
+    Keep,
+    Remove,
+    Mixed,
+}
+
+/// Keep the option only where 3.59 returned counts.
+fn summary_action(tokens: &[Token<'_>]) -> SummaryAction {
+    if !tokens.iter().any(|token| token.text == "--summary") {
+        return SummaryAction::Keep;
+    }
+    let command = first_word(tokens).map(|i| tokens[i].text);
+    let grouped = tokens
+        .iter()
+        .any(|token| token.text == "--group-by" || token.text.starts_with("--group-by="));
+    match (command, summary_format(tokens)) {
+        (Some("security"), "human" | "json") | (Some("health"), "human") => SummaryAction::Keep,
+        (None, "human") if grouped => SummaryAction::Mixed,
+        (
+            None | Some("dead-code" | "check" | "architecture" | "dupes" | "duplication"),
+            "human",
+        ) if !grouped => SummaryAction::Keep,
+        _ => SummaryAction::Remove,
+    }
+}
+
+fn summary_changes(line: &str, tokens: &[Token<'_>]) -> Vec<Change> {
+    if !matches!(summary_action(tokens), SummaryAction::Remove) {
+        return Vec::new();
+    }
+    tokens
+        .iter()
+        .filter(|token| token.text == "--summary")
+        .map(|token| {
+            (
+                line[..token.start].trim_end().len(),
+                token.end,
+                String::new(),
+            )
+        })
+        .collect()
+}
+
+/// Remove only the summary option. The wrapper handles the other options.
+pub(super) fn wrapper_summary_args(command: &str, args: &str) -> String {
+    let prefix = format!("{command} --format json");
+    let line = format!("{prefix} {args}");
+    let mut text = line.clone();
+    if let Some(words) = commands(&line).first() {
+        for (start, end, _) in summary_changes(&line, options_part(words))
+            .into_iter()
+            .rev()
+        {
+            text.replace_range(start..end, "");
+        }
+    }
+    text[prefix.len()..].trim_start().to_owned()
+}
+
+fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change> {
+    let audit = is_audit(tokens);
+    let policy = explicit_audit_policy(tokens);
+    // Version 3.59 keeps the v3 verdict for `--ci`. Pin the warning policy
+    // once, even if the command also contains `--fail-on-issues`.
+    let drop_issues =
+        audit && (preserve || policy.is_some() || tokens.iter().any(|token| token.text == "--ci"));
+    let mut changes = summary_changes(line, tokens);
+    for token in tokens {
+        let (flag, rest) = token
+            .text
+            .split_at(token.text.find('=').unwrap_or(token.text.len()));
+        let replacement = match flag {
+            "--fail-on-issues" if drop_issues => "",
+            "--ci" if audit && (preserve || policy == Some(false)) => ci_output_flags(tokens),
+            "--ci" if audit && policy.is_none() => "--ci --fail-on-findings",
+            "--fail-on-issues" => "--fail-on-findings",
+            "--fail-on-warnings" if audit => "--fail-on-findings",
+            "--no-fail-on-warnings" if audit => "--no-fail-on-findings",
+            _ => continue,
+        };
+        if replacement.is_empty() {
+            changes.push((
+                line[..token.start].trim_end().len(),
+                token.end,
+                String::new(),
+            ));
+        } else {
+            changes.push((token.start, token.end, format!("{replacement}{rest}")));
         }
     }
     changes
 }
 
+/// Locate the first command before looking for section flags. A file named
+/// like a command after a different command must stay a file.
+fn renamed_names(line: &str, tokens: &[Token<'_>], preserve: bool) -> Result<Vec<Change>, String> {
+    let mut changes = renamed_flags(line, tokens, preserve);
+    let Some(mut index) = first_subcommand(tokens) else {
+        return Ok(changes);
+    };
+    let help = tokens[index].text == "help";
+    index += usize::from(help);
+    let Some(token) = tokens.get(index) else {
+        return Ok(changes);
+    };
+    let Some(row) = paths::lookup(token.text) else {
+        return Ok(changes);
+    };
+    let tail = &tokens[index + 1..];
+    if row.kind == paths::Kind::PathToFlag {
+        let prefix = &tokens[..index - usize::from(help)];
+        if let Some(arg) =
+            unsupported_decision_option(prefix).or_else(|| unsupported_decision_option(tail))
+        {
+            return Err(format!(
+                "Replace `fallow {}` by hand. Check `{arg}` before you use `fallow {}`.",
+                invocation_text(line, tokens),
+                row.new
+            ));
+        }
+    }
+    let child = first_word(tail).map(|pos| tail[pos].text);
+    if paths::preserved(row, child) || (help && token.text == "config") {
+        return Ok(changes);
+    }
+    let args: Vec<_> = tail.iter().map(|arg| arg.text).collect();
+    let views = paths::views(row, &args);
+    if !row.rewrite || views.len() > 1 {
+        let prefix = tokens[..index].iter().map(|t| t.text);
+        let commands = views
+            .iter()
+            .map(|view| {
+                let suffix = args
+                    .iter()
+                    .copied()
+                    .filter(|arg| paths::keep_argument(view, arg));
+                let words = prefix
+                    .clone()
+                    .chain([view.new])
+                    .chain(suffix)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("`fallow {words}`")
+            })
+            .collect::<Vec<_>>()
+            .join(" and ");
+        return Err(format!(
+            "Replace `fallow {}` by hand. {}",
+            invocation_text(line, tokens),
+            row.advice(&commands)
+        ));
+    }
+    if let Some(pos) = first_word(tail)
+        && let Some(new) = row.child(tail[pos].text)
+        && new != tail[pos].text
+    {
+        changes.push((tail[pos].start, tail[pos].end, new.to_owned()));
+    }
+    let view = views[0];
+    if view.kind == paths::Kind::FlagToPath {
+        for arg in tail.iter().filter(|arg| paths::section(arg.text).is_some()) {
+            changes.push((line[..arg.start].trim_end().len(), arg.end, String::new()));
+        }
+    }
+    let target = if help {
+        view.new.split(" --").next().unwrap_or(view.new)
+    } else {
+        view.new
+    };
+    changes.push((token.start, token.end, target.to_owned()));
+    Ok(changes)
+}
+
 /// The index of the subcommand. A subcommand name right after `--only` or
 /// `--skip` is an analysis.
 fn first_subcommand(tokens: &[Token<'_>]) -> Option<usize> {
+    first_word(tokens).filter(|index| is_command(tokens[*index].text))
+}
+
+fn first_word(tokens: &[Token<'_>]) -> Option<usize> {
     let mut index = 0;
     while index < tokens.len() {
         let text = tokens[index].text;
-        if SUBCOMMANDS.contains(&text) {
+        if !text.starts_with('-') {
             return Some(index);
         }
         // The word after an option that takes a value is that value, as in
@@ -440,7 +824,51 @@ fn takes_value(word: &str) -> bool {
             })
             .collect()
     });
-    options.iter().any(|known| known == word)
+    if word.starts_with("--") {
+        return options.iter().any(|known| known == word);
+    }
+    let mut shorts = word.chars().skip(1);
+    while let Some(short) = shorts.next() {
+        if options.iter().any(|option| {
+            option
+                .strip_prefix('-')
+                .is_some_and(|s| s.starts_with(short))
+        }) {
+            return shorts.next().is_none();
+        }
+    }
+    false
+}
+
+/// Keep the same path advice for invocations that contain shell variables.
+pub(super) fn path_hints(line: &str) -> Vec<String> {
+    let mut hints = Vec::new();
+    for tokens in commands(line) {
+        let Some(launcher) = tokens.iter().position(|token| is_fallow(token.text)) else {
+            continue;
+        };
+        let args = options_part(&tokens[launcher + 1..]);
+        let Some(index) = first_subcommand(args) else {
+            continue;
+        };
+        let Some(row) = paths::lookup(args[index].text) else {
+            continue;
+        };
+        let tail = &args[index + 1..];
+        let child = first_word(tail).map(|pos| tail[pos].text);
+        if paths::preserved(row, child) {
+            continue;
+        }
+        let words: Vec<_> = tail.iter().map(|arg| arg.text).collect();
+        for view in paths::views(row, &words) {
+            let suffix = child
+                .and_then(|name| view.child(name))
+                .map(|name| format!(" {name}"))
+                .unwrap_or_default();
+            hints.push(view.advice(&format!("`fallow {}{suffix}`", view.new)));
+        }
+    }
+    hints
 }
 
 /// The rule and analysis selection changes of one invocation.
@@ -538,15 +966,14 @@ fn analysis_option_changes(tokens: &[Token<'_>]) -> Vec<Change> {
 }
 
 /// Whether the command starts from a variable, as in `$FALLOW dead-code`,
-/// and the words after it are v3 selection flags that the rewrite would
-/// change for `fallow`.
-fn variable_launcher_with_old_flags(line: &str, tokens: &[Token<'_>]) -> bool {
+/// and the arguments need a manual check for the v4 migration.
+fn variable_launcher_with_old_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> bool {
     let Some(launcher) = tokens.iter().position(|token| token.text.starts_with('$')) else {
         return false;
     };
+    let args = options_part(&tokens[launcher + 1..]);
     command_position(&tokens[..launcher])
-        && invocation_changes(line, &tokens[launcher + 1..])
-            .is_ok_and(|changes| !changes.is_empty())
+        && invocation_changes(line, args, preserve).is_ok_and(|changes| !changes.is_empty())
 }
 
 /// Whether a package-manager call passes old Fallow flags after `--`, as in
@@ -573,10 +1000,52 @@ fn forwards_old_flags(tokens: &[Token<'_>]) -> bool {
     })
 }
 
-/// Rewrite each Fallow invocation in a shell command line.
+fn audit_notices(options: &[Token<'_>], preserve: bool, notices: &mut Vec<String>) {
+    if preserve || !is_audit(options) || explicit_audit_policy(options).is_some() {
+        return;
+    }
+    for arg in options {
+        if matches!(arg.text, "--ci" | "--fail-on-issues") {
+            notices.push(format!(
+                "The v3 audit ignored warning promotion from `{}`. The migrated command fails on counted warnings. Use --preserve-v3-defaults to keep the v3 verdict.",
+                arg.text
+            ));
+        }
+    }
+}
+
+/// Preview the default rewrite for one command.
 pub fn rewrite_command(line: &str) -> Rewrite {
+    rewrite_command_inner(line, false, false)
+}
+
+/// Rewrite each Fallow invocation for `fallow migrate v4`, including v4 health
+/// gate notes and `--preserve-v3-defaults` `--no-findings-gate` rewrites.
+pub(super) fn rewrite_command_for_migration(line: &str, preserve: bool) -> Rewrite {
+    rewrite_command_inner(line, true, preserve)
+}
+
+fn check_dynamic_values(
+    invocation: &str,
+    args: &[Token<'_>],
+    edits: &mut Result<Vec<Change>, String>,
+    variable: bool,
+) -> Result<(), String> {
+    if let Ok(changes) = edits {
+        migrate_agent_harness(options_part(args), changes)
+            .map_err(|reason| format!("`{invocation}` {reason}"))?;
+    }
+    let renames = edits.as_ref().map_or(true, |found| !found.is_empty());
+    if variable && (selects(args) || renames) {
+        return Err(variable_notice(invocation, args));
+    }
+    Ok(())
+}
+
+fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
     let mut skipped = Vec::new();
+    let mut notices = Vec::new();
     let continued = line.trim_end().ends_with('\\');
     for tokens in commands(line) {
         let invocation = invocation_text(line, &tokens);
@@ -587,9 +1056,9 @@ pub fn rewrite_command(line: &str) -> Rewrite {
             continue;
         }
         let Some(launcher) = tokens.iter().position(|token| is_fallow(token.text)) else {
-            if variable_launcher_with_old_flags(line, &tokens) {
+            if variable_launcher_with_old_flags(line, &tokens, preserve) {
                 skipped.push(format!(
-                    "`{invocation}` starts the command from a variable and uses v3 selection flags. Rewrite it by hand"
+                    "`{invocation}` starts the command from a variable. Check the flags by hand"
                 ));
             }
             continue;
@@ -602,36 +1071,81 @@ pub fn rewrite_command(line: &str) -> Rewrite {
             continue;
         }
         let variable = tokens.iter().any(|token| token.text.contains('$'));
-        let renames = invocation_changes(line, args).map_or(true, |found| !found.is_empty());
-        if variable && (selects(args) || renames) {
+        let starts_command = command_position(&tokens[..launcher]);
+        if starts_command {
+            audit_notices(options_part(args), preserve, &mut notices);
+        }
+        if starts_command && matches!(summary_action(options_part(args)), SummaryAction::Mixed) {
             skipped.push(format!(
-                "`{invocation}` uses a shell or workflow variable. Check its flags by hand"
+                "`{invocation}` mixes grouped findings for dead code with counts for health in 3.59. No single v4 command keeps both. Run the analyses separately or remove `--summary` to show all findings"
             ));
             continue;
         }
-        match invocation_changes(line, args) {
+        let mut edits = invocation_changes(line, args, preserve);
+        if let Err(note) = check_dynamic_values(invocation, args, &mut edits, variable) {
+            skipped.push(note);
+            continue;
+        }
+        match edits {
             Ok(found) if found.is_empty() => {}
-            Ok(_) if !command_position(&tokens[..launcher]) => skipped.push(format!(
+            Ok(_) if !starts_command => skipped.push(format!(
                 "`{invocation}` names fallow but does not start it. Check it by hand"
             )),
             Ok(found) => changes.extend(found),
             Err(reason) => skipped.push(reason),
         }
+        if include_health_gates && starts_command {
+            apply_health_gate_migration(args, variable, preserve, &mut changes, &mut skipped);
+        }
     }
+    Rewrite {
+        text: apply_command_changes(line, changes),
+        notices,
+        skipped,
+    }
+}
+
+fn apply_command_changes(line: &str, mut changes: Vec<Change>) -> Option<String> {
     if changes.is_empty() {
-        return Rewrite {
-            text: None,
-            skipped,
-        };
+        return None;
     }
     changes.sort_by_key(|change| std::cmp::Reverse(change.0));
     let mut text = line.to_owned();
     for (start, end, new) in changes {
         text.replace_range(start..end, &new);
     }
-    Rewrite {
-        text: Some(text),
-        skipped,
+    Some(text)
+}
+
+fn variable_notice(invocation: &str, args: &[Token<'_>]) -> String {
+    if matches!(summary_action(options_part(args)), SummaryAction::Remove) {
+        format!("`{invocation}` uses a variable. {SUMMARY_NOTE}")
+    } else {
+        format!("`{invocation}` uses a shell or workflow variable. Check its flags by hand")
+    }
+}
+
+fn apply_health_gate_migration(
+    args: &[Token<'_>],
+    variable: bool,
+    preserve: bool,
+    changes: &mut Vec<Change>,
+    skipped: &mut Vec<String>,
+) {
+    let opt_tokens = options_part(args);
+    let Some(sub_index) = first_subcommand(opt_tokens) else {
+        return;
+    };
+    let words: Vec<(&str, usize)> = opt_tokens
+        .iter()
+        .map(|token| (token.text, token.end))
+        .collect();
+    match super::health_gates::classify_cli_words(&words, sub_index, variable, preserve) {
+        super::health_gates::CliHealthAction::None => {}
+        super::health_gates::CliHealthAction::AddNoFindingsGate { insert_at } => {
+            changes.push((insert_at, insert_at, " --no-findings-gate".to_owned()));
+        }
+        super::health_gates::CliHealthAction::Note(note) => skipped.push(note),
     }
 }
 
@@ -700,6 +1214,7 @@ mod tests {
     #[test]
     fn variables_continuations_and_forwarded_flags_are_listed() {
         for line in [
+            "$FALLOW audit --ci",
             "fallow dead-code --unused-files $EXTRA",
             "fallow dead-code --unused-files \"$@\"",
             "npx fallow dead-code --unused-files --root ${{ inputs.root }}",
@@ -729,11 +1244,11 @@ mod tests {
         );
         assert_eq!(
             rewrite("fallow config --resolved --skip=dupes"),
-            "fallow config --resolved --skip-analyses=duplication"
+            "fallow config show --resolved --skip-analyses=duplication"
         );
         assert_eq!(
             rewrite("fallow baselines prune --only dupes"),
-            "fallow baselines prune --only-analyses duplication"
+            "fallow config baselines prune --only-analyses duplication"
         );
         for line in [
             "$FALLOW dead-code --unused-files",
@@ -742,6 +1257,62 @@ mod tests {
             let rewrite = rewrite_command(line);
             assert_eq!(rewrite.text, None, "{line}");
             assert_eq!(rewrite.skipped.len(), 1, "{line}");
+        }
+    }
+
+    #[test]
+    fn audit_ci_pins_the_verdict_once_on_both_versions() {
+        for (old, new) in [
+            ("fallow audit --ci", "fallow audit --ci --fail-on-findings"),
+            (
+                "fallow --ci audit --format json",
+                "fallow --ci --fail-on-findings audit --format json",
+            ),
+            (
+                "fallow audit --fail-on-issues --ci",
+                "fallow audit --ci --fail-on-findings",
+            ),
+            (
+                "fallow audit --ci --fail-on-warnings",
+                "fallow audit --ci --fail-on-findings",
+            ),
+            (
+                "fallow audit --ci --no-fail-on-warnings",
+                "fallow audit --format sarif --quiet --no-fail-on-findings",
+            ),
+        ] {
+            let first = super::rewrite_command_for_migration(old, false);
+            assert_eq!(first.text.as_deref(), Some(new));
+            assert_eq!(
+                super::rewrite_command_for_migration(new, false),
+                Rewrite::default()
+            );
+        }
+    }
+
+    #[test]
+    fn audit_preserves_explicit_format_quiet_and_warning_policy() {
+        for (old, new) in [
+            (
+                "fallow audit --ci --format json",
+                "fallow audit --quiet --format json",
+            ),
+            ("fallow audit --ci -q", "fallow audit --format sarif -q"),
+            (
+                "fallow --ci audit -fjson --quiet",
+                "fallow audit -fjson --quiet",
+            ),
+            (
+                "fallow audit --fail-on-issues --fail-on-warnings",
+                "fallow audit --fail-on-findings",
+            ),
+        ] {
+            assert_eq!(
+                super::rewrite_command_for_migration(old, true)
+                    .text
+                    .as_deref(),
+                Some(new)
+            );
         }
     }
 

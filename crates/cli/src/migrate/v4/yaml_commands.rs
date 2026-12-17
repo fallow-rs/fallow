@@ -12,25 +12,9 @@ pub(super) enum Found {
         end: usize,
     },
     /// A folded block (`>`) that joins several lines into one command.
-    Folded { line: usize },
+    Folded { line: usize, end: usize },
     /// A quoted value with an escape sequence.
     Escaped { line: usize },
-    /// A YAML anchor or alias as the value of a command key. A rewrite there
-    /// changes every place that shares it.
-    Shared { line: usize },
-}
-
-/// Keys whose nested lines are inputs, not commands.
-const INPUT_KEYS: &[&str] = &["with", "env", "variables", "inputs"];
-
-/// The first line after the nested lines of the key on line `index`.
-fn after_children(lines: &[String], index: usize) -> usize {
-    let indent = indent_of(&lines[index]);
-    let mut end = index + 1;
-    while end < lines.len() && (ignorable(&lines[end]) || indent_of(&lines[end]) > indent) {
-        end += 1;
-    }
-    end
 }
 
 fn indent_of(line: &str) -> usize {
@@ -117,7 +101,10 @@ fn block(
         .collect();
     if folded && content.len() > 1 {
         if content.iter().any(|index| lines[*index].contains("fallow")) {
-            found.push(Found::Folded { line: content[0] });
+            found.push(Found::Folded {
+                line: content[0],
+                end,
+            });
         }
         return end;
     }
@@ -148,61 +135,44 @@ fn value(lines: &[String], index: usize, at: usize, found: &mut Vec<Found>) -> u
 }
 
 /// Each command under one of `keys`.
-pub(super) fn command_spans(lines: &[String], keys: &[&str]) -> Vec<Found> {
+pub(super) fn command_spans(
+    lines: &[String],
+    keys: &[&str],
+    is_command: impl Fn(usize) -> bool,
+) -> Vec<Found> {
     let mut found = Vec::new();
     let mut index = 0;
     while index < lines.len() {
-        index = match key_value(&lines[index]) {
-            Some((key, at)) if keys.contains(&key) => command_key(lines, index, at, &mut found),
-            Some((key, at)) => other_key(lines, index, key, at),
-            None => index + 1,
+        let Some((key, at)) = key_value(&lines[index]) else {
+            index += 1;
+            continue;
         };
-    }
-    found
-}
-
-/// Skip text that is not a command: a block scalar such as `name: |`, and
-/// the inputs of a step or a job. Returns the next line to read.
-fn other_key(lines: &[String], index: usize, key: &str, at: usize) -> usize {
-    let rest = lines[index][at..].trim();
-    let block = rest.starts_with('|') || rest.starts_with('>');
-    if block || INPUT_KEYS.contains(&key) {
-        after_children(lines, index)
-    } else {
-        index + 1
-    }
-}
-
-/// Read the commands of a command key. Returns the next line to read.
-fn command_key(lines: &[String], index: usize, at: usize, found: &mut Vec<Found>) -> usize {
-    let rest = lines[index][at..].trim();
-    if rest.starts_with('&') || rest.starts_with('*') {
-        // Report the anchor that holds a Fallow command once, where it is
-        // defined. An alias only points at it.
-        let end = after_children(lines, index);
-        if rest.starts_with('&') && lines[index..end].iter().any(|line| line.contains("fallow")) {
-            found.push(Found::Shared { line: index });
-        }
-        return end;
-    }
-    if !(rest.is_empty() || rest.starts_with('#')) {
-        return value(lines, index, at, found);
-    }
-    // A list of commands. Its items may sit at the indent of the key.
-    let key_indent = indent_of(&lines[index]);
-    let mut index = index + 1;
-    while index < lines.len() {
-        let line = &lines[index];
-        if ignorable(line) {
+        if !keys.contains(&key) || !is_command(index) {
             index += 1;
             continue;
         }
-        if !line.trim_start().starts_with("- ") || indent_of(line) < key_indent {
-            break;
+        let rest = lines[index][at..].trim();
+        if !(rest.is_empty() || rest.starts_with('#')) {
+            index = value(lines, index, at, &mut found);
+            continue;
         }
-        index = value(lines, index, indent_of(line) + 2, found);
+        // A list of commands. Its items may sit at the indent of the key.
+        let key_indent = indent_of(&lines[index]);
+        index += 1;
+        while index < lines.len() {
+            let line = &lines[index];
+            if ignorable(line) {
+                index += 1;
+                continue;
+            }
+            let item = line.trim_start().starts_with("- ");
+            if !item || indent_of(line) < key_indent {
+                break;
+            }
+            index = value(lines, index, indent_of(line) + 2, &mut found);
+        }
     }
-    index
+    found
 }
 
 #[cfg(test)]
@@ -215,13 +185,12 @@ mod tests {
 
     fn texts(source: &str, keys: &[&str]) -> Vec<String> {
         let lines = lines(source);
-        command_spans(&lines, keys)
+        command_spans(&lines, keys, |_| true)
             .into_iter()
             .map(|found| match found {
                 Found::Command { line, start, end } => lines[line][start..end].to_owned(),
-                Found::Folded { line } => format!("folded {line}"),
+                Found::Folded { line, .. } => format!("folded {line}"),
                 Found::Escaped { line } => format!("escaped {line}"),
-                Found::Shared { line } => format!("shared {line}"),
             })
             .collect()
     }
@@ -251,28 +220,6 @@ steps:
                 "folded 8",
                 "escaped 10",
             ]
-        );
-    }
-
-    #[test]
-    fn text_inputs_and_anchors_are_not_rewritten() {
-        let source = "\
-steps:
-  - name: |
-      run: fallow dead-code --unused-files
-  - uses: other/action@v1
-    with:
-      run: fallow dead-code --unused-files
-  - run: fallow health
-job:
-  script: &lint
-    - fallow dead-code --unused-files
-other:
-  script: *lint
-";
-        assert_eq!(
-            texts(source, &["run", "script"]),
-            ["fallow health", "shared 8"]
         );
     }
 

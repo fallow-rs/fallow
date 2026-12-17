@@ -2100,6 +2100,7 @@ fn audit_args_with_all_options() {
         gate: Some("all".to_string()),
         worsened: Some("error".to_string()),
         fail_on_warnings: Some(true),
+        fail_on_findings: None,
         gate_test_files: Some(false),
         dead_code_baseline: None,
         health_baseline: None,
