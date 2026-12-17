@@ -866,27 +866,41 @@ A wrong result is a false positive, a false negative, or a wrong value in the
 output. Its reach has one of two levels:
 
 - observed: a user report from a real project shows it, or a run of current
-  `main` on a public real project shows it;
+  `main` on a public real project shows it. Record the report link, or the
+  project, its revision, the command and the wrong output;
 - constructed: only a generated, fuzzed or hand-written fixture shows it.
 
-A fix for a constructed wrong result does not land. It costs review time, new
-code paths and often a cache version bump, and no user gains from it. Apply
-these rules:
+A source match in a real project is only a lead. It becomes observed reach
+when a run of current `main` on that project shows the wrong result. When a
+report gives only a reduced fixture, ask the reporter which project showed
+it before you classify the report.
 
-1. Before you file an issue for a wrong result that a generator, a fuzzer or
-   code reading found, search for its shape on public projects. Run a
-   prototype fix with the behavior comparison on public projects, or search
-   the source of the corpus projects. File the issue only when a real project
-   shows the shape. Else drop the finding.
-2. Triage closes an open issue with constructed reach as `Not planned`. The
-   close comment keeps the fixture and says that a real project with the
-   shape reopens the issue.
-3. Review marks a fix of a wrong result with constructed reach as `BLOCK`.
+Do not land a fix for a wrong result with constructed reach. Such a fix costs
+review time, new code paths and often a cache version bump, and it has no
+known user. Apply these rules:
 
-These defects need no observed reach: a crash, a panic, a hang, unbounded
-memory, a security finding, and an autofix that damages code. A constructed
-shape in the code path of an observed fix lands with that fix, because the
-fix covers the pattern and not only the instance.
+1. Before you file an issue for a wrong result, show observed reach. A
+   generator, a fuzzer or code reading can find the candidate. Then run
+   current `main` on public projects that can have the shape. File the issue
+   only when a run shows the wrong result. Else drop the finding.
+2. In triage, close an open issue with constructed reach as `Not planned`.
+   Keep the fixture in the close comment, and state that a real project with
+   the shape reopens the issue.
+3. In review, mark a fix of a wrong result with constructed reach as
+   `BLOCK`.
+
+These defects need no observed reach:
+
+- a crash, a panic, a hang or unbounded memory;
+- a security finding;
+- an autofix that damages code;
+- a contradiction between two Fallow surfaces that the drift harness or
+  another invariant test on `main` shows (see [`drift-contract.md`](drift-contract.md));
+- a regression that the change under review causes.
+
+A fix of an observed wrong result also covers the other shapes with the same
+root cause, also when only fixtures show those shapes. A different root cause
+in the same code path needs its own observed reach.
 
 ### Test evidence
 

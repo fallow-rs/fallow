@@ -24,9 +24,10 @@ change" in `AGENTS.md`), but it still runs the gates.
 5. Check each open item of the PR body against the two groups in
    `CONTRIBUTING.md`. A defect or an unfinished part of the task under
    "Known limits" is a `BLOCK`.
-6. For a fix of a wrong result, find its reach (see "Reach evidence for a
-   wrong result" in `docs/development/quality-gates.md`). A fix with
-   constructed reach is a `BLOCK`.
+6. For a fix of a wrong result, find its reach and check the exemptions (see
+   "Reach evidence for a wrong result" in
+   `docs/development/quality-gates.md`). A fix with constructed reach that
+   no exemption covers is a `BLOCK`.
 7. When runtime behavior changed, run the behavior comparison on public
    projects from `docs/development/quality-gates.md` and explain every
    difference. When the change rejects input that was accepted before, also

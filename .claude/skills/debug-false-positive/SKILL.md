@@ -10,8 +10,8 @@ description: Diagnose and fix a Fallow false positive or false negative through 
    that shows the wrong result. Change no code before this command exists.
    After a restart or an update, clear the `.fallow/` cache first.
    The result needs observed reach: a user report or a public real project
-   shows it. Stop when only a generated or hand-written fixture shows it (see
-   "Reach evidence for a wrong result" in
+   shows it. Stop when only a generated or hand-written fixture shows it and
+   no exemption covers it (see "Reach evidence for a wrong result" in
    `docs/development/quality-gates.md`).
 2. Reduce to a minimal fixture without losing the behavior.
 3. State the suspected cause before each probe, and choose a probe that can

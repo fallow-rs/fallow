@@ -22,13 +22,15 @@ Deliver the requested change through the native Fallow lifecycle.
    For an issue, also read its status. An issue `In progress` or
    `In review` that has no pull request of this objective has another
    owner. Report the issue, its status and any linked pull request to the
-   maintainer as an open decision, with a recommended answer. Otherwise set
-   the issue to `In progress` before you start, and record its number in
-   the plan of step 3, or in the session report for a small change (see
-   `docs/development/issue-status.md`).
-   For a wrong result, find its reach first (see "Reach evidence for a wrong
-   result" in `docs/development/quality-gates.md`). Do not fix a wrong
-   result with constructed reach. Close its issue as `triage-issue` does.
+   maintainer as an open decision, with a recommended answer.
+   For a wrong result, then find its reach and check the exemptions (see
+   "Reach evidence for a wrong result" in
+   `docs/development/quality-gates.md`). Do not fix a wrong result with
+   constructed reach that no exemption covers. Close its issue as
+   `triage-issue` does.
+   Otherwise set the issue to `In progress` before you start, and record its
+   number in the plan of step 3, or in the session report for a small change
+   (see `docs/development/issue-status.md`).
 3. Write the acceptance criteria and verification plan to the gitignored
    `.plans/<task>.md`. Write the logs, builds, clones, probes and drafts of
    the task to `.plans/<task>/`, not to the top of `.plans/`. A small change
