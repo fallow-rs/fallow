@@ -1328,6 +1328,10 @@ fn regression_flag_without_baseline_error(cli: &Cli) -> Option<String> {
 }
 
 fn global_filter_error(cli: &Cli) -> Option<&'static str> {
+    // Clap checks conflicts at each level before propagating global flags.
+    if cli.production && cli.no_production {
+        return Some("--production cannot be used with --no-production");
+    }
     if (!cli.only.is_empty() || !cli.skip.is_empty()) && cli.command.is_some() {
         if matches!(
             cli.command,

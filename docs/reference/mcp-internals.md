@@ -715,9 +715,9 @@ parameter, then the `FALLOW_PRODUCTION*` variable of the analysis, then
 whether the MCP surface reads the variables. The import-path and error
 traces read them in the same order as the CLI. The `coverage` tool forwards
 `production: false` to `coverage analyze` as `--no-production` for
-`kind = cloud-context`. The `mutation` plan reads the variables before the
-config and has no production parameter. `audit` with `kind = decision-surface`
-takes the production mode from the config. `audit` passes a
+`kind = cloud-context`. The `mutation` plan checks the parameter before the
+variables and config for JavaScript and TypeScript projects. `audit` with
+`kind = decision-surface` takes the production mode from the config. `audit` passes a
 per-analysis parameter only when it is `true`, as the CLI flag can only turn
 production mode on.
 

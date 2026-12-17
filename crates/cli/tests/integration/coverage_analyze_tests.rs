@@ -467,6 +467,27 @@ const TEST_ONLY_BODY: &str = r#"{
   }
 }"#;
 
+#[test]
+fn coverage_analyze_rejects_conflicting_production_flags_across_subcommands() {
+    for (first, last) in [
+        ("--no-production", "--production"),
+        ("--production", "--no-production"),
+    ] {
+        let mut cmd = crate::common::fallow_command();
+        cmd.args([
+            first, "coverage", "analyze", last, "--format", "json", "--quiet",
+        ]);
+        let output = crate::common::execute_command(cmd);
+        assert_eq!(output.code, 2, "{} {}", output.stdout, output.stderr);
+        let error = parse_json(&output);
+        let message = error["message"].as_str().expect("input error");
+        assert!(
+            message.contains("--production") && message.contains("--no-production"),
+            "{error}"
+        );
+    }
+}
+
 /// Only the production analysis needs the full-tree comparison to find the test caller.
 #[test]
 fn coverage_analyze_production_precedence() {

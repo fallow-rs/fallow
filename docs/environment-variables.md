@@ -89,8 +89,8 @@ These commands read the variables.
 
 MCP uses the same order on the corresponding routes. A `production` parameter
 of `false` has the effect of `--no-production`, including on `coverage` with
-`kind = cloud-context`. The `mutation` plan has no production parameter, so
-the variables take precedence over the config. The Rust API and Node bindings
+`kind = cloud-context`. The `mutation` plan accepts the same
+parameter for JavaScript and TypeScript projects. The Rust API and Node bindings
 use explicit options and config. The language server uses the
 `fallow.production` editor setting.
 

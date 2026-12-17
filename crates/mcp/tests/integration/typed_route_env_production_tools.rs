@@ -203,6 +203,51 @@ fn list_boundaries_typed_route_lets_an_off_fallow_production_beat_the_config() {
 }
 
 #[test]
+fn mutation_plan_production_precedence() {
+    let project = tempfile::tempdir().expect("project");
+    let root = project.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"web","main":"src/page.ts","devDependencies":{"vitest":"3.0.0"}}"#,
+    );
+    write(
+        root,
+        "src/page.ts",
+        "export function twice(a:number) { return a*2; }",
+    );
+    write(
+        root,
+        "src/page.test.ts",
+        "import { twice } from './page'; import { test, expect } from 'vitest'; test('x', () => expect(twice(2)).toBe(4));",
+    );
+    for configured in [false, true] {
+        write(
+            root,
+            ".fallowrc.json",
+            &format!(r#"{{"production":{configured}}}"#),
+        );
+        let opposite = !configured;
+        let env = [("FALLOW_PRODUCTION", if opposite { "1" } else { "0" })];
+        let mut args = serde_json::json!({"kind":"plan","all":true});
+        let check = |env: &[(&str, &str)], args: &serde_json::Value, production: bool| {
+            let plan = typed_json(env, "mutation", root, args);
+            assert_eq!(
+                plan["counts"]["planned"],
+                if production { 0 } else { 2 },
+                "{plan}"
+            );
+        };
+        check(&[], &args, configured);
+        check(&env, &args, opposite);
+        args["production"] = opposite.into();
+        check(&[], &args, opposite);
+        args["production"] = configured.into();
+        check(&env, &args, configured);
+    }
+}
+
+#[test]
 fn trace_import_path_reads_fallow_production_like_the_cli() {
     let project = tempfile::tempdir().expect("project dir");
     let root = project.path();
