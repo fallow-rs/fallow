@@ -156,26 +156,6 @@ pub fn type_aware_values(
     })
 }
 
-/// A selection without a semantic pass still rejects explicit projects or a
-/// policy when analysis is off. Inherited settings need no validation here.
-pub fn validate_skipped_type_aware_inputs(
-    run: &ResolvedRun,
-    output: OutputFormat,
-) -> Result<(), ExitCode> {
-    let inputs = run.type_aware_inputs();
-    if inputs.projects.is_none() && inputs.require.is_none() {
-        return Ok(());
-    }
-    let settings = run
-        .type_aware()
-        .map_err(|error| emit_input_error(&error.message(), output))?;
-    if !settings.enabled.value() {
-        validate_settings(Some(run), settings, run.root().value())
-            .map_err(|message| emit_input_error(&message, output))?;
-    }
-    Ok(())
-}
-
 fn validate_settings(
     run: Option<&ResolvedRun>,
     settings: &TypeAwareSettings,

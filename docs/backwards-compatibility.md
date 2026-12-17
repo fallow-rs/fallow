@@ -2,6 +2,13 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Analysis selection in v4
+
+| Selection | Version 3 | Version 4 |
+| --- | --- | --- |
+| Bare `fallow --only dead-code` or `fallow --skip dead-code` | Selects or skips both dead code and architecture. | `dead-code` selects or skips only the dead-code report. Use `--only-analyses dead-code,architecture` or `--skip-analyses dead-code,architecture` to keep both together. The same applies to the GitHub Action and GitLab template with an empty command. |
+| Explicit type-aware settings with no selected analysis that uses them | Most options had no effect. | The CLI, MCP and Node reject the input with code 2. A combined run needs dead code, architecture or health. Audit needs its dead-code pass, including architecture. Baseline pruning needs a dead-code or health target. Inherited settings are ignored when no pass uses them. |
+
 ## Missing TypeScript projects in v4 (2026-12-17)
 
 | Input with type-aware analysis enabled | Previous result | v4 result |

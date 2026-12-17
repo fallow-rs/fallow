@@ -1779,7 +1779,7 @@ pub fn run_audit_with_type_aware(
         Ok(mut result) => {
             let _ = record_audit_impact(opts, host_root, gate_marker, &result);
             let report_exit = print_audit_command_result(opts, &mut result, opts.json_style);
-            notes::print_run_notes(opts, type_aware, &result, head);
+            notes::print_run_notes(opts, &result, head);
             if result.shallow_clone_without_base
                 || result
                     .weakening_gate

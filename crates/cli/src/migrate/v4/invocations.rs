@@ -339,6 +339,20 @@ const SUBCOMMANDS: &[&str] = &[
     "watch",
     "init",
     "migrate",
+    "ci",
+    "cloud",
+    "coverage",
+    "doctor",
+    "feedback",
+    "guard",
+    "license",
+    "mutation",
+    "report",
+    "schema",
+    "similar-code",
+    "telemetry",
+    "trace",
+    "viz",
 ];
 
 /// One text change: replace `start..end` with `text`.
@@ -364,7 +378,7 @@ fn selects(tokens: &[Token<'_>]) -> bool {
 
 /// Subcommands whose `--only` and `--skip` select analyses or baseline kinds.
 /// `baselines` stands for `baselines prune`, which has no `--skip`.
-const ANALYSIS_COMMANDS: &[&str] = &["audit", "config", "baselines"];
+const ANALYSIS_COMMANDS: &[&str] = &["audit", "review", "config", "baselines"];
 
 /// The words before a bare `--`. The words after it are paths.
 fn options_part<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
@@ -536,7 +550,7 @@ fn unsupported_decision_option<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
     let mut args = tokens.iter();
     while let Some(arg) = args.next() {
         let flag = arg.text.split('=').next().unwrap_or_default();
-        if flag != "--summary" && !paths::decision_option(flag) {
+        if !matches!(flag, "--summary" | "--no-findings-gate") && !paths::decision_option(flag) {
             return Some(arg.text);
         }
         if takes_value(arg.text) || arg.text == "--max-decisions" {
@@ -620,7 +634,7 @@ fn summary_action(tokens: &[Token<'_>]) -> SummaryAction {
     if !tokens.iter().any(|token| token.text == "--summary") {
         return SummaryAction::Keep;
     }
-    let command = first_word(tokens).map(|i| tokens[i].text);
+    let command = first_subcommand(tokens).map(|i| tokens[i].text);
     let grouped = tokens
         .iter()
         .any(|token| token.text == "--group-by" || token.text.starts_with("--group-by="));
@@ -656,9 +670,27 @@ fn summary_changes(line: &str, tokens: &[Token<'_>]) -> Vec<Change> {
         .collect()
 }
 
+/// Parse quoted selector values exactly as in the argument rewrite. An
+/// unresolved extra list cannot cancel a literal dead-code selection.
+pub(super) fn expand_wrapper_selection(list: &str, extra: &str) -> bool {
+    use super::analysis_selection::Selection;
+    let parts = commands(extra);
+    let mut words = vec![list];
+    if let [tokens] = parts.as_slice() {
+        words.extend(options_part(tokens).iter().map(|token| token.text));
+    }
+    Selection::parse(&words)
+        .or_else(|| Selection::parse(&[list]))
+        .is_some_and(|selection| selection.architecture_change().is_some())
+}
+
 /// The CI wrappers select JSON and own the command name. Only edit arguments.
-pub(super) fn wrapper_args(command: &str, args: &str) -> Result<(String, Vec<String>), String> {
-    let prefix = format!("{command} --format json");
+pub(super) fn wrapper_args(
+    command: &str,
+    selection: &str,
+    args: &str,
+) -> Result<(String, Vec<String>, bool), String> {
+    let prefix = format!("{command} {selection} --format json");
     let line = format!("{prefix} {args}");
     let parts = commands(&line);
     let [words] = parts.as_slice() else {
@@ -666,9 +698,27 @@ pub(super) fn wrapper_args(command: &str, args: &str) -> Result<(String, Vec<Str
     };
     let tokens = options_part(words);
     let mut changes = summary_changes(&line, tokens);
-    let notices = unread_args::check(&line, tokens, &mut changes)?;
+    let mut notices = unread_args::check(&line, tokens, &mut changes)?;
+    if command.is_empty() || command == "audit" {
+        let (inputs, extra) =
+            tokens.split_at(tokens.partition_point(|token| token.start < prefix.len()));
+        let expand =
+            command.is_empty() && expands_architecture(tokens) && !expands_architecture(inputs);
+        changes.extend(analysis_option_changes(extra, expand));
+        if expand {
+            notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
+        }
+    }
+    let skips_readers = matches!(
+        unread_args::target(tokens),
+        Some(super::unread::Target::WithoutReader(_))
+    );
     let text = apply_command_changes(&line, changes).unwrap_or(line);
-    Ok((text[prefix.len()..].trim_start().to_owned(), notices))
+    Ok((
+        text[prefix.len()..].trim_start().to_owned(),
+        notices,
+        skips_readers,
+    ))
 }
 
 fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change> {
@@ -810,7 +860,7 @@ fn takes_value(word: &str) -> bool {
     use clap::CommandFactory as _;
     static OPTIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     // These v3 options take a value even when the current CLI rejects them.
-    if matches!(word, "--only" | "--skip") {
+    if matches!(word, "--only" | "--skip" | "--for") {
         return true;
     }
     if !word.starts_with('-') || word.contains('=') {
@@ -885,11 +935,11 @@ pub(super) fn path_hints(line: &str) -> Vec<String> {
 /// The rule and analysis selection changes of one invocation.
 fn selection_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
     let Some(index) = first_subcommand(tokens) else {
-        return Ok(analysis_option_changes(tokens));
+        return Ok(analysis_option_changes(tokens, true));
     };
     let name = tokens[index];
     if ANALYSIS_COMMANDS.contains(&name.text) {
-        return Ok(analysis_option_changes(&tokens[index + 1..]));
+        return Ok(analysis_option_changes(&tokens[index + 1..], false));
     }
     let Some(command) = Command::parse(name.text) else {
         return Ok(Vec::new());
@@ -949,28 +999,47 @@ fn selection_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, St
     Ok(changes)
 }
 
-/// `--only` and `--skip` of the bare run become `--only-analyses` and
-/// `--skip-analyses`, with v4 analysis names.
-fn analysis_option_changes(tokens: &[Token<'_>]) -> Vec<Change> {
+fn expands_architecture(tokens: &[Token<'_>]) -> bool {
+    let words = tokens.iter().map(|t| t.text).collect::<Vec<_>>();
+    super::unread::architecture_change(&words).is_some()
+}
+
+/// Preserve the version 3 graph selection once across repeated lists.
+fn analysis_option_changes(tokens: &[Token<'_>], bare: bool) -> Vec<Change> {
+    use super::analysis_selection::selector;
+    let mut expand = bare && expands_architecture(tokens);
     let mut changes = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
-        for option in ["--only", "--skip"] {
-            let new = format!("{option}-analyses");
-            if token.text == option {
-                changes.push((token.start, token.end, new));
-                if let Some(value) = tokens.get(index + 1) {
-                    let mapped = analysis_list(value.text);
-                    if mapped != value.text {
-                        changes.push((value.start, value.end, mapped));
-                    }
-                }
-            } else if let Some(value) = token.text.strip_prefix(&format!("{option}=")) {
-                changes.push((
-                    token.start,
-                    token.end,
-                    format!("{new}={}", analysis_list(value)),
-                ));
+        let (flag, inline) = token
+            .text
+            .split_once('=')
+            .map_or((token.text, None), |(f, v)| (f, Some(v)));
+        let Some(new) = selector(flag) else { continue };
+        let (target, value) = if let Some(value) = inline {
+            (token, value)
+        } else {
+            if new != flag {
+                changes.push((token.start, token.end, new.to_owned()));
             }
+            let Some(value) = tokens.get(index + 1) else {
+                continue;
+            };
+            (value, value.text)
+        };
+        let raw = value.trim_matches(['\'', '"']);
+        let mut mapped = analysis_list(raw);
+        if expand && mapped.split(',').any(|name| name == "dead-code") {
+            mapped.push_str(",architecture");
+            expand = false;
+        }
+        let value = value.replacen(raw, &mapped, 1);
+        let replacement = if inline.is_some() {
+            format!("{new}={value}")
+        } else {
+            value
+        };
+        if replacement != target.text {
+            changes.push((target.start, target.end, replacement));
         }
     }
     changes
@@ -1063,6 +1132,34 @@ fn check_invocation(
 #[path = "unread_args.rs"]
 pub mod unread_args;
 
+fn invocation_launcher(
+    line: &str,
+    tokens: &[Token<'_>],
+    invocation: &str,
+    continued: bool,
+    preserve: bool,
+) -> Result<Option<usize>, String> {
+    if forwards_old_flags(tokens) {
+        return Err(format!(
+            "`{invocation}` passes Fallow flags to a script after `--`. Rewrite the script and the flags by hand"
+        ));
+    }
+    let Some(launcher) = tokens.iter().position(|token| is_fallow(token.text)) else {
+        if variable_launcher_with_old_flags(line, tokens, preserve) {
+            return Err(format!(
+                "`{invocation}` starts the command from a variable. Check the flags by hand"
+            ));
+        }
+        return Ok(None);
+    };
+    if continued {
+        return Err(format!(
+            "`{invocation}` continues on the next line. Check its flags by hand"
+        ));
+    }
+    Ok(Some(launcher))
+}
+
 fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
     let mut skipped = Vec::new();
@@ -1070,27 +1167,15 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
     let continued = line.trim_end().ends_with('\\');
     for tokens in commands(line) {
         let invocation = invocation_text(line, &tokens);
-        if forwards_old_flags(&tokens) {
-            skipped.push(format!(
-                "`{invocation}` passes Fallow flags to a script after `--`. Rewrite the script and the flags by hand"
-            ));
-            continue;
-        }
-        let Some(launcher) = tokens.iter().position(|token| is_fallow(token.text)) else {
-            if variable_launcher_with_old_flags(line, &tokens, preserve) {
-                skipped.push(format!(
-                    "`{invocation}` starts the command from a variable. Check the flags by hand"
-                ));
+        let launcher = match invocation_launcher(line, &tokens, invocation, continued, preserve) {
+            Ok(Some(index)) => index,
+            Ok(None) => continue,
+            Err(reason) => {
+                skipped.push(reason);
+                continue;
             }
-            continue;
         };
         let args = &tokens[launcher + 1..];
-        if continued {
-            skipped.push(format!(
-                "`{invocation}` continues on the next line. Check its flags by hand"
-            ));
-            continue;
-        }
         let variable = tokens.iter().any(|token| token.text.contains('$'));
         let starts_command = command_position(&tokens[..launcher]);
         if starts_command {
@@ -1111,11 +1196,17 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             }
         };
         match edits {
-            Ok(found) if found.is_empty() => {}
+            Ok(found) if found.is_empty() && !starts_command => {}
             Ok(_) if !starts_command => skipped.push(format!(
                 "`{invocation}` names fallow but does not start it. Check it by hand"
             )),
             Ok(found) => {
+                if first_subcommand(options_part(args)).is_none()
+                    && !found.is_empty()
+                    && expands_architecture(options_part(args))
+                {
+                    notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
+                }
                 changes.extend(found);
                 notices.extend(removals);
             }
@@ -1221,7 +1312,7 @@ mod tests {
     fn analysis_options_take_the_v4_names() {
         assert_eq!(
             rewrite("fallow --only dupes,health && fallow --skip=check"),
-            "fallow --only-analyses duplication,health && fallow --skip-analyses=dead-code"
+            "fallow --only-analyses duplication,health && fallow --skip-analyses=dead-code,architecture"
         );
     }
 

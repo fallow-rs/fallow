@@ -114,6 +114,74 @@ impl TypeAwareDecision {
     }
 }
 
+impl super::ResolvedRun {
+    /// Check explicit settings against the passes that will actually run.
+    /// Return whether a pass reads them. A baseline prune can select fewer
+    /// passes than its configured plan.
+    ///
+    /// # Errors
+    ///
+    /// An explicit project or policy requires enablement first. Without a
+    /// reader, inherited settings (including invalid variables) stay dormant.
+    pub fn validate_type_aware_selection(
+        &self,
+        dead_code: bool,
+        health: bool,
+    ) -> Result<bool, String> {
+        use fallow_config::RunCommand;
+        use fallow_types::sourced::Origin;
+        let command = if self.command() == CommandKind::Audit {
+            RunCommand::Audit
+        } else {
+            RunCommand::Combined
+        };
+        if command.reads_type_aware(dead_code, health) {
+            return Ok(true);
+        }
+        let inputs = self.type_aware_inputs();
+        let Some(origin) = inputs
+            .projects
+            .as_ref()
+            .map(|p| p.origin)
+            .or_else(|| inputs.require.map(|p| p.origin))
+            .or_else(|| inputs.enabled.map(|p| p.origin))
+        else {
+            return Ok(false);
+        };
+        let field = match origin {
+            Origin::Flag(name)
+            | Origin::ToolParam(name)
+            | Origin::ApiOption(name)
+            | Origin::NodeOption(name)
+            | Origin::EditorSetting(name) => name,
+        };
+        let settings = &self.type_aware.settings;
+        if !settings.enabled.value() {
+            if inputs.projects.is_some() {
+                self.validate_type_aware_projects(settings)?;
+            }
+            if inputs.require.is_some() {
+                let switch = match self.surface() {
+                    Surface::Cli => "--type-aware",
+                    Surface::Mcp => "type_aware: true",
+                    _ => "typeAware.enabled: true",
+                };
+                return Err(format!(
+                    "{field} requires {switch}, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config"
+                ));
+            }
+        }
+        let reason = match self.command() {
+            CommandKind::BaselinesPrune => "this prune runs only the duplication analysis",
+            CommandKind::Audit => "this audit skips the dead-code analysis",
+            _ => "this run skips the dead-code and health analyses",
+        };
+        Err(format!(
+            "{field} has no effect, because {reason}. Remove the option or include an analysis that uses it."
+        ))
+    }
+}
+
 /// The config input of [`decide_type_aware`].
 #[derive(Debug, Clone, Copy)]
 pub struct TypeAwareConfigInput<'a> {

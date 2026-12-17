@@ -6,17 +6,76 @@ use serde_json::{Value, json};
 const PROJECT: &str = "project info";
 const CLOSURE: &str = "--impact-closure";
 
+pub(super) fn analysis_option(option: &str) -> bool {
+    matches!(
+        option,
+        "--production"
+            | "--no-production"
+            | "--changed-since"
+            | "--diff-file"
+            | "--workspace"
+            | "--changed-workspaces"
+            | "--explain"
+            | "--no-package-baselines"
+            | "--type-aware"
+            | "--no-type-aware"
+            | "--type-aware-require"
+    )
+}
+
 enum Rule {
     Requires(&'static [&'static str]),
-    Excludes(&'static str),
+    Excludes(&'static [&'static str]),
 }
 
 fn rule(command: &str, option: &str) -> Option<Rule> {
     use Rule::{Excludes, Requires};
     match (command, option) {
+        ("audit", "--explain") => Some(Excludes(&[
+            "--decisions",
+            "--walkthrough",
+            "--walkthrough-guide",
+            "--walkthrough-file",
+        ])),
+        ("duplication", "--diff-file" | "--workspace" | "--changed-workspaces" | "--explain") => {
+            Some(Excludes(&["--trace"]))
+        }
+        (
+            "dead-code",
+            "--changed-since"
+            | "--diff-file"
+            | "--workspace"
+            | "--changed-workspaces"
+            | "--no-package-baselines",
+        ) => Some(Excludes(&[
+            CLOSURE,
+            "--trace",
+            "--trace-file",
+            "--trace-dependency",
+            "--symbol-impact",
+        ])),
+        ("dead-code", "--explain" | "--type-aware" | "--type-aware-require") => {
+            Some(Excludes(&[CLOSURE, "--trace-file", "--trace-dependency"]))
+        }
+        ("dead-code", "--no-type-aware") => Some(Excludes(&[
+            CLOSURE,
+            "--trace-file",
+            "--trace-dependency",
+            "--symbol-impact",
+        ])),
+        (
+            "config show",
+            "--production"
+            | "--no-production"
+            | "--changed-since"
+            | "--no-package-baselines"
+            | "--type-aware"
+            | "--no-type-aware"
+            | "--type-aware-require",
+        ) => Some(Requires(&["--resolved"])),
         (PROJECT, "--changed-since") => Some(Requires(&["--entry-weight", "--affected-tests"])),
         (PROJECT, "--workspace") => Some(Requires(&["--affected-tests"])),
-        (PROJECT, "--production" | "--no-production") => Some(Excludes("--affected-tests")),
+        (PROJECT, "--production" | "--no-production") => Some(Excludes(&["--affected-tests"])),
         (
             PROJECT,
             "--fail-on-regression"
@@ -29,18 +88,12 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
             "dead-code",
             "--lean"
             | "--full-tables"
-            | "--changed-since"
-            | "--no-package-baselines"
-            | "--diff-file"
             | "--diff-stdin"
             | "--baseline"
             | "--baseline-mode"
             | "--save-baseline"
             | "--no-baseline"
-            | "--workspace"
-            | "--changed-workspaces"
             | "--group-by"
-            | "--explain"
             | "--explain-skipped"
             | "--summary"
             | "--ci"
@@ -60,23 +113,20 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
             | "--save-regression-baseline"
             | "--include-entry-exports"
             | "--show-cascade"
-            | "--type-aware"
-            | "--no-type-aware"
-            | "--type-aware-project"
-            | "--type-aware-require",
-        ) => Some(Excludes(CLOSURE)),
+            | "--type-aware-project",
+        ) => Some(Excludes(&[CLOSURE])),
         _ => None,
     }
 }
 
 pub(super) fn describe(option: &str, support: &mut Value) {
-    for command in [PROJECT, "dead-code"] {
+    for command in [PROJECT, "dead-code", "duplication", "audit", "config show"] {
         let Some(rule) = rule(command, option) else {
             continue;
         };
         support["mode_restrictions"][command] = match rule {
             Rule::Requires(flags) => json!({"requires_any": flags}),
-            Rule::Excludes(flag) => json!({"conflicts_with": [flag]}),
+            Rule::Excludes(flags) => json!({"conflicts_with": flags}),
         };
     }
 }
@@ -99,7 +149,14 @@ pub(super) fn rejection(command: &str, leaf: &ArgMatches, option: &str) -> Optio
             "`fallow {command}` reads {name} only with {}.",
             flags.join(" or ")
         )),
-        Rule::Excludes(CLOSURE) if present(CLOSURE) => {
+        Rule::Excludes(flags) => {
+            let flag = flags.iter().copied().find(|flag| present(flag))?;
+            if flag == "--symbol-impact" && option == "--no-type-aware" {
+                return Some("`fallow dead-code --symbol-impact` requires type-aware analysis and cannot use --no-type-aware.".into());
+            }
+            if flag != CLOSURE {
+                return Some(format!("`fallow {command} {flag}` does not accept {name}."));
+            }
             let hint = if matches!(
                 option,
                 "--baseline"
@@ -116,9 +173,6 @@ pub(super) fn rejection(command: &str, leaf: &ArgMatches, option: &str) -> Optio
                 "`fallow dead-code --impact-closure` does not accept {name}.{hint}"
             ))
         }
-        Rule::Excludes(flag) if present(flag) => {
-            Some(format!("`fallow {command} {flag}` does not accept {name}."))
-        }
-        _ => None,
+        Rule::Requires(_) => None,
     }
 }

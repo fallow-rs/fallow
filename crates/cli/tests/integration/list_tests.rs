@@ -306,6 +306,44 @@ fn list_boundaries_json_reports_zone_and_rule_counts() {
 }
 
 #[test]
+fn boundary_file_count_follows_production_overrides() {
+    let dir = crate::common::copy_fixture("workspace-cross-imports");
+    let root = dir.path();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"boundaries":{"zones":[{"name":"core","patterns":["packages/core/src/**"]}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/core/src/helpers.test.ts"),
+        "import './helpers';\n",
+    )
+    .unwrap();
+    let count = |flags: &[&str], production: &str| {
+        let mut args = vec![
+            "project",
+            "boundaries",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ];
+        args.extend_from_slice(flags);
+        let output =
+            crate::common::run_fallow_raw_with_env(&args, &[("FALLOW_PRODUCTION", production)]);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        parse_json(&output)["boundaries"]["zones"][0]["file_count"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(count(&[], "0"), 4);
+    assert_eq!(count(&["--production"], "0"), 3);
+    assert_eq!(count(&[], "1"), 3);
+    assert_eq!(count(&["--no-production"], "1"), 4);
+}
+
+#[test]
 fn list_boundaries_json_reports_not_configured_when_absent() {
     let output = run_fallow("project boundaries", "basic-project", &["--format", "json"]);
     assert_eq!(output.code, 0);

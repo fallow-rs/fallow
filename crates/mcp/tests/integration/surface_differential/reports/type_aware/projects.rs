@@ -57,54 +57,119 @@ fn explicit_inputs_require_enablement_for_every_selection() {
                 settings["enabled"] = json!(false);
             }
             every_reader(&run, &settings, env(), disabled);
-            for (tool, params, args) in [
+        }
+    }
+}
+
+fn assert_selection_errors(
+    reports: &[Value],
+    enabled: bool,
+    settings: &Value,
+    tool: &str,
+    reason: &str,
+) {
+    for report in reports {
+        if !enabled && settings.get("enabled").is_none() {
+            disabled(report);
+        } else {
+            assert_eq!(report["exit_code"], 2, "{tool} {settings}: {report}");
+            assert!(
+                report["message"].as_str().unwrap().contains(reason),
+                "{tool} {settings}: {report}"
+            );
+        }
+    }
+}
+
+/// A disabled explicit list or policy fails before the selection check.
+/// The bare CLI project flag has its own earlier startup check.
+#[test]
+fn explicit_type_aware_inputs_need_a_reader_in_the_selected_passes() {
+    for enabled in [false, true] {
+        let run = project(&json!({"enabled":enabled}));
+        for (tool, only) in [
+            ("analyze", "duplication"),
+            ("audit", "health"),
+            ("audit", "duplication"),
+        ] {
+            let (params, args, reason) = if tool == "audit" {
                 (
-                    "analyze",
-                    json!({"kind":"combined","only_analyses":["duplication"]}),
-                    vec!["--only-analyses", "duplication"],
-                ),
-                (
-                    "audit",
-                    json!({"kind":"report","base":run.base,"only_analyses":["health"]}),
+                    json!({"kind":"report","base":run.base,"only_analyses":[only]}),
                     vec![
                         "audit",
                         "--base",
                         run.base.as_str(),
                         "--only-analyses",
-                        "health",
+                        only,
                     ],
-                ),
+                    "this audit skips the dead-code analysis",
+                )
+            } else {
                 (
-                    "audit",
-                    json!({"kind":"report","base":run.base,"only_analyses":["duplication"]}),
-                    vec![
-                        "audit",
-                        "--base",
-                        run.base.as_str(),
-                        "--only-analyses",
-                        "duplication",
-                    ],
-                ),
+                    json!({"kind":"combined","only_analyses":[only]}),
+                    vec!["--only-analyses", only],
+                    "this run skips the dead-code and health analyses",
+                )
+            };
+            for settings in [
+                json!({"enabled":true}),
+                json!({"enabled":false}),
+                json!({"projects":["alt.json"]}),
+                json!({"require":"complete"}),
+                json!({"require":"best-effort"}),
             ] {
-                for report in bindings(&run.root, tool, params, &settings, env()) {
-                    disabled(&report);
-                }
-                let report = cli_with_settings(&run.root, args, &settings, env());
+                let mut reports = bindings(&run.root, tool, params.clone(), &settings, env());
+                let cli_report = cli_with_settings(&run.root, args.clone(), &settings, env());
                 if tool == "analyze" && settings.get("projects").is_some() {
-                    // CLI startup rejects the unread project before resolving enablement.
-                    assert_eq!(report["exit_code"], 2);
+                    assert_eq!(cli_report["exit_code"], 2);
                     assert!(
-                        report["message"]
+                        cli_report["message"]
                             .as_str()
                             .unwrap()
                             .contains("option has no effect")
                     );
                 } else {
-                    disabled(&report);
+                    reports.push(cli_report);
                 }
+                assert_selection_errors(&reports, enabled, &settings, tool, reason);
+            }
+            let mut vars = env().to_vec();
+            vars.extend([
+                ("FALLOW_TYPE_AWARE", "bogus"),
+                ("FALLOW_TYPE_AWARE_REQUIRE", "bogus"),
+            ]);
+            let mut inherited = bindings(&run.root, tool, params, &json!({}), &vars);
+            inherited.push(cli(&run.root, &args, &vars));
+            for report in inherited {
+                assert_ne!(
+                    report["exit_code"], 2,
+                    "{tool} {only}: {}",
+                    report["message"]
+                );
             }
         }
     }
+}
+
+#[test]
+fn brief_keeps_its_semantic_pass_even_with_a_duplication_selector() {
+    let run = project(&json!({"enabled":true}));
+    let report = cli(
+        &run.root,
+        &[
+            "audit",
+            "--brief",
+            "--base",
+            &run.base,
+            "--only-analyses",
+            "duplication",
+            "--type-aware-require",
+            "complete",
+        ],
+        env(),
+    );
+    assert_ne!(report["exit_code"], 2, "{}", report["message"]);
+    assert_eq!(report["kind"], "audit-brief");
 }
 
 fn input_error(report: &Value) -> &str {

@@ -6,7 +6,6 @@
 //! stays off the ranked path. A name that no file imports is an answer with
 //! zero counts, not an error. A cursor that belongs to another query exits 2.
 
-use std::path::Path;
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
@@ -65,17 +64,12 @@ impl TraceDependencyTarget {
 
 /// Options for `fallow trace --dependency`.
 pub struct TraceDependencyOptions<'a> {
-    pub root: &'a Path,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
     pub quiet: bool,
     /// Resolves the run of the command line. The command calls it after its
     /// own checks of the command line.
     pub resolve: crate::cli_production::ResolveRun<'a>,
-    /// `--workspace`, validated as in `fallow dead-code`.
-    pub workspace: Option<&'a [String]>,
-    /// `--changed-workspaces`, validated as in `fallow dead-code`.
-    pub changed_workspaces: Option<&'a str>,
     pub target: TraceDependencyTarget,
 }
 
@@ -96,18 +90,6 @@ pub fn run_trace_dependency(opts: &TraceDependencyOptions<'_>) -> ExitCode {
         Ok(runnable) => runnable,
         Err(code) => return code,
     };
-    // `fallow dead-code --trace-dependency` validates the workspace scope the
-    // same way. The scope does not narrow the trace itself.
-    if let Err(code) = crate::check::resolve_workspace_scope(
-        opts.root,
-        opts.workspace,
-        opts.changed_workspaces,
-        &dead_code.config().workspace_patterns,
-        &dead_code.config().ignore_workspaces,
-        opts.output,
-    ) {
-        return code;
-    }
     let session = dead_code.open_session();
     let trace = match fallow_engine::trace::trace_dependency_with_session(
         &session,

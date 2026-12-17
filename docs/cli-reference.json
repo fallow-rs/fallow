@@ -775,13 +775,133 @@
       "negated_by": null,
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "security survivors"
+          },
+          {
+            "status": "supported",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code status"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code setup"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code review"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code cache"
+          },
+          {
+            "status": "supported",
+            "command": "flags"
+          },
+          {
+            "status": "supported",
+            "command": "project suppressions"
+          },
+          {
+            "status": "supported",
+            "command": "mutation"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation tasks"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation claims"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation laws"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation export"
+          },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
+          },
+          {
+            "status": "supported",
+            "command": "project info"
+          },
+          {
+            "status": "supported",
+            "command": "config show"
+          },
+          {
+            "status": "supported",
+            "command": "coverage review-packet"
+          },
+          {
+            "status": "supported",
+            "command": "coverage deployment-changes"
           },
           {
             "status": "rejected",
@@ -798,7 +918,16 @@
           },
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace",
+              "--trace-file",
+              "--trace-dependency",
+              "--symbol-impact"
+            ]
+          },
+          "config show": {
+            "requires_any": [
+              "--resolved"
             ]
           }
         }
@@ -830,19 +959,10 @@
       "negated_by": null,
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "project info"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "inspect"
-          },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow security`.",
@@ -857,12 +977,45 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
+          },
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "config show"
           }
         ],
         "mode_restrictions": {
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace",
+              "--trace-file",
+              "--trace-dependency",
+              "--symbol-impact"
+            ]
+          },
+          "config show": {
+            "requires_any": [
+              "--resolved"
             ]
           }
         }
@@ -896,59 +1049,137 @@
       "negated_by": null,
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "security survivors"
+          },
+          {
+            "status": "supported",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code status"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code setup"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code review"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code cache"
+          },
+          {
+            "status": "supported",
+            "command": "mutation"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation tasks"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation claims"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation laws"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation export"
+          },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
           },
           {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "schema"
+            "status": "supported",
+            "command": "report"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "telemetry"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "feedback"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "project info"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "inspect"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "project impact statusline"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "setup ci-template"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "migrate"
+            "command": "mutation verify-tests"
           }
         ],
         "mode_restrictions": {
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace",
+              "--trace-file",
+              "--trace-dependency",
+              "--symbol-impact"
+            ]
+          },
+          "duplication": {
+            "conflicts_with": [
+              "--trace"
             ]
           }
         }
@@ -1454,9 +1685,131 @@
       "negated_by": "--no-production",
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "coverage upload-inventory"
+          },
+          {
+            "status": "supported",
+            "command": "coverage upload-static-findings"
+          },
+          {
+            "status": "supported",
+            "command": "flags"
+          },
+          {
+            "status": "supported",
+            "command": "inspect"
+          },
+          {
+            "status": "supported",
+            "command": "project info"
+          },
+          {
+            "status": "supported",
+            "command": "project workspaces"
+          },
+          {
+            "status": "supported",
+            "command": "project boundaries"
+          },
+          {
+            "status": "supported",
+            "command": "project suppressions"
+          },
+          {
+            "status": "supported",
+            "command": "config show"
+          },
+          {
+            "status": "supported",
+            "command": "config baselines"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "supported",
+            "command": "viz"
+          },
+          {
+            "status": "supported",
+            "command": "trace"
+          },
+          {
+            "status": "supported",
+            "command": "coverage analyze"
+          },
+          {
+            "status": "supported",
+            "command": "config rule-pack test"
+          },
+          {
+            "status": "supported",
+            "command": "config plugins"
+          },
+          {
+            "status": "supported",
+            "command": "mutation"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation tasks"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation claims"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation laws"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation export"
+          },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow security`.",
@@ -1477,6 +1830,11 @@
           "project info": {
             "conflicts_with": [
               "--affected-tests"
+            ]
+          },
+          "config show": {
+            "requires_any": [
+              "--resolved"
             ]
           }
         }
@@ -1510,9 +1868,131 @@
       "negated_by": null,
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "coverage upload-inventory"
+          },
+          {
+            "status": "supported",
+            "command": "coverage upload-static-findings"
+          },
+          {
+            "status": "supported",
+            "command": "flags"
+          },
+          {
+            "status": "supported",
+            "command": "inspect"
+          },
+          {
+            "status": "supported",
+            "command": "project info"
+          },
+          {
+            "status": "supported",
+            "command": "project workspaces"
+          },
+          {
+            "status": "supported",
+            "command": "project boundaries"
+          },
+          {
+            "status": "supported",
+            "command": "project suppressions"
+          },
+          {
+            "status": "supported",
+            "command": "config show"
+          },
+          {
+            "status": "supported",
+            "command": "config baselines"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "supported",
+            "command": "viz"
+          },
+          {
+            "status": "supported",
+            "command": "trace"
+          },
+          {
+            "status": "supported",
+            "command": "coverage analyze"
+          },
+          {
+            "status": "supported",
+            "command": "config rule-pack test"
+          },
+          {
+            "status": "supported",
+            "command": "config plugins"
+          },
+          {
+            "status": "supported",
+            "command": "mutation"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation tasks"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation claims"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation laws"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation export"
+          },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow security`.",
@@ -1533,6 +2013,11 @@
           "project info": {
             "conflicts_with": [
               "--affected-tests"
+            ]
+          },
+          "config show": {
+            "requires_any": [
+              "--resolved"
             ]
           }
         }
@@ -1566,13 +2051,105 @@
       "negated_by": null,
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "security survivors"
+          },
+          {
+            "status": "supported",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code status"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code setup"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code review"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code cache"
+          },
+          {
+            "status": "supported",
+            "command": "flags"
+          },
+          {
+            "status": "supported",
+            "command": "project suppressions"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> does not narrow `fallow <command>`. To analyze one workspace, pass the workspace directory as a path, for example `fallow mutation packages/app`.",
+            "command": "mutation"
+          },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
+          },
+          {
+            "status": "supported",
+            "command": "project info"
+          },
+          {
+            "status": "supported",
+            "command": "inspect"
+          },
+          {
+            "status": "supported",
+            "command": "report"
           }
         ],
         "mode_restrictions": {
@@ -1583,7 +2160,16 @@
           },
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace",
+              "--trace-file",
+              "--trace-dependency",
+              "--symbol-impact"
+            ]
+          },
+          "duplication": {
+            "conflicts_with": [
+              "--trace"
             ]
           }
         }
@@ -1617,18 +2203,88 @@
       "negated_by": null,
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
           {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "project info"
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "security"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "inspect"
+            "command": "security survivors"
+          },
+          {
+            "status": "supported",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code status"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code setup"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code review"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code cache"
+          },
+          {
+            "status": "supported",
+            "command": "flags"
+          },
+          {
+            "status": "supported",
+            "command": "project suppressions"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> does not narrow `fallow <command>`. To analyze one workspace, pass the workspace directory as a path, for example `fallow mutation packages/app`.",
+            "command": "mutation"
           },
           {
             "status": "rejected",
@@ -1639,7 +2295,16 @@
         "mode_restrictions": {
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace",
+              "--trace-file",
+              "--trace-dependency",
+              "--symbol-impact"
+            ]
+          },
+          "duplication": {
+            "conflicts_with": [
+              "--trace"
             ]
           }
         }
@@ -1809,19 +2474,10 @@
       "negated_by": null,
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "project info"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "inspect"
-          },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
@@ -1836,12 +2492,71 @@
             "status": "rejected",
             "message": "<option> is not valid with `fallow <command>`.",
             "command": "security blind-spots"
+          },
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
+          {
+            "status": "supported",
+            "command": "flags"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "supported",
+            "command": "coverage setup"
+          },
+          {
+            "status": "supported",
+            "command": "coverage analyze"
           }
         ],
         "mode_restrictions": {
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace-file",
+              "--trace-dependency"
+            ]
+          },
+          "duplication": {
+            "conflicts_with": [
+              "--trace"
+            ]
+          },
+          "audit": {
+            "conflicts_with": [
+              "--decisions",
+              "--walkthrough",
+              "--walkthrough-guide",
+              "--walkthrough-file"
             ]
           }
         }
@@ -3911,23 +4626,53 @@
       "negated_by": "--no-type-aware",
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
           {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
+            "status": "supported",
+            "command": "fallow"
           },
           {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "project info"
+            "status": "supported",
+            "command": "dead-code"
           },
           {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "duplication"
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "config baselines"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "inspect"
+          },
+          {
+            "status": "supported",
+            "command": "project suppressions"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "supported",
+            "command": "config show"
           },
           {
             "status": "rejected",
@@ -3943,7 +4688,14 @@
         "mode_restrictions": {
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace-file",
+              "--trace-dependency"
+            ]
+          },
+          "config show": {
+            "requires_any": [
+              "--resolved"
             ]
           }
         }
@@ -3977,23 +4729,53 @@
       "negated_by": null,
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
           {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
+            "status": "supported",
+            "command": "fallow"
           },
           {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "project info"
+            "status": "supported",
+            "command": "dead-code"
           },
           {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "duplication"
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "config baselines"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "inspect"
+          },
+          {
+            "status": "supported",
+            "command": "project suppressions"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "supported",
+            "command": "config show"
           },
           {
             "status": "rejected",
@@ -4009,7 +4791,15 @@
         "mode_restrictions": {
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace-file",
+              "--trace-dependency",
+              "--symbol-impact"
+            ]
+          },
+          "config show": {
+            "requires_any": [
+              "--resolved"
             ]
           }
         }
@@ -4148,23 +4938,53 @@
       "negated_by": null,
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
           {
-            "status": "rejected",
-            "message": "<option> is not valid with `fallow security`.",
-            "command": "security"
+            "status": "supported",
+            "command": "fallow"
           },
           {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "project info"
+            "status": "supported",
+            "command": "dead-code"
           },
           {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "duplication"
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "config baselines"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "inspect"
+          },
+          {
+            "status": "supported",
+            "command": "project suppressions"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "supported",
+            "command": "config show"
           },
           {
             "status": "rejected",
@@ -4180,7 +5000,14 @@
         "mode_restrictions": {
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace-file",
+              "--trace-dependency"
+            ]
+          },
+          "config show": {
+            "requires_any": [
+              "--resolved"
             ]
           }
         }

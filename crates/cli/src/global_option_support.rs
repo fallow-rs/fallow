@@ -245,14 +245,62 @@ const LIST_AND_INSPECT: &[CommandSupport] = &[
     rejected("project info", NOT_READ_MESSAGE),
     rejected("inspect", NOT_READ_MESSAGE),
 ];
-const NO_SEMANTICS: &[CommandSupport] = &[
-    rejected("security", SECURITY_MESSAGE),
-    rejected("project info", NOT_READ_MESSAGE),
-    rejected("duplication", NOT_READ_MESSAGE),
-];
 const DOCTOR: &[CommandSupport] = &[rejected("doctor", DOCTOR_MESSAGE)];
 const SIMILAR_CODE: &[CommandSupport] = &[rejected("similar-code", SIMILAR_CODE_MESSAGE)];
 
+// A command must opt into each analysis option it reads. A nested
+// operation inherits its parent's support unless it has its own entry.
+const PROJECT_ANALYSES: &[CommandSupport] = &[
+    supported(BARE_RUN),
+    supported("dead-code"),
+    supported("architecture"),
+    supported("duplication"),
+    supported("health"),
+    supported("audit"),
+    supported("fix"),
+];
+const PRODUCTION: &[CommandSupport] = &[
+    supported("coverage upload-inventory"),
+    supported("coverage upload-static-findings"),
+    supported("flags"),
+    supported("inspect"),
+    supported("project info"),
+    supported("project workspaces"),
+    supported("project boundaries"),
+    supported("project suppressions"),
+    supported("config show"),
+    supported("config baselines"),
+    supported("watch"),
+    supported("viz"),
+    supported("trace"),
+    supported("coverage analyze"),
+    supported("config rule-pack test"),
+    supported("config plugins"),
+];
+const SCOPED_REPORTS: &[CommandSupport] = &[
+    supported("security"),
+    rejected("security survivors", NOT_READ_MESSAGE),
+    supported("similar-code"),
+    rejected("similar-code status", NOT_READ_MESSAGE),
+    rejected("similar-code setup", NOT_READ_MESSAGE),
+    rejected("similar-code inspect", NOT_READ_MESSAGE),
+    rejected("similar-code review", NOT_READ_MESSAGE),
+    rejected("similar-code cache", NOT_READ_MESSAGE),
+];
+const WORKSPACE_REPORTS: &[CommandSupport] =
+    &[supported("flags"), supported("project suppressions")];
+const MUTATION_WORKSPACE: &[CommandSupport] = &[rejected(
+    "mutation",
+    "<option> does not narrow `fallow <command>`. To analyze one workspace, pass the workspace directory as a path, for example `fallow mutation packages/app`.",
+)];
+const MUTATION_SCOPE: &[CommandSupport] = &[
+    supported("mutation"),
+    rejected("mutation inspect", NOT_READ_MESSAGE),
+    rejected("mutation tasks", NOT_READ_MESSAGE),
+    rejected("mutation claims", NOT_READ_MESSAGE),
+    rejected("mutation laws", NOT_READ_MESSAGE),
+    rejected("mutation export", NOT_READ_MESSAGE),
+];
 /// The commands that load and save a baseline with the global options.
 const BASELINE_COMMANDS: &[CommandSupport] = &[
     supported(BARE_RUN),
@@ -289,8 +337,7 @@ const OUTPUT_GATE_REJECTED: &[CommandSupport] = &[
 /// `--fail-on-findings`.
 const FLAGS_GATE_REJECTED: &[CommandSupport] = &[rejected("flags", FLAGS_GATE_MESSAGE)];
 
-/// The commands that read no project and so reject `--config` and
-/// `--diff-file`.
+/// The commands that read no project and so reject `--config`.
 const NO_PROJECT_COMMANDS: &[CommandSupport] = &[
     rejected("schema", NOT_READ_MESSAGE),
     rejected("telemetry", NOT_READ_MESSAGE),
@@ -336,6 +383,13 @@ const TYPE_AWARE_PROJECT_COMMANDS: &[CommandSupport] = &[
     supported("inspect"),
     supported("project suppressions"),
     supported("watch"),
+];
+
+const SEMANTIC_COMMANDS: &[&[CommandSupport]] = &[
+    TYPE_AWARE_PROJECT_COMMANDS,
+    &[supported("config show")],
+    DOCTOR,
+    SIMILAR_CODE,
 ];
 
 const fn not_read_row(
@@ -497,30 +551,53 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         ],
     },
     row("--quiet", &[]),
-    row(
+    not_read_row(
         "--changed-since",
         &[
+            PROJECT_ANALYSES,
+            SCOPED_REPORTS,
+            WORKSPACE_REPORTS,
+            MUTATION_SCOPE,
             DOCTOR,
-            &[rejected(
-                "inspect",
-                "`fallow inspect` does not read <option> (--base).",
-            )],
+            &[
+                supported("project info"),
+                supported("config show"),
+                supported("coverage review-packet"),
+                supported("coverage deployment-changes"),
+                rejected(
+                    "inspect",
+                    "`fallow inspect` does not read <option> (--base).",
+                ),
+            ],
         ],
     ),
-    row(
+    not_read_row(
         "--no-package-baselines",
-        &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
+        &[
+            SECURITY,
+            DOCTOR,
+            SIMILAR_CODE,
+            &[
+                supported(BARE_RUN),
+                supported("dead-code"),
+                supported("architecture"),
+                supported("duplication"),
+                supported("fix"),
+                supported("config show"),
+            ],
+        ],
     ),
-    row(
+    not_read_row(
         "--diff-file",
         &[
+            PROJECT_ANALYSES,
+            SCOPED_REPORTS,
+            MUTATION_SCOPE,
             DOCTOR,
-            NO_PROJECT_COMMANDS,
-            LIST_AND_INSPECT,
             &[
-                rejected("project impact statusline", NOT_READ_MESSAGE),
-                rejected("setup ci-template", NOT_READ_MESSAGE),
-                rejected("migrate", NOT_READ_MESSAGE),
+                supported("report"),
+                supported("watch"),
+                rejected("mutation verify-tests", NOT_READ_MESSAGE),
             ],
         ],
     ),
@@ -561,10 +638,53 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SIMILAR_CODE,
         ],
     ),
-    row("--production", &[SECURITY, DOCTOR, SIMILAR_CODE]),
-    row("--no-production", &[SECURITY, DOCTOR, SIMILAR_CODE]),
-    row("--workspace", &[DOCTOR]),
-    row("--changed-workspaces", &[LIST_AND_INSPECT, DOCTOR]),
+    not_read_row(
+        "--production",
+        &[
+            PROJECT_ANALYSES,
+            PRODUCTION,
+            MUTATION_SCOPE,
+            SECURITY,
+            DOCTOR,
+            SIMILAR_CODE,
+        ],
+    ),
+    not_read_row(
+        "--no-production",
+        &[
+            PROJECT_ANALYSES,
+            PRODUCTION,
+            MUTATION_SCOPE,
+            SECURITY,
+            DOCTOR,
+            SIMILAR_CODE,
+        ],
+    ),
+    not_read_row(
+        "--workspace",
+        &[
+            PROJECT_ANALYSES,
+            SCOPED_REPORTS,
+            WORKSPACE_REPORTS,
+            MUTATION_WORKSPACE,
+            DOCTOR,
+            &[
+                supported("project info"),
+                supported("inspect"),
+                supported("report"),
+            ],
+        ],
+    ),
+    not_read_row(
+        "--changed-workspaces",
+        &[
+            PROJECT_ANALYSES,
+            SCOPED_REPORTS,
+            WORKSPACE_REPORTS,
+            MUTATION_WORKSPACE,
+            DOCTOR,
+        ],
+    ),
     row(
         "--group-by",
         &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
@@ -576,9 +696,25 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         },
         commands: &[&[supported("health")]],
     },
-    row(
+    not_read_row(
         "--explain",
-        &[LIST_AND_INSPECT, DOCTOR, SECURITY_SUBCOMMANDS],
+        &[
+            DOCTOR,
+            SECURITY_SUBCOMMANDS,
+            &[
+                supported(BARE_RUN),
+                supported("dead-code"),
+                supported("architecture"),
+                supported("duplication"),
+                supported("health"),
+                supported("audit"),
+                supported("security"),
+                supported("flags"),
+                supported("watch"),
+                supported("coverage setup"),
+                supported("coverage analyze"),
+            ],
+        ],
     ),
     row(
         "--explain-skipped",
@@ -790,16 +926,13 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         "--show-cascade",
         &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
     ),
-    row("--type-aware", &[NO_SEMANTICS, DOCTOR, SIMILAR_CODE]),
-    row("--no-type-aware", &[NO_SEMANTICS, DOCTOR, SIMILAR_CODE]),
+    not_read_row("--type-aware", SEMANTIC_COMMANDS),
+    not_read_row("--no-type-aware", SEMANTIC_COMMANDS),
     not_read_row(
         "--type-aware-project",
         &[TYPE_AWARE_PROJECT_COMMANDS, DOCTOR, SIMILAR_CODE],
     ),
-    row(
-        "--type-aware-require",
-        &[NO_SEMANTICS, DOCTOR, SIMILAR_CODE],
-    ),
+    not_read_row("--type-aware-require", SEMANTIC_COMMANDS),
     row(
         "--no-cache",
         &[&[ignored("doctor", DOCTOR_NO_CACHE_REASON)]],
@@ -840,14 +973,15 @@ pub fn rejected_option(
     };
     let decisions = command == "audit" && leaf.get_flag("decisions");
     GLOBAL_OPTION_SUPPORT.iter().find_map(|row| {
-        // The decision report accepts the base global options and two
-        // analysis options. It does not use the audit baseline or file sinks.
+        // The decision report shares the audit scope but does not use
+        // the audit baseline or file sinks.
         let (support, decided_by) = if decisions {
             let support = match row.option {
                 "--report-only" | "--type-aware-project" => Support::Supported,
                 "--summary" => Support::Rejected {
                     message: "Use --summary with the audit report or --brief. Remove --summary for --decisions.",
                 },
+                _ if modes::analysis_option(row.option) => row.support_for("audit"),
                 _ => row.default,
             };
             (support, "audit --decisions")
@@ -872,8 +1006,13 @@ pub fn rejected_option(
             }
             _ => return None,
         };
-        let message = render(message, row.option, decided_by)
+        let analysis = modes::analysis_option(row.option);
+        let path = if analysis && !decisions { command } else { decided_by };
+        let message = render(message, row.option, path)
             .replace("<formats>", &formats_text(support));
+        if analysis && !message.contains(path) {
+            return Some(render(SUBCOMMAND_MESSAGE, row.option, path));
+        }
         if matches!(command, "security" | "inspect" | "project info")
             && (!message.contains(command) || !message.contains(row.option))
         {

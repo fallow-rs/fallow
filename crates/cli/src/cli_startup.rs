@@ -355,7 +355,7 @@ fn command_token(args: impl IntoIterator<Item = String>) -> Option<(String, bool
             break;
         }
         if arg.starts_with('-') {
-            skip_next = global_flag_consumes_next(&arg);
+            skip_next = arg == "--for" || global_flag_consumes_next(&arg);
             continue;
         }
         return if arg == "help" {
@@ -428,6 +428,7 @@ fn filter_replacement(command: &str, words: &mut Vec<&str>) -> Result<(), String
     }) else {
         return Ok(());
     };
+    let target = target.with_selection(command, options);
     for removal in unread_args::removals(target, options)?.into_iter().rev() {
         let keep = (!removal.keep.is_empty()).then_some(removal.keep);
         words.splice(removal.first..=removal.last, keep);
@@ -445,6 +446,10 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     let child = command_token(&mut tokens).map(|(name, _)| name);
     let remaining = tokens.len();
     let hint = match (name, child.as_deref()) {
+        ("baselines", Some("prune")) => {
+            update_prune_selector(&mut args[start + 1..]);
+            None
+        }
         ("agent", Some("install" | "uninstall")) => update_legacy_harness(&mut args[start + 1..]),
         _ => None,
     };
@@ -490,7 +495,14 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
                 });
             }
         }
-        if let Err(reason) = filter_replacement(view.new, &mut words) {
+        let command = match (view.new, child.as_deref()) {
+            ("project workspaces", _) if name == "workspaces" => "workspaces",
+            ("project impact", Some("statusline")) => "project impact statusline",
+            ("config rule-pack", Some("test")) => "config rule-pack test",
+            ("config baselines", Some("prune")) => "config baselines prune",
+            _ => view.new,
+        };
+        if let Err(reason) = filter_replacement(command, &mut words) {
             let target = replacement(&format!("`fallow {}`", view.new));
             return Some(format!("{target} {reason}"));
         }
@@ -510,6 +522,24 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     } else {
         replacement(&target)
     })
+}
+
+fn update_prune_selector(args: &mut [std::borrow::Cow<'_, str>]) {
+    use crate::migrate::v4::invocations::analysis_list;
+    let mut words = args.iter_mut().take_while(|arg| *arg != "--");
+    while let Some(word) = words.next() {
+        let (flag, value) = word
+            .split_once('=')
+            .map_or_else(|| (word.as_ref(), None), |(f, v)| (f, Some(v)));
+        if matches!(flag, "--only" | "--only-analyses") {
+            if let Some(list) = value {
+                *word = format!("--only-analyses={}", analysis_list(list)).into();
+            } else if let Some(list) = words.next() {
+                *word = "--only-analyses".into();
+                *list = analysis_list(list).into();
+            }
+        }
+    }
 }
 
 /// Keep the root, scope, dry-run flag and other harnesses in the suggested command.
@@ -848,11 +878,16 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
         &matches,
         fmt.output,
         match cli.command.as_ref() {
-            Some(Command::Extension(args))
-                if args.first().is_some_and(|arg| arg == "coverage")
-                    && args.get(1).is_some_and(|arg| arg == "analyze") =>
-            {
-                Some("coverage analyze")
+            Some(Command::Extension(args)) if args.first().is_some_and(|arg| arg == "coverage") => {
+                Some(match args.get(1).and_then(|arg| arg.to_str()) {
+                    Some("analyze") => "coverage analyze",
+                    Some("setup") => "coverage setup",
+                    Some("upload-inventory") => "coverage upload-inventory",
+                    Some("upload-static-findings") => "coverage upload-static-findings",
+                    Some("review-packet") => "coverage review-packet",
+                    Some("deployment-changes") => "coverage deployment-changes",
+                    _ => "coverage",
+                })
             }
             other => crate::ext_dispatch::command_name(other),
         },
@@ -1259,7 +1294,9 @@ fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
         return None;
     }
     let (run_check, _, run_health) = crate::combined::resolve_analyses(&cli.only, &cli.skip);
-    if !run_check && !run_health && !cli.type_aware_project.is_empty() {
+    if !fallow_config::RunCommand::Combined.reads_type_aware(run_check, run_health)
+        && !cli.type_aware_project.is_empty()
+    {
         return Some(
             "This run does not include dead code, architecture or health, which read `--type-aware-project`, so the option has no effect. Include dead-code, architecture or health in the run, or remove `--type-aware-project`.".to_owned(),
         );
@@ -1729,6 +1766,27 @@ mod tests {
                 "project info --affected-tests --base HEAD --workspace app",
             ),
             ("dupes --type-aware-require complete", "duplication"),
+            ("workspaces --no-findings-gate", "project workspaces"),
+            (
+                "config --resolved --for dead-code --type-aware --production",
+                "config show --resolved --for dead-code --type-aware --production",
+            ),
+            (
+                "baselines prune --only dupes --type-aware",
+                "config baselines prune --only-analyses duplication",
+            ),
+            (
+                "baselines prune --only=health,dupes --no-type-aware",
+                "config baselines prune --only-analyses=health,duplication --no-type-aware",
+            ),
+            (
+                "rule-pack test pack.json --production",
+                "config rule-pack test pack.json --production",
+            ),
+            (
+                "rule-pack test --no-production",
+                "config rule-pack test --no-production",
+            ),
             (
                 "check --impact-closure a.ts --baseline b.json --quiet",
                 "dead-code --impact-closure a.ts --quiet",
@@ -1741,8 +1799,13 @@ mod tests {
                     .collect()
             };
             let error = parse_host_args(args(old), &[]).err().unwrap();
+            let quoted = expected
+                .split_whitespace()
+                .map(fallow_engine::shell_quote::shell_quote)
+                .collect::<Vec<_>>()
+                .join(" ");
             assert!(
-                error.to_string().contains(&format!("`fallow {expected}`")),
+                error.to_string().contains(&format!("`fallow {quoted}`")),
                 "{error}"
             );
             let parsed = parse_host_args(args(expected), &[]).unwrap();
