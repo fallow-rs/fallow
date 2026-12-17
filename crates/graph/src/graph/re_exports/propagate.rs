@@ -33,7 +33,7 @@ thread_local! {
 }
 
 /// Run with the source-name filter off, so every name reaches
-/// `resolves_through`. The differential check uses it as its oracle.
+/// `star_supplies`. The differential check uses it as its oracle.
 #[cfg(test)]
 pub(super) fn without_star_source_filter<T>(run: impl FnOnce() -> T) -> T {
     let previous = STAR_SOURCE_FILTER_DISABLED.replace(true);
@@ -134,7 +134,7 @@ impl BarrelNamedStarRefs {
     }
 
     /// Groups whose name resolves on `source_id`, in first-seen order. A name
-    /// that does not resolve on the source cannot pass `resolves_through`, so
+    /// that does not resolve on the source cannot pass `star_supplies`, so
     /// the walk covers the smaller of the two name sets.
     fn groups_on_source(
         &self,
@@ -229,20 +229,10 @@ pub(in crate::graph) fn propagate_star_re_export(input: StarReExportPropagation<
         if !star_source_filter_disabled() {
             STAR_NAME_CHECKS.set(STAR_NAME_CHECKS.get() + 1);
         }
-        let type_resolves = star_forwards_binding(
-            effective_exports,
-            barrel_id,
-            source_id,
-            name,
-            ExportNamespace::Type,
-        );
-        let value_resolves = star_forwards_binding(
-            effective_exports,
-            barrel_id,
-            source_id,
-            name,
-            ExportNamespace::Value,
-        );
+        let type_resolves =
+            effective_exports.star_supplies(barrel_id, source_id, name, ExportNamespace::Type);
+        let value_resolves =
+            effective_exports.star_supplies(barrel_id, source_id, name, ExportNamespace::Value);
         if !type_resolves && !value_resolves {
             continue;
         }
@@ -266,26 +256,6 @@ pub(in crate::graph) fn propagate_star_re_export(input: StarReExportPropagation<
         });
     }
     changed
-}
-
-/// Whether `export * from source` on the barrel supplies `name`. A declaration
-/// the barrel owns shadows the star, even when the source reaches that same
-/// declaration back through a re-export cycle (issue #6715).
-fn star_forwards_binding(
-    effective_exports: &EffectiveExportIndex,
-    barrel_id: FileId,
-    source_id: FileId,
-    name: &str,
-    namespace: ExportNamespace,
-) -> bool {
-    if let EffectiveExportResolution::Unique(binding) =
-        effective_exports.resolve(barrel_id, name, namespace)
-        && binding.origin_file() == barrel_id
-        && binding.origin_slot().is_some()
-    {
-        return false;
-    }
-    effective_exports.resolves_through(barrel_id, name, source_id, name, namespace)
 }
 
 /// Index the source module's named exports by name so the per-re-exported-name
@@ -1160,22 +1130,11 @@ fn propagate_entry_point_star(input: EntryPointStarPropagation<'_>) -> bool {
             ExportName::Named(name) => name.as_str(),
             ExportName::Default => unreachable!(),
         };
-        let resolves_type = effective_exports.resolves_through(
-            barrel_id,
-            name,
-            source_id,
-            name,
-            ExportNamespace::Type,
-        );
+        let resolves_type =
+            effective_exports.star_supplies(barrel_id, source_id, name, ExportNamespace::Type);
         let resolves_value = !export.is_type_only
             && !triggering_is_type_only
-            && effective_exports.resolves_through(
-                barrel_id,
-                name,
-                source_id,
-                name,
-                ExportNamespace::Value,
-            );
+            && effective_exports.star_supplies(barrel_id, source_id, name, ExportNamespace::Value);
         for (namespace, resolves) in [
             (ExportNamespace::Type, resolves_type),
             (ExportNamespace::Value, resolves_value),

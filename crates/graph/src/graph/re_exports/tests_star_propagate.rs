@@ -590,3 +590,51 @@ fn own_declaration_shadows_star_source_that_cycles_back() {
         "m3's declaration shadows the star, so nothing reads m0's re-export"
     );
 }
+
+/// A named re-export on the barrel shadows its `export *` in the same way as
+/// a declaration, also when the star source cycles back to the barrel.
+#[test]
+fn named_re_export_shadows_star_source_that_cycles_back() {
+    let mut entry = module(0, "entry");
+    entry.resolved_imports = vec![named_import(1, "v")];
+    let mut m3 = module(1, "m3");
+    m3.re_exports = vec![re_export(2, "*", "*"), re_export(4, "v", "v")];
+    let mut m0 = module(2, "m0");
+    m0.re_exports = vec![re_export(3, "v", "v")];
+    let mut m4 = module(3, "m4");
+    m4.re_exports = vec![re_export(1, "*", "*")];
+    let mut other = module(4, "other");
+    other.exports = vec![export("v")].into();
+
+    let graph = build(&[entry, m3, m0, m4, other], 0);
+
+    assert!(
+        is_used(&graph, 4, "v"),
+        "m3 forwards the import to other's `v`"
+    );
+    assert!(
+        !is_used(&graph, 2, "v"),
+        "m3's named re-export shadows the star, so nothing reads m0's re-export"
+    );
+}
+
+/// A declaration of another name on the barrel does not shadow the star. Here
+/// the star supplies `v`, which reaches the barrel's own `x` through an
+/// aliased re-export cycle, so both stay used.
+#[test]
+fn star_still_supplies_a_name_that_cycles_back_to_another_declaration() {
+    let mut entry = module(0, "entry");
+    entry.resolved_imports = vec![named_import(1, "v")];
+    let mut m3 = module(1, "m3");
+    m3.re_exports = vec![re_export(2, "*", "*")];
+    m3.exports = vec![export("x")].into();
+    let mut m0 = module(2, "m0");
+    m0.re_exports = vec![re_export(3, "x", "v")];
+    let mut m4 = module(3, "m4");
+    m4.re_exports = vec![re_export(1, "*", "*")];
+
+    let graph = build(&[entry, m3, m0, m4], 0);
+
+    assert!(is_used(&graph, 2, "v"), "the import reaches m0's re-export");
+    assert!(is_used(&graph, 1, "x"), "m0's re-export reads m3's `x`");
+}
