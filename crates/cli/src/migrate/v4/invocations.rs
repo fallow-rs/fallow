@@ -478,6 +478,55 @@ fn invocation_changes(
     Ok(changes)
 }
 
+fn migrate_agent_harness(tokens: &[Token<'_>], changes: &mut Vec<Change>) -> Result<(), String> {
+    let Some(mut index) = first_subcommand(tokens) else {
+        return Ok(());
+    };
+    if tokens[index].text == "setup" {
+        let Some(child) = first_word(&tokens[index + 1..]) else {
+            return Ok(());
+        };
+        index += child + 1;
+    }
+    if tokens[index].text != "agent" {
+        return Ok(());
+    }
+    let tail = &tokens[index + 1..];
+    let Some(action) = first_word(tail) else {
+        return Ok(());
+    };
+    if !matches!(tail[action].text, "install" | "uninstall") {
+        return Ok(());
+    }
+    let mut args = tail[action + 1..].iter();
+    while let Some(token) = args.next() {
+        let (end, value) = if token.text == "--harness" {
+            let Some(next) = args.next() else { break };
+            (next.end, next.text)
+        } else if let Some(value) = token.text.strip_prefix("--harness=") {
+            (token.end, value)
+        } else {
+            continue;
+        };
+        if value.contains(['$', '%', '`', '{', '*', '?']) {
+            return Err(
+                "uses a variable or dynamic `--harness` value. Replace `cursor` with `grok`"
+                    .to_owned(),
+            );
+        }
+        let mut start = end - value.len();
+        for part in value.split(',') {
+            let name = part.trim_matches(['\'', '"']);
+            if name == "cursor" {
+                let offset = start + part.find(name).unwrap_or_default();
+                changes.push((offset, offset + name.len(), "grok".to_owned()));
+            }
+            start += part.len() + 1;
+        }
+    }
+    Ok(())
+}
+
 fn is_command(word: &str) -> bool {
     SUBCOMMANDS.contains(&word) || paths::lookup(word).is_some()
 }
@@ -976,6 +1025,23 @@ pub(super) fn rewrite_command_for_migration(line: &str, preserve: bool) -> Rewri
     rewrite_command_inner(line, true, preserve)
 }
 
+fn check_dynamic_values(
+    invocation: &str,
+    args: &[Token<'_>],
+    edits: &mut Result<Vec<Change>, String>,
+    variable: bool,
+) -> Result<(), String> {
+    if let Ok(changes) = edits {
+        migrate_agent_harness(options_part(args), changes)
+            .map_err(|reason| format!("`{invocation}` {reason}"))?;
+    }
+    let renames = edits.as_ref().map_or(true, |found| !found.is_empty());
+    if variable && (selects(args) || renames) {
+        return Err(variable_notice(invocation, args));
+    }
+    Ok(())
+}
+
 fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
     let mut skipped = Vec::new();
@@ -1015,10 +1081,9 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             ));
             continue;
         }
-        let edits = invocation_changes(line, args, preserve);
-        let renames = edits.as_ref().map_or(true, |found| !found.is_empty());
-        if variable && (selects(args) || renames) {
-            skipped.push(variable_notice(invocation, args));
+        let mut edits = invocation_changes(line, args, preserve);
+        if let Err(note) = check_dynamic_values(invocation, args, &mut edits, variable) {
+            skipped.push(note);
             continue;
         }
         match edits {

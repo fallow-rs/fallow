@@ -92,7 +92,7 @@ pub enum SkillState {
     Foreign,
 }
 
-/// Where one skill goes for a set of harnesses. Codex and Cursor share the
+/// Where one skill goes for a set of harnesses. Codex and Grok Build share the
 /// cross-harness `.agents/skills/` root; Claude Code reads `.claude/skills/`.
 #[derive(Clone, Debug)]
 pub struct Target {
@@ -109,7 +109,7 @@ pub fn targets(ctx: &Ctx, harnesses: &[Harness]) -> Result<Vec<Target>, String> 
     let neutral: Vec<Harness> = harnesses
         .iter()
         .copied()
-        .filter(|h| matches!(h, Harness::Codex | Harness::Cursor))
+        .filter(|h| matches!(h, Harness::Codex | Harness::Grok))
         .collect();
     if harnesses.is_empty() || !neutral.is_empty() {
         for skill in RELEASED_SKILLS {

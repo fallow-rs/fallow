@@ -69,7 +69,7 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     ignore:
-      # Pinned so engines.vscode floor stays low and Cursor/Windsurf forks can install.
+      # Pinned so engines.vscode floor stays low and Grok Build (formerly Cursor)/Windsurf forks can install.
       # Bump deliberately when raising the engine floor.
       - dependency-name: "@types/vscode"
       # Mocha 12 is ESM-only and its CommonJS implementation file requires ESM

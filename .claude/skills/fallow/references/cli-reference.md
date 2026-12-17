@@ -81,7 +81,7 @@ Every fallow command with its purpose and key flags. The table is regenerated fr
 | `setup` | Set up hooks, coding agents, CI templates and type-aware analysis |  |
 | `setup type-aware` | Inspect the optional TypeScript semantic companion |  |
 | `setup hooks` | Inspect, install, or remove fallow-managed Git and agent hooks | `status`, `install --target git`, `install --target agent`, `uninstall --target git`, `uninstall --target agent` |
-| `setup agent` | Wire fallow into Claude Code, Codex, or Cursor in one pass: AGENTS.md guide, skill, MCP server, commit/push gate; `status` and `uninstall` cover the same surfaces | `install --harness auto\|claude\|codex\|cursor`, `install --dry-run`, `install --approve`, `install --without <guide\|skill\|mcp\|hooks>`, `status`, `uninstall` |
+| `setup agent` | Wire fallow into Claude Code, Codex, or Grok Build (formerly Cursor) in one pass: AGENTS.md guide, skill, MCP server, commit/push gate; `status` and `uninstall` cover the same surfaces | `install --harness auto\|claude\|codex\|grok`, `install --dry-run`, `install --approve`, `install --without <guide\|skill\|mcp\|hooks>`, `status`, `uninstall` |
 | `setup recommend` | Recommend a project-tailored config for an agent to author |  |
 | `setup ci-template` | Print or vendor CI integration templates |  |
 | `config` | Use `fallow config show` to print the configuration. |  |

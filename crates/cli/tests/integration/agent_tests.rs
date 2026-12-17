@@ -656,6 +656,61 @@ fn nothing_detected_writes_only_neutral_files() {
 }
 
 #[test]
+fn grok_harness_has_one_cli_and_json_spelling() {
+    let dir = agent_temp_dir("grok");
+    let home = dir.join("home");
+    for old in ["cursor", "grok-build"] {
+        let output = run_agent(
+            &dir,
+            &home,
+            &["install", &format!("--harness=claude,{old}")],
+        );
+        assert_eq!(output.code, 2);
+        let report = crate::common::parse_json(&output);
+        let hint = format!("Unknown harness '{old}'. Cursor is now Grok Build. Use 'grok'.");
+        assert!(
+            report["message"].as_str().unwrap().contains(&hint),
+            "{report}"
+        );
+    }
+    let legacy = crate::common::run_fallow_raw(&[
+        "agent",
+        "install",
+        "--harness",
+        "cursor",
+        "--format",
+        "json",
+        "--root",
+        dir.to_str().unwrap(),
+    ]);
+    assert_eq!(legacy.code, 2);
+    let error = crate::common::parse_json(&legacy);
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("fallow setup agent install --harness grok"),
+        "{error}"
+    );
+    assert!(!dir.join("AGENTS.md").exists());
+    fs::create_dir(dir.join(".grok")).unwrap();
+    let output = run_agent(&dir, &home, &["install"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let report = crate::common::parse_json(&output);
+    assert_eq!(report["harnesses"], serde_json::json!(["grok"]));
+    assert!(dir.join(".cursor/mcp.json").is_file());
+    assert_eq!(fs::read_dir(dir.join(".grok")).unwrap().count(), 0);
+    let status = run_agent(&dir, &home, &["status"]);
+    let report = crate::common::parse_json(&status);
+    let rows = report["surfaces"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|row| row["harness"] == "grok" && row["state"] == "installed")
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn foreign_skill_is_refused_with_exit_two() {
     let dir = agent_temp_dir("foreign-skill");
     let home = dir.join("home");
@@ -663,7 +718,7 @@ fn foreign_skill_is_refused_with_exit_two() {
     let skill = dir.join(".agents/skills/fallow");
     fs::create_dir_all(&skill).unwrap();
     fs::write(skill.join("SKILL.md"), "---\nname: fallow\n---\nmine\n").unwrap();
-    let output = run_agent(&dir, &home, &["install", "--harness", "cursor"]);
+    let output = run_agent(&dir, &home, &["install", "--harness", "grok"]);
     assert_eq!(output.code, 2, "stderr: {}", output.stderr);
     let json = crate::common::parse_json(&output);
     let refused = json["steps"]

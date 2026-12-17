@@ -22,11 +22,13 @@ fn run(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
     let agent = match harness {
         Harness::Claude => HookAgentArg::Claude,
         Harness::Codex => HookAgentArg::Codex,
-        Harness::Cursor => {
+        Harness::Grok => {
             return vec![
                 StepReport::new(Some(harness), Step::Hooks, StepStatus::Skipped, ctx.scope())
                     .reason(Reason::UnsupportedHarness)
-                    .detail("Cursor's beforeShellExecution hook uses a different contract; Cursor still reads AGENTS.md"),
+                    .detail(
+                        "Grok Build reads AGENTS.md. Fallow skips the beforeShellExecution hook.",
+                    ),
             ];
         }
     };

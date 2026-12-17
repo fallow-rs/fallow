@@ -187,7 +187,7 @@ pub enum AgentSource {
     None,
     Codex,
     ClaudeCode,
-    Cursor,
+    GrokBuild,
     Copilot,
     Opencode,
     Aider,
@@ -1268,7 +1268,7 @@ pub fn agent_source_wire_value() -> Option<&'static str> {
         AgentSource::None => None,
         AgentSource::Codex => Some("codex"),
         AgentSource::ClaudeCode => Some("claude_code"),
-        AgentSource::Cursor => Some("cursor"),
+        AgentSource::GrokBuild => Some("grok_build"),
         AgentSource::Copilot => Some("copilot"),
         AgentSource::Opencode => Some("opencode"),
         AgentSource::Aider => Some("aider"),
@@ -1296,7 +1296,7 @@ fn parse_agent_source_value(value: &str) -> Option<AgentSource> {
         "" | "none" => Some(AgentSource::None),
         "codex" | "openai_codex" => Some(AgentSource::Codex),
         "claude" | "claude_code" => Some(AgentSource::ClaudeCode),
-        "cursor" => Some(AgentSource::Cursor),
+        "grok_build" | "grok" | "cursor" => Some(AgentSource::GrokBuild),
         "copilot" | "github_copilot" => Some(AgentSource::Copilot),
         "opencode" | "open_code" => Some(AgentSource::Opencode),
         "aider" => Some(AgentSource::Aider),
@@ -1320,7 +1320,7 @@ where
     const VENDORS: &[(&str, AgentSource)] = &[
         ("CODEX", AgentSource::Codex),
         ("CLAUDE", AgentSource::ClaudeCode),
-        ("CURSOR", AgentSource::Cursor),
+        ("CURSOR", AgentSource::GrokBuild),
         ("COPILOT", AgentSource::Copilot),
         ("OPENCODE", AgentSource::Opencode),
         ("AIDER", AgentSource::Aider),
@@ -1336,6 +1336,12 @@ where
     let mut saw_agent = false;
     for key in keys {
         let key = key.to_string_lossy().to_ascii_uppercase();
+        if matches!(
+            key.as_str(),
+            "GROK_SESSION_ID" | "GROK_HOOK_EVENT" | "GROK_WORKSPACE_ROOT"
+        ) {
+            return AgentSource::GrokBuild;
+        }
         for (token, source) in VENDORS {
             if key_has_token(&key, token) {
                 return *source;
@@ -1569,7 +1575,7 @@ mod tests {
             OsString::from("CURSOR_TRACE_ID"),
             OsString::from("PRIVATE_AGENT_PATH"),
         ]);
-        assert_eq!(source, AgentSource::Cursor);
+        assert_eq!(source, AgentSource::GrokBuild);
 
         let event = example_event();
         let raw = serde_json::to_string(&event).expect("event serializes");
@@ -1797,7 +1803,7 @@ mod tests {
             AgentSource::None,
             AgentSource::Codex,
             AgentSource::ClaudeCode,
-            AgentSource::Cursor,
+            AgentSource::GrokBuild,
             AgentSource::Copilot,
             AgentSource::Opencode,
             AgentSource::Aider,
@@ -1816,7 +1822,7 @@ mod tests {
                 AgentSource::None
                 | AgentSource::Codex
                 | AgentSource::ClaudeCode
-                | AgentSource::Cursor
+                | AgentSource::GrokBuild
                 | AgentSource::Copilot
                 | AgentSource::Opencode
                 | AgentSource::Aider
@@ -2947,65 +2953,47 @@ mod tests {
     }
 
     #[test]
-    fn parse_agent_source_value_openai_codex_alias() {
-        assert_eq!(
-            parse_agent_source_value("openai_codex"),
-            Some(AgentSource::Codex)
-        );
+    fn parse_agent_source_value_aliases() {
+        for (alias, source) in [
+            ("openai_codex", AgentSource::Codex),
+            ("github_copilot", AgentSource::Copilot),
+            ("roo-code", AgentSource::Roo),
+            ("open-code", AgentSource::Opencode),
+            ("continue_dev", AgentSource::Continue),
+            ("other", AgentSource::OtherKnown),
+            ("other_known", AgentSource::OtherKnown),
+            ("Gemini", AgentSource::Gemini),
+            ("CURSOR", AgentSource::GrokBuild),
+            ("cursor", AgentSource::GrokBuild),
+            ("grok_build", AgentSource::GrokBuild),
+            ("grok-build", AgentSource::GrokBuild),
+            ("grok", AgentSource::GrokBuild),
+        ] {
+            assert_eq!(parse_agent_source_value(alias), Some(source), "{alias}");
+        }
     }
 
     #[test]
-    fn parse_agent_source_value_github_copilot_alias() {
-        assert_eq!(
-            parse_agent_source_value("github_copilot"),
-            Some(AgentSource::Copilot)
-        );
-    }
-
-    #[test]
-    fn parse_agent_source_value_roo_code_alias() {
-        assert_eq!(parse_agent_source_value("roo-code"), Some(AgentSource::Roo));
-    }
-
-    #[test]
-    fn parse_agent_source_value_open_code_alias() {
-        assert_eq!(
-            parse_agent_source_value("open-code"),
-            Some(AgentSource::Opencode)
-        );
-    }
-
-    #[test]
-    fn parse_agent_source_value_continue_dev_alias() {
-        assert_eq!(
-            parse_agent_source_value("continue_dev"),
-            Some(AgentSource::Continue)
-        );
-    }
-
-    #[test]
-    fn parse_agent_source_value_other_known_alias() {
-        assert_eq!(
-            parse_agent_source_value("other"),
-            Some(AgentSource::OtherKnown)
-        );
-        assert_eq!(
-            parse_agent_source_value("other_known"),
-            Some(AgentSource::OtherKnown)
-        );
-    }
-
-    #[test]
-    fn parse_agent_source_value_is_case_insensitive() {
-        // The function lowercases before matching, so CURSOR and cursor both work.
-        assert_eq!(
-            parse_agent_source_value("CURSOR"),
-            Some(AgentSource::Cursor)
-        );
-        assert_eq!(
-            parse_agent_source_value("Gemini"),
-            Some(AgentSource::Gemini)
-        );
+    fn grok_build_requires_a_session_signal() {
+        for key in [
+            "CURSOR_AGENT",
+            "GROK_SESSION_ID",
+            "GROK_HOOK_EVENT",
+            "GROK_WORKSPACE_ROOT",
+        ] {
+            assert_eq!(
+                classify_agent_source_from_env([key.into()]),
+                AgentSource::GrokBuild,
+                "{key}"
+            );
+        }
+        for key in ["GROK", "GROK_API_KEY", "OTHER_GROK_SESSION_ID"] {
+            assert_eq!(
+                classify_agent_source_from_env([key.into()]),
+                AgentSource::None,
+                "{key}"
+            );
+        }
     }
 
     // --- parse_integration_surface_override remaining variants (lines 2112-2120) ---

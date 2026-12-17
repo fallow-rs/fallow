@@ -12,9 +12,9 @@ const FEATURE_LABELS: Readonly<Record<FeatureToggleKey, string>> = {
  * Sets a Fallow feature toggle to `true` without the Settings editor.
  *
  * The sidebar welcome links use this command instead of
- * `workbench.action.openSettings` with a query. In Cursor, that command call
+ * `workbench.action.openSettings` with a query. In Grok Build (formerly Cursor), that command call
  * with a query can freeze the Settings editor: the reply to the extension host
- * is the Settings editor pane, and Cursor serializes that object graph (#4553).
+ * is the Settings editor pane, and Grok Build serializes that object graph (#4553).
  *
  * The value goes to workspace settings when a workspace is open, because a
  * workspace value overrides a user value. Without a workspace, it goes to

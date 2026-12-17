@@ -9637,7 +9637,7 @@
     "FALLOW_TELEMETRY": "Opt-in telemetry mode: off, on, or inspect (print the payload to stderr without sending). Telemetry is off by default.",
     "FALLOW_TELEMETRY_DISABLED": "Organization-wide kill switch for telemetry. Any value except empty, 0, false, no, or off disables telemetry and blocks fallow telemetry enable.",
     "FALLOW_TELEMETRY_DEBUG": "Set to a truthy value as an alias for FALLOW_TELEMETRY=inspect.",
-    "FALLOW_AGENT_SOURCE": "Normalized coding agent vendor for telemetry classification (for example, claude_code, codex, cursor). Read only if telemetry is enabled.",
+    "FALLOW_AGENT_SOURCE": "Normalized coding agent vendor for telemetry classification (for example, claude_code, codex, grok_build). Read only if telemetry is enabled.",
     "DO_NOT_TRACK": "Highest-precedence telemetry kill switch (consoledonottrack.com convention). Any value except empty, 0, false, no, or off disables telemetry.",
     "FALLOW_TIMEOUT_SECS": "MCP server tool timeout in seconds (default 120, or 1800 for calls running as an MCP task). Raise this for long runs such as runtime coverage on large dumps.",
     "FALLOW_MCP_MAX_OUTPUT_BYTES": "MCP server: maximum response size in bytes per tool call (default 1000000, maximum 16777216). Larger responses fail with FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT and suggest parameters to narrow the output. A tool's max_output_bytes parameter can only lower this limit.",

@@ -1,12 +1,12 @@
 # `agent`: One-Pass Agent Onboarding
 
-Wires fallow into the coding-agent harnesses a project uses. `install` detects Claude Code, Codex, and Cursor from the project (`.claude/`, `CLAUDE.md`, `.mcp.json`, `.codex/`, `.cursor/`; `AGENTS.md` is not a signal because every harness and fallow itself write it), the home directory, and the session environment (`CLAUDECODE`, `CODEX_THREAD_ID`, `CURSOR_AGENT`), or takes `--harness`. When nothing is detected only harness-neutral files are written (`AGENTS.md`, `.agents/skills/fallow`, and `.agents/skills/fallow-setup`).
+Wires fallow into the coding-agent harnesses a project uses. `install` detects Claude Code, Codex, and Grok Build (formerly Cursor) from the project (`.claude/`, `CLAUDE.md`, `.mcp.json`, `.codex/`, `.cursor/`, `.grok/`; `AGENTS.md` is not a signal because every harness and fallow itself write it), the home directory, and the session environment (`CLAUDECODE`, `CODEX_THREAD_ID`, `CURSOR_AGENT`), or takes `--harness`. When nothing is detected only harness-neutral files are written (`AGENTS.md`, `.agents/skills/fallow`, and `.agents/skills/fallow-setup`).
 
 Steps per harness:
 
-| Step | Claude Code | Codex | Cursor |
+| Step | Claude Code | Codex | Grok Build |
 |---|---|---|---|
-| `guide` | `AGENTS.md` guide; `CLAUDE.md` gains an `@AGENTS.md` import (created when absent, appended as a marked block otherwise) | `AGENTS.md` guide | `AGENTS.md` guide (Cursor reads it) |
+| `guide` | `AGENTS.md` guide; `CLAUDE.md` gains an `@AGENTS.md` import (created when absent, appended as a marked block otherwise) | `AGENTS.md` guide | `AGENTS.md` guide (Grok Build reads it) |
 
 | `skill` | `.claude/skills/fallow/` and `.claude/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` |
 | `mcp` | `mcpServers.fallow` in `.mcp.json` (`--approve` also lists it in `.claude/settings.local.json`) | `[mcp_servers.fallow]` in `.codex/config.toml` (applies once the project is trusted; the `codex mcp add` next step works immediately) | `mcpServers.fallow` in `.cursor/mcp.json` |
@@ -22,7 +22,7 @@ Every file or block carries a `<!-- fallow:agent-install v1 ... -->` marker. Re-
 
 | Flag | Applies to | Description |
 |---|---|---|
-| `--harness <auto\|claude\|codex\|cursor>` | `install`, `uninstall` | Repeatable; default `auto` |
+| `--harness <auto\|claude\|codex\|grok>` | `install`, `uninstall` | Repeatable; default `auto` |
 | `--without <guide\|skill\|mcp\|hooks>` | `install` | Skip a step; repeatable |
 | `--dry-run` | `install`, `uninstall` | Print the plan without touching the filesystem |
 | `--force` | `install`, `uninstall` | Replace or remove skills, hook scripts, or config files fallow did not write |

@@ -366,7 +366,7 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_AGENT_SOURCE",
         TELEMETRY,
         None,
-        "Normalized coding agent vendor for telemetry classification (for example, claude_code, codex, cursor). Read only if telemetry is enabled.",
+        "Normalized coding agent vendor for telemetry classification (for example, claude_code, codex, grok_build). Read only if telemetry is enabled.",
     ),
     var(
         "DO_NOT_TRACK",

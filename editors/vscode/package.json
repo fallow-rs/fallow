@@ -39,6 +39,9 @@
   ],
   "keywords": [
     "codebase-analyzer",
+    "cursor",
+    "grok",
+    "grok-build",
     "unused",
     "exports",
     "dependencies",

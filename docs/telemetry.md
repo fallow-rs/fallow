@@ -62,7 +62,7 @@ Agents and wrappers can identify their integration with one normalized allowlist
 export FALLOW_AGENT_SOURCE=codex
 ```
 
-Accepted values are `codex`, `claude_code`, `cursor`, `copilot`, `opencode`, `aider`, `roo`, `windsurf`, `gemini`, `cline`, `continue`, `zed`, `goose`, `other_known`, `unknown`, and `none`. Hyphen aliases such as `claude-code` and CLI aliases such as `gemini_cli` / `antigravity` (both map to `gemini`) are normalized. Unrecognized values are ignored rather than uploaded.
+Accepted values are `codex`, `claude_code`, `grok_build`, `copilot`, `opencode`, `aider`, `roo`, `windsurf`, `gemini`, `cline`, `continue`, `zed`, `goose`, `other_known`, `unknown`, and `none`. The values `grok`, `grok-build`, and `cursor` map to `grok_build`. Hyphen aliases such as `claude-code` and CLI aliases such as `gemini_cli` / `antigravity` (both map to `gemini`) are normalized. Unrecognized values are ignored rather than uploaded.
 
 ## What Is Collected
 
@@ -174,7 +174,7 @@ When telemetry is enabled and a run is classified as agent-driven, Fallow may em
 none
 codex
 claude_code
-cursor
+grok_build
 copilot
 opencode
 aider

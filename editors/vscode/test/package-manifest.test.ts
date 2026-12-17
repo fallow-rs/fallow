@@ -221,7 +221,7 @@ describe("package.json feature enable links", () => {
   ] as const;
 
   // `workbench.action.openSettings` with a query can freeze the Settings
-  // editor in Cursor (#4553). The disabled-state links turn the setting on
+  // editor in Grok Build (formerly Cursor) (#4553). The disabled-state links turn the setting on
   // directly, so they never open the Settings editor.
   it.each(cases)("links the disabled $view welcome to $command", (entry) => {
     const welcome = pkg.contributes.viewsWelcome.find(

@@ -24,17 +24,17 @@ fn nothing_detected_selects_no_harness() {
 fn detection_reads_project_home_and_session_signals() {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".grok")).unwrap();
+    let detected = hosts::detect_with(dir.path(), None, |_| false);
+    assert_eq!(detected[0].harness, Harness::Grok);
     std::fs::create_dir_all(dir.path().join(".cursor")).unwrap();
     std::fs::create_dir_all(home.path().join(".codex")).unwrap();
     let found = hosts::detect_with(dir.path(), Some(home.path()), |key| key == "CLAUDECODE");
     let names: Vec<Harness> = found.iter().map(|d| d.harness).collect();
-    assert_eq!(
-        names,
-        vec![Harness::Claude, Harness::Codex, Harness::Cursor]
-    );
+    assert_eq!(names, vec![Harness::Claude, Harness::Codex, Harness::Grok]);
     assert_eq!(found[0].evidence, vec!["$CLAUDECODE".to_string()]);
     assert_eq!(found[1].evidence, vec!["~/.codex".to_string()]);
-    assert_eq!(found[2].evidence, vec![".cursor".to_string()]);
+    assert_eq!(found[2].evidence, vec![".cursor", ".grok"]);
 }
 
 #[test]
@@ -101,13 +101,13 @@ fn managed_agents_block_states_the_gate_and_points_to_the_skill() {
 
 /// The managed block states the runtime-error behavior of the gates that the
 /// same install writes, and names the config file of the project (issue
-/// #6234). Cursor gets no gate, so `--strict` does not change its block.
+/// #6234). Grok Build gets no gate, so `--strict` does not change its block.
 #[test]
 fn managed_agents_block_follows_strict_mode_and_config_format() {
     for (harness, gate) in [
         (Harness::Claude, true),
         (Harness::Codex, true),
-        (Harness::Cursor, false),
+        (Harness::Grok, false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".fallowrc.json"), "{}\n").unwrap();
@@ -142,7 +142,7 @@ fn managed_agents_block_follows_strict_mode_and_config_format() {
 }
 
 /// Without `--strict` or `--no-strict`, the block keeps the strict mode of an
-/// installed gate, as the gate script does. A Cursor install with `--strict`
+/// installed gate, as the gate script does. A Grok Build install with `--strict`
 /// keeps a non-strict gate of another harness non-strict in the block.
 #[test]
 fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
@@ -159,13 +159,13 @@ fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
         let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
         assert_eq!(agents.contains("runs in strict mode"), strict, "{agents}");
 
-        let mut cursor = ctx(dir.path(), Mode::Install);
-        cursor.strict = Some(true);
-        guide::install(&cursor, &[Harness::Cursor]);
+        let mut grok = ctx(dir.path(), Mode::Install);
+        grok.strict = Some(true);
+        guide::install(&grok, &[Harness::Grok]);
         let after = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
         assert_eq!(
             after, agents,
-            "a Cursor install must not change the gate facts"
+            "a Grok Build install must not change the gate facts"
         );
     }
 }
@@ -287,7 +287,7 @@ fn skill_writes_stub_when_node_modules_ships_the_skill() {
         ship_skill(dir.path(), released.name);
     }
     let ctx = ctx(dir.path(), Mode::Install);
-    let steps = skill::install(&ctx, &[Harness::Claude, Harness::Cursor]);
+    let steps = skill::install(&ctx, &[Harness::Claude, Harness::Grok]);
     assert_eq!(steps.len(), 2 * skill::RELEASED_SKILLS.len(), "{steps:?}");
     assert!(
         steps.iter().all(|s| s.status == StepStatus::Written),
@@ -311,7 +311,7 @@ fn skill_writes_stub_when_node_modules_ships_the_skill() {
         }
     }
 
-    let again = skill::install(&ctx, &[Harness::Claude, Harness::Cursor]);
+    let again = skill::install(&ctx, &[Harness::Claude, Harness::Grok]);
     assert!(
         again.iter().all(|s| s.status == StepStatus::Unchanged),
         "{again:?}"
@@ -321,7 +321,7 @@ fn skill_writes_stub_when_node_modules_ships_the_skill() {
         mode: Mode::Uninstall,
         ..ctx
     };
-    let removed = skill::uninstall(&uninstall, &[Harness::Claude, Harness::Cursor]);
+    let removed = skill::uninstall(&uninstall, &[Harness::Claude, Harness::Grok]);
     assert!(
         removed.iter().all(|s| s.status == StepStatus::Removed),
         "{removed:?}"
@@ -556,15 +556,15 @@ fn user_mcp_entries_use_an_absolute_launcher_outside_the_project() {
     };
     let steps = mcp::install(
         &ctx,
-        &[Harness::Cursor, Harness::Claude],
+        &[Harness::Grok, Harness::Claude],
         Some(&command),
         false,
     );
 
-    let cursor: serde_json::Value =
+    let grok: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(home.join(".cursor/mcp.json")).unwrap())
             .unwrap();
-    assert_eq!(cursor["mcpServers"]["fallow"]["command"], launcher.as_str());
+    assert_eq!(grok["mcpServers"]["fallow"]["command"], launcher.as_str());
     let claude = steps
         .iter()
         .find(|step| step.harness == Some(Harness::Claude))
@@ -673,18 +673,18 @@ fn mcp_foreign_entry_is_refused_unless_forced_and_never_removed_silently() {
 #[test]
 fn mcp_uninstall_deletes_a_file_it_emptied_and_keeps_others() {
     let dir = tempfile::tempdir().unwrap();
-    let cursor = dir.path().join(".cursor").join("mcp.json");
+    let grok = dir.path().join(".cursor").join("mcp.json");
     let entry = serde_json::json!({"command": "fallow-mcp", "args": []});
     assert_eq!(
-        mcp::merge_json_server(&cursor, "mcpServers", Some(&entry), false, false).unwrap(),
+        mcp::merge_json_server(&grok, "mcpServers", Some(&entry), false, false).unwrap(),
         mcp::FileOutcome::Changed
     );
     assert_eq!(
-        mcp::merge_json_server(&cursor, "mcpServers", None, false, false).unwrap(),
+        mcp::merge_json_server(&grok, "mcpServers", None, false, false).unwrap(),
         mcp::FileOutcome::Deleted
     );
     assert!(!dir.path().join(".cursor").exists());
-    assert!(!mcp::mcp_json_has_servers(&cursor));
+    assert!(!mcp::mcp_json_has_servers(&grok));
 }
 
 #[test]
@@ -1062,10 +1062,10 @@ fn approval_is_skipped_when_the_project_entry_is_not_fallow_managed() {
 }
 
 #[test]
-fn cursor_hooks_are_reported_unsupported() {
+fn grok_hooks_are_reported_unsupported() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(dir.path(), Mode::Install);
-    let steps = hooks::install(&ctx, &[Harness::Cursor]);
+    let steps = hooks::install(&ctx, &[Harness::Grok]);
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].status, StepStatus::Skipped);
     assert_eq!(steps[0].reason, Some(Reason::UnsupportedHarness));
@@ -1207,7 +1207,7 @@ fn human_report_groups_scopes_and_summarizes_refusals() {
         root: "/work/app".to_string(),
         mode: Mode::Install,
         dry_run: true,
-        harnesses: vec![Harness::Claude],
+        harnesses: vec![Harness::Claude, Harness::Grok],
         detected: true,
         evidence: Vec::new(),
         steps: vec![
@@ -1243,7 +1243,7 @@ fn human_report_groups_scopes_and_summarizes_refusals() {
     let expected = "\
 fallow setup agent install (dry run)
   root: /work/app
-  harnesses: claude (detected)
+  harnesses: claude, grok (Grok Build, formerly Cursor) (detected)
 
 Shared with your team (commit these):
   AGENTS.md                                 would write    guide             scaffold with the fallow task map
@@ -1396,7 +1396,7 @@ fn mcp_entry_turns_server_skills_off_when_skills_are_on_disk() {
 
     mcp::install(
         &ctx,
-        &[Harness::Claude, Harness::Cursor],
+        &[Harness::Claude, Harness::Grok],
         Some(&command),
         true,
     );

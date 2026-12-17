@@ -1220,19 +1220,20 @@ jobs:
         run: node scripts/check-temp-leaks.mjs -- node --test tools/mutation-runner/test/*.test.mjs
       - name: Knowledge architecture
         run: npm run check:knowledge-architecture
-      - name: Cross-repository telemetry documentation parity
-        env:
-          FALLOW_DOCS_DIR: ${{ github.workspace }}/.companion/fallow-docs
-          FALLOW_SKILLS_DIR: ${{ github.workspace }}/.companion/fallow-skills
-        run: python3 scripts/check_telemetry_doc_sync.py
-      # The public docs describe the main branch until v4 ships.
-      - name: Check out the published audit contract for v4
+      # The public telemetry and audit docs describe main until v4 ships.
+      - name: Check out the published telemetry and audit contracts for v4
         if: github.base_ref == 'v4' || github.ref == 'refs/heads/v4'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/heads/main
           path: .companion/fallow-main
           persist-credentials: false
+      - name: Cross-repository telemetry documentation parity
+        working-directory: ${{ (github.base_ref == 'v4' || github.ref == 'refs/heads/v4') && '.companion/fallow-main' || '.' }}
+        env:
+          FALLOW_DOCS_DIR: ${{ github.workspace }}/.companion/fallow-docs
+          FALLOW_SKILLS_DIR: ${{ github.workspace }}/.companion/fallow-skills
+        run: python3 scripts/check_telemetry_doc_sync.py
       - name: Audit schema documentation parity
         working-directory: ${{ (github.base_ref == 'v4' || github.ref == 'refs/heads/v4') && '.companion/fallow-main' || '.' }}
         env:

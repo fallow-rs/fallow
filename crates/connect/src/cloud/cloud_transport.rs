@@ -65,7 +65,7 @@ const MAX_RETRY_DELAY_SECS: u64 = 2;
 const CLOUD_AGENT_SOURCES: &[&str] = &[
     "claude_code",
     "codex",
-    "cursor",
+    "grok_build",
     "windsurf",
     "gemini",
     "cline",

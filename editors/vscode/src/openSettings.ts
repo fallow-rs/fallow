@@ -3,8 +3,8 @@ import * as vscode from "vscode";
 /**
  * Opens the Settings editor filtered to `query`.
  *
- * In Cursor, `workbench.action.openSettings` with a query can freeze the
- * Settings editor. The command returns the Settings editor pane, and Cursor
+ * In Grok Build (formerly Cursor), `workbench.action.openSettings` with a query can freeze the
+ * Settings editor. The command returns the Settings editor pane, and Grok Build
  * serializes that object graph to send it to the extension host, also when
  * the extension does not await the result (#4553, #4595).
  *

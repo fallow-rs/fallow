@@ -4,7 +4,7 @@
 //! session variables are set), separate from the vendor sniffing telemetry
 //! does. A harness is selected when any project, home, or session signal is
 //! present; nothing is fabricated when no signal exists. `AGENTS.md` is
-//! deliberately not a signal: Codex, Cursor, and fallow itself all write it,
+//! deliberately not a signal: Codex, Grok Build, and fallow itself all write it,
 //! so a harness-neutral install must not turn into a Codex detection on the
 //! next run.
 
@@ -50,9 +50,10 @@ pub fn detect_with(
             }
         }
         if let Some(home) = home {
-            let relative = home_signal(harness);
-            if home.join(relative).is_dir() {
-                evidence.push(format!("~/{relative}"));
+            for &(relative, kind) in project_signals(harness) {
+                if matches!(kind, SignalKind::Dir) && home.join(relative).is_dir() {
+                    evidence.push(format!("~/{relative}"));
+                }
             }
         }
         let session = session_signal(harness);
@@ -83,15 +84,7 @@ const fn project_signals(harness: Harness) -> &'static [(&'static str, SignalKin
             (".mcp.json", SignalKind::McpJson),
         ],
         Harness::Codex => &[(".codex", SignalKind::Dir)],
-        Harness::Cursor => &[(".cursor", SignalKind::Dir)],
-    }
-}
-
-const fn home_signal(harness: Harness) -> &'static str {
-    match harness {
-        Harness::Claude => ".claude",
-        Harness::Codex => ".codex",
-        Harness::Cursor => ".cursor",
+        Harness::Grok => &[(".cursor", SignalKind::Dir), (".grok", SignalKind::Dir)],
     }
 }
 
@@ -100,6 +93,6 @@ pub const fn session_signal(harness: Harness) -> &'static str {
     match harness {
         Harness::Claude => "CLAUDECODE",
         Harness::Codex => "CODEX_THREAD_ID",
-        Harness::Cursor => "CURSOR_AGENT",
+        Harness::Grok => "CURSOR_AGENT",
     }
 }
