@@ -389,7 +389,7 @@ fn skills_off_env() -> serde_json::Value {
     serde_json::json!({ MCP_SKILLS_ENV: MCP_SKILLS_OFF })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn uninstall(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
     uninstall_with_remaining(ctx, harnesses, false, false)
 }
