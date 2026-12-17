@@ -36,6 +36,13 @@ pub(super) fn command(root: &Path, home: &Path, line: &str) -> Command {
     if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
         cmd.env("LLVM_PROFILE_FILE", profile);
     }
+    // Windows cannot load Winsock without these variables (os error 10106),
+    // so every HTTP request of the child fails.
+    for name in ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT"] {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
     cmd
 }
 
