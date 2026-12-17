@@ -32,6 +32,10 @@ pub(super) fn command(root: &Path, home: &Path, line: &str) -> Command {
         .env("GITHUB_REPOSITORY", "sample/app")
         .env("TMPDIR", home)
         .args(line.split_ascii_whitespace().skip(1));
+    // Keep instrumented children from writing default profiles into the project snapshot.
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        cmd.env("LLVM_PROFILE_FILE", profile);
+    }
     cmd
 }
 
