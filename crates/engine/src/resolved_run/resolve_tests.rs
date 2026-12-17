@@ -499,15 +499,17 @@ var_rows! {
     env_policy_changed_since_cli_audit: Cli, Audit, ChangedSince, false;
     env_policy_type_aware_lsp_editor: Lsp, Editor, TypeAware, false;
     env_policy_type_aware_api_combined: Api, Combined, TypeAware, true;
+    env_policy_type_aware_projects_lsp: Lsp, DeadCode, TypeAwareProjects, false;
+    env_policy_type_aware_require_lsp: Lsp, DeadCode, TypeAwareRequire, false;
     env_policy_type_aware_projects_cli_dead_code: Cli, DeadCode, TypeAwareProjects, true;
-    env_policy_type_aware_projects_api_combined: Api, Combined, TypeAwareProjects, false;
-    env_policy_type_aware_projects_node_combined: Node, Combined, TypeAwareProjects, false;
-    env_policy_type_aware_projects_mcp_combined: Mcp, Combined, TypeAwareProjects, false;
+    env_policy_type_aware_projects_api_combined: Api, Combined, TypeAwareProjects, true;
+    env_policy_type_aware_projects_node_combined: Node, Combined, TypeAwareProjects, true;
+    env_policy_type_aware_projects_mcp_combined: Mcp, Combined, TypeAwareProjects, true;
     env_policy_type_aware_require_cli_health: Cli, Health, TypeAwareRequire, true;
     env_policy_type_aware_require_api_doctor: Api, Doctor, TypeAwareRequire, true;
-    env_policy_type_aware_require_api_combined: Api, Combined, TypeAwareRequire, false;
-    env_policy_type_aware_require_node_combined: Node, Combined, TypeAwareRequire, false;
-    env_policy_type_aware_require_mcp_audit: Mcp, Audit, TypeAwareRequire, false;
+    env_policy_type_aware_require_api_combined: Api, Combined, TypeAwareRequire, true;
+    env_policy_type_aware_require_node_combined: Node, Combined, TypeAwareRequire, true;
+    env_policy_type_aware_require_mcp_audit: Mcp, Audit, TypeAwareRequire, true;
 }
 
 /// A rule whose `from` names a zone that the config does not define.

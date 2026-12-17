@@ -277,6 +277,11 @@ fn execute_sections(
     dead_code_filters: &FindingFilters,
     report: bool,
 ) -> Result<CombinedResults, ExitCode> {
+    if !opts.flags.contains(CombinedFlags::RUN_CHECK)
+        && !opts.flags.contains(CombinedFlags::RUN_HEALTH)
+    {
+        crate::check::validate_skipped_type_aware_inputs(opts.run, opts.output)?;
+    }
     let filters = FindingFilters {
         architecture_selection: opts.architecture,
         ..dead_code_filters.clone()

@@ -39,6 +39,8 @@ fn fix_report(
         };
         let mut config = slot.config().clone();
         let semantic = run.type_aware().map_err(|error| invalid(error.message()))?;
+        run.validate_type_aware_projects(semantic)
+            .map_err(invalid)?;
         config.type_aware.enabled = *semantic.enabled.value();
         config.type_aware.require = *semantic.require.value();
         config.type_aware.projects = semantic

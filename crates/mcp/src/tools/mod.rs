@@ -188,10 +188,7 @@ fn push_type_aware(
     projects: Option<&[String]>,
     require: Option<crate::params::TypeAwareRequireParam>,
 ) {
-    let requested = enabled == Some(true)
-        || projects.is_some_and(|items| !items.is_empty())
-        || require.is_some();
-    if requested {
+    if enabled == Some(true) {
         args.push("--type-aware".to_string());
     } else if enabled == Some(false) {
         // `false` keeps the run syntactic also when the config turns

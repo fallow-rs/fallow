@@ -46,8 +46,8 @@ mod type_aware_summary;
 pub use benchmark::benchmark_dead_code_json;
 use configuration::prepare_check_config;
 pub use configuration::{
-    TYPE_AWARE_REQUIRE_DISABLED_MESSAGE, TypeAwareRequest, apply_type_aware_overrides_from,
-    type_aware_values,
+    TypeAwareRequest, apply_type_aware_overrides_from, type_aware_values,
+    validate_skipped_type_aware_inputs,
 };
 pub use finding_filters::FindingFilters;
 pub use public_signatures::PublicApiSignatures;
@@ -1009,12 +1009,6 @@ fn validate_effective_type_aware_options(
 ) -> Result<(), ExitCode> {
     if enabled {
         return Ok(());
-    }
-    if opts.type_aware_require.is_some() {
-        return Err(emit_input_error(
-            TYPE_AWARE_REQUIRE_DISABLED_MESSAGE,
-            opts.output,
-        ));
     }
     if opts.trace_opts.symbol_impact.is_some() {
         return Err(emit_input_error(

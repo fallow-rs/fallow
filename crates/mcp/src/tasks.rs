@@ -319,7 +319,7 @@ mod tests {
                 serde_json::json!({ "kind":"dead-code", "type_aware_projects": ["tsconfig.json"] })
             ))
             .await,
-            Some(TaskPace::Long)
+            None
         );
     }
 

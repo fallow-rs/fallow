@@ -472,6 +472,40 @@ fn a_rule_adjustment_opens_a_session_after_the_workspace_discovery() {
     );
 }
 
+#[test]
+fn api_type_aware_inputs_override_the_environment_and_config_independently() {
+    use fallow_config::TypeAwareRequire;
+    let (_dir, root) = project(Some(
+        r#"{"typeAware":{"enabled":false,"projects":["config.json"],"require":"best-effort"}}"#,
+    ));
+    let mut inputs = RunInputs::new(
+        Surface::Api,
+        EnvSnapshot::from_pairs(
+            &[
+                ("FALLOW_TYPE_AWARE", "1"),
+                ("FALLOW_TYPE_AWARE_PROJECTS", "env.json"),
+                ("FALLOW_TYPE_AWARE_REQUIRE", "complete"),
+            ],
+            Some(&root),
+        ),
+        CommandKind::DeadCode,
+        SelectionInput::Single(PlannedAnalysis::DeadCode),
+    );
+    let run = resolve(&inputs);
+    let env = run.type_aware().unwrap();
+    assert!(env.enabled.value());
+    assert_eq!(env.projects.value(), &[PathBuf::from("env.json")]);
+    assert_eq!(*env.require.value(), TypeAwareRequire::Complete);
+    inputs.type_aware.enabled = Some(given(false));
+    inputs.type_aware.projects = Some(given(vec![PathBuf::from("api.json")]));
+    inputs.type_aware.require = Some(given(TypeAwareRequire::BestEffort));
+    let run = resolve(&inputs);
+    let api = run.type_aware().unwrap();
+    assert!(!api.enabled.value());
+    assert_eq!(api.projects.value(), &[PathBuf::from("api.json")]);
+    assert_eq!(*api.require.value(), TypeAwareRequire::BestEffort);
+}
+
 /// The run resolves with a type-aware value that it cannot use, and returns
 /// the error only to a reader of the type-aware settings. The language server
 /// reads no type-aware variable.

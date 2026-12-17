@@ -55,9 +55,9 @@ pub(super) fn validate_audit_type_aware_options(
             .flags
             .contains(AuditAnalysisSelectionFlags::DEAD_CODE),
     ) else {
-        return Ok(());
+        return crate::check::validate_skipped_type_aware_inputs(head, opts.output);
     };
-    let values = crate::check::type_aware_values(
+    crate::check::type_aware_values(
         Some(dead_code.run()),
         &crate::check::TypeAwareRequest {
             enabled: type_aware.enabled,
@@ -70,12 +70,6 @@ pub(super) fn validate_audit_type_aware_options(
         opts.root,
     )
     .map_err(|message| crate::error::emit_input_error(&message, opts.output))?;
-    if !values.enabled && type_aware.require.is_some() {
-        return Err(crate::error::emit_input_error(
-            crate::check::TYPE_AWARE_REQUIRE_DISABLED_MESSAGE,
-            opts.output,
-        ));
-    }
     Ok(())
 }
 

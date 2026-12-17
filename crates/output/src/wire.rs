@@ -495,6 +495,10 @@ pub fn into_report(mut value: Value) -> Value {
                 .into_iter()
                 .find_map(|p| m.pointer(p))
         })
+        .or_else(|| {
+            root.get("evidence")?
+                .pointer("/dead_code/data/_meta/type_aware")
+        })
         .filter(|v| v.is_object());
     let version = semantic.and_then(|s| {
         s.get("backend_version")

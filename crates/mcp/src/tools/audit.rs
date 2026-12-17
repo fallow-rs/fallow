@@ -349,6 +349,7 @@ pub(super) fn audit_options_from_params(
             gates,
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
+            type_aware_require_explicit: params.type_aware_require.is_some(),
             type_aware: typed_type_aware(
                 params.type_aware,
                 params.type_aware_projects.as_deref(),

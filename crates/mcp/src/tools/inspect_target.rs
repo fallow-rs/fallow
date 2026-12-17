@@ -31,6 +31,7 @@ pub(super) fn inspect_target_report(
         params.workspace.as_deref(),
         token,
     );
+    analysis.type_aware_require_explicit = params.type_aware_require.is_some();
     analysis.type_aware = super::api_runtime::typed_type_aware(
         params.type_aware,
         params.type_aware_projects.as_deref(),

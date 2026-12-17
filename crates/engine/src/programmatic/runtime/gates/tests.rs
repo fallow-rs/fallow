@@ -239,6 +239,78 @@ fn missing_companion_records_a_fallback_but_a_failed_query_keeps_the_rules() {
 }
 
 #[test]
+fn inspect_query_errors_follow_dead_code_without_lowering_severity() {
+    use crate::programmatic::inspect::{InspectHost, InspectOptions, InspectTarget, report};
+    use fallow_config::TypeAwareRequire::{BestEffort, Complete};
+    struct FailedQuery;
+    impl InspectHost for FailedQuery {
+        fn trace(
+            &self,
+            _: &fallow_config::ResolvedConfig,
+            _: fallow_types::semantic::SemanticSymbol,
+        ) -> super::super::ProgrammaticResult<fallow_types::semantic::SemanticSymbolTrace> {
+            Err(fallow_output::ProgrammaticError::new("query failed", 2)
+                .with_code("FALLOW_TRACE_FAILED")
+                .with_context("inspect.trace_export"))
+        }
+    }
+    let (_dir, mut analysis) = project();
+    analysis.type_aware.enabled = Some(true);
+    analysis.semantic_refinement = Some(|_, _, _, _| {
+        Err(fallow_output::ProgrammaticError::new("query failed", 2)
+            .with_code("FALLOW_TYPE_AWARE_FAILED"))
+    });
+    analysis.gates.findings_gate = false;
+    for policy in [BestEffort, Complete] {
+        analysis.type_aware.require = policy;
+        let control = crate::programmatic::run_dead_code(&DeadCodeOptions {
+            analysis: analysis.clone(),
+            ..Default::default()
+        })
+        .and_then(crate::programmatic::serialize_dead_code_programmatic_json);
+        for target in [
+            InspectTarget::File {
+                file: "src/index.ts".into(),
+            },
+            InspectTarget::Symbol {
+                file: "src/index.ts".into(),
+                export_name: "entry".into(),
+            },
+        ] {
+            let result = report(
+                &InspectOptions {
+                    analysis: analysis.clone(),
+                    target,
+                    symbol_chain: false,
+                    cloud: false,
+                    churn_cache_dir: None,
+                    max_file_size: None,
+                    analysis_run_id: None,
+                },
+                &FailedQuery,
+            );
+            match &control {
+                Ok(dead) => {
+                    let inspection = result.expect("syntactic report");
+                    assert_eq!(inspection["exit_code"], dead["exit_code"]);
+                    assert!(inspection["gate_outcomes"]["type-aware-fallback"].is_null());
+                    assert!(
+                        inspection["evidence"]["dead_code"]["message"]
+                            .as_str()
+                            .expect("query failure")
+                            .contains("query failed")
+                    );
+                }
+                Err(error) => assert_eq!(
+                    result.expect_err("required query").exit_code,
+                    error.exit_code
+                ),
+            }
+        }
+    }
+}
+
+#[test]
 fn configured_refinement_requires_a_host_opt_in() {
     let (dir, mut analysis) = project();
     fs::write(

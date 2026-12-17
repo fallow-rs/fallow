@@ -153,7 +153,7 @@ pub struct HealthParams {
     pub threads: Option<usize>,
 
     /// Enable the TypeScript semantic backend.
-    /// `false` keeps the run syntactic, also when the config turns type-aware analysis on. `type_aware_projects` or `type_aware_require` turns it on and wins over `false`.
+    /// `false` keeps the run syntactic, also when the config turns type-aware analysis on. Set `type_aware` to true or enable analysis in the environment or config before supplying `type_aware_projects` or `type_aware_require`.
     pub type_aware: Option<bool>,
 
     /// Explicit tsconfig paths for type-aware analysis.

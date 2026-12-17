@@ -133,8 +133,8 @@ impl TypeAwareRequest<'_> {
 /// # Errors
 ///
 /// Returns the message of a `FALLOW_TYPE_AWARE` or
-/// `FALLOW_TYPE_AWARE_REQUIRE` value that the command cannot use, and of a
-/// `--type-aware-project` that has no effect (see [`given_project_error`]).
+/// `FALLOW_TYPE_AWARE_REQUIRE` value that the command cannot use, and of an
+/// explicit list or policy with analysis off or a missing selected tsconfig.
 pub fn type_aware_values(
     run: Option<&ResolvedRun>,
     request: &TypeAwareRequest<'_>,
@@ -148,14 +148,53 @@ pub fn type_aware_values(
         command_settings = command_type_aware_settings(run, request, section)?;
         &command_settings
     };
-    if let Some(message) = given_project_error(request.projects, *settings.enabled.value(), root) {
-        return Err(message);
-    }
+    validate_settings(run, settings, root)?;
     Ok(TypeAwareValues {
         enabled: *settings.enabled.value(),
         projects: settings.projects.value().clone(),
         require: *settings.require.value(),
     })
+}
+
+/// A selection without a semantic pass still rejects explicit projects or a
+/// policy when analysis is off. Inherited settings need no validation here.
+pub fn validate_skipped_type_aware_inputs(
+    run: &ResolvedRun,
+    output: OutputFormat,
+) -> Result<(), ExitCode> {
+    let inputs = run.type_aware_inputs();
+    if inputs.projects.is_none() && inputs.require.is_none() {
+        return Ok(());
+    }
+    let settings = run
+        .type_aware()
+        .map_err(|error| emit_input_error(&error.message(), output))?;
+    if !settings.enabled.value() {
+        validate_settings(Some(run), settings, run.root().value())
+            .map_err(|message| emit_input_error(&message, output))?;
+    }
+    Ok(())
+}
+
+fn validate_settings(
+    run: Option<&ResolvedRun>,
+    settings: &TypeAwareSettings,
+    root: &Path,
+) -> Result<(), String> {
+    if let Some(run) = run {
+        run.validate_type_aware_projects(settings)?;
+    } else {
+        settings.validate_projects(root, fallow_config::Surface::Cli)?;
+    }
+    if !settings.enabled.value()
+        && matches!(
+            settings.require.source(),
+            fallow_types::sourced::Source::Given { .. }
+        )
+    {
+        return Err(TYPE_AWARE_REQUIRE_DISABLED_MESSAGE.to_owned());
+    }
+    Ok(())
 }
 
 fn command_type_aware_settings(
@@ -191,7 +230,7 @@ fn command_type_aware_settings(
         fallow_engine::resolved_run::TypeAwareConfigInput {
             section,
             audit: request.config_override,
-            file: None,
+            file: run.and_then(|run| run.config_file().value().as_deref()),
         },
     )
     .map_err(|err| err.message())
@@ -199,32 +238,7 @@ fn command_type_aware_settings(
 
 /// Error message when `--type-aware-require` is passed while effective
 /// type-aware analysis is off.
-pub const TYPE_AWARE_REQUIRE_DISABLED_MESSAGE: &str = "--type-aware-require requires --type-aware, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config";
-
-/// The error of a `--type-aware-project` that has no effect. With type-aware
-/// analysis off for the run, from the flags, the environment and the config,
-/// the run reads no project. With it on, the type-aware run skips a project
-/// that does not exist in silence. `root` resolves a relative path.
-fn given_project_error(projects: &[PathBuf], enabled: bool, root: &Path) -> Option<String> {
-    if projects.is_empty() {
-        return None;
-    }
-    if !enabled {
-        return Some(format!(
-            "--type-aware-project {} has no effect, because type-aware analysis is off for this run. Pass --type-aware, set FALLOW_TYPE_AWARE=1, or set typeAware.enabled in the config.",
-            projects[0].display()
-        ));
-    }
-    projects
-        .iter()
-        .find(|project| !root.join(project).exists())
-        .map(|project| {
-            format!(
-                "--type-aware-project {} does not exist. Pass the path of a tsconfig file, relative to the project root.",
-                project.display()
-            )
-        })
-}
+const TYPE_AWARE_REQUIRE_DISABLED_MESSAGE: &str = "--type-aware-require requires --type-aware, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config";
 
 const fn given<T>(value: T, flag: &'static str) -> fallow_types::sourced::Given<T> {
     fallow_types::sourced::Given {

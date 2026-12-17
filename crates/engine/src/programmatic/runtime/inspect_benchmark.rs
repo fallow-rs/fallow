@@ -27,19 +27,22 @@ impl EvidenceSource for Source<'_> {
     fn traces(&self) -> &Traces {
         &self.corpus.traces
     }
-    fn section(&self, section: Section) -> Result<Value, String> {
+    fn section(&self, section: Section) -> ProgrammaticResult<evidence::SectionData> {
         let (index, (_, value)) = self
             .corpus
             .sections
             .iter()
             .enumerate()
             .find(|(_, item)| item.0 == section)
-            .ok_or_else(|| format!("unexpected section {section:?}"))?;
+            .ok_or_else(|| ProgrammaticError::new(format!("unexpected section {section:?}"), 2))?;
         let bit = 1 << index;
         if self.seen.fetch_or(bit, Ordering::Relaxed) & bit != 0 {
-            return Err(format!("duplicate section {section:?}"));
+            return Err(ProgrammaticError::new(
+                format!("duplicate section {section:?}"),
+                2,
+            ));
         }
-        Ok(value.clone())
+        Ok(evidence::SectionData::plain(value.clone()))
     }
 }
 
@@ -97,6 +100,7 @@ pub fn create_inspect_benchmark_corpus(_root: &Path, _threads: usize) -> Inspect
     ];
     InspectBenchmarkCorpus {
         traces: Traces {
+            type_aware: crate::programmatic::TypeAwareOptions::default(),
             file,
             export: None,
             impact: Ok(json!({"in_diff":[INSPECT_BENCH_TARGET],"affected_not_shown":imported_by})),
@@ -175,7 +179,15 @@ pub fn benchmark_inspect_file_evidence_bundle_json(
         analysis_run_id: run_id,
     };
     let target = NormalizedTarget::new(root, &opts.target)?;
-    let bundle = build_inspect_bundle(&source, &target, &opts, root, &source);
+    let bundle = build_inspect_bundle(
+        &source,
+        &target,
+        &opts,
+        root,
+        &source,
+        InspectSemanticEvidence::default(),
+    )
+    .map_err(|error| error.message)?;
     validate_inspect_benchmark_bundle(&bundle)?;
     let value = fallow_output::serialize_inspect_json_output(bundle, run_id)
         .map_err(|error| error.to_string())?;

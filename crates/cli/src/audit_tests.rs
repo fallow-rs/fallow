@@ -2430,14 +2430,13 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
             .collect(),
         type_aware_identity: Some(identity_with_hash("hash-roundtrip")),
         type_aware_gap_signature: vec!["SymbolUse:None:".to_string()],
+        skipped_projects: vec!["new.json".to_string()],
         syntactic_dead_code: Some(
             ["syn:a".to_string(), "syn:b".to_string()]
                 .into_iter()
                 .collect(),
         ),
-        dead_code: ["dead:a".to_string(), "dead:b".to_string()]
-            .into_iter()
-            .collect(),
+        dead_code: ["dead:a".into(), "dead:b".into()].into_iter().collect(),
         unscoped_dead_code: std::iter::once("unlisted-dependency:left-pad".to_string()).collect(),
         unprovable_dead_code: std::iter::once("unused_catalog_entries".to_string()).collect(),
         health: std::iter::once((
@@ -2569,6 +2568,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         "split facts survive the cache round trip"
     );
     assert_eq!(decoded.type_aware_identity, snapshot.type_aware_identity);
+    assert_eq!(decoded.skipped_projects, snapshot.skipped_projects);
     assert_eq!(
         decoded.type_aware_gap_signature,
         snapshot.type_aware_gap_signature

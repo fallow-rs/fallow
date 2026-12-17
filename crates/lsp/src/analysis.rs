@@ -244,10 +244,17 @@ pub struct BlockingAnalysisOutput {
 }
 
 #[derive(Debug)]
+enum Failure {
+    Analysis,
+    InvalidProjects,
+    Cancelled,
+}
+
+#[derive(Debug)]
 pub struct ProjectAnalysisError {
     project_root: PathBuf,
     message: String,
-    cancelled: bool,
+    failure: Failure,
     /// An earlier project root of the run finished, so its type-aware pass
     /// may have used the pending changes.
     after_earlier_roots: bool,
@@ -258,7 +265,7 @@ impl ProjectAnalysisError {
         Self {
             project_root: project_root.to_path_buf(),
             message,
-            cancelled: false,
+            failure: Failure::Analysis,
             after_earlier_roots: false,
         }
     }
@@ -269,20 +276,25 @@ impl ProjectAnalysisError {
         Self {
             project_root: project_root.to_path_buf(),
             message: "a newer workspace event superseded the analysis".to_string(),
-            cancelled: true,
+            failure: Failure::Cancelled,
             after_earlier_roots: false,
         }
     }
 
     /// Whether the run was cancelled rather than failed.
     pub const fn is_cancelled(&self) -> bool {
-        self.cancelled
+        matches!(self.failure, Failure::Cancelled)
+    }
+
+    /// A project path the user can correct in the editor or config.
+    pub const fn invalid_projects(&self) -> bool {
+        matches!(self.failure, Failure::InvalidProjects)
     }
 
     /// Whether the run stopped before any type-aware pass could use the
     /// pending type-aware changes. The sidecar then never saw them.
     pub const fn type_aware_changes_unused(&self) -> bool {
-        self.cancelled && !self.after_earlier_roots
+        self.is_cancelled() && !self.after_earlier_roots
     }
 
     pub const fn after_earlier_roots(mut self) -> Self {
@@ -359,6 +371,12 @@ pub fn analyze_project_root(
             (loaded.session, loaded.sources, loaded.fallback_warning)
         }
     };
+    sources
+        .validate_projects()
+        .map_err(|message| ProjectAnalysisError {
+            failure: Failure::InvalidProjects,
+            ..ProjectAnalysisError::failed(input.project_root, message)
+        })?;
     session.set_cancellation(Arc::clone(input.run_cancellation));
 
     // A fallback session is not kept, so each run reports the config error

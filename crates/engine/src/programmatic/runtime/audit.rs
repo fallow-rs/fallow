@@ -113,6 +113,9 @@ fn audit_in_context(
     start: Instant,
 ) -> ProgrammaticResult<AuditProgrammaticOutput<EngineCloneMetadata>> {
     let run = resolve_audit_run(options, analysis)?;
+    if type_aware_config::reads_refinement(analysis, &run) {
+        type_aware_config::resolved_options(&run)?;
+    }
     let options =
         &options_with_audit_config(options, &run.config().audit, &run.config().duplication);
     analysis.gates.architecture = options.analysis.gates.architecture;
@@ -282,6 +285,7 @@ impl<'a> AuditHost for ReportHost<'a> {
                 subanalyses,
                 config: self.config,
                 own_config_unused_code: None,
+                base_projects: Vec::new(),
             });
         }
         let base_root = pass.run.root().value().as_path();
@@ -326,9 +330,17 @@ impl<'a> AuditHost for ReportHost<'a> {
                 base_results: &dead_code.output.results,
             })
         });
+        let base_projects = pass
+            .run
+            .type_aware()
+            .ok()
+            .filter(|settings| subanalyses.dead_code.is_some() && *settings.enabled.value())
+            .map(|settings| settings.projects.value().clone())
+            .unwrap_or_default();
         Ok(ProgrammaticAuditAnalyses {
             subanalyses,
             config: self.config,
+            base_projects,
             own_config_unused_code,
         })
     }
@@ -339,6 +351,7 @@ impl<'a> AuditHost for ReportHost<'a> {
 struct ProgrammaticAuditAnalyses<'a> {
     subanalyses: AuditSubanalyses,
     config: &'a ResolvedConfig,
+    base_projects: Vec<PathBuf>,
     /// Unused-code keys of a base side under the config of the base commit.
     own_config_unused_code: Option<FxHashSet<String>>,
 }
@@ -416,6 +429,10 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
             .complexity
             .as_mut()
             .map(|complexity| &mut complexity.report)
+    }
+
+    fn base_project_paths(&self) -> Vec<PathBuf> {
+        self.base_projects.clone()
     }
 
     fn record_type_aware_warning(&mut self, warning: &str) {

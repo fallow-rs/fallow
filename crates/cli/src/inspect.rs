@@ -7,12 +7,8 @@ pub use fallow_engine::programmatic::InspectTarget;
 pub use fallow_engine::programmatic::inspect::{
     InspectBenchmarkCorpus, create_inspect_benchmark_corpus,
 };
-use fallow_engine::programmatic::{
-    self, AnalysisOptions, InspectHost, InspectSemanticEvidence, InspectSymbol,
-};
-use fallow_engine::programmatic::{inspect_symbol, semantic_error_sections};
+use fallow_engine::programmatic::{self, AnalysisOptions, InspectHost};
 use fallow_engine::resolved_run::ResolvedRun;
-use fallow_engine::resolved_run::SessionAdjustmentsFlags;
 use fallow_output::inspect_compact as compact;
 use fallow_output::{
     InspectEvidenceScope, InspectEvidenceSection, InspectOutput, InspectSectionStatus,
@@ -46,9 +42,7 @@ pub struct InspectOptions<'a> {
     pub json_style: crate::json_style::JsonStyle,
     /// Flags for this request.
     pub(crate) flags: InspectFlags,
-    /// Resolves the run of the command line for the in-process semantic
-    /// evidence. `None` gives no semantic evidence. The evidence collectors run
-    /// on other threads, so the resolver is `Sync`.
+    /// Resolve the CLI run to report config and workspace errors in CLI terms.
     pub resolve: Option<&'a (dyn Fn() -> Result<ResolvedRun, ExitCode> + Sync)>,
     pub max_file_size: Option<u32>,
     pub threads: usize,
@@ -61,7 +55,7 @@ pub struct InspectOptions<'a> {
     /// OPT-IN Fallow Cloud production evidence for a file target. `None`
     /// keeps the network entirely off the default path.
     pub cloud: Option<InspectCloudOptions>,
-    /// Include project-wide TypeScript semantic evidence for symbol targets.
+    /// Enable or disable semantic evidence for the entire inspection.
     pub type_aware: Option<bool>,
     /// Explicit TypeScript project configs for semantic analysis.
     pub type_aware_projects: &'a [PathBuf],
@@ -94,12 +88,16 @@ pub fn run_inspect(opts: &InspectOptions<'_>) -> ExitCode {
         cloud: opts.cloud.is_some(),
         analysis_run_id: run_id.as_deref(),
     };
-    let result = match programmatic::inspect::run_inspect(&options, opts) {
+    let host = CliInspectHost {
+        analysis: &options.analysis,
+        opts,
+    };
+    let result = match programmatic::inspect::run_inspect(&options, &host) {
         Ok(result) => result,
         Err(error) => return opts.emit_analysis_error(&error),
     };
-    let completeness_failed = !crate::gates::report_only() && result.completeness_failed;
-    let emitted = emit_inspect_bundle(result.output, opts, completeness_failed);
+    let completeness_failed = result.completeness_failed;
+    let emitted = emit_inspect_bundle(result.output, opts);
     if emitted == ExitCode::SUCCESS && completeness_failed {
         exit_gate_failed()
     } else {
@@ -151,15 +149,30 @@ impl InspectOptions<'_> {
             },
             workspace: self.workspace.cloned(),
             host: Some(crate::run_inputs::cli_host(None)),
+            gates: programmatic::GateOptions {
+                report_only: crate::gates::report_only(),
+                ..Default::default()
+            },
+            type_aware_require_explicit: self.type_aware_require.is_some(),
+            type_aware: programmatic::TypeAwareOptions {
+                enabled: self.type_aware,
+                projects: self.type_aware_projects.to_vec(),
+                require: self.type_aware_require.unwrap_or_default(),
+            },
             semantic_refinement: Some(fallow_type_aware::refine_programmatic_dead_code),
             ..Default::default()
         }
     }
 }
 
-impl InspectHost for InspectOptions<'_> {
+struct CliInspectHost<'a> {
+    analysis: &'a AnalysisOptions,
+    opts: &'a InspectOptions<'a>,
+}
+
+impl InspectHost for CliInspectHost<'_> {
     fn cloud(&self, root: &Path, file: &str) -> Option<fallow_output::InspectCloudEvidence> {
-        self.cloud.as_ref().map(|cloud| {
+        self.opts.cloud.as_ref().map(|cloud| {
             crate::ext_dispatch::collect_cloud_section(root, file, cloud.repo.as_deref())
         })
     }
@@ -168,95 +181,27 @@ impl InspectHost for InspectOptions<'_> {
         config: &fallow_config::ResolvedConfig,
         symbol: fallow_types::semantic::SemanticSymbol,
     ) -> Result<fallow_types::semantic::SemanticSymbolTrace, programmatic::ProgrammaticError> {
-        let projects = config
-            .type_aware
-            .projects
-            .iter()
-            .map(PathBuf::from)
-            .collect::<Vec<_>>();
-        fallow_type_aware::run_type_aware_symbol_trace(&config.root, &projects, symbol).map_err(
-            |error| {
-                programmatic::ProgrammaticError::new(format!("Type-aware trace failed: {error}"), 2)
-                    .with_code("FALLOW_TRACE_FAILED")
-                    .with_context("inspect.trace_export")
-            },
+        fallow_type_aware::InspectCompanion(self.analysis, None).trace(config, symbol)
+    }
+    fn semantic(
+        &self,
+        session: &programmatic::AnalysisSession,
+        file: &str,
+        export_name: &str,
+    ) -> programmatic::InspectSemanticEvidence {
+        fallow_type_aware::InspectCompanion(self.analysis, None).semantic(
+            session,
+            file,
+            export_name,
         )
     }
-    fn semantic(&self, file: &str, export_name: &str) -> InspectSemanticEvidence {
-        let opts = self;
-        let run = opts.resolve.and_then(|resolve| resolve().ok());
-        let Some(dead_code) = run
-            .as_ref()
-            .and_then(|run| crate::cli_production::runnable(run, PlannedAnalysis::DeadCode))
-        else {
-            return semantic_error_sections(
-                "could not load type-aware inspect config",
-                opts.type_aware_require.map(Into::into),
-            );
-        };
-        let config = dead_code.config();
-        let values = crate::check::type_aware_values(
-            Some(dead_code.run()),
-            &crate::check::TypeAwareRequest {
-                enabled: opts.type_aware,
-                config_override: None,
-                projects: opts.type_aware_projects,
-                require: opts.type_aware_require,
-                finding_filters_active: false,
-            },
-            &config.type_aware,
-            &config.root,
-        );
-        let values = match values {
-            Ok(values) => values,
-            Err(message) => {
-                let _ = crate::error::emit_input_error(&message, opts.output);
-                return semantic_error_sections(
-                    "invalid type-aware inspect options",
-                    Some(config.type_aware.require.into()),
-                );
-            }
-        };
-        if !values.enabled {
-            return InspectSemanticEvidence::default();
-        }
-        let session =
-            dead_code.open_session_adjusted(fallow_engine::resolved_run::SessionAdjustments {
-                type_aware: Some(values.into_section(&config.type_aware)),
-                flags: SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS,
-                ..Default::default()
-            });
-
-        let config = session.config();
-        let projects = config
-            .type_aware
-            .projects
-            .iter()
-            .map(PathBuf::from)
-            .collect::<Vec<_>>();
-        inspect_symbol(&session, file, export_name, |symbol, entry_points| {
-            let outcome = fallow_type_aware::inspect_type_aware_symbol(
-                &config.root,
-                &projects,
-                symbol,
-                entry_points,
-            )
-            .map_err(|error| error.to_string())?;
-            Ok(InspectSymbol {
-                trace: outcome.trace,
-                api_surface: outcome.api_surface,
-                impact: outcome.impact,
-                meta: outcome.type_aware.meta,
-                warnings: outcome.type_aware.warnings,
-            })
-        })
-    }
 }
+
 /// Serialize and emit the inspect bundle in the requested output format.
-fn emit_inspect_bundle(bundle: InspectOutput, opts: &InspectOptions<'_>, failed: bool) -> ExitCode {
+fn emit_inspect_bundle(bundle: InspectOutput, opts: &InspectOptions<'_>) -> ExitCode {
     match opts.output {
         OutputFormat::Json => {
-            let mut value = match fallow_output::serialize_inspect_json_output(
+            let value = match fallow_output::serialize_inspect_json_output(
                 bundle,
                 crate::output_runtime::telemetry_analysis_run_id().as_deref(),
             ) {
@@ -268,9 +213,6 @@ fn emit_inspect_bundle(bundle: InspectOutput, opts: &InspectOptions<'_>, failed:
                     );
                 }
             };
-            if failed {
-                value["exit_code"] = fallow_output::exit_code::EXIT_GATE_FAILED.into();
-            }
             report::emit_report_json(&value, "inspect", opts.json_style)
         }
         OutputFormat::Human => {

@@ -29,6 +29,8 @@ pub struct AuditKeySnapshot {
     /// Sorted reasons and omissions of the semantic queries that did not
     /// complete. Two sides with different gaps cannot compare semantic keys.
     pub type_aware_gap_signature: Vec<String>,
+    /// Named projects absent from a base checkout, retained across cache hits.
+    pub skipped_projects: Vec<String>,
     /// Dead-code keys captured before type-aware refinement. `None` when the
     /// pass ran without type-aware analysis (then `dead_code` is already
     /// syntactic). The degraded attribution path compares these.
@@ -258,6 +260,9 @@ impl AuditKeySnapshot {
     /// the refined dead-code keys stay out. `inherited` must already use head
     /// paths.
     pub fn absorb_inherited(&mut self, inherited: Self) {
+        self.skipped_projects.extend(inherited.skipped_projects);
+        self.skipped_projects.sort();
+        self.skipped_projects.dedup();
         // Unscoped dead-code keys (`unlisted_dependencies`, `unlisted_binaries`,
         // `package_cycles`, `prop_drilling_chains`) are purely syntactic and
         // omit the use-site file. Absorb only keys absent from the primary
@@ -491,6 +496,26 @@ pub fn type_aware_attribution_degrade_reason(
         return Some("their incomplete semantic query reasons or omissions differ");
     }
     None
+}
+
+impl AuditKeySnapshot {
+    /// Missing projects can affect attribution. Only head evidence decides
+    /// the completeness gate.
+    #[must_use]
+    pub fn skipped_projects_warning(&self) -> Option<String> {
+        if self.skipped_projects.is_empty() {
+            return None;
+        }
+        let paths = self
+            .skipped_projects
+            .iter()
+            .map(|path| format!("\"{path}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(format!(
+            "The audit base ran without {paths}. These projects were absent at the base, so findings in their files can be classified as inherited."
+        ))
+    }
 }
 
 /// The warning that an audit records when it degrades type-aware attribution

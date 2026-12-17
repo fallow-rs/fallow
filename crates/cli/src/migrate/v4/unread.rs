@@ -79,8 +79,15 @@ impl Target {
             (Duplication, _) => None,
             (
                 ImpactClosure,
-                "--lean" | "--full-tables" | "--baseline" | "--save-baseline" | "--no-baseline"
-                | "--sarif-file" | "--fail-on-findings" | "--no-findings-gate",
+                "--lean"
+                | "--full-tables"
+                | "--baseline"
+                | "--save-baseline"
+                | "--no-baseline"
+                | "--sarif-file"
+                | "--fail-on-findings"
+                | "--no-findings-gate"
+                | "--type-aware-project",
             )
             | (Info | EntryWeight | AffectedTests, "--report-path-prefix")
             | (Info | EntryWeight | ImpactClosure, "--workspace")
@@ -91,7 +98,6 @@ impl Target {
             )
             | (Security | Info | AffectedTests | ImpactClosure, "--tolerance")
             | (AffectedTests, "--production" | "--no-production")
-            | (InspectFile | ImpactClosure, "--type-aware-project")
             | (Info | EntryWeight | AffectedTests | InspectFile | InspectSymbol, "--performance")
             | (_, "--baseline-mode") => Some(Remove),
             (
@@ -110,7 +116,7 @@ impl Target {
                 "--ci" | "--fail-on-findings" | "--no-findings-gate" | "--sarif-file"
                 | "--output-file",
             )
-            | (Info | AffectedTests | InspectFile | ImpactClosure, "--report-only")
+            | (Info | AffectedTests | ImpactClosure, "--report-only")
             | (InspectFile | InspectSymbol | ImpactClosure, "--report-path-prefix")
             | (Security | Info | EntryWeight | AffectedTests, "--type-aware-project")
             | (
@@ -132,7 +138,7 @@ impl Target {
                 | "--show-cascade",
             ) => Some(Unavailable),
             (_, "--type-aware" | "--no-type-aware" | "--type-aware-require") => {
-                (self != InspectSymbol).then_some(Remove)
+                (!matches!(self, InspectFile | InspectSymbol)).then_some(Remove)
             }
             (_, "--json-file") => (self != Security).then_some(Unavailable),
             (

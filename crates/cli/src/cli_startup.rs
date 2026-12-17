@@ -149,15 +149,12 @@ fn missing_type_aware_project(cli: &Cli, root: &Path) -> Option<String> {
     if !cli.type_aware {
         return None;
     }
-    cli.type_aware_project
-        .iter()
-        .find(|project| !root.join(project).exists())
-        .map(|project| {
-            format!(
-                "--type-aware-project {} does not exist. Pass the path of a tsconfig file, relative to the project root.",
-                project.display()
-            )
-        })
+    fallow_engine::resolved_run::validate_project_paths(
+        root,
+        &cli.type_aware_project,
+        "--type-aware-project",
+    )
+    .err()
 }
 
 /// Reject unsupported security globals, control characters in path-shaped flags,

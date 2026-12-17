@@ -135,14 +135,8 @@ pub fn applies(var: EnvVar, surface: Surface, command: CommandKind) -> bool {
         EnvVar::Coverage | EnvVar::CoverageRoot => coverage_applies(surface, command),
         // Only the audit base resolver in `programmatic::audit_base` reads it.
         EnvVar::AuditBase => command == CommandKind::Audit,
-        // `crates/engine/src/programmatic/runtime/type_aware_config.rs:24`: every surface
-        // except the language server.
-        EnvVar::TypeAware => surface != Surface::Lsp,
-        // `crates/cli/src/check/mod.rs:906`, `crates/cli/src/health/mod.rs:541`.
-        EnvVar::TypeAwareProjects => surface == Surface::Cli,
-        // The CLI doctor checks use programmatic inputs with Surface::Api.
-        EnvVar::TypeAwareRequire => {
-            surface == Surface::Cli || (surface == Surface::Api && command == CommandKind::Doctor)
+        EnvVar::TypeAware | EnvVar::TypeAwareProjects | EnvVar::TypeAwareRequire => {
+            surface != Surface::Lsp
         }
     }
 }

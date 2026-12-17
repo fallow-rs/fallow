@@ -27,7 +27,9 @@ pub use resolve::{
     BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, PolicySource, ResolveError,
     resolve_base_run, resolve_base_run_with_head_decisions, resolve_run,
 };
-pub use type_aware::{TypeAwareConfigInput, TypeAwareSettings, decide_type_aware};
+pub use type_aware::{
+    TypeAwareConfigInput, TypeAwareSettings, decide_type_aware, validate_project_paths,
+};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,6 +56,7 @@ use steps::{GivenSettings, ModeEntry};
 pub struct ResolvedRun {
     /// An owned walk can outlive its run. Its token keeps the identity unique.
     walk_origin: Arc<()>,
+    snapshot: fallow_config::AnalysisSnapshot,
     surface: Surface,
     command: CommandKind,
     root: Sourced<PathBuf>,
@@ -170,7 +173,6 @@ fn skip_key(selection: AnalysisSelection) -> Option<ConfigKey> {
 
 impl ResolvedRun {
     /// The surface that started the run.
-    #[cfg(test)]
     pub(crate) const fn surface(&self) -> Surface {
         self.surface
     }
@@ -247,6 +249,22 @@ impl ResolvedRun {
     /// type-aware setting does not fail.
     pub fn type_aware(&self) -> Result<&TypeAwareSettings, ResolveError> {
         self.type_aware.result()
+    }
+
+    /// Validate the projects selected for this run. A comparison can name
+    /// projects introduced by the change. The companion skips absent paths
+    /// in the base tree. Keeping the list avoids triggering automatic
+    /// discovery when none of the named projects existed at the base.
+    ///
+    /// # Errors
+    ///
+    /// Returns an input error if an explicit list has no effect or a
+    /// selected project is missing from the current revision.
+    pub fn validate_type_aware_projects(&self, settings: &TypeAwareSettings) -> Result<(), String> {
+        if self.snapshot.is_base() {
+            return Ok(());
+        }
+        settings.validate_projects(self.root.value(), self.surface)
     }
 
     /// The explicit inputs used for the type-aware decision.

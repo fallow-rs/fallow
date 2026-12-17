@@ -403,11 +403,13 @@ pub fn run_inputs(
             origin: origin(OptionName {
                 api: "analysis.type_aware.projects",
                 node: "typeAware.projects",
-                mcp: "type_aware_project",
+                mcp: "type_aware_projects",
             }),
         });
     }
-    if options.type_aware.require != fallow_config::TypeAwareRequire::default() {
+    if options.type_aware_require_explicit
+        || options.type_aware.require != fallow_config::TypeAwareRequire::default()
+    {
         inputs.type_aware.require = Some(Given {
             value: options.type_aware.require,
             origin: origin(OptionName {

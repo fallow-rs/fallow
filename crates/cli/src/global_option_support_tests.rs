@@ -840,11 +840,6 @@ fn mode_checks_use_explicit_values_even_before_the_command() {
         ),
         ("project info --tolerance 0", "project info", "--tolerance"),
         (
-            "inspect --file a --no-type-aware",
-            "inspect",
-            "--no-type-aware",
-        ),
-        (
             "dead-code --impact-closure a --fail-on-baseline-growth",
             "dead-code --impact-closure",
             "--fail-on-baseline-growth",
@@ -859,6 +854,7 @@ fn mode_checks_use_explicit_values_even_before_the_command() {
     for args in [
         "project info --entry-weight --base main --tolerance 0",
         "project info --affected-tests --workspace pkg --base main",
+        "inspect --file a --no-type-aware --report-only",
         "inspect --symbol a:x --type-aware --type-aware-require complete --report-only",
         "dead-code --fail-on-baseline-growth --baseline b.json",
     ] {

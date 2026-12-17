@@ -313,7 +313,7 @@ fn review_brief_keeps_every_sub_analysis() {
 }
 
 #[test]
-fn type_aware_require_says_it_did_not_run_without_dead_code() {
+fn skipping_dead_code_still_rejects_a_policy_when_type_aware_is_off() {
     let tmp = fixture(BASE_CONFIG);
     let output = audit(
         tmp.path(),
@@ -325,11 +325,12 @@ fn type_aware_require_says_it_did_not_run_without_dead_code() {
         ],
     );
 
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert_eq!(output.code, 2, "stderr: {}", output.stderr);
     assert!(
-        output.stderr.contains("--type-aware-require did not run"),
-        "stderr: {}",
-        output.stderr
+        parse_analysis(&output)["message"]
+            .as_str()
+            .unwrap()
+            .contains("--type-aware-require")
     );
 }
 

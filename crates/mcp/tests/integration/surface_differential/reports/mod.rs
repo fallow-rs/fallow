@@ -19,6 +19,7 @@ mod baselines;
 mod gates;
 mod normalize;
 mod similar;
+mod type_aware;
 
 fn env() -> surfaces::Env<'static> {
     static SIDECAR: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {

@@ -124,3 +124,52 @@ fn dead_code_rejects_a_non_utf8_type_aware_require_value() {
         "{text}"
     );
 }
+
+#[test]
+fn explicit_type_aware_inputs_require_enablement_before_analysis_or_writes() {
+    use crate::common::{parse_json, run_fallow_raw_in_dir};
+
+    let project = copy_fixture("type-aware-unused-export-refinement");
+    let root = project.path();
+    let run = |args: &[&str]| run_fallow_raw_in_dir(root, args);
+    let reject = |args: &[&str]| {
+        for (flag, value) in [
+            ("--type-aware-require", "complete"),
+            ("--type-aware-project", "tsconfig.json"),
+        ] {
+            let mut command = args.to_vec();
+            command.extend([flag, value, "--format", "json", "--quiet", "--no-cache"]);
+            let output = run(&command);
+            assert_eq!(output.code, 2, "{command:?}: {}", output.stderr);
+            let error = parse_json(&output);
+            assert_eq!(error["exit_code"], 2, "{command:?}: {error}");
+            assert!(error.get("gate_outcomes").is_none());
+            let message = error["message"].as_str().expect("input error");
+            assert!(
+                message.contains(flag) && message.contains("--type-aware,"),
+                "{command:?}: {message}"
+            );
+        }
+    };
+    for args in [
+        &["architecture"][..],
+        &["fix", "--dry-run"],
+        &["project", "suppressions"],
+        &["watch"],
+        &["--only-analyses", "health"],
+    ] {
+        reject(args);
+    }
+
+    for (analysis, flag) in [
+        ("dead-code", "--dead-code-baseline"),
+        ("health", "--health-baseline"),
+        ("duplication", "--duplication-baseline"),
+    ] {
+        let path = format!("{analysis}.json");
+        let save = run(&[analysis, "--save-baseline", &path, "--quiet"]);
+        let saved = std::fs::read(root.join(&path)).unwrap_or_else(|_| panic!("{}", save.stderr));
+        reject(&["config", "baselines", "prune", flag, &path]);
+        assert_eq!(std::fs::read(root.join(&path)).expect("baseline"), saved);
+    }
+}

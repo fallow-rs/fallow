@@ -47,46 +47,25 @@ impl api::InspectHost for InspectCompanion<'_> {
             ProgrammaticError::new(error.to_string(), 2).with_context("inspect.symbol_impact")
         })
     }
-    fn semantic(&self, file: &str, export_name: &str) -> InspectSemanticEvidence {
-        use api::run::{ProgrammaticEntry, resolve_programmatic_run};
-        use fallow_engine::resolved_run::{
-            AnalysisSlot, SessionAdjustments, SessionAdjustmentsFlags,
-        };
-        let Ok(run) = resolve_programmatic_run(self.0, &ProgrammaticEntry::DeadCode) else {
-            return api::semantic_error_sections("could not load type-aware inspect config", None);
-        };
-        let AnalysisSlot::Runs(slot) = run.analysis(fallow_config::PlannedAnalysis::DeadCode)
-        else {
-            return api::semantic_error_sections("could not load type-aware inspect config", None);
-        };
-        let Ok(values) = run.type_aware() else {
-            return api::semantic_error_sections("invalid type-aware inspect options", None);
-        };
-        if !values.enabled.value() {
+    fn semantic(
+        &self,
+        session: &api::AnalysisSession,
+        file: &str,
+        export_name: &str,
+    ) -> InspectSemanticEvidence {
+        let config = session.config();
+        if !config.type_aware.enabled {
             return InspectSemanticEvidence::default();
         }
-        let mut section = slot.config().type_aware.clone();
-        section.enabled = true;
-        section.require = *values.require.value();
-        section.projects = values
+        let projects = config
+            .type_aware
             .projects
-            .value()
             .iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect();
-        let session = slot.open_session_adjusted(SessionAdjustments {
-            type_aware: Some(section),
-            flags: SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS,
-            ..Default::default()
-        });
-        api::inspect_symbol(&session, file, export_name, |symbol, entries| {
-            let result = crate::inspect_type_aware_symbol(
-                &slot.config().root,
-                values.projects.value(),
-                symbol,
-                entries,
-            )
-            .map_err(|e| e.to_string())?;
+            .map(PathBuf::from)
+            .collect::<Vec<_>>();
+        api::inspect_symbol(session, file, export_name, |symbol, entries| {
+            let result = crate::inspect_type_aware_symbol(&config.root, &projects, symbol, entries)
+                .map_err(|e| e.to_string())?;
             Ok(api::InspectSymbol {
                 trace: result.trace,
                 api_surface: result.api_surface,

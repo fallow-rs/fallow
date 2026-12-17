@@ -23,7 +23,7 @@ use super::super::{
     analyze::run_changed_api_value,
     api_runtime::{
         non_empty_path, non_empty_string, programmatic_error_body, resolve_typed_coverage_inputs,
-        shared_params, typed_api_value, workspace_patterns_from_param,
+        shared_params, typed_api_value, typed_type_aware, workspace_patterns_from_param,
     },
     flags::run_feature_flags_api_value,
     list_boundaries::run_list_boundaries_api_value,
@@ -625,6 +625,12 @@ fn combined_options_from_params(
         cancellation,
     );
     let mut analysis = AnalysisOptions {
+        type_aware_require_explicit: params.type_aware_require.is_some(),
+        type_aware: typed_type_aware(
+            params.type_aware,
+            params.type_aware_projects.as_deref(),
+            params.type_aware_require,
+        ),
         changed_since: non_empty_string(params.changed_since.as_deref()),
         workspace: workspace_patterns_from_param(params.workspace.as_deref()),
         explain: true,
@@ -721,6 +727,12 @@ fn build_combined_args(params: &CombinedParams) -> Vec<String> {
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
     push_production(&mut args, params.production);
+    super::super::push_type_aware(
+        &mut args,
+        params.type_aware,
+        params.type_aware_projects.as_deref(),
+        params.type_aware_require,
+    );
     for (flag, names) in [
         ("--only-analyses", &params.only_analyses),
         ("--skip-analyses", &params.skip_analyses),
@@ -956,9 +968,7 @@ mod tests {
         assert!(json["health"].get("coverage_gaps").is_none(), "{json}");
     }
 
-    /// Bare `fallow` runs type-aware analysis when the config turns it on.
-    /// The in-process route declines the call, so Code Mode runs the
-    /// subprocess.
+    /// Combined analysis honors the project setting when the caller omits it.
     #[test]
     fn combined_runs_config_type_aware_analysis() {
         let project = tempfile::tempdir().expect("project");

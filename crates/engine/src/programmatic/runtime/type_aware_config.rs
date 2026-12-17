@@ -31,11 +31,35 @@ pub(super) fn resolved_options(run: &ResolvedRun) -> ProgrammaticResult<TypeAwar
     let values = run
         .type_aware()
         .map_err(|error| ProgrammaticError::new(error.message(), 2))?;
+    run.validate_type_aware_projects(values)
+        .map_err(|message| ProgrammaticError::new(message, 2).with_code("FALLOW_INVALID_INPUT"))?;
+    validate_requirement(run, *values.enabled.value())?;
+    if !values.enabled.value() {
+        return Ok(TypeAwareOptions {
+            enabled: Some(false),
+            ..Default::default()
+        });
+    }
     Ok(TypeAwareOptions {
         enabled: Some(*values.enabled.value()),
         projects: values.projects.value().clone(),
         require: *values.require.value(),
     })
+}
+
+fn validate_requirement(run: &ResolvedRun, enabled: bool) -> ProgrammaticResult<()> {
+    use fallow_config::Surface;
+    if enabled || run.type_aware_inputs().require.is_none() {
+        return Ok(());
+    }
+    let (field, switch) = match run.surface() {
+        Surface::Cli => ("--type-aware-require", "--type-aware"),
+        Surface::Mcp => ("type_aware_require", "type_aware: true"),
+        _ => ("typeAware.require", "typeAware.enabled: true"),
+    };
+    Err(ProgrammaticError::new(format!(
+        "{field} requires type-aware analysis. Set {switch}, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config."
+    ), 2).with_code("FALLOW_INVALID_INPUT").with_context(field))
 }
 
 /// A host may supply the callback for explicit requests and handle
@@ -46,11 +70,26 @@ pub(super) fn resolves_refinement(analysis: &AnalysisOptions) -> bool {
             || analysis.gates.type_aware_policy == super::gates::TypeAwarePolicy::Configured)
 }
 
+/// Combined health reads the type-coupling projects. An audit refines
+/// only its dead-code section. Keep unrelated selections independent of
+/// inherited semantic settings, but still validate explicit inputs.
+pub(super) fn reads_refinement(analysis: &AnalysisOptions, run: &ResolvedRun) -> bool {
+    use crate::resolved_run::AnalysisSlot;
+    use fallow_config::{CommandKind, PlannedAnalysis};
+    let runs = |kind| matches!(run.analysis(kind), AnalysisSlot::Runs(_));
+    let inputs = run.type_aware_inputs();
+    resolves_refinement(analysis)
+        && (runs(PlannedAnalysis::DeadCode)
+            || (run.command() == CommandKind::Combined && runs(PlannedAnalysis::Health))
+            || inputs.projects.is_some()
+            || inputs.require.is_some())
+}
+
 pub(super) fn resolve_for_host(
     analysis: &mut AnalysisOptions,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<()> {
-    if resolves_refinement(analysis) {
+    if reads_refinement(analysis, run) {
         analysis.type_aware = resolved_options(run)?;
     }
     Ok(())

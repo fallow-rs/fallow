@@ -958,6 +958,25 @@ mod tests {
     use fallow_config::DetectionMode as DuplicationMode;
 
     #[test]
+    fn combined_passes_the_same_semantic_settings_to_dead_code_and_health() {
+        let options = CombinedOptions {
+            analysis: AnalysisOptions {
+                type_aware: crate::programmatic::TypeAwareOptions {
+                    enabled: Some(true),
+                    projects: vec!["app.json".into()],
+                    require: fallow_config::TypeAwareRequire::Complete,
+                },
+                ..AnalysisOptions::default()
+            },
+            ..CombinedOptions::default()
+        };
+        let prepared = prepare_combined_options(&options, ProductionModes::default());
+        for analysis in [&prepared.dead_code.analysis, &prepared.health.analysis] {
+            assert_eq!(analysis.type_aware, options.analysis.type_aware);
+        }
+    }
+
+    #[test]
     fn health_reuses_combined_duplication_only_without_detector_overrides() {
         assert!(duplication_options_preserve_health_config(
             &DuplicationOptions::default()

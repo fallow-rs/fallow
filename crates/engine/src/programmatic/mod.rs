@@ -218,6 +218,9 @@ pub struct AnalysisOptions {
     /// Optional project-wide TypeScript semantic analysis. Disabled by default
     /// and never changes compiler or typed-lint ownership.
     pub type_aware: TypeAwareOptions,
+    /// The caller supplied a policy, including an explicit `best-effort`.
+    #[serde(skip)]
+    pub type_aware_require_explicit: bool,
     /// Host implementation for explicitly requested semantic analysis.
     #[serde(skip)]
     pub semantic_refinement: Option<SemanticRefinement>,

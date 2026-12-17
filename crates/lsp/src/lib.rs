@@ -1428,6 +1428,11 @@ impl FallowLspServer {
                 )
             }
             Ok(Err(error)) => {
+                if error.invalid_projects() {
+                    self.client
+                        .show_message(MessageType::ERROR, error.to_string())
+                        .await;
+                }
                 restore_failed_type_aware_changes(
                     &self.pending_type_aware_changes,
                     run.attempted_type_aware_changes,

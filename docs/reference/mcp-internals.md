@@ -645,12 +645,11 @@ The server advertises the tasks extension (`io.modelcontextprotocol/tasks`).
 - The tool must be a task tool: `audit`, `mutation` with `kind = plan`,
   `similar_code` with `kind = find`, or `analyze` with type-aware analysis. A syntactic
   `analyze` ends in seconds, and a task adds a poll round trip. `analyze`
-  runs type-aware analysis when a parameter asks for it (`type_aware: true`,
-  `type_aware_projects` or `type_aware_require`), or when `FALLOW_TYPE_AWARE`
-  or `typeAware.enabled` turns it on and the parameters leave the choice
-  open. `fallow_engine::programmatic::layers_turn_on_type_aware` decides the second case with
-  the precedence of the typed runners, which refuse that run and fall back
-  to the type-aware CLI. It can read the config file, so the server calls it
+  runs type-aware analysis when `type_aware: true` requests it or when
+  `FALLOW_TYPE_AWARE` or `typeAware.enabled` enables it in the absence of a
+  parameter. Explicit `type_aware_projects` and `type_aware_require` require
+  an enabled run. `fallow_engine::programmatic::layers_turn_on_type_aware`
+  checks the environment and config. It can read the config file, so the server calls it
   on a blocking thread. The check never fetches a remote `extends`, so a
   config that needs one keeps the call synchronous. `type_aware: false` keeps
   the call synchronous too.

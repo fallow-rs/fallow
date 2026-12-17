@@ -14,7 +14,6 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
 use super::{
-    api_runtime::type_aware_requested,
     api_runtime::{
         call_cancellation, run_api_blocking, shared_params, typed_tool_result, typed_type_aware,
         workspace_patterns_from_param,
@@ -126,17 +125,14 @@ pub fn build_analyze_args(params: &AnalyzeParams) -> Result<Vec<String>, String>
     Ok(args)
 }
 
-/// Whether the call runs type-aware analysis: its parameters ask for it, or
-/// `FALLOW_TYPE_AWARE` or the project config turns it on while the
-/// parameters leave the choice open. The typed route refuses the second case,
-/// so the call then runs the type-aware CLI. The check can read the project
-/// config file, so call it on a blocking thread.
+/// Whether the explicit switch, environment or local config enables semantic
+/// analysis. Run the config check on a blocking thread.
 ///
 /// The check never fetches a remote `extends`, so the decision stays fast and
 /// offline. A config that needs one does not load here, and the call stays
 /// synchronous.
 pub fn analyze_runs_type_aware(params: &AnalyzeParams) -> bool {
-    analyze_requests_type_aware(params)
+    params.type_aware == Some(true)
         || dead_code_options_from_params(params, None, EnvSnapshot::capture()).is_ok_and(
             |options| {
                 let analysis = AnalysisOptions {
@@ -146,15 +142,6 @@ pub fn analyze_runs_type_aware(params: &AnalyzeParams) -> bool {
                 fallow_engine::programmatic::layers_turn_on_type_aware(&analysis)
             },
         )
-}
-
-/// Whether the call asks for type-aware analysis through its parameters.
-fn analyze_requests_type_aware(params: &AnalyzeParams) -> bool {
-    type_aware_requested(
-        params.type_aware,
-        params.type_aware_projects.as_deref(),
-        params.type_aware_require.as_ref(),
-    )
 }
 
 pub(super) fn dead_code_options_from_params(
@@ -189,6 +176,7 @@ pub(super) fn dead_code_options_from_params(
             no_package_baselines: params.no_package_baselines.unwrap_or(false),
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
+            type_aware_require_explicit: params.type_aware_require.is_some(),
             type_aware: typed_type_aware(
                 params.type_aware,
                 params.type_aware_projects.as_deref(),
