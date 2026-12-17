@@ -19,7 +19,7 @@ use super::{
     run_inputs::{ToolProduction, TypedTool, typed_call},
 };
 #[cfg(test)]
-use super::{push_global, push_remote_extends};
+use super::{push_global, push_production, push_remote_extends};
 
 /// Run `project_info` through the typed API.
 pub async fn run_project_info(params: ProjectInfoParams) -> Result<CallToolResult, McpError> {
@@ -71,6 +71,7 @@ pub fn build_project_info_args(params: &ProjectInfoParams) -> Vec<String> {
         params.threads,
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
+    push_production(&mut args, params.production);
     let flags = section_flags(params);
     for (flag, arg) in [
         (ProjectInfoFlags::ENTRY_POINTS, "--entry-points"),
@@ -103,7 +104,7 @@ pub(super) fn project_info_options_from_params(
         analysis: typed_call(
             TypedTool::ProjectInfo,
             shared_params!(params),
-            ToolProduction::default(),
+            ToolProduction::global(params.production),
             env,
             cancellation,
         )

@@ -471,7 +471,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "project",
-            "For info (default), use the sections list to select entry_points, files, plugins or boundaries. Use files to filter suppressions by individual file. Values for kind are info, boundaries, suppressions.",
+            "For info (default), use the sections list to select entry_points, files, plugins or boundaries. Use files to filter suppressions by individual file. For info, boundaries and suppressions, production=true excludes tests and dev files. Pass false to include them even when the server enables production mode.",
             &[],
         ),
         guide(

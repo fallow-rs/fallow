@@ -704,6 +704,7 @@ fn project_info_args_with_all_options() {
         root: Some("/workspace".to_string()),
         config: Some("fallow.toml".to_string()),
         sections: vec![EntryPoints, Files, Plugins],
+        production: Some(true),
         no_cache: Some(true),
         threads: Some(2),
         ..Default::default()
@@ -724,6 +725,7 @@ fn project_info_args_with_all_options() {
             "--no-cache",
             "--threads",
             "2",
+            "--production",
             "--entry-points",
             "--files",
             "--plugins",
@@ -2083,6 +2085,7 @@ fn list_boundaries_args_all_options() {
         root: Some("/workspace".to_string()),
         config: Some("fallow.toml".to_string()),
         allow_remote_extends: None,
+        production: Some(false),
         no_cache: Some(true),
         threads: Some(4),
     };
@@ -2102,6 +2105,7 @@ fn list_boundaries_args_all_options() {
             "--no-cache",
             "--threads",
             "4",
+            "--no-production",
         ]
     );
 }

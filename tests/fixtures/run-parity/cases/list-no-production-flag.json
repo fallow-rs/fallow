@@ -20,7 +20,10 @@
       "not_expressible": "The editor has no list input for the language server"
     },
     "node": {
-      "not_expressible": "The Node bindings have no list function"
+      "function": "project",
+      "options": {
+        "production": false
+      }
     },
     "api": {
       "entry": "list",
@@ -29,7 +32,11 @@
       }
     },
     "mcp": {
-      "not_expressible": "The project_info and list_boundaries tools have no production parameter"
+      "tool": "project",
+      "params": {
+        "kind": "info",
+        "production": false
+      }
     }
   },
   "expected": {

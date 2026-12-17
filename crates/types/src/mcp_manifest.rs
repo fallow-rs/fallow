@@ -523,7 +523,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
                 "fallow project suppressions --format json --quiet",
             ),
         ],
-        key_params: &["kind", "sections", "files"],
+        key_params: &["kind", "sections", "production", "files"],
         license: McpToolLicense::Free,
         license_note: None,
         read_only: true,

@@ -209,6 +209,12 @@ impl Group {
         if !required.is_empty() {
             result.insert("required".into(), Value::Array(required));
         }
+        if self.name == "project"
+            && let Some(production) = properties.get_mut("production")
+        {
+            production["description"] =
+                json!("Overrides the server environment and project config for this call.");
+        }
         result.insert("properties".into(), Value::Object(properties));
         if self.name == "inspect" {
             result.insert(

@@ -29,7 +29,7 @@ Set `findings_gate: false` to keep explicit gates active and report default verd
 | `mutation` | analysis | free | `fallow mutation --plan --format json --quiet` | `kind` | Use `kind: "plan"` to list mutants without tests. Use `inspect` with a saved report or plan file. Use `tasks` after a completed run. |
 | `similar_code` | analysis | free | `fallow similar-code --format json --quiet` | `kind`, `files` | Find semantically similar code or inspect one candidate. |
 | `coverage` | runtime-coverage | freemium | `fallow health --runtime-coverage <path> --format json --quiet` | `kind` | Check runtime coverage, hot paths, blast radius, importance and cleanup candidates. |
-| `project` | introspection | free | `fallow project info --files --entry-points --plugins --format json --quiet` | `kind`, `sections`, `files` | List project entry points, plugins, architecture boundaries or suppressions. |
+| `project` | introspection | free | `fallow project info --files --entry-points --plugins --format json --quiet` | `kind`, `sections`, `production`, `files` | List project entry points, plugins, architecture boundaries or suppressions. |
 | `code_execute` | composition | free | - | `code`, `timeout_ms` | Combine read-only analyses with sandboxed JavaScript. |
 | `feedback` | introspection | free | `fallow feedback --format json --quiet` | `message`, `submit`, `confirm` | Prepare feedback or submit a GitHub issue. |
 <!-- generated:mcp-tools:end -->
@@ -154,6 +154,8 @@ Most tools accept `root`, `config`, `no_cache`, and `threads` params. The `code_
 Set `summary: true` for counts without individual findings. Use it with any `analyze` kind, `audit` with kind `report` or `brief`, or `security`. This matches CLI `--summary --format json`. For dead code, architecture, duplication and health, use `group_by` to get counts for each group. Read `summary.total_findings`, `total_flags` for flags or `summary.security_findings` for security. A summary omits the finding lists. The exit code and gate outcomes stay the same.
 
 Use `file` for one file and `files` for a list. Use `files` to limit dead-code and architecture reports, suppressions, security reports and similar-code searches. For project information, select `entry_points`, `files`, `plugins` or `boundaries` in one list, for example `sections: ["files", "plugins"]`. Mutation plans accept files and directories in `paths`.
+
+For `project` with `kind: "info"`, `"boundaries"` or `"suppressions"`, set `production: true` to exclude tests and development files. Pass `production: false` to include them even when the server enables production mode. Omit `production` to use the server environment and project config. The setting affects file lists, boundary zone counts and suppression inventories for that call only.
 
 | Task | Arguments for `inspect` |
 | --- | --- |
