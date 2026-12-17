@@ -1,6 +1,9 @@
 //! Extra CLI arguments in a GitHub Action step or GitLab variables mapping.
 
-use super::super::invocations;
+use super::super::{
+    invocations,
+    unread::{Migration, Target},
+};
 use super::{CommandMode, Note, dynamic_value, key_line, render};
 
 fn can_rewrite(
@@ -16,7 +19,7 @@ fn can_rewrite(
     let targeted = matches!(
         selected,
         Some(
-            "dead-code"
+            "" | "dead-code"
                 | "check"
                 | "security"
                 | "dupes"
@@ -45,6 +48,7 @@ fn can_rewrite(
                     | "--type-aware"
                     | "--no-type-aware"
                     | "--type-aware-require"
+                    | "--type-aware-project"
                     | "--no-package-baselines"
                     | "--explain"
             )
@@ -61,7 +65,88 @@ fn can_rewrite(
     false
 }
 
+/// Only literal selectors can justify removing another input. Extra arguments
+/// may add more passes or select a brief, which always uses all three passes.
+fn selection(lines: &[String], indices: &[usize], args: &str) -> Option<String> {
+    let mut list = String::new();
+    for &index in indices {
+        let Some(key) = key_line(&lines[index]) else {
+            continue;
+        };
+        let flag = match key.key {
+            "only" | "only-analyses" | "FALLOW_ONLY" | "FALLOW_ONLY_ANALYSES" => "--only-analyses",
+            "skip" | "skip-analyses" | "FALLOW_SKIP" | "FALLOW_SKIP_ANALYSES" => "--skip-analyses",
+            k if k == args => {
+                if dynamic_value(key.value)
+                    || key.value.split_whitespace().any(|arg| {
+                        arg.starts_with("--only")
+                            || arg.starts_with("--skip")
+                            || arg.starts_with("--walkthrough")
+                            || arg == "--brief"
+                    })
+                {
+                    return None;
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if dynamic_value(key.value) || !list.is_empty() || key.value.contains(char::is_whitespace) {
+            return None;
+        }
+        list = format!("{flag}={}", key.value);
+    }
+    (!list.is_empty()).then_some(list)
+}
+
 impl CommandMode {
+    pub(super) fn analysis_input(
+        &mut self,
+        command: Option<&str>,
+        value: &str,
+        index: usize,
+    ) -> String {
+        let mut mapped = invocations::analysis_list(value);
+        if matches!(command, None | Some("" | "fallow"))
+            && super::super::unread::architecture_change(&["--only-analyses", value]).is_some()
+        {
+            mapped.push_str(",architecture");
+            self.notices.push((
+                index + 1,
+                super::super::unread::ARCHITECTURE_NOTICE.to_owned(),
+            ));
+        }
+        mapped
+    }
+
+    fn remove_unused_type_aware(
+        &mut self,
+        lines: &mut [String],
+        indices: &[usize],
+        path: &str,
+        list: &str,
+    ) {
+        if let Some(target) = Target::from_command(path, |_| false)
+            && target
+                .with_selection(path, &[list])
+                .classify("--type-aware", false)
+                == Some(Migration::Remove)
+        {
+            for &index in indices {
+                if let Some(key) = key_line(&lines[index])
+                    && matches!(key.key, "type-aware" | "FALLOW_TYPE_AWARE")
+                    && matches!(key.value, "true" | "false")
+                {
+                    self.notices.push((
+                        index + 1,
+                        format!("Removed {} because no selected analysis uses it.", key.key),
+                    ));
+                    lines[index].clear();
+                }
+            }
+        }
+    }
+
     /// The CI wrappers request JSON before appending the extra arguments.
     pub(super) fn wrapper_args(
         &mut self,
@@ -76,9 +161,18 @@ impl CommandMode {
             (key.key == command).then(|| key.value.to_owned())
         });
         let selected = selected.as_deref();
+        let list = selection(lines, indices, args);
+        let selected = selected.or_else(|| list.as_ref().map(|_| ""));
         let unknown = shared
             || selected.is_some_and(dynamic_value)
             || (selected.is_none() && args == "FALLOW_ARGS");
+        let mut prefix = selected.unwrap_or_default().to_owned();
+        if let Some(list) = list.filter(|_| !unknown && matches!(prefix.as_str(), "" | "audit")) {
+            let path = if prefix.is_empty() { "fallow" } else { "audit" };
+            self.remove_unused_type_aware(lines, indices, path, &list);
+            prefix.push(' ');
+            prefix.push_str(&list);
+        }
         for &index in indices {
             let line = &lines[index];
             let Some(key) = key_line(line).filter(|key| key.key == args) else {
@@ -87,14 +181,13 @@ impl CommandMode {
             if !can_rewrite(args, key.value, selected, unknown, index + 1, notes) {
                 continue;
             }
-            let (value, removed) =
-                match invocations::wrapper_args(selected.unwrap_or_default(), key.value) {
-                    Ok(result) => result,
-                    Err(note) => {
-                        notes.push((index + 1, note));
-                        continue;
-                    }
-                };
+            let (value, removed) = match invocations::wrapper_args(&prefix, key.value) {
+                Ok(result) => result,
+                Err(note) => {
+                    notes.push((index + 1, note));
+                    continue;
+                }
+            };
             self.notices
                 .extend(removed.into_iter().map(|note| (index + 1, note)));
             if value == key.value {

@@ -2,13 +2,12 @@
 //! `--quiet`. Each note names a flag or a scope that the run could not judge,
 //! so a CI job that reads only the verdict does not take a pass as evidence.
 
-use super::{AuditOptions, AuditResult, AuditTypeAwareOptions};
+use super::{AuditOptions, AuditResult};
 
 /// Print every note that applies to this run, with the run notices of
 /// `head` first.
 pub(super) fn print_run_notes(
     opts: &AuditOptions<'_>,
-    type_aware: AuditTypeAwareOptions<'_>,
     result: &AuditResult,
     head: &fallow_engine::resolved_run::ResolvedRun,
 ) {
@@ -18,7 +17,6 @@ pub(super) fn print_run_notes(
         opts.flags.contains(crate::audit::AuditFlags::QUIET),
     );
     note_stale_baseline_gate_inert(opts);
-    note_type_aware_require_inert(opts, type_aware);
     note_empty_audit_scope(result);
 }
 
@@ -49,23 +47,6 @@ fn note_stale_baseline_gate_inert(opts: &AuditOptions<'_>) {
         "Note: --fail-on-stale-baseline did not run: `fallow audit` analyzes only the files that \
          changed against its base, which cannot judge a whole-project baseline. Run the gate on \
          `fallow dead-code`, `fallow duplication` or `fallow health` instead."
-    );
-}
-
-/// Type-aware analysis feeds only the dead-code pass, so a skipped pass leaves
-/// `--type-aware-require` nothing to judge. Say so instead of passing silently.
-fn note_type_aware_require_inert(opts: &AuditOptions<'_>, type_aware: AuditTypeAwareOptions<'_>) {
-    if opts
-        .analyses
-        .flags
-        .contains(crate::audit::AuditAnalysisSelectionFlags::DEAD_CODE)
-        || type_aware.require.is_none()
-    {
-        return;
-    }
-    eprintln!(
-        "Note: --type-aware-require did not run: this audit skips the dead-code sub-analysis \
-         (--only-analyses, --skip-analyses or the audit config), which is the only one that uses type-aware analysis."
     );
 }
 

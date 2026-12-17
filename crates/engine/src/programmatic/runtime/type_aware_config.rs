@@ -70,26 +70,32 @@ pub(super) fn resolves_refinement(analysis: &AnalysisOptions) -> bool {
             || analysis.gates.type_aware_policy == super::gates::TypeAwarePolicy::Configured)
 }
 
-/// Combined health reads the type-coupling projects. An audit refines
-/// only its dead-code section. Keep unrelated selections independent of
-/// inherited semantic settings, but still validate explicit inputs.
-pub(super) fn reads_refinement(analysis: &AnalysisOptions, run: &ResolvedRun) -> bool {
+/// Validate against the resolved selection before reading inherited settings.
+pub(super) fn reads_refinement(
+    analysis: &AnalysisOptions,
+    run: &ResolvedRun,
+) -> ProgrammaticResult<bool> {
     use crate::resolved_run::AnalysisSlot;
     use fallow_config::{CommandKind, PlannedAnalysis};
     let runs = |kind| matches!(run.analysis(kind), AnalysisSlot::Runs(_));
-    let inputs = run.type_aware_inputs();
-    resolves_refinement(analysis)
-        && (runs(PlannedAnalysis::DeadCode)
-            || (run.command() == CommandKind::Combined && runs(PlannedAnalysis::Health))
-            || inputs.projects.is_some()
-            || inputs.require.is_some())
+    let dead_code = runs(PlannedAnalysis::DeadCode);
+    let health = runs(PlannedAnalysis::Health);
+    let reads = if matches!(run.command(), CommandKind::Combined | CommandKind::Audit) {
+        run.validate_type_aware_selection(dead_code, health)
+            .map_err(|message| {
+                ProgrammaticError::new(message, 2).with_code("FALLOW_INVALID_INPUT")
+            })?
+    } else {
+        dead_code
+    };
+    Ok(reads && resolves_refinement(analysis))
 }
 
 pub(super) fn resolve_for_host(
     analysis: &mut AnalysisOptions,
     run: &ResolvedRun,
 ) -> ProgrammaticResult<()> {
-    if reads_refinement(analysis, run) {
+    if reads_refinement(analysis, run)? {
         analysis.type_aware = resolved_options(run)?;
     }
     Ok(())

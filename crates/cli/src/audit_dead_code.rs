@@ -55,7 +55,15 @@ pub(super) fn validate_audit_type_aware_options(
             .flags
             .contains(AuditAnalysisSelectionFlags::DEAD_CODE),
     ) else {
-        return crate::check::validate_skipped_type_aware_inputs(head, opts.output);
+        return head
+            .validate_type_aware_selection(
+                false,
+                opts.analyses
+                    .flags
+                    .contains(AuditAnalysisSelectionFlags::HEALTH),
+            )
+            .map(|_| ())
+            .map_err(|message| crate::error::emit_input_error(&message, opts.output));
     };
     crate::check::type_aware_values(
         Some(dead_code.run()),

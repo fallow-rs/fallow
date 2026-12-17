@@ -666,7 +666,14 @@ pub(super) fn wrapper_args(command: &str, args: &str) -> Result<(String, Vec<Str
     };
     let tokens = options_part(words);
     let mut changes = summary_changes(&line, tokens);
-    let notices = unread_args::check(&line, tokens, &mut changes)?;
+    let mut notices = unread_args::check(&line, tokens, &mut changes)?;
+    if command.is_empty() || command == "audit" {
+        let extra = &tokens[tokens.partition_point(|token| token.start < prefix.len())..];
+        changes.extend(analysis_option_changes(extra, command.is_empty()));
+        if command.is_empty() && expands_architecture(extra) {
+            notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
+        }
+    }
     let text = apply_command_changes(&line, changes).unwrap_or(line);
     Ok((text[prefix.len()..].trim_start().to_owned(), notices))
 }
@@ -885,11 +892,11 @@ pub(super) fn path_hints(line: &str) -> Vec<String> {
 /// The rule and analysis selection changes of one invocation.
 fn selection_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, String> {
     let Some(index) = first_subcommand(tokens) else {
-        return Ok(analysis_option_changes(tokens));
+        return Ok(analysis_option_changes(tokens, true));
     };
     let name = tokens[index];
     if ANALYSIS_COMMANDS.contains(&name.text) {
-        return Ok(analysis_option_changes(&tokens[index + 1..]));
+        return Ok(analysis_option_changes(&tokens[index + 1..], false));
     }
     let Some(command) = Command::parse(name.text) else {
         return Ok(Vec::new());
@@ -949,28 +956,47 @@ fn selection_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, St
     Ok(changes)
 }
 
-/// `--only` and `--skip` of the bare run become `--only-analyses` and
-/// `--skip-analyses`, with v4 analysis names.
-fn analysis_option_changes(tokens: &[Token<'_>]) -> Vec<Change> {
+fn expands_architecture(tokens: &[Token<'_>]) -> bool {
+    let words = tokens.iter().map(|t| t.text).collect::<Vec<_>>();
+    super::unread::architecture_change(&words).is_some()
+}
+
+/// Preserve the version 3 graph selection once across repeated lists.
+fn analysis_option_changes(tokens: &[Token<'_>], bare: bool) -> Vec<Change> {
+    use super::analysis_selection::selector;
+    let mut expand = bare && expands_architecture(tokens);
     let mut changes = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
-        for option in ["--only", "--skip"] {
-            let new = format!("{option}-analyses");
-            if token.text == option {
-                changes.push((token.start, token.end, new));
-                if let Some(value) = tokens.get(index + 1) {
-                    let mapped = analysis_list(value.text);
-                    if mapped != value.text {
-                        changes.push((value.start, value.end, mapped));
-                    }
-                }
-            } else if let Some(value) = token.text.strip_prefix(&format!("{option}=")) {
-                changes.push((
-                    token.start,
-                    token.end,
-                    format!("{new}={}", analysis_list(value)),
-                ));
+        let (flag, inline) = token
+            .text
+            .split_once('=')
+            .map_or((token.text, None), |(f, v)| (f, Some(v)));
+        let Some(new) = selector(flag) else { continue };
+        let (target, value) = if let Some(value) = inline {
+            (token, value)
+        } else {
+            if new != flag {
+                changes.push((token.start, token.end, new.to_owned()));
             }
+            let Some(value) = tokens.get(index + 1) else {
+                continue;
+            };
+            (value, value.text)
+        };
+        let raw = value.trim_matches(['\'', '"']);
+        let mut mapped = analysis_list(raw);
+        if expand && mapped.split(',').any(|name| name == "dead-code") {
+            mapped.push_str(",architecture");
+            expand = false;
+        }
+        let value = value.replacen(raw, &mapped, 1);
+        let replacement = if inline.is_some() {
+            format!("{new}={value}")
+        } else {
+            value
+        };
+        if replacement != target.text {
+            changes.push((target.start, target.end, replacement));
         }
     }
     changes
@@ -1063,6 +1089,34 @@ fn check_invocation(
 #[path = "unread_args.rs"]
 pub mod unread_args;
 
+fn invocation_launcher(
+    line: &str,
+    tokens: &[Token<'_>],
+    invocation: &str,
+    continued: bool,
+    preserve: bool,
+) -> Result<Option<usize>, String> {
+    if forwards_old_flags(tokens) {
+        return Err(format!(
+            "`{invocation}` passes Fallow flags to a script after `--`. Rewrite the script and the flags by hand"
+        ));
+    }
+    let Some(launcher) = tokens.iter().position(|token| is_fallow(token.text)) else {
+        if variable_launcher_with_old_flags(line, tokens, preserve) {
+            return Err(format!(
+                "`{invocation}` starts the command from a variable. Check the flags by hand"
+            ));
+        }
+        return Ok(None);
+    };
+    if continued {
+        return Err(format!(
+            "`{invocation}` continues on the next line. Check its flags by hand"
+        ));
+    }
+    Ok(Some(launcher))
+}
+
 fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
     let mut skipped = Vec::new();
@@ -1070,27 +1124,15 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
     let continued = line.trim_end().ends_with('\\');
     for tokens in commands(line) {
         let invocation = invocation_text(line, &tokens);
-        if forwards_old_flags(&tokens) {
-            skipped.push(format!(
-                "`{invocation}` passes Fallow flags to a script after `--`. Rewrite the script and the flags by hand"
-            ));
-            continue;
-        }
-        let Some(launcher) = tokens.iter().position(|token| is_fallow(token.text)) else {
-            if variable_launcher_with_old_flags(line, &tokens, preserve) {
-                skipped.push(format!(
-                    "`{invocation}` starts the command from a variable. Check the flags by hand"
-                ));
+        let launcher = match invocation_launcher(line, &tokens, invocation, continued, preserve) {
+            Ok(Some(index)) => index,
+            Ok(None) => continue,
+            Err(reason) => {
+                skipped.push(reason);
+                continue;
             }
-            continue;
         };
         let args = &tokens[launcher + 1..];
-        if continued {
-            skipped.push(format!(
-                "`{invocation}` continues on the next line. Check its flags by hand"
-            ));
-            continue;
-        }
         let variable = tokens.iter().any(|token| token.text.contains('$'));
         let starts_command = command_position(&tokens[..launcher]);
         if starts_command {
@@ -1116,6 +1158,12 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
                 "`{invocation}` names fallow but does not start it. Check it by hand"
             )),
             Ok(found) => {
+                if first_subcommand(options_part(args)).is_none()
+                    && !found.is_empty()
+                    && expands_architecture(options_part(args))
+                {
+                    notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
+                }
                 changes.extend(found);
                 notices.extend(removals);
             }
@@ -1221,7 +1269,7 @@ mod tests {
     fn analysis_options_take_the_v4_names() {
         assert_eq!(
             rewrite("fallow --only dupes,health && fallow --skip=check"),
-            "fallow --only-analyses duplication,health && fallow --skip-analyses=dead-code"
+            "fallow --only-analyses duplication,health && fallow --skip-analyses=dead-code,architecture"
         );
     }
 

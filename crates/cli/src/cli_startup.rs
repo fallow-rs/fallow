@@ -1269,7 +1269,9 @@ fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
         return None;
     }
     let (run_check, _, run_health) = crate::combined::resolve_analyses(&cli.only, &cli.skip);
-    if !run_check && !run_health && !cli.type_aware_project.is_empty() {
+    if !fallow_config::RunCommand::Combined.reads_type_aware(run_check, run_health)
+        && !cli.type_aware_project.is_empty()
+    {
         return Some(
             "This run does not include dead code, architecture or health, which read `--type-aware-project`, so the option has no effect. Include dead-code, architecture or health in the run, or remove `--type-aware-project`.".to_owned(),
         );

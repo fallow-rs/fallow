@@ -1,4 +1,5 @@
 mod action_outputs;
+mod analysis_selection;
 mod config;
 mod config_names;
 mod config_paths;

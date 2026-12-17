@@ -260,6 +260,48 @@ fn check_reports_prunable_entries_and_writes_nothing() {
 }
 
 #[test]
+fn suggested_prune_commands_run_with_the_same_selected_passes() {
+    for only in [
+        "dead-code",
+        "health",
+        "duplication",
+        "health,duplication,dead-code",
+    ] {
+        let dir = project();
+        save_all(&dir);
+        fix_one_of_each(&dir);
+        for explicit in [false, true] {
+            let mut args = vec!["--only-analyses", only, "--check"];
+            if explicit {
+                args.push("--no-type-aware");
+            }
+            let (out, report) = prune(&dir, &args);
+            if explicit && only == "duplication" {
+                assert_eq!(out.code, 2);
+                assert!(
+                    report["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("this prune runs only the duplication analysis")
+                );
+                continue;
+            }
+            assert_eq!(out.code, 1, "{only}: {report}");
+            let command = report["actions"][0]["command"].as_str().unwrap();
+            assert_eq!(command.contains("--no-type-aware"), explicit);
+            let mut replay = command
+                .split_whitespace()
+                .skip(1)
+                .map(|arg| arg.trim_matches(['\'', '"']))
+                .collect::<Vec<_>>();
+            replay.push("--check");
+            let result = run_fallow_raw(&replay);
+            assert_eq!(result.code, 1, "{command}: {}", result.stderr);
+        }
+    }
+}
+
+#[test]
 fn prune_never_adds_a_new_finding() {
     let dir = project();
     save_all(&dir);

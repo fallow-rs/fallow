@@ -13,14 +13,22 @@ fn name(token: Token<'_>) -> &str {
 }
 
 pub(super) fn target(tokens: &[Token<'_>]) -> Option<Target> {
-    let index = first_word(tokens)?;
+    let selected = |command: &str| {
+        let target = Target::from_command(command, |flag| tokens.iter().any(|&t| name(t) == flag))?;
+        let words = tokens.iter().copied().map(word).collect::<Vec<_>>();
+        Some(target.with_selection(command, &words))
+    };
+    let Some(index) = first_word(tokens) else {
+        return selected("fallow");
+    };
     let command = word(tokens[index]);
     let tail = &tokens[index + 1..];
     let child = first_word(tail).map(|pos| (pos, word(tail[pos])));
     let path;
     let command = match (command, child) {
         (
-            "project" | "config" | "setup" | "coverage" | "schema" | "impact" | "rule-pack",
+            "project" | "config" | "baselines" | "setup" | "coverage" | "schema" | "impact"
+            | "rule-pack",
             Some((pos, name)),
         )
         | ("security", Some((pos, name @ ("blind-spots" | "survivors"))))
@@ -40,16 +48,16 @@ pub(super) fn target(tokens: &[Token<'_>]) -> Option<Target> {
             let rest = &tail[pos + 1..];
             if matches!(
                 path.as_str(),
-                "project impact" | "config cache" | "config rule-pack"
+                "project impact" | "config cache" | "config rule-pack" | "config baselines"
             ) && let Some(next) = first_word(rest)
             {
-                return Target::from_command(&format!("{path} {}", word(rest[next])), |_| false);
+                return selected(&format!("{path} {}", word(rest[next])));
             }
             path.as_str()
         }
         _ => command,
     };
-    Target::from_command(command, |flag| tokens.iter().any(|&t| name(t) == flag))
+    selected(command)
 }
 
 /// An argument list can supply the mode as well as options not visible in
@@ -83,7 +91,7 @@ pub(super) fn check(
     };
     let words = tokens.iter().copied().map(word).collect::<Vec<_>>();
     let mut notices = Vec::new();
-    for option in &words {
+    for option in tokens.iter().copied().map(name) {
         if target.classify(option, false) == Some(Migration::Applied) {
             notices.push(format!("Version 3 ignores {option} on this command. Version 4 applies it. Remove the option to keep the version 3 result."));
         }
@@ -240,6 +248,37 @@ mod tests {
     }
 
     #[test]
+    fn file_inspection_preserves_semantic_options_and_explains_each_change() {
+        for args in [
+            "--type-aware --type-aware-require complete --type-aware-project tsconfig.json",
+            "--type-aware --type-aware-require=complete --type-aware-project=tsconfig.json",
+        ] {
+            let result = rewrite_command(&format!("fallow inspect --file a.ts {args} --no-cache"));
+            assert_eq!(result.text, None);
+            assert!(result.skipped.is_empty());
+            assert_eq!(result.notices.len(), 3);
+            for flag in [
+                "--type-aware",
+                "--type-aware-require",
+                "--type-aware-project",
+            ] {
+                assert!(
+                    result
+                        .notices
+                        .iter()
+                        .any(|note| note.contains(&format!("ignores {flag} on")))
+                );
+            }
+        }
+        let report_only = rewrite_command("fallow inspect --file a.ts --report-only");
+        assert_eq!(report_only.text, None);
+        assert!(report_only.notices.is_empty() && report_only.skipped.is_empty());
+        let inverse = rewrite_command("fallow --no-type-aware inspect --file a.ts");
+        assert_eq!(inverse.text, None);
+        assert_eq!(inverse.notices.len(), 1);
+    }
+
+    #[test]
     fn remove_only_unused_options_and_keep_their_neighbors() {
         for (old, new, count) in [
             ("--base main list -wapp --files", "project info --files", 2),
@@ -256,7 +295,7 @@ mod tests {
             (
                 "inspect --file a.ts --type-aware --type-aware-require complete --summary",
                 "inspect --file a.ts --type-aware --type-aware-require complete",
-                1,
+                3,
             ),
             (
                 "security --no-type-aware -- --type-aware",

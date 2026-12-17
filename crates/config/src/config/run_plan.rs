@@ -80,6 +80,15 @@ pub enum RunCommand {
     Audit,
 }
 
+impl RunCommand {
+    /// Architecture shares the dead-code pass. Only combined health runs
+    /// type coupling, so audit health alone cannot use semantic settings.
+    #[must_use]
+    pub const fn reads_type_aware(self, dead_code: bool, health: bool) -> bool {
+        dead_code || (matches!(self, Self::Combined) && health)
+    }
+}
+
 /// What one run asks for: the command and the request for each analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunRequest {

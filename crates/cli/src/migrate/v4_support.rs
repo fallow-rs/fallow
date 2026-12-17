@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use super::v4::files::{Edit, Plan};
 pub(super) use fallow_config::{
-    ConfigFormat, FallowConfig, OutputFormat, RegressionBaseline,
-    closest_known_rule_name as closest_rule_name, jsonc, render_config_edits,
+    ConfigFormat, FallowConfig, OutputFormat, PlannedAnalysis, RegressionBaseline, RunCommand,
+    RunRequest, closest_known_rule_name as closest_rule_name, jsonc, render_config_edits,
     replacement_rule_code, toml_input, yaml,
 };
 use fallow_config::{ConfigOverride, DetectionMode, DuplicationConfig, ResolvedNormalization};

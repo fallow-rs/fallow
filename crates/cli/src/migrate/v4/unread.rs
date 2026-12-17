@@ -7,6 +7,7 @@ mod scope;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Scope(scope::Report),
+    WithoutReader(scope::Report),
     Security,
     Duplication,
     Info,
@@ -55,12 +56,62 @@ impl Target {
         }
     }
 
+    /// Only a literal selection can prove that the migrated invocation has no
+    /// semantic pass. The brief and walkthrough always run every analysis.
+    pub fn with_selection(self, command: &str, args: &[&str]) -> Self {
+        use super::support::RunCommand;
+        let Self::Scope(report) = self else {
+            return self;
+        };
+        let kind = match command {
+            "fallow" | "baselines prune" | "config baselines prune" => RunCommand::Combined,
+            "audit" | "review"
+                if !args.iter().any(|arg| {
+                    matches!(
+                        arg.split('=').next(),
+                        Some(
+                            "--brief"
+                                | "--walkthrough"
+                                | "--walkthrough-guide"
+                                | "--walkthrough-file"
+                                | "--decisions"
+                        )
+                    )
+                }) =>
+            {
+                RunCommand::Audit
+            }
+            _ => return self,
+        };
+        if super::analysis_selection::Selection::parse(args)
+            .is_some_and(|s| !s.reads_type_aware(kind))
+        {
+            return Self::WithoutReader(report);
+        }
+        self
+    }
+
     /// Classify a canonical option before making any edits to the invocation.
     pub fn classify(self, option: &str, growth_gate: bool) -> Option<Migration> {
         use Migration::{Manual, QuietTrace, SplitGate};
         use Target::{AffectedTests, ImpactClosure};
         match (self, option) {
-            (Self::Scope(report), _) => report.classify(option),
+            (Self::WithoutReader(scope::Report::Analysis), "--type-aware-project") => None,
+            (
+                Self::WithoutReader(_),
+                "--type-aware"
+                | "--no-type-aware"
+                | "--type-aware-project"
+                | "--type-aware-require",
+            ) => Some(Migration::Remove),
+            (Self::Scope(report) | Self::WithoutReader(report), _) => report.classify(option),
+            (
+                Self::InspectFile,
+                "--type-aware"
+                | "--no-type-aware"
+                | "--type-aware-project"
+                | "--type-aware-require",
+            ) => Some(Migration::Applied),
             (ImpactClosure, "--baseline" | "--baseline-base" | "--changed-since")
                 if growth_gate =>
             {
@@ -172,6 +223,13 @@ impl Target {
         }
     }
 }
+
+/// The first bare selector that needs architecture to keep the version 3 reports.
+pub fn architecture_change<'a>(args: &[&'a str]) -> Option<(&'a str, &'a str)> {
+    super::analysis_selection::Selection::parse(args)?.architecture_change()
+}
+
+pub(super) const ARCHITECTURE_NOTICE: &str = "Added architecture to keep the version 3 reports. The selector alone cannot identify the intended version. If this list was written for version 4, keep the original list.";
 
 pub fn canonical(name: &str) -> &str {
     match name {
