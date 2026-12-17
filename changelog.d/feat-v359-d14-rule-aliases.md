@@ -13,14 +13,11 @@
   `security-sinks` and `server-leaks` groups. Inline and file suppression
   comments accept `security-sinks`, `server-leaks`, and all 50 security rule
   codes.
-
-### Changed
-
-- **`fallow migrate v4` uses `--preserve-v3-defaults` and migrates security
-  categories.** `--preserve-v3-defaults` replaces `--preserve-v3-severities`,
-  pins v3 rule defaults without pinning either security family, writes
-  `security.candidates`, and creates `.fallowrc.json` when no config file
-  exists. The migration rewrites `security.categories` into per-code `rules`
-  entries, removes legacy top-level `"off"` on `security-sink` and
-  `security-client-server-leak`, rewrites the four complexity keys and both
-  security group names, and keeps `coverage-gaps` unchanged.
+- **`fallow migrate v4` migrates the security settings.** The migration
+  rewrites `security.categories` into per-code `rules` entries. It removes a
+  legacy top-level `"off"` on `security-sink` and
+  `security-client-server-leak`. It rewrites the four complexity keys and
+  both security group names, and keeps `coverage-gaps`. With
+  `--preserve-v3-defaults`, the migration pins the v3 rule defaults without
+  a pin on either security family. It then writes `security.candidates`, and
+  creates `.fallowrc.json` when no config file exists.
