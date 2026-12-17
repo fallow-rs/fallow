@@ -2348,6 +2348,9 @@ itself, so the next mutant run gets the same process.
   companion ends the reused process after the run. A kill in that run, and a
   kill with no failing test, count only when the test file also detects the
   mutant in a new worker.
+- When a mutant run times out, the companion closes the reused worker.
+  A pending promise can escape the state check and affect the next mutant
+  in the same process.
 - The worker sets up its test environment only when it starts, so a run
   with another environment gets a new process. The worker also reads
   `testTimeout`, `hookTimeout` and `bail` only at start. A reused run rounds

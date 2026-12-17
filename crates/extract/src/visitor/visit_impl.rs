@@ -659,14 +659,12 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                             self.handle_import_specifier(s, &source, is_type_only, source_span);
                         }
                         ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
-                            self.handle_import_default_specifier(
-                                s,
-                                &source,
-                                is_type_only,
-                                source_span,
-                            );
+                            self.handle_import_default_specifier(s, &source, decl);
                         }
                         ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
+                            if decl.phase == Some(ImportPhase::Defer) {
+                                self.mark_import_load_kind(s.span, ImportLoadKind::Dynamic);
+                            }
                             self.handle_import_namespace_specifier(
                                 s,
                                 &source,
@@ -1068,7 +1066,8 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     fn visit_await_expression(&mut self, expr: &AwaitExpression<'a>) {
         // A module-level `await import('./x')` holds module evaluation until
         // the target has loaded, so the target loads eagerly, like a static
-        // import. Inside a function the import runs on demand. The top level
+        // import. Neither source nor deferred imports evaluate the target.
+        // Inside a function the import runs on demand. The top level
         // of a component body (Vue `<script setup>`, Svelte instance script,
         // Astro frontmatter) is a function after compilation, so it is lazy.
         if self.function_depth == 0
@@ -1076,6 +1075,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 .flags
                 .contains(VisitorFlags::TOP_LEVEL_IS_COMPONENT_BODY)
             && let Expression::ImportExpression(import_expr) = expr.argument.without_parentheses()
+            && import_expr.phase.is_none()
         {
             self.mark_import_load_kind(import_expr.span, ImportLoadKind::Static);
         }
@@ -1085,17 +1085,19 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     fn visit_import_expression(&mut self, expr: &ImportExpression<'a>) {
         let mut sources = Vec::new();
         self.collect_dynamic_import_specifiers(&expr.source, &mut sources);
+        let handled = self.handled_import_spans.contains(&expr.span);
+        let first_pattern = self.dynamic_import_patterns.len();
         if !sources.is_empty() {
             self.record_dynamic_import_branch_patterns(&expr.source, expr.span);
-        }
-        if self.handled_import_spans.contains(&expr.span) {
-            walk::walk_import_expression(self, expr);
-            return;
-        }
-        // Without a static specifier, fall back to the pattern shapes.
-        if sources.is_empty() {
+        } else if !handled {
             self.record_dynamic_import_pattern(&expr.source, expr.span);
-        } else {
+        }
+        if expr.phase == Some(ImportPhase::Source) {
+            self.push_dynamic_import_branches(&sources, expr.span, &[], None);
+            for pattern in &mut self.dynamic_import_patterns[first_pattern..] {
+                pattern.imported_name = ImportedName::SideEffect;
+            }
+        } else if !handled && !sources.is_empty() {
             self.push_unbound_dynamic_import_branches(&sources, expr.span);
         }
 

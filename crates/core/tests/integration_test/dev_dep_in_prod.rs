@@ -1284,3 +1284,27 @@ fn warm_cache_tracks_index_html_and_dockerfile_changes() {
         "adding Dockerfile --omit=dev must re-enable finding on warm cache, got: {warm_with_docker:?}"
     );
 }
+
+#[test]
+fn nitro_v3_requires_app_evidence_for_bundled_output() {
+    let manifest = r#"{
+        "name": "nitro-app",
+        "private": true,
+        "scripts": { "start": "nitro preview" },
+        "devDependencies": { "nitro": "^3.0.0", "yaml": "^2.5.0" }
+    }"#;
+    let entry = (
+        "index.ts",
+        "import { parse } from 'yaml'; export const data = parse('ok: true');",
+    );
+    let config = ("nitro.config.mjs", "export default {};");
+    let package = ("package.json", manifest);
+    assert_eq!(analyze_dev_dep_in_prod(&[package, entry]), ["yaml"]);
+    assert!(analyze_dev_dep_in_prod(&[package, entry, config]).is_empty());
+
+    for command in ["nitro start", "pnpm exec nitro serve"] {
+        let runtime = manifest.replace("nitro preview", command);
+        let files = [("package.json", runtime.as_str()), entry, config];
+        assert_eq!(analyze_dev_dep_in_prod(&files), ["yaml"], "{command}");
+    }
+}

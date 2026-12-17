@@ -8,6 +8,8 @@ import { resolve } from "node:path";
  * it.
  */
 export const CHILD_ENV = Object.freeze({
+  /** The original AGENT value before Bun selects its console reporter. */
+  agent: "FALLOW_MUTATION_AGENT",
   /** The path of the overlay file: `{ "<real source path>": { source, path, target } }`. */
   overlay: "FALLOW_MUTATION_OVERLAY",
   /** The id of the active mutant. Absent in a dry run. */

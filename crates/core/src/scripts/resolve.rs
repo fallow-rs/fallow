@@ -446,6 +446,19 @@ impl DependencyBinaries {
         &self.declared_packages
     }
 
+    /// The project root used to resolve `node_modules/.bin` symlinks.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Map from binary name to owning package name from `node_modules/.bin` and
+    /// declared manifest `bin` fields.
+    #[must_use]
+    pub const fn bin_map(&self) -> &FxHashMap<String, String> {
+        &self.bin_map
+    }
+
     /// The declared dependency that provides `binary`, if one does.
     #[must_use]
     pub fn package_for(&self, binary: &str) -> Option<String> {

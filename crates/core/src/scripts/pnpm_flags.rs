@@ -37,6 +37,8 @@ const PNPM_EXEC_VALUE_FLAGS: &[&str] = &[
     "--dir",
     "--workspace-concurrency",
     "--resume-from",
+    "-p",
+    "--package",
 ];
 
 /// The selection and output flags of a package manager that selects

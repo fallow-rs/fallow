@@ -350,3 +350,46 @@ fn macro_import_attribute_marks_each_binding_build_time() {
         ],
     );
 }
+
+#[test]
+fn import_phase_static_source_and_deferred_namespace() {
+    let info = parse_source(
+        r#"import source mod from "./foo.wasm";
+           import defer * as ns from "./mod";
+           import source from "./ordinary";
+           ns.run(mod, source);"#,
+    );
+    let [module, namespace, ordinary] = info.imports.as_slice() else {
+        panic!("expected three imports");
+    };
+    assert_eq!(module.source, "./foo.wasm");
+    assert_eq!(module.local_name(), "mod");
+    assert_eq!(module.imported_name(), ImportedName::SideEffect);
+    assert_eq!(namespace.imported_name(), ImportedName::Namespace);
+    assert_eq!(namespace.local_name(), "ns");
+    assert_eq!(ordinary.imported_name(), ImportedName::Default);
+}
+
+#[test]
+fn import_phase_dynamic_source_reads_no_exports() {
+    let info = parse_source(
+        r#"const mod = await import.source("./foo.wasm");
+           import.source("./then.wasm").then(m => m.customSections);
+           consume((await import.source("./member.wasm")).constructor);
+           const load = () => import.source(`./wasm/${name}.wasm`);
+           const ns = await import.defer("./mod");
+           ns.run(mod);"#,
+    );
+    assert_eq!(info.dynamic_imports.len(), 4);
+    for import in &info.dynamic_imports[..3] {
+        assert_eq!(import.local_name, None);
+        assert!(import.destructured_names.is_empty());
+        assert!(!import.value_escapes);
+    }
+    assert_eq!(
+        info.dynamic_import_patterns[0].imported_name,
+        ImportedName::SideEffect
+    );
+    assert_eq!(info.dynamic_imports[3].local_name.as_deref(), Some("ns"));
+    assert!(crate::tests::eager_dynamic_import_sources(&info).is_empty());
+}

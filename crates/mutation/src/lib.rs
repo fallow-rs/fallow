@@ -610,6 +610,7 @@ fn select_sites(
         .unwrap_or_default();
     let mut mutants = Vec::new();
     let mut emit_sites = Vec::new();
+    let mut last_unary_deletion = None;
     for mut site in sites {
         let (site_ids, rest) = ids.split_at(site.candidates.len());
         ids = rest;
@@ -617,13 +618,12 @@ fn select_sites(
             continue;
         }
         let kept = select_candidates(source, &mut site, site_ids, statement_starts, options);
-        if kept.is_empty() {
-            continue;
-        }
         let mut emit_mutants = Vec::with_capacity(kept.len());
         for (candidate, hash) in kept {
             let id = MutantId(format!("{hash:016x}"));
-            if options.excluded.contains(&id) {
+            if duplicate_unary_deletion(source, &candidate, &mut last_unary_deletion)
+                || options.excluded.contains(&id)
+            {
                 continue;
             }
             let (emit_mutant, mutant) =
@@ -1214,6 +1214,23 @@ fn select_candidates(
         ));
     }
     kept
+}
+
+/// Sites are in source order. Deleting either tilde in `~~x` gives `~x`.
+/// Remember each selected deletion, including duplicates in longer runs,
+/// so that excluding the first mutant cannot bring back a duplicate.
+fn duplicate_unary_deletion(
+    source: &str,
+    candidate: &collect::Candidate,
+    previous: &mut Option<(u32, u32)>,
+) -> bool {
+    if candidate.operator != Operator::UnaryOperator || !candidate.replacement.is_empty() {
+        return false;
+    }
+    let region = candidate.region;
+    previous
+        .replace(region)
+        .is_some_and(|last| last.1 == region.0 && slice(source, last) == slice(source, region))
 }
 
 /// Characters that continue the previous line when a statement starts with

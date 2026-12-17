@@ -8,6 +8,7 @@
     "url": "git+https://github.com/fallow-rs/fallow.git",
     "directory": "tools/type-aware-sidecar"
   },
+  "funding": "https://github.com/sponsors/fallow-rs",
   "files": [
     "fallow-type-aware.mjs",
     "src"

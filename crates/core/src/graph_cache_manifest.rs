@@ -8,6 +8,7 @@ pub struct GraphCacheManifestInput<'a> {
     pub plugin_result: &'a plugins::AggregatedPluginResult,
     pub entry_points: &'a discover::CategorizedEntryPoints,
     pub files: &'a [discover::DiscoveredFile],
+    pub discovered_symlinks: &'a fallow_types::discover::DiscoveredSymlinks,
     pub workspaces: &'a [fallow_config::WorkspaceInfo],
     pub modules: &'a [extract::ModuleInfo],
     pub declaration_seeding: &'a graph::DeclarationSeeding,
@@ -23,12 +24,13 @@ pub fn build_graph_cache_manifest(
         plugin_result,
         entry_points,
         files,
+        discovered_symlinks,
         workspaces,
         modules,
         declaration_seeding,
     } = *input;
     let mode = graph_cache::GraphCacheMode::new(
-        graph_cache_key::resolver_options_hash(config, workspaces, files),
+        graph_cache_key::resolver_options_hash(config, workspaces, files, discovered_symlinks),
         graph_cache_key::entry_points_hash(
             entry_points,
             files,

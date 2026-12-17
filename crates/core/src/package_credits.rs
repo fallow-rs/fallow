@@ -112,11 +112,26 @@ pub fn credit_package_path_references(
     }
 }
 
-/// Credit the package behind each `node_modules/.bin/<name>` path in source.
+/// Credit the package behind each `node_modules/.bin/<name>` path and each
+/// static process-spawning call in reachable, non-excluded source modules.
 ///
 /// The persisted graph cache does not hold these credits: the bin map comes
 /// from `node_modules`, which the cache manifest does not track. Each run
 /// applies them to a built or a loaded graph.
+pub fn credit_runtime_binary_uses(
+    graph: &mut graph::ModuleGraph,
+    modules: &[extract::ModuleInfo],
+    binaries: &scripts::DependencyBinaries,
+    workspaces: &[fallow_config::WorkspaceInfo],
+    excluded: &FxHashSet<FileId>,
+) {
+    credit_bin_path_references(graph, modules, binaries, excluded);
+    crate::command_credits::credit_command_invocation_packages(
+        graph, modules, binaries, workspaces, excluded,
+    );
+}
+
+/// Credit the package behind each `node_modules/.bin/<name>` path in source.
 pub fn credit_bin_path_references(
     graph: &mut graph::ModuleGraph,
     modules: &[extract::ModuleInfo],
@@ -129,5 +144,47 @@ pub fn credit_bin_path_references(
                 record_graph_package_usage(graph, &package_name, module.file_id, false);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use fallow_types::extract::{ImportInfo, ImportedName};
+
+    use super::*;
+
+    #[test]
+    fn commonjs_internal_import_credits_workspace_package_usage() {
+        let workspace = fallow_config::WorkspaceInfo {
+            root: PathBuf::from("/repo/packages/shared"),
+            name: "@repo/shared".to_string(),
+            is_internal_dependency: true,
+        };
+        let resolved = vec![crate::resolve::ResolvedModule {
+            file_id: FileId(0),
+            resolved_imports: vec![crate::resolve::ResolvedImport {
+                info: ImportInfo::new(
+                    "@repo/shared".to_string(),
+                    ImportedName::Namespace,
+                    "shared".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 20),
+                    oxc_span::Span::new(8, 20),
+                    oxc_span::Span::default(),
+                ),
+                target: crate::resolve::ResolveResult::CommonJsInternalModule(FileId(1)),
+            }],
+            ..crate::resolve::ResolvedModule::default()
+        }];
+        let mut graph = crate::graph::ModuleGraph::build(&[], &[], &[]);
+        credit_workspace_package_usage(&mut graph, &resolved, &[workspace]);
+
+        assert_eq!(
+            graph.package_usage.get("@repo/shared"),
+            Some(&vec![FileId(0)])
+        );
     }
 }
