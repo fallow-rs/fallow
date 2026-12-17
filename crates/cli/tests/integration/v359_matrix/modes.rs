@@ -138,7 +138,8 @@ fn coverage_options() {
             "coverage review-packet",
             "--repo acme/web --file packages/core/src/index.ts",
         ),
-        ("coverage setup", "coverage setup", "--non-interactive"),
+        // Only setup's own --json prevents recipe writes when fallow-cov is on PATH.
+        ("coverage setup", "coverage setup", "--json"),
         (
             "coverage upload-inventory",
             "coverage upload-inventory",
