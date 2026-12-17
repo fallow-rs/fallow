@@ -1,3 +1,0 @@
-### Fixed
-
-- **CSS `@plugin` at-rules no longer trigger `dev-dependencies-in-production`.** Extraction now marks `@plugin` imports in standalone stylesheets (`.css`, `.scss`, `.sass`, `.less`) and Vue/Svelte CSS, SCSS, and Sass `<style>` blocks as build-time imports. External `node_modules` stylesheet scanning also preserves build-time plugin classification while keeping mixed runtime `@import` uses reported. Packages and local plugin modules loaded only through `@plugin` stay credited as used without being reported as production runtime dependencies. Cache versions bump (`CACHE_VERSION` 551 to 552, `GRAPH_CACHE_VERSION` 160 to 161) so warm caches recompute `@plugin` load kinds. (Closes [#6626](https://github.com/fallow-rs/fallow/issues/6626))
