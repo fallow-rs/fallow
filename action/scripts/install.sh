@@ -133,6 +133,9 @@ fi
 # projects work in CI without extra workflow wiring (#2107).
 type_aware_input="$(trim "${INPUT_TYPE_AWARE:-auto}")"
 [ -n "$type_aware_input" ] || type_aware_input="auto"
+case "${INPUT_COMMAND:-}:$type_aware_input" in
+  security:true|security:auto|duplication:true|duplication:auto) type_aware_input=false ;;
+esac
 sidecar_wanted=false
 case "$type_aware_input" in
   true)

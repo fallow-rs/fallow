@@ -59,8 +59,6 @@ struct ListDispatchArgs {
 
 fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> ExitCode {
     let cli = dispatch.cli;
-    // Only the entry weight gate reads the global `--tolerance`, so a plain
-    // listing does not fail on a value it never uses.
     let entry_weight_gate = if args.flags.contains(ListDispatchArgsFlags::ENTRY_WEIGHT) {
         let tolerance = match regression::Tolerance::parse(&cli.tolerance) {
             Ok(tolerance) => tolerance,
@@ -96,23 +94,6 @@ fn dispatch_list(dispatch: &DispatchContext<'_>, args: &ListDispatchArgs) -> Exi
         return emit_input_error(
             "project info --affected-tests requires --base <REF>, the git ref to compare with (for example `--base main`)",
             dispatch.output,
-        );
-    }
-    if args.flags.contains(ListDispatchArgsFlags::AFFECTED_TESTS)
-        && cli.changed_workspaces.is_some()
-    {
-        return emit_input_error(
-            "project info --affected-tests does not accept --changed-workspaces; pass one package with --workspace <NAME>",
-            dispatch.output,
-        );
-    }
-    if cli.changed_since.is_some()
-        && !args.flags.contains(ListDispatchArgsFlags::ENTRY_WEIGHT)
-        && !args.flags.contains(ListDispatchArgsFlags::AFFECTED_TESTS)
-        && !args.flags.contains(ListDispatchArgsFlags::WORKSPACES)
-    {
-        eprintln!(
-            "Warning: `fallow project info` uses --base only with --entry-weight or --affected-tests; the listing ignores it"
         );
     }
     let pending = match dispatch.begin_run() {

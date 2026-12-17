@@ -161,7 +161,7 @@ fn guard() {
 fn inspect() {
     compare(
         &fixture(),
-        &["inspect", "--file", "src/a.ts", "--explain"],
+        &["inspect", "--file", "src/a.ts"],
         "inspect",
         json!({"kind":"target","target":{"type":"file","file":"src/a.ts"}}),
     );
@@ -397,13 +397,7 @@ fn symbol_impact() {
 fn inspect_symbol() {
     compare(
         &fixture(),
-        &[
-            "inspect",
-            "--symbol",
-            "src/a.ts:compute",
-            "--symbol-chain",
-            "--explain",
-        ],
+        &["inspect", "--symbol", "src/a.ts:compute", "--symbol-chain"],
         "inspect",
         json!({"kind":"target","target":{"type":"symbol","file":"src/a.ts","export_name":"compute"},"symbol_chain":true}),
     );

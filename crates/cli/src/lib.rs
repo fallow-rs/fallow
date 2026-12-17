@@ -414,6 +414,14 @@ fn dispatch_before_analysis(
         return Some(cli_startup::reject_global_option(cli, fmt, message));
     }
 
+    if let Some(message) = cli_format::json_presentation_error(cli, fmt) {
+        return Some(error::emit_input_error_with_style(
+            message,
+            fmt.output,
+            fmt.json_style,
+        ));
+    }
+
     // The installed gate reads a byte protocol. No run notice may follow it.
     if let Some(Command::Hooks(gate)) = &cli.command {
         return Some(cli_hooks::run_gate(*gate));
@@ -444,9 +452,6 @@ fn run_command() -> ExitCode {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
-    if let Some(message) = cli_format::json_presentation_error(&cli, &fmt) {
-        return error::emit_input_error_with_style(message, fmt.output, fmt.json_style);
-    }
     if let Some(code) = dispatch_before_analysis(&mut cli, &fmt, rejected_option.as_deref()) {
         return code;
     }

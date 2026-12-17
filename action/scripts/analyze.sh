@@ -119,6 +119,24 @@ refuse_fix_apply() {
 if [ "${INPUT_COMMAND:-}" = fix ] && [ "${INPUT_DRY_RUN:-true}" != true ]; then
   refuse_fix_apply
 fi
+if [ "$INPUT_COMMAND" = security ]; then
+  if [ "${INPUT_PRODUCTION:-}" = true ]; then
+    echo "::error::security does not accept production."
+    exit 2
+  fi
+  if [ -n "${INPUT_BASELINE:-}" ]; then
+    echo "::error::security does not accept baseline."
+    exit 2
+  fi
+  if [ -n "${INPUT_SAVE_BASELINE:-}" ]; then
+    echo "::error::security does not accept save-baseline."
+    exit 2
+  fi
+  if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = true ]; then
+    echo "::error::security does not accept fail-on-stale-baseline."
+    exit 2
+  fi
+fi
 if [ "$INPUT_COMMAND" != health ] && [ -n "${INPUT_MIN_SCORE:-}${INPUT_MIN_SEVERITY:-}" ]; then
   echo "::error::Use min-score and min-severity with command: health."
   exit 2
@@ -135,9 +153,14 @@ ARGS+=(--root "$INPUT_ROOT" --quiet --format json)
 [ -n "${INPUT_CHANGED_WORKSPACES:-}" ] && ARGS+=(--changed-workspaces "$INPUT_CHANGED_WORKSPACES")
 [ "${INPUT_NO_CACHE:-}" = true ] && ARGS+=(--no-cache)
 [ -n "${INPUT_THREADS:-}" ] && ARGS+=(--threads "$INPUT_THREADS")
-case "${INPUT_TYPE_AWARE:-}" in
-  true) ARGS+=(--type-aware) ;;
-  false) ARGS+=(--no-type-aware) ;;
+case "$INPUT_COMMAND" in
+  security|duplication) ;;
+  *)
+    case "${INPUT_TYPE_AWARE:-}" in
+      true) ARGS+=(--type-aware) ;;
+      false) ARGS+=(--no-type-aware) ;;
+    esac
+    ;;
 esac
 if [ "$INPUT_COMMAND" != fix ] && [ "${INPUT_REPORT_ONLY:-false}" = true ]; then
   ARGS+=(--report-only)

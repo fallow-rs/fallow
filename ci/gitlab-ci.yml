@@ -104,7 +104,7 @@ variables:
   FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, duplication, health, audit, security or fix. An empty value runs dead-code, duplication and health in one combined run, without audit, security or fix
   FALLOW_ROOT: "."
   FALLOW_CONFIG: ""             # Path to .fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml
-  FALLOW_PRODUCTION: ""                # "true"/"false" enables production for every analysis. Empty uses the config file.
+  FALLOW_PRODUCTION: ""                # Set true to enable production. The security command rejects true. Empty uses the config file.
   FALLOW_REPORT_ONLY: "false"    # Pass --report-only. Input and execution errors still fail.
   # "true" passes --fail-on-findings. For audit, this fails the verdict on counted warnings.
   # "false" passes no flag, so audit.failOnFindings: true in the config still applies.
@@ -116,7 +116,7 @@ variables:
   # count it reports is zero because nothing was measured. Warns and passes by
   # default, because a scope that legitimately holds no source should not break.
   FALLOW_FAIL_ON_EMPTY_ANALYSIS: "false"
-  FALLOW_TYPE_AWARE: ""                  # true/false overrides typeAware.enabled; empty uses typeAware.enabled from the config file
+  FALLOW_TYPE_AWARE: ""                  # Applies to the combined run, dead-code, architecture, health, audit and fix. Empty uses typeAware.enabled from config.
   FALLOW_ARGS: ""               # Extra CLI arguments (space-separated)
   FALLOW_COMMENT: "false"       # Post results as MR summary comment. Uses vendored ci/scripts, or downloads the scripts of the installed fallow release
   FALLOW_REVIEW: "false"        # Post inline MR discussions with rich comments and suggestions. Uses vendored ci/scripts, or downloads the scripts of the installed fallow release
@@ -143,9 +143,9 @@ variables:
 
   # Diff-based filtering
   FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix
-  FALLOW_BASELINE: ""           # Path to a v4 baseline container.
+  FALLOW_BASELINE: ""           # Path to a v4 baseline container. The security command rejects this input.
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
-  FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Check all loaded baselines unless the run only reports findings. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
+  FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Security rejects true. Check all loaded baselines unless the run only reports findings. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
 
   # Workspace / monorepo
   FALLOW_WORKSPACE: ""
@@ -368,7 +368,7 @@ variables:
       # exercise this block without invoking npm. Not a documented user knob.
       if [ "${FALLOW_INSTALL_DRY_RUN:-}" = "true" ]; then
         echo "DRY RUN: npm install -g --ignore-scripts ${install_arg}"
-        if [ "$(trim "${FALLOW_TYPE_AWARE:-}")" != "false" ]; then
+        if [ "${FALLOW_COMMAND:-}" != security ] && [ "${FALLOW_COMMAND:-}" != duplication ] && [ "$(trim "${FALLOW_TYPE_AWARE:-}")" != "false" ]; then
           echo "DRY RUN: npm install -g --ignore-scripts fallow-type-aware@<installed fallow version>"
         fi
         exit 0
@@ -400,7 +400,7 @@ variables:
       # `fallow` does not depend on `fallow-type-aware`, so the template
       # installs the exact-version companion next to the global `fallow`,
       # where the launcher finds it. FALLOW_TYPE_AWARE=false skips it.
-      if [ "$(trim "${FALLOW_TYPE_AWARE:-}")" != "false" ]; then
+      if [ "${FALLOW_COMMAND:-}" != security ] && [ "${FALLOW_COMMAND:-}" != duplication ] && [ "$(trim "${FALLOW_TYPE_AWARE:-}")" != "false" ]; then
         if [ -n "$installed_semver" ]; then
           npm install -g --ignore-scripts "fallow-type-aware@${installed_semver}" \
             || echo "WARNING: Failed to install fallow-type-aware@${installed_semver}; type-aware analysis is unavailable in this job."
@@ -493,6 +493,24 @@ variables:
       }
       if [ "${FALLOW_COMMAND:-}" = fix ] && [ "${FALLOW_DRY_RUN:-true}" != true ]; then
         refuse_fix_apply
+      fi
+      if [ "$FALLOW_COMMAND" = security ]; then
+        if [ "${FALLOW_PRODUCTION:-}" = true ]; then
+          echo "ERROR: security does not accept FALLOW_PRODUCTION."
+          exit 2
+        fi
+        if [ -n "${FALLOW_BASELINE:-}" ]; then
+          echo "ERROR: security does not accept FALLOW_BASELINE."
+          exit 2
+        fi
+        if [ -n "${FALLOW_SAVE_BASELINE:-}" ]; then
+          echo "ERROR: security does not accept FALLOW_SAVE_BASELINE."
+          exit 2
+        fi
+        if [ "${FALLOW_FAIL_ON_STALE_BASELINE:-}" = true ]; then
+          echo "ERROR: security does not accept FALLOW_FAIL_ON_STALE_BASELINE."
+          exit 2
+        fi
       fi
       if [ "$FALLOW_COMMAND" != health ] && [ -n "${FALLOW_MIN_SCORE:-}${FALLOW_MIN_SEVERITY:-}" ]; then
         echo "ERROR: Use min-score and min-severity with FALLOW_COMMAND=health."
@@ -598,9 +616,14 @@ variables:
       [ -n "${FALLOW_CHANGED_WORKSPACES:-}" ] && ARGS+=(--changed-workspaces "$FALLOW_CHANGED_WORKSPACES")
       [ "${FALLOW_NO_CACHE:-}" = true ] && ARGS+=(--no-cache)
       [ -n "${FALLOW_THREADS:-}" ] && ARGS+=(--threads "$FALLOW_THREADS")
-      case "${FALLOW_TYPE_AWARE:-}" in
-        true) ARGS+=(--type-aware) ;;
-        false) ARGS+=(--no-type-aware) ;;
+      case "$FALLOW_COMMAND" in
+        security|duplication) unset FALLOW_TYPE_AWARE ;;
+        *)
+          case "${FALLOW_TYPE_AWARE:-}" in
+            true) ARGS+=(--type-aware) ;;
+            false) ARGS+=(--no-type-aware) ;;
+          esac
+          ;;
       esac
       if [ "$FALLOW_COMMAND" != fix ] && [ "${FALLOW_REPORT_ONLY:-false}" = true ]; then
         ARGS+=(--report-only)
