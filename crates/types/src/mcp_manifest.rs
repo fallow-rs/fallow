@@ -875,11 +875,9 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
     CapabilityParityRow {
         capability: "boundary listing",
         api_runner: Some("run_list_boundaries"),
-        napi_export: None,
+        napi_export: Some("project"),
         mcp_tool: Some("project"),
-        omission_note: Some(
-            "Architecture boundary listing. No napi export; introspection is CLI, MCP, and api only.",
-        ),
+        omission_note: None,
     },
     CapabilityParityRow {
         capability: "export usage trace",

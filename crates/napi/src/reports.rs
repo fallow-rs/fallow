@@ -5,13 +5,42 @@ use super::{
 use api::{ProjectInfoFlags, SecurityFlags, security::SecurityGateMode};
 use serde::Deserialize;
 
+/// Only options that all three report runners read belong here.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportInput {
+    root: Option<String>,
+    config_path: Option<String>,
+    allow_remote_extends: Option<bool>,
+    no_cache: Option<bool>,
+    threads: Option<u32>,
+}
+
+impl From<ReportInput> for CommonOptionsInput {
+    fn from(input: ReportInput) -> Self {
+        Self {
+            root: input.root,
+            config_path: input.config_path,
+            allow_remote_extends: input.allow_remote_extends,
+            no_cache: input.no_cache,
+            threads: input.threads,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SecurityInput {
     #[serde(flatten)]
-    common: CommonOptionsInput,
+    common: ReportInput,
     #[serde(flatten)]
     enforcement: Enforcement,
+    diff_file: Option<String>,
+    changed_since: Option<String>,
+    workspace: Option<Vec<String>>,
+    changed_workspaces: Option<String>,
+    explain: Option<bool>,
     only_rules: Option<Vec<String>>,
     skip_rules: Option<Vec<String>>,
     #[serde(default)]
@@ -24,7 +53,15 @@ struct SecurityInput {
 
 impl SecurityInput {
     fn options(self, env: EnvSnapshot) -> napi::Result<api::SecurityOptions<'static>> {
-        let mut analysis = map_common_options(self.common, env)?;
+        let common = CommonOptionsInput {
+            diff_file: self.diff_file,
+            changed_since: self.changed_since,
+            workspace: self.workspace,
+            changed_workspaces: self.changed_workspaces,
+            explain: self.explain,
+            ..self.common.into()
+        };
+        let mut analysis = map_common_options(common, env)?;
         self.enforcement.apply(&mut analysis.gates)?;
         if self.files.iter().any(|file| file.trim().is_empty()) {
             return Err(selection_error("files entries must not be empty"));
@@ -107,7 +144,8 @@ enum ProjectSection {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ProjectInput {
     #[serde(flatten)]
-    common: CommonOptionsInput,
+    common: ReportInput,
+    production: Option<bool>,
     #[serde(default)]
     sections: Vec<ProjectSection>,
 }
@@ -123,8 +161,12 @@ pub fn project_task(options: Option<Value>, env: EnvSnapshot) -> napi::Result<Pr
             ProjectSection::Boundaries => ProjectInfoFlags::BOUNDARIES,
         });
     }
+    let common = CommonOptionsInput {
+        production: input.production,
+        ..input.common.into()
+    };
     let options = api::ProjectInfoOptions {
-        analysis: map_common_options(input.common, env)?,
+        analysis: map_common_options(common, env)?,
         flags,
     };
     Ok(ProgrammaticTask::new(move || {
@@ -136,7 +178,9 @@ pub fn project_task(options: Option<Value>, env: EnvSnapshot) -> napi::Result<Pr
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ImpactClosureInput {
     #[serde(flatten)]
-    common: CommonOptionsInput,
+    common: ReportInput,
+    production: Option<bool>,
+    workspace: Option<Vec<String>>,
     file: String,
 }
 
@@ -145,7 +189,12 @@ pub fn impact_closure_task(options: Value, env: EnvSnapshot) -> napi::Result<Pro
     if input.file.trim().is_empty() {
         return Err(selection_error("file must not be empty"));
     }
-    let analysis = map_common_options(input.common, env)?;
+    let common = CommonOptionsInput {
+        production: input.production,
+        workspace: input.workspace,
+        ..input.common.into()
+    };
+    let analysis = map_common_options(common, env)?;
     Ok(ProgrammaticTask::new(move || {
         api::inspect::run_focused_trace(
             &analysis,

@@ -595,6 +595,33 @@ for (const kind of [
     await assert.rejects(project({ [key]: true }), new RegExp(key, "u"));
   }
   await assert.rejects(project({ sections: ["entryPoints"] }), /entry_points/);
+  const invalid = { name: "FallowError", code: "FALLOW_INVALID_INPUT", exitCode: 2 };
+  for (const [run, args] of [
+    [security, {}],
+    [project, {}],
+    [impactClosure, { file }],
+  ]) {
+    for (const key of ["noBaseline", "noPackageBaselines", "typeAware"]) {
+      await assert.rejects(run({ ...args, [key]: key === "typeAware" ? {} : true }), {
+        ...invalid,
+        message: new RegExp(key, "u"),
+      });
+    }
+  }
+  for (const production of [true, false]) {
+    await assert.rejects(security({ production }), { ...invalid, message: /production/ });
+  }
+  for (const option of [
+    { changedSince: "HEAD" },
+    { diffFile: file },
+    { explain: false },
+    { changedWorkspaces: "HEAD" },
+    { summary: true },
+  ]) {
+    await assert.rejects(project(option), invalid);
+    await assert.rejects(impactClosure({ file, ...option }), invalid);
+  }
+  await assert.rejects(project({ workspace: ["app"] }), invalid);
   await assert.rejects(security({ paths: [file] }), /paths/);
   await assert.rejects(security({ files: [" "] }), /files/);
   await assert.rejects(security({ gate: "newly-reachable" }), /changedSince/);

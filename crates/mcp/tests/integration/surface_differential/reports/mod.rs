@@ -141,7 +141,10 @@ fn compare(checkout: &Checkout, args: &[&str], tool: &str, params: Value) -> Val
     let root = &checkout.root;
     let reference = cli(root, args);
     if let (Some(export), Some(addon)) = (node_export(tool, &params), surfaces::node_addon()) {
-        let mut options = json!({"root":root,"explain":args.contains(&"--explain")});
+        let mut options = json!({"root":root});
+        if args.contains(&"--explain") {
+            options["explain"] = json!(true);
+        }
         for (field, value) in params.as_object().unwrap() {
             match field.as_str() {
                 "type_aware" => options["typeAware"] = json!({"enabled":value}),

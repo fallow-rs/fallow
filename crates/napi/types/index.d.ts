@@ -302,7 +302,9 @@ export function guard(options: GuardOptions): Promise<GuardReport>;
 export function inspect(options: InspectOptions): Promise<Report<"inspect_target">>;
 export function similarCode(options?: SimilarCodeOptions): Promise<SimilarCodeReport>;
 
-export interface SecurityOptions extends AnalysisOptions, Pick<ReportOptions, "findingsGate" | "failOnFindings" | "reportOnly"> {
+type ReportInput = Pick<AnalysisOptions, "root" | "configPath" | "allowRemoteExtends" | "noCache" | "threads">;
+
+export interface SecurityOptions extends ReportInput, Pick<AnalysisOptions, "diffFile" | "changedSince" | "workspace" | "changedWorkspaces" | "explain">, Pick<ReportOptions, "findingsGate" | "failOnFindings" | "reportOnly"> {
   files?: string[];
   onlyRules?: string[];
   skipRules?: string[];
@@ -313,7 +315,7 @@ export interface SecurityOptions extends AnalysisOptions, Pick<ReportOptions, "f
   summary?: boolean;
 }
 
-export interface ProjectOptions extends AnalysisOptions {
+export interface ProjectOptions extends ReportInput, Pick<AnalysisOptions, "production"> {
   /** Omit to include files, entry points, plugins, and workspace information. */
   sections?: ("files" | "entry_points" | "plugins" | "boundaries")[];
 }
@@ -331,7 +333,7 @@ export interface ProjectReport extends Pick<WorkspacesOutput, "protocol_version"
   workspace_diagnostics?: WorkspacesOutput["workspace_diagnostics"];
 }
 
-export interface ImpactClosureOptions extends AnalysisOptions {
+export interface ImpactClosureOptions extends ReportInput, Pick<AnalysisOptions, "production" | "workspace"> {
   file: string;
 }
 

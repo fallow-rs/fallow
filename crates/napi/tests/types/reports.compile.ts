@@ -24,5 +24,11 @@ async function consume(file: string, summary: boolean) {
   await impactClosure({ files: [file] });
   // @ts-expect-error Security accepts a file list.
   await security({ file });
+  // @ts-expect-error Security reads production mode from the project config.
+  await security({ production: false });
+  // @ts-expect-error Project information has no change filter.
+  await project({ changedSince: "HEAD" });
+  // @ts-expect-error The dependency closure has no explanation mode.
+  await impactClosure({ file, explain: true });
 }
 void consume;
