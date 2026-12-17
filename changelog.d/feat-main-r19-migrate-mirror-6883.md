@@ -1,6 +1,6 @@
 ### Changed
 
-- **Fallow warns about options that version 4 will reject or start using.**
+- **Fallow warns about an option that has no effect now and that version 4 rejects or starts to apply.**
   `fallow migrate v4` removes ignored options from scripts and CI arguments
   and adds `architecture` to bare analysis lists where needed to preserve
   the reports. It leaves dynamic commands and impact traces with a baseline
