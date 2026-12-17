@@ -38,6 +38,7 @@ export const childRunnerSuite = ({
         'import { test } from "' + (runner === "bun-test" ? "bun" : "node") + ':test";',
         'import { appendFileSync } from "node:fs";',
         "const log = " + JSON.stringify(log) + ";",
+        'test("c\\u0001\\u001bd", () => appendFileSync(log, "control"));',
         'test("a12", () => appendFileSync(log, "other"));',
         'test("a\\u000012", () => appendFileSync(log, "selected:" + process.env.AGENT));',
       ].join("\n"),
@@ -58,20 +59,26 @@ export const childRunnerSuite = ({
     assert.equal(ready.type, "ready", JSON.stringify(ready));
     const dry = await companion.request({ v: 1, id: 2, type: "dry_run", test_files: [FILE] });
     assert.equal(dry.type, "dry_run_result", JSON.stringify(dry));
-    assert.equal(dry.tests[1].test_id, id("a\u000012"));
-    assert.equal(readFileSync(log, "utf8"), "otherselected:1");
-    writeFileSync(log, "");
-    const result = await companion.request({
-      v: 1,
-      id: 3,
-      type: "run",
-      mutant_id: "m1",
-      test_ids: [dry.tests[1].test_id],
-      timeout_ms: 10_000,
-      bail: false,
-    });
-    assert.equal(result.status, "survived", JSON.stringify(result));
-    assert.equal(readFileSync(log, "utf8"), "selected:1");
+    assert.equal(dry.tests[0].test_id, id("c\u0001\u001bd"));
+    assert.equal(dry.tests[2].test_id, id("a\u000012"));
+    assert.equal(readFileSync(log, "utf8"), "controlotherselected:1");
+    for (const [requestId, entry, marker] of [
+      [3, dry.tests[2], "selected:1"],
+      [4, dry.tests[0], "control"],
+    ]) {
+      writeFileSync(log, "");
+      const result = await companion.request({
+        v: 1,
+        id: requestId,
+        type: "run",
+        mutant_id: "m1",
+        test_ids: [entry.test_id],
+        timeout_ms: 10_000,
+        bail: false,
+      });
+      assert.equal(result.status, "survived", JSON.stringify(result));
+      assert.equal(readFileSync(log, "utf8"), marker);
+    }
   });
 
   describe(`${runner} adapter`, { skip }, () => {

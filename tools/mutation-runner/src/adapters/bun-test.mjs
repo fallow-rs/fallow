@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
-import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { CompanionError } from "../protocol.mjs";
@@ -228,17 +227,22 @@ const readLines = (path) =>
         .map((line) => JSON.parse(line))
     : [];
 
+// oxlint-disable-next-line no-control-regex -- XML 1.0 excludes these control characters
+const OMITTED_CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f]/u;
+// oxlint-disable-next-line no-control-regex -- only remove console color codes
+const COLOR_CODE = /\x1b\[[\d;]*m/gu;
+
 /** Keep the JUnit suite boundaries even when a name contains " > ". */
-const restoreNulParts = (parts, title) => {
+const restoreControlCharacters = (parts, title) => {
   let offset = 0;
   const restored = [];
   for (const part of parts) {
     const start = offset;
     for (let i = 0; i < part.length; i++) {
-      while (title[offset] === "\0") offset++;
+      while (OMITTED_CONTROL.test(title[offset])) offset++;
       if (title[offset++] !== part[i]) return parts;
     }
-    while (title[offset] === "\0") offset++;
+    while (OMITTED_CONTROL.test(title[offset])) offset++;
     restored.push(title.slice(start, offset));
     if (restored.length < parts.length) {
       if (!title.startsWith(" > ", offset)) return parts;
@@ -249,23 +253,23 @@ const restoreNulParts = (parts, title) => {
 };
 
 /**
- * Bun drops NUL from JUnit XML but keeps it in the console report (#6865).
- * Keep only result lines with NUL, by execution order. The stderr tail can
+ * Bun omits controls such as NUL from JUnit XML but prints them (#6865).
+ * Keep only results with these characters, in execution order. The stderr tail can
  * lose early results in a large file.
  */
-const trackNulNames = (stream) => {
+const trackControlNames = (stream) => {
   const names = new Map();
   let count = 0;
   let pending = "";
   let current = null;
   const finish = () => {
-    if (current?.includes("\0")) names.set(count - 1, current);
+    if (current !== null && OMITTED_CONTROL.test(current)) names.set(count - 1, current);
   };
   stream.on("data", (chunk) => {
     const lines = (pending + chunk).split("\n");
     pending = lines.pop().slice(-MAX_BATCH_ARG_CHARS);
     for (const line of lines) {
-      const plain = line.includes("\x1b") ? stripVTControlCharacters(line) : line;
+      const plain = line.startsWith("\x1b[") ? line.replace(COLOR_CODE, "") : line;
       const match = /^(?:\(pass\)|\(fail\)|✓|✗) (.*)$/su.exec(plain);
       if (match) {
         finish();
@@ -284,7 +288,7 @@ const trackNulNames = (stream) => {
     if (ran.length !== count) return;
     for (const [index, title] of names) {
       const entry = ran[index];
-      entry.parts = restoreNulParts(entry.parts, title);
+      entry.parts = restoreControlCharacters(entry.parts, title);
     }
   };
 };
@@ -297,7 +301,7 @@ const spawnBun = (args, { cwd, env }) =>
       env,
       tailBytes: STDERR_TAIL_BYTES,
     });
-    const restoreNames = trackNulNames(child.stderr);
+    const restoreNames = trackControlNames(child.stderr);
     child.on("error", rejectExit);
     child.on("close", (code, signal) =>
       resolveExit({ code, signal, stderr: stderr(), restoreNames }),
@@ -446,8 +450,8 @@ const nodeOptions = (overlayPath, mutantId) => {
 const childEnv = (workDir, hits, mutantId, loopBudgetMs = null) => {
   const env = {
     ...process.env,
-    // Bun hides passing titles in agent sessions. The preload restores AGENT
-    // before project code runs.
+    // Bun hides passing titles in agent sessions. Restore AGENT in the
+    // adapter preload.
     AGENT: "0",
     [CHILD_ENV.agent]: process.env.AGENT,
     [CHILD_ENV.overlay]: workDir.overlayPath,
