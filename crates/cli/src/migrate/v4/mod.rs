@@ -1,4 +1,5 @@
 mod action_outputs;
+mod analysis_selection;
 mod config;
 mod config_names;
 mod config_paths;
@@ -19,6 +20,7 @@ mod rule_codes;
 mod security;
 mod suppression_tokens;
 mod suppressions;
+pub mod unread;
 mod yaml_commands;
 
 use std::path::{Path, PathBuf};

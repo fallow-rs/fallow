@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use super::v4::files::{Edit, Plan};
 pub(super) use fallow_config::{
-    ConfigFormat, FallowConfig, OutputFormat, jsonc, render_config_edits, toml_input, yaml,
+    ConfigFormat, FallowConfig, OutputFormat, PlannedAnalysis, RunCommand, RunRequest, jsonc,
+    render_config_edits, toml_input, yaml,
 };
 use fallow_config::{DetectionMode, DuplicatesConfig, ResolvedNormalization};
 use fallow_engine::baseline::{

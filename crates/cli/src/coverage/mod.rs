@@ -399,11 +399,15 @@ pub fn run(subcommand: CoverageSubcommand, ctx: &RunContext<'_>) -> ExitCode {
         CoverageSubcommand::SetupCloud(args) => setup_cloud::run(&args, ctx.root, ctx.json_style),
         CoverageSubcommand::Analyze(args) => analyze::run(&args, ctx),
         CoverageSubcommand::UploadInventory(args) => {
-            upload_inventory::run(&args, ctx.root, &|| ctx.upload_run())
+            upload_inventory::run(&args, ctx.root, &|| {
+                ctx.upload_run("coverage upload-inventory")
+            })
         }
         CoverageSubcommand::UploadSourceMaps(args) => upload_source_maps::run(&args, ctx.root),
         CoverageSubcommand::UploadStaticFindings(args) => {
-            upload_static_findings::run(&args, ctx.root, &|| ctx.upload_run())
+            upload_static_findings::run(&args, ctx.root, &|| {
+                ctx.upload_run("coverage upload-static-findings")
+            })
         }
         CoverageSubcommand::ReviewPacket(args) => cloud_reads::run_review_packet(&args, ctx),
         CoverageSubcommand::DeploymentChanges(args) => {

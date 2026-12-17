@@ -43,6 +43,7 @@ pub(super) fn command_run(ctx: &RunContext<'_>, production: bool) -> Result<Reso
         ctx.output,
         ctx.quiet,
     );
+    crate::cli_startup::warn_production_env(ctx.run_inputs, &run, ctx.quiet, "coverage analyze");
     Ok(run)
 }
 

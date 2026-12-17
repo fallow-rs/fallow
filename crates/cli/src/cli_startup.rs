@@ -525,6 +525,7 @@ fn parse_command_line() -> Result<ParsedCommandLine, clap::Error> {
 
 #[path = "v4_warnings.rs"]
 mod v4_warnings;
+pub use v4_warnings::{warn_duplication_prune, warn_production_env, warn_type_aware_selection};
 
 fn warn_deprecated_options(entries: &[&crate::schema::deprecations::Deprecation], quiet: bool) {
     if quiet {
@@ -566,6 +567,10 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
     }
     crate::gates::set_no_findings_gate(cli.no_findings_gate);
     let fmt = resolve_format(&cli);
+    // --ci implies quiet, but impact traces need a notice about its replacement.
+    if !cli.quiet && !crate::cli_format::quiet_from_env() {
+        v4_warnings::warn_unread(&root, &matches, bridged, fmt.quiet);
+    }
     if !bridged && !fmt.quiet {
         v4_warnings::warn(&root, &matches);
     }
