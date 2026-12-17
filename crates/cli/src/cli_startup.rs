@@ -428,6 +428,7 @@ fn filter_replacement(command: &str, words: &mut Vec<&str>) -> Result<(), String
     }) else {
         return Ok(());
     };
+    let target = target.with_selection(command, options);
     for removal in unread_args::removals(target, options)?.into_iter().rev() {
         let keep = (!removal.keep.is_empty()).then_some(removal.keep);
         words.splice(removal.first..=removal.last, keep);
@@ -445,6 +446,10 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     let child = command_token(&mut tokens).map(|(name, _)| name);
     let remaining = tokens.len();
     let hint = match (name, child.as_deref()) {
+        ("baselines", Some("prune")) => {
+            update_prune_selector(&mut args[start + 1..]);
+            None
+        }
         ("agent", Some("install" | "uninstall")) => update_legacy_harness(&mut args[start + 1..]),
         _ => None,
     };
@@ -516,6 +521,24 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     } else {
         replacement(&target)
     })
+}
+
+fn update_prune_selector(args: &mut [std::borrow::Cow<'_, str>]) {
+    use crate::migrate::v4::invocations::analysis_list;
+    let mut words = args.iter_mut().take_while(|arg| *arg != "--");
+    while let Some(word) = words.next() {
+        let (flag, value) = word
+            .split_once('=')
+            .map_or_else(|| (word.as_ref(), None), |(f, v)| (f, Some(v)));
+        if matches!(flag, "--only" | "--only-analyses") {
+            if let Some(list) = value {
+                *word = format!("--only-analyses={}", analysis_list(list)).into();
+            } else if let Some(list) = words.next() {
+                *word = "--only-analyses".into();
+                *list = analysis_list(list).into();
+            }
+        }
+    }
 }
 
 /// Keep the root, scope, dry-run flag and other harnesses in the suggested command.
@@ -1743,6 +1766,14 @@ mod tests {
             ),
             ("dupes --type-aware-require complete", "duplication"),
             (
+                "baselines prune --only dupes --type-aware",
+                "config baselines prune --only-analyses duplication",
+            ),
+            (
+                "baselines prune --only=health,dupes --no-type-aware",
+                "config baselines prune --only-analyses=health,duplication --no-type-aware",
+            ),
+            (
                 "rule-pack test pack.json --production",
                 "config rule-pack test pack.json --production",
             ),
@@ -1762,8 +1793,13 @@ mod tests {
                     .collect()
             };
             let error = parse_host_args(args(old), &[]).err().unwrap();
+            let quoted = expected
+                .split_whitespace()
+                .map(fallow_engine::shell_quote::shell_quote)
+                .collect::<Vec<_>>()
+                .join(" ");
             assert!(
-                error.to_string().contains(&format!("`fallow {expected}`")),
+                error.to_string().contains(&format!("`fallow {quoted}`")),
                 "{error}"
             );
             let parsed = parse_host_args(args(expected), &[]).unwrap();

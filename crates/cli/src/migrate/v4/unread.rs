@@ -35,6 +35,20 @@ pub enum Migration {
     SplitGate,
 }
 
+/// These views replace the ordinary audit selection.
+pub(super) fn audit_view(arg: &str) -> bool {
+    matches!(
+        arg.split('=').next(),
+        Some(
+            "--brief"
+                | "--walkthrough"
+                | "--walkthrough-guide"
+                | "--walkthrough-file"
+                | "--decisions"
+        )
+    )
+}
+
 impl Target {
     pub fn from_command(command: &str, has: impl Fn(&str) -> bool) -> Option<Self> {
         // Replacement hints can supply a mode as part of the command path.
@@ -65,22 +79,7 @@ impl Target {
         };
         let kind = match command {
             "fallow" | "baselines prune" | "config baselines prune" => RunCommand::Combined,
-            "audit"
-                if !args.iter().any(|arg| {
-                    matches!(
-                        arg.split('=').next(),
-                        Some(
-                            "--brief"
-                                | "--walkthrough"
-                                | "--walkthrough-guide"
-                                | "--walkthrough-file"
-                                | "--decisions"
-                        )
-                    )
-                }) =>
-            {
-                RunCommand::Audit
-            }
+            "audit" if !args.iter().any(|arg| audit_view(arg)) => RunCommand::Audit,
             _ => return self,
         };
         if super::analysis_selection::Selection::parse(args)

@@ -659,9 +659,10 @@ fn summary_changes(line: &str, tokens: &[Token<'_>]) -> Vec<Change> {
 /// The CI wrappers select JSON and own the command name. Only edit arguments.
 pub(super) fn wrapper_args(
     command: &str,
+    selection: &str,
     args: &str,
 ) -> Result<(String, Vec<String>, bool), String> {
-    let prefix = format!("{command} --format json");
+    let prefix = format!("{command} {selection} --format json");
     let line = format!("{prefix} {args}");
     let parts = commands(&line);
     let [words] = parts.as_slice() else {
@@ -671,9 +672,12 @@ pub(super) fn wrapper_args(
     let mut changes = summary_changes(&line, tokens);
     let mut notices = unread_args::check(&line, tokens, &mut changes)?;
     if command.is_empty() || command == "audit" {
-        let extra = &tokens[tokens.partition_point(|token| token.start < prefix.len())..];
-        changes.extend(analysis_option_changes(extra, command.is_empty()));
-        if command.is_empty() && expands_architecture(extra) {
+        let (inputs, extra) =
+            tokens.split_at(tokens.partition_point(|token| token.start < prefix.len()));
+        let expand =
+            command.is_empty() && expands_architecture(tokens) && !expands_architecture(inputs);
+        changes.extend(analysis_option_changes(extra, expand));
+        if expand {
             notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
         }
     }
