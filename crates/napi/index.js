@@ -587,6 +587,7 @@ if (!nativeBinding) {
 }
 
 module.exports = nativeBinding
+module.exports.audit = nativeBinding.audit
 module.exports.computeComplexity = nativeBinding.computeComplexity
 module.exports.computeHealth = nativeBinding.computeHealth
 module.exports.detectArchitecture = nativeBinding.detectArchitecture

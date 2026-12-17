@@ -1,0 +1,20 @@
+{
+  "files": {
+    ".fallowrc.json": "{\"extends\":\"./base.json\",\"rules\":{\"test-only-exports\":\"off\"}}\n",
+    "base.json": "{\"rules\":{\"test-only-export\":\"error\"}}\n"
+  },
+  "default": {
+    "exit": 2,
+    "output": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
+      "error": true,
+      "message": "Removing rules.test-only-exports would expose an inherited value. Resolve the inherited rule settings before migration.",
+      "exit_code": 2
+    }
+  }
+}

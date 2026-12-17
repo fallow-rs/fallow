@@ -15,6 +15,7 @@ mod symlink_tests;
 mod tests;
 mod toml_gen;
 pub mod v4;
+mod v4_support;
 
 use std::path::Path;
 use std::process::ExitCode;

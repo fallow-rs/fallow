@@ -171,3 +171,36 @@ fn flag_fails_an_introduced_warn_clone_group() {
     assert_eq!(code, 1, "{json}");
     assert_eq!(json["verdict"], "fail");
 }
+
+#[test]
+fn v359_audit_findings_policy_is_independent_of_ci_and_flag_position() {
+    let tmp = fixture(WARN_RULES);
+    introduce_unused_export(tmp.path());
+    for (flags, code) in [
+        (vec!["--ci", "--fail-on-findings", "audit"], 1),
+        (vec!["audit", "--ci", "--fail-on-findings"], 1),
+        (vec!["audit", "--ci"], 0),
+        (vec!["audit", "--fail-on-issues"], 0),
+        (vec!["audit", "--ci", "--no-fail-on-findings"], 0),
+    ] {
+        let mut args = flags.clone();
+        args.extend([
+            "--root",
+            tmp.path().to_str().unwrap(),
+            "--base",
+            "main",
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        let output = run_fallow_raw(&args);
+        assert_eq!(output.code, code, "{flags:?} {}", output.stderr);
+        assert_eq!(
+            parse_json(&output)["verdict"],
+            if code == 1 { "fail" } else { "warn" }
+        );
+    }
+    let (code, json) = audit_json(tmp.path(), &["--fail-on-warnings", "--no-findings-gate"]);
+    assert_eq!(code, 0);
+    assert_eq!(json["gate_outcomes"]["audit-verdict"]["enforced"], false);
+}

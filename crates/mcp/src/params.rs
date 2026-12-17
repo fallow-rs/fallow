@@ -1660,6 +1660,8 @@ pub struct AuditParams {
     /// `true` fails the verdict on a counted `warn` finding; diff-risk stays
     /// `warn`. Unset uses `audit.failOnWarnings`.
     pub fail_on_warnings: Option<bool>,
+    /// Fail audit on counted warnings. Takes precedence over fail_on_warnings.
+    pub fail_on_findings: Option<bool>,
 
     /// `true` gates complexity findings in test files like findings in other
     /// files; `false` keeps them out of the gate. Unset uses

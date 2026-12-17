@@ -22,6 +22,11 @@ pub struct V4KeyName {
 /// Each config key that has a different name in v4.
 pub const V4_KEY_NAMES: &[V4KeyName] = &[
     V4KeyName {
+        parent: &["audit"],
+        v3: "failOnWarnings",
+        v4: "failOnFindings",
+    },
+    V4KeyName {
         parent: &[],
         v3: "duplicates",
         v4: "duplication",
@@ -109,6 +114,9 @@ pub fn accept_v4_key_names(config: &mut Value, source: &str) -> Result<(), Strin
         let Some(value) = object.remove(name.v4) else {
             continue;
         };
+        if name.v4 == "failOnFindings" && object.get(name.v3) == Some(&value) {
+            continue;
+        }
         if object.contains_key(name.v3) {
             return Err(format!(
                 "{source} sets both `{}` and `{}`, which are the same setting. Keep `{}` to support every v3 version, or `{}` for v3.59 and later and v4.",
@@ -121,6 +129,35 @@ pub fn accept_v4_key_names(config: &mut Value, source: &str) -> Result<(), Strin
         object.insert(name.v3.to_owned(), value);
     }
     Ok(())
+}
+
+/// Remove settings for v4 features that v3 cannot enforce.
+pub fn ignore_v4_settings(config: &mut Value, warn: bool) {
+    if let Some(audit) = config.get_mut("audit").and_then(Value::as_object_mut) {
+        audit.remove("worsenedTolerance");
+    }
+    let mut ignored = std::collections::BTreeSet::new();
+    let mut remove = |item: &mut Value| {
+        if let Some(rules) = item.get_mut("rules").and_then(Value::as_object_mut) {
+            for &code in super::rule_keys::V4_ONLY {
+                if rules.remove(code).is_some() {
+                    ignored.insert(code);
+                }
+            }
+        }
+    };
+    remove(config);
+    if let Some(items) = config.get_mut("overrides").and_then(Value::as_array_mut) {
+        for item in items {
+            remove(item);
+        }
+    }
+    if warn && !ignored.is_empty() {
+        tracing::warn!(
+            "These rules apply only in Fallow v4 and have no effect in v3: {}",
+            ignored.into_iter().collect::<Vec<_>>().join(", ")
+        );
+    }
 }
 
 /// Map a v4 `duplicates.mode` value of a merged config to the v3 mode with

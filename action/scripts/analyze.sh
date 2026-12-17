@@ -74,7 +74,7 @@ normalize_changed_path() {
 ISSUE_TYPE_FLAGS=()
 
 # Version 4 input names. `only-analyses` and `skip-analyses` replace `only` and
-# `skip`, and `fail-on-findings` replaces `fail-on-issues`. The action passes
+# `skip`, and `findings-gate` replaces `fail-on-issues`. The action passes
 # `dupes` for the version 4 name `duplication`, so every v3 binary accepts it.
 v4_analyses() {
   local name out="" names
@@ -100,8 +100,8 @@ if [ -n "${INPUT_SKIP_ANALYSES:-}" ]; then
   fi
   INPUT_SKIP=$(v4_analyses "$INPUT_SKIP_ANALYSES")
 fi
-if [ -n "${INPUT_FAIL_ON_FINDINGS:-}" ]; then
-  INPUT_FAIL_ON_ISSUES="$INPUT_FAIL_ON_FINDINGS"
+if [ -n "${INPUT_FINDINGS_GATE:-}" ]; then
+  INPUT_FAIL_ON_ISSUES="$INPUT_FINDINGS_GATE"
 fi
 
 # Add `--only-rules` or `--skip-rules` for the dead-code and architecture
@@ -130,6 +130,8 @@ build_common_args() {
   local format=${1:-json}
 
   ARGS=(--root "$INPUT_ROOT" --quiet --format "$format")
+  [ "${INPUT_FAIL_ON_FINDINGS:-}" = "true" ] && ARGS+=(--fail-on-findings)
+  [ "${INPUT_FINDINGS_GATE:-}" = "false" ] && ARGS+=(--no-findings-gate)
   [ -n "$INPUT_COMMAND" ] && ARGS=("$INPUT_COMMAND" "${ARGS[@]}")
 
   [ -n "${INPUT_CONFIG:-}" ] && ARGS+=(--config "$INPUT_CONFIG")

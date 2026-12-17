@@ -1449,7 +1449,7 @@ pub enum Command {
 
         /// Keep `warn` findings advisory for this run, also when the config
         /// sets `audit.failOnWarnings`.
-        #[arg(long, help_heading = "Gates", conflicts_with = "fail_on_warnings")]
+        #[arg(long, visible_alias="no-fail-on-findings", help_heading = "Gates", conflicts_with_all = ["fail_on_warnings","fail_on_findings"])]
         no_fail_on_warnings: bool,
 
         /// Fail the audit with exit code 1 when the change weakens a

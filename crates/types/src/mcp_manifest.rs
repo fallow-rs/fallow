@@ -1063,11 +1063,9 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
     CapabilityParityRow {
         capability: "changed-code review gate",
         api_runner: Some("run_audit"),
-        napi_export: None,
+        napi_export: Some("audit"),
         mcp_tool: Some("audit"),
-        omission_note: Some(
-            "Changed-code review gate. No napi export; the audit pipeline (git base resolution, sub-analyses) is exposed on the CLI, MCP, and api surfaces only.",
-        ),
+        omission_note: None,
     },
     CapabilityParityRow {
         capability: "decision surface",

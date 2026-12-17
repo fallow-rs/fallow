@@ -479,7 +479,7 @@ pub fn check_gate_outcomes(input: &CheckGateInputs<'_>) -> Option<GateOutcomes> 
         GateName::ErrorSeverityFindings,
         error_severity_outcome(input.error_findings, true),
     );
-    gates.into_option()
+    finish(gates)
 }
 
 /// The inputs of [`dupes_gate_outcomes`].
@@ -537,7 +537,7 @@ pub fn dupes_gate_outcomes(input: &DupesGateInputs<'_>) -> Option<GateOutcomes> 
         GateName::BaselineGrowth,
         crate::baseline_growth::recorded_outcome(crate::baseline_growth::GrowthOwner::Dupes),
     );
-    gates.into_option()
+    finish(gates)
 }
 
 /// What a health run armed, for [`health_gate_outcomes`].
@@ -697,7 +697,7 @@ pub fn health_gate_outcomes(input: &HealthGateInputs<'_>) -> Option<GateOutcomes
         );
     }
 
-    gates.into_option()
+    finish(gates)
 }
 
 /// One percent-threshold mutation gate, `None` when no minimum applies.
@@ -739,7 +739,7 @@ pub fn mutation_gate_outcomes(
         GateName::MutationMinCoverage,
         mutation_percent_gate(coverage, min_coverage),
     );
-    gates.into_option()
+    finish(gates)
 }
 
 /// The wire spelling of a severity floor, for `threshold_label`.
@@ -774,13 +774,13 @@ pub fn security_gate_outcomes(
             GateName::SecurityAdvisory,
             GateOutcome::new(GateStatus::Skipped, false),
         );
-        return gates.into_option();
+        return finish(gates);
     }
     gates.insert(
         GateName::SecurityAdvisory,
         GateOutcome::new(status_of(advisory_failed), advisory_enforced),
     );
-    gates.into_option()
+    finish(gates)
 }
 
 /// The audit verdict, for the envelope's `gate_outcomes`.
@@ -823,7 +823,7 @@ pub fn audit_gate_outcomes(
             GateOutcome::new(GateStatus::Skipped, false),
         );
     }
-    gates.into_option()
+    finish(gates)
 }
 
 /// What the sections of a bare `fallow` run concluded, for
@@ -959,7 +959,7 @@ pub fn combined_gate_outcomes(input: &CombinedGateInputs<'_>) -> Option<GateOutc
             GateOutcome::new(status_of(has_gaps), input.fail_on_issues),
         );
     }
-    gates.into_option()
+    finish(gates)
 }
 
 /// One stale-baseline verdict for several loaded baselines: `fail` when any
@@ -981,6 +981,31 @@ fn merged_stale_baseline_outcome(
     judged(GateStatus::Fail)
         .or_else(|| judged(GateStatus::Pass))
         .or_else(|| outcomes.first().cloned())
+}
+
+static NO_FINDINGS_GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+pub fn set_no_findings_gate(disabled: bool) {
+    let _ = NO_FINDINGS_GATE.set(disabled);
+}
+const DEFAULT_FINDINGS: [GateName; 4] = [
+    GateName::ErrorSeverityFindings,
+    GateName::HealthFindings,
+    GateName::DuplicationFindings,
+    GateName::AuditVerdict,
+];
+pub fn disabled(gate: GateName) -> bool {
+    NO_FINDINGS_GATE.get() == Some(&true) && DEFAULT_FINDINGS.contains(&gate)
+}
+fn finish(mut gates: GateOutcomes) -> Option<GateOutcomes> {
+    for name in DEFAULT_FINDINGS {
+        if disabled(name)
+            && let Some(mut outcome) = gates.get(&name).cloned()
+        {
+            outcome.enforced = false;
+            gates.insert(name, outcome);
+        }
+    }
+    gates.into_option()
 }
 
 #[cfg(test)]

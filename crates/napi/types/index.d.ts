@@ -824,6 +824,16 @@ export interface FallowNodeErrorShape {
 
 export type FallowNodeError = Error & FallowNodeErrorShape;
 
+export interface AuditOptions {
+  root?: string;
+  configPath?: string;
+  base?: string;
+  /** Fail on counted warnings. Takes precedence over failOnWarnings. */
+  failOnFindings?: boolean;
+  failOnWarnings?: boolean;
+}
+
+export function audit(options?: AuditOptions): Promise<Record<string, unknown>>;
 export function detectDeadCode(options?: DeadCodeOptions): Promise<DeadCodeReport>;
 /** @deprecated Use detectArchitecture in v4. */
 export function detectCircularDependencies(options?: DeadCodeOptions): Promise<DeadCodeReport>;

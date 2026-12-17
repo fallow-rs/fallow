@@ -1,0 +1,124 @@
+use std::fs;
+use std::path::Path;
+
+#[test]
+fn cache_formats_stay_in_the_v3_range() {
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").unwrap();
+    let crates = Path::new(&manifest).parent().unwrap();
+    for (file, name) in [
+        ("api/src/mutation/dry_run_cache/mod.rs", "FORMAT_VERSION"),
+        ("api/src/mutation/journal/mod.rs", "JOURNAL_FORMAT"),
+        ("api/src/mutation/recorded_args/mod.rs", "STORE_FORMAT"),
+        (
+            "api/src/mutation/recorded_args/witnesses.rs",
+            "WITNESS_FORMAT",
+        ),
+        ("api/src/mutation/result_cache/mod.rs", "FORMAT_VERSION"),
+        ("api/src/runtime/mutation_test_run.rs", "PLAN_FORMAT"),
+        ("api/src/runtime/mutation_test_run_read.rs", "FACTS_FORMAT"),
+        (
+            "cli/src/audit_cache.rs",
+            "AUDIT_BASE_SNAPSHOT_CACHE_VERSION",
+        ),
+        ("cli/src/coverage/credentials.rs", "CREDENTIALS_VERSION"),
+        ("cli/src/coverage/mod.rs", "SETUP_STATE_SCHEMA_VERSION"),
+        ("cli/src/impact.rs", "STORE_SCHEMA_VERSION"),
+        ("cli/src/license/mod.rs", "LICENSE_STATUS_SCHEMA_VERSION"),
+        (
+            "cli/src/security.rs",
+            "SECURITY_BASE_SNAPSHOT_CACHE_VERSION",
+        ),
+        ("cli/src/telemetry.rs", "CONFIG_SCHEMA_VERSION"),
+        ("cli/src/telemetry.rs", "TELEMETRY_SCHEMA_VERSION"),
+        ("cli/src/walkthrough_state.rs", "VIEWED_STATE_VERSION"),
+        ("engine/src/churn.rs", "CHURN_CACHE_VERSION"),
+        ("engine/src/flag_age.rs", "CACHE_VERSION"),
+        ("extract/src/cache/types.rs", "CACHE_VERSION"),
+        ("extract/src/cache/types.rs", "DUPES_CACHE_VERSION"),
+        ("graph/src/cache/mod.rs", "GRAPH_CACHE_VERSION"),
+        (
+            "output/src/health_vital_signs.rs",
+            "SNAPSHOT_SCHEMA_VERSION",
+        ),
+    ] {
+        let source = fs::read_to_string(crates.join(file)).unwrap();
+        let value = source
+            .split_once(&format!("const {name}:"))
+            .and_then(|(_, s)| s.split_once('='))
+            .and_then(|(_, s)| s.split_once(';'))
+            .and_then(|(s, _)| s.trim().replace('_', "").parse::<u64>().ok());
+        assert!(value.is_some_and(|v| v < 4000), "{file} {name} = {value:?}");
+    }
+    for (file, identity) in [
+        (
+            "api/src/similar_code/cache.rs",
+            r#"const MAGIC: &[u8; 8] = b"FSCVEC03";"#,
+        ),
+        (
+            "engine/src/repo_refs.rs",
+            r#"const RAW_MATERIALIZATION_MARKER: &str = "fallow-raw-materialized-v1";"#,
+        ),
+        (
+            "engine/src/repo_refs_scope.rs",
+            r#"const SCOPE_RULES_VERSION: &str = "rules-3";"#,
+        ),
+        (
+            "cli/src/update_check.rs",
+            "const CACHE_SCHEMA_VERSION: u8 = 1;",
+        ),
+    ] {
+        assert!(
+            fs::read_to_string(crates.join(file))
+                .unwrap()
+                .contains(identity),
+            "{file} {identity}"
+        );
+    }
+}
+
+#[test]
+fn every_v4_default_has_a_recognized_rule_name() {
+    let defaults: serde_json::Value =
+        serde_json::from_str(include_str!("../../src/migrate/v4/v4-defaults.json")).unwrap();
+    let missing: Vec<_> = defaults
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|name| !fallow_config::is_known_rule_name(name))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn accepts_v4_settings_and_reports_one_note_for_both_rule_scopes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".fallowrc.json");
+    let rules = serde_json::json!({"invalid-suppression-marker":"error","invalid-threshold-override":"off","code-duplication":"warn"});
+    let config = serde_json::json!({"audit":{"failOnFindings":true,"failOnWarnings":true,"worsenedTolerance":2},"rules":rules,"overrides":[{"files":["**"],"rules":rules}]});
+    fs::write(&path, config.to_string()).unwrap();
+    let settings = fallow_config::FallowConfig::load(&path).unwrap();
+    assert_eq!(settings.audit.fail_on_warnings, Some(true));
+    let run = || {
+        crate::common::run_fallow_raw(&[
+            "dead-code",
+            "--root",
+            dir.path().to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ])
+    };
+    let output = run();
+    assert_eq!(
+        output.stderr.matches("have no effect in v3").count(),
+        1,
+        "{}",
+        output.stderr
+    );
+    fs::write(
+        path,
+        r#"{"audit":{"failOnFindings":false,"failOnWarnings":true}}"#,
+    )
+    .unwrap();
+    assert_eq!(run().code, 2);
+}

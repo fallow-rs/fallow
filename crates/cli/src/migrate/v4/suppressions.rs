@@ -4,20 +4,18 @@
 //! and the rest of the file stay. Each token that the rewrite cannot change
 //! safely becomes a note with its file and line.
 
+use super::support;
 use std::ops::Range;
 use std::path::Path;
 
-use fallow_config::{FallowConfig, OutputFormat};
+use support::{FallowConfig, OutputFormat};
 
 use super::files::{Edit, Plan};
-use super::rule_codes::boundary_codes;
+use super::rule_codes::BOUNDARY_CODES;
 use super::suppression_tokens::{TokenRewrite, suppression_token};
 
 /// The text that each line suppression comment starts with.
 const MARKER: &str = "fallow-ignore-";
-
-/// The boundary rule for files outside every zone.
-const COVERAGE_CODE: &str = "boundary-coverage";
 
 /// A token replacement: byte offset, old length, new text.
 type Replacement = (usize, usize, String);
@@ -28,6 +26,8 @@ struct Rewrite {
     replacements: Vec<Replacement>,
     /// Notes that start with the 1-based line of their comment.
     notes: Vec<String>,
+    /// Count a comment once even if several of its tokens change.
+    changed_comments: usize,
     /// The number of comments that now name more boundary codes.
     boundary_comments: usize,
 }
@@ -48,7 +48,7 @@ pub(super) fn add_edits(plan: &mut Plan, settings: &FallowConfig) -> Result<(), 
         true,
         None,
     );
-    let files = fallow_engine::source::suppression_files(&resolved);
+    let files = support::source::suppression_files(&resolved);
     let mut sources = files.sources;
     sources.sort();
     let mut boundary_comments = 0;
@@ -90,6 +90,10 @@ fn add_rewrite(plan: &mut Plan, mut edit: Edit, rewrite: Rewrite) -> Result<usiz
     );
     let after = apply(&edit.before, rewrite.replacements);
     if after != edit.before {
+        let count = rewrite.changed_comments;
+        let noun = if count == 1 { "comment" } else { "comments" };
+        plan.notes
+            .push(format!("{display}: {count} suppression {noun} to update."));
         edit.after = after;
         plan.add(edit)?;
     }
@@ -99,7 +103,7 @@ fn add_rewrite(plan: &mut Plan, mut edit: Edit, rewrite: Rewrite) -> Result<usiz
 /// Rewrite the suppression comments of one source file.
 fn rewrite_source(path: &Path, source: &str) -> Rewrite {
     let mut rewrite = Rewrite::default();
-    for marker in fallow_engine::source::suppression_markers(path, source) {
+    for marker in support::source::suppression_markers(path, source) {
         if let Some(targets) = marker.targets {
             rewrite.marker(source, targets, marker.line);
             continue;
@@ -136,7 +140,7 @@ struct YamlMarker {
 /// same without the comment text of that line.
 fn rewrite_workspace(source: &str) -> Rewrite {
     let mut rewrite = Rewrite::default();
-    let Ok(original) = fallow_config::yaml::parse(source) else {
+    let Ok(original) = support::yaml::parse(source) else {
         return rewrite;
     };
     let candidates = yaml_markers(source);
@@ -145,7 +149,7 @@ fn rewrite_workspace(source: &str) -> Rewrite {
         for marker in markers {
             text.replace_range(marker.comment.clone(), &" ".repeat(marker.comment.len()));
         }
-        fallow_config::yaml::parse(&text).ok() == Some(original.clone())
+        support::yaml::parse(&text).as_ref() == Ok(&original)
     };
     // One parse confirms every comment in the common case.
     let all: Vec<&YamlMarker> = candidates.iter().collect();
@@ -192,6 +196,7 @@ impl Rewrite {
     /// Add the replacements and notes for one marker with the given target
     /// text.
     fn marker(&mut self, source: &str, targets: Range<usize>, line: u32) {
+        let before = self.replacements.len();
         let file_level = source[..targets.start]
             .trim_end()
             .ends_with("fallow-ignore-file");
@@ -210,6 +215,9 @@ impl Rewrite {
             " "
         };
         self.expand_boundary(file_level, separator, &boundary);
+        if self.replacements.len() > before {
+            self.changed_comments += 1;
+        }
     }
 
     /// v3 applies a boundary token to all three boundary rules. Name each
@@ -225,10 +233,14 @@ impl Rewrite {
         let Some(last) = boundary.len().checked_sub(1) else {
             return;
         };
-        // Coverage findings are file level, so only a file comment reaches them.
-        let missing: Vec<&str> = boundary_codes()
-            .into_iter()
-            .filter(|code| file_level || *code != COVERAGE_CODE)
+        let wanted: &[&str] = if file_level {
+            &BOUNDARY_CODES
+        } else {
+            &[BOUNDARY_CODES[0], BOUNDARY_CODES[2]]
+        };
+        let missing: Vec<&str> = wanted
+            .iter()
+            .copied()
             .filter(|code| boundary.iter().all(|(_, _, have)| have != code))
             .collect();
         for (index, (start, token, code)) in boundary.iter().enumerate() {
@@ -250,7 +262,7 @@ impl Rewrite {
 }
 
 fn unknown_note(line: u32, token: &str) -> String {
-    let hint = fallow_types::suppress::closest_known_kind_name(token)
+    let hint = support::closest_known_kind_name(token)
         .map(|name| match suppression_token(name) {
             TokenRewrite::Replace(code) | TokenRewrite::Boundary(code) => code,
             TokenRewrite::Keep | TokenRewrite::Unknown => name.to_owned(),
@@ -313,12 +325,10 @@ mod tests {
 export const a = 1;
 /** fallow-ignore-next-line weakened-tests **/
 export const b = 2;
-// fallow-ignore-next-line security-sink -- verified safe
-// fallow-ignore-file security-client-server-leak -- public config
 foo(); // fallow-ignore-next-line circular-dependencies
-const text = \"// fallow-ignore-next-line security-sink\";
+const text = \"// fallow-ignore-next-line coverage-gaps\";
 const view = <pre>
-// fallow-ignore-file security-client-server-leak
+// fallow-ignore-file coverage-gaps
 </pre>;
 ";
         let (out, notes) = run("src/a.tsx", source);
@@ -330,12 +340,10 @@ const view = <pre>
 export const a = 1;
 /** fallow-ignore-next-line weakened-test **/
 export const b = 2;
-// fallow-ignore-next-line security-sinks -- verified safe
-// fallow-ignore-file server-leaks -- public config
 foo(); // fallow-ignore-next-line circular-dependency
-const text = \"// fallow-ignore-next-line security-sink\";
+const text = \"// fallow-ignore-next-line coverage-gaps\";
 const view = <pre>
-// fallow-ignore-file security-client-server-leak
+// fallow-ignore-file coverage-gaps
 </pre>;
 "
         );
@@ -344,13 +352,13 @@ const view = <pre>
 
     #[test]
     fn a_reason_and_code_after_a_lone_carriage_return_stay() {
-        let source = "// fallow-ignore-next-line security-sink -- security-sink is fine\nx;\n\
-             // fallow-ignore-file unused-file\rconsole.log( security-sink );\n";
+        let source = "// fallow-ignore-next-line coverage-gaps -- coverage-gaps are fine\nx;\n\
+             // fallow-ignore-file unused-file\rconsole.log( coverage-gaps );\n";
         let (out, _) = run("src/a.ts", source);
         assert_eq!(
             out,
-            "// fallow-ignore-next-line security-sinks -- security-sink is fine\nx;\n\
-             // fallow-ignore-file unused-file\rconsole.log( security-sink );\n"
+            "// fallow-ignore-next-line coverage-gaps -- coverage-gaps are fine\nx;\n\
+             // fallow-ignore-file unused-file\rconsole.log( coverage-gaps );\n"
         );
     }
 
@@ -378,13 +386,13 @@ const view = <pre>
 
     #[test]
     fn markup_comments_change_and_attribute_text_stays() {
-        let source = "<!-- fallow-ignore-file security-client-server-leak -->\n\
-            <div title=\"\n// fallow-ignore-file security-client-server-leak\n\"></div>\n";
+        let source = "<!-- fallow-ignore-file security-sink -->\n\
+            <div title=\"\n// fallow-ignore-file security-sink\n\"></div>\n";
         let (out, notes) = run("page.vue", source);
         assert_eq!(
             out,
-            "<!-- fallow-ignore-file server-leaks -->\n\
-             <div title=\"\n// fallow-ignore-file security-client-server-leak\n\"></div>\n"
+            "<!-- fallow-ignore-file security-sinks -->\n\
+             <div title=\"\n// fallow-ignore-file security-sink\n\"></div>\n"
         );
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(

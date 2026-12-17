@@ -247,6 +247,7 @@ trait ToApiOptions {
     fn to_api(self, env: EnvSnapshot) -> napi::Result<Self::Api>;
 }
 
+#[derive(Default)]
 struct CommonOptionsInput {
     root: Option<String>,
     config_path: Option<String>,
@@ -787,6 +788,7 @@ pub enum ProgrammaticOutput {
     Architecture(Box<api::ArchitectureProgrammaticOutput>),
     Duplication(Box<api::DuplicationProgrammaticOutput>),
     FeatureFlags(Box<api::FeatureFlagsProgrammaticOutput>),
+    Audit(Box<api::AuditProgrammaticOutput>),
     Health(Box<api::HealthProgrammaticOutput>),
     SimilarCode(Box<api::SimilarCodeOutput>),
 }
@@ -804,6 +806,7 @@ impl ProgrammaticOutput {
             Self::Architecture(output) => api::serialize_architecture_programmatic_json(*output),
             Self::Duplication(output) => api::serialize_duplication_programmatic_json(*output),
             Self::FeatureFlags(output) => api::serialize_feature_flags_programmatic_json(*output),
+            Self::Audit(output) => api::serialize_audit_programmatic_json(*output),
             Self::Health(output) => api::serialize_health_programmatic_json(*output),
             Self::SimilarCode(output) => {
                 api::serialize_similar_code_json_output(*output).map_err(|error| {
@@ -992,6 +995,45 @@ pub fn compute_complexity(
     })))
 }
 
+#[napi(object)]
+#[derive(Default)]
+pub struct AuditOptions {
+    pub root: Option<String>,
+    pub config_path: Option<String>,
+    pub base: Option<String>,
+    pub fail_on_findings: Option<bool>,
+    pub fail_on_warnings: Option<bool>,
+}
+
+impl ToApiOptions for AuditOptions {
+    type Api = api::AuditOptions;
+    fn to_api(self, env: EnvSnapshot) -> napi::Result<Self::Api> {
+        Ok(api::AuditOptions {
+            analysis: map_common_options(
+                CommonOptionsInput {
+                    root: self.root,
+                    config_path: self.config_path,
+                    ..Default::default()
+                },
+                env,
+            )?,
+            base: self.base,
+            fail_on_warnings: self.fail_on_findings.or(self.fail_on_warnings),
+            ..Default::default()
+        })
+    }
+}
+
+#[napi(js_name = "audit")]
+pub fn audit(options: Option<AuditOptions>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    let options = options.unwrap_or_default().to_api(EnvSnapshot::capture())?;
+    Ok(AsyncTask::new(ProgrammaticTask::new(move || {
+        api::run_audit(&options)
+            .map(Box::new)
+            .map(ProgrammaticOutput::Audit)
+    })))
+}
+
 #[napi(js_name = "computeHealth")]
 pub fn compute_health(
     options: Option<ComplexityOptions>,
@@ -1013,6 +1055,24 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    #[test]
+    fn v359_node_audit_options_accept_both_spellings() {
+        for enabled in [true, false] {
+            for options in [
+                AuditOptions {
+                    fail_on_findings: Some(enabled),
+                    ..Default::default()
+                },
+                AuditOptions {
+                    fail_on_warnings: Some(enabled),
+                    ..Default::default()
+                },
+            ] {
+                assert_eq!(to_api(options).unwrap().fail_on_warnings, Some(enabled));
+            }
+        }
+    }
 
     /// The translation with an empty environment.
     fn to_api<T: ToApiOptions>(value: T) -> napi::Result<T::Api> {
@@ -1614,8 +1674,8 @@ mod tests {
         let scanned: BTreeSet<String> = scanned_function_exports();
         assert_eq!(
             scanned.len(),
-            9,
-            "expected nine #[napi(js_name = ...)] function exports, scanned {scanned:?}"
+            10,
+            "expected ten #[napi(js_name = ...)] function exports, scanned {scanned:?}"
         );
 
         let table: BTreeSet<String> = fallow_types::mcp_manifest::CAPABILITY_PARITY

@@ -556,7 +556,7 @@ pub const MAX_BRACE_EXPANSIONS: usize = 1024;
 /// groups expanded too. A pattern without a group gives no text. A pattern
 /// with an unclosed group, or with more than [`MAX_BRACE_EXPANSIONS`]
 /// expansions, gives `None`, because its expansions cannot be checked.
-fn brace_expansions(pattern: &str) -> Option<Vec<String>> {
+pub(super) fn brace_expansions(pattern: &str) -> Option<Vec<String>> {
     if !pattern.contains('{') {
         return Some(Vec::new());
     }

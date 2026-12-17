@@ -113,7 +113,8 @@ variables:
   # the same as the CLI exit code. A 'warn' finding is reported and does not
   # fail. Audit gates on its verdict.
   FALLOW_FAIL_ON_ISSUES: "true"
-  FALLOW_FAIL_ON_FINDINGS: ""   # Version 4 name of FALLOW_FAIL_ON_ISSUES. When set, it replaces FALLOW_FAIL_ON_ISSUES.
+  FALLOW_FINDINGS_GATE: "" # When set, replaces FALLOW_FAIL_ON_ISSUES.
+  FALLOW_FAIL_ON_FINDINGS: "false" # Pass --fail-on-findings. Audit fails on counted warnings.
   # health command only: fail when a complexity finding reaches this severity
   # ('moderate'|'high'|'critical'). FALLOW_FAIL_ON_ISSUES is a separate count
   # gate and still counts every finding.
@@ -561,8 +562,8 @@ variables:
         fi
         FALLOW_SKIP=$(v4_analyses "$FALLOW_SKIP_ANALYSES")
       fi
-      if [ -n "${FALLOW_FAIL_ON_FINDINGS:-}" ]; then
-        FALLOW_FAIL_ON_ISSUES="$FALLOW_FAIL_ON_FINDINGS"
+      if [ -n "${FALLOW_FINDINGS_GATE:-}" ]; then
+        FALLOW_FAIL_ON_ISSUES="$FALLOW_FINDINGS_GATE"
       fi
       RULE_LIST_FLAG=""
       FALLOW_ONLY_RULES="${FALLOW_ONLY_RULES:-}"
@@ -1158,6 +1159,8 @@ variables:
       esac
 
       EXTRA_ARGS=()
+      [ "${FALLOW_FAIL_ON_FINDINGS:-}" = "true" ] && ARGS+=(--fail-on-findings)
+      [ "${FALLOW_FINDINGS_GATE:-}" = "false" ] && ARGS+=(--no-findings-gate)
       RUN_ARGS=("${ARGS[@]}")
       if [ -n "$FALLOW_ARGS" ]; then
         read -ra EXTRA_ARGS <<< "$FALLOW_ARGS"

@@ -26,6 +26,13 @@ use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 
 use super::rules::{PartialRulesConfig, Severity};
+pub(super) const V4_ONLY: &[&str] = &[
+    "invalid-suppression-marker",
+    "invalid-threshold-override",
+    "code-duplication",
+    "untested-file",
+    "untested-export",
+];
 
 /// Add the v4 complexity aliases, security groups, and per-code security rules
 /// to the `RulesConfig` JSON Schema.
@@ -62,6 +69,12 @@ fn add_v4_rule_schema_properties(schema: &mut schemars::Schema, nullable: bool) 
             })
         }
     };
+    for &code in V4_ONLY {
+        properties.insert(
+            code.into(),
+            severity_schema("Accepted for v4 compatibility. Has no effect in v3.".into()),
+        );
+    }
     for (v4_key, v3_key) in [
         ("high-cyclomatic-complexity", "complexity-cyclomatic"),
         ("high-cognitive-complexity", "complexity-cognitive"),

@@ -13,7 +13,7 @@ use fallow_types::results::AnalysisResults;
 use crate::check::IssueFilters;
 
 /// The rule groups and their report codes.
-const GROUPS: &[(&str, &[&str])] = &[
+pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     (
         "unused-deps",
         &[

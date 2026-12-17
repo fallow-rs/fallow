@@ -427,16 +427,23 @@ pub struct Cli {
 
     /// Exit with code 1 if findings are reported, including commands that
     /// normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate,
-    /// GitHub, comment, and review formats). `--fail-on-findings` is the v4
-    /// name of this flag.
-    #[arg(
-        hide_short_help = true,
-        long,
-        visible_alias = "fail-on-findings",
-        global = true,
-        help_heading = "Gates"
-    )]
+    /// GitHub, comment, and review formats).
+    #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_issues: bool,
+
+    /// Fail audit on counted warnings. On other analyses, use --fail-on-issues.
+    #[arg(
+        long,
+        global = true,
+        hide_short_help = true,
+        help_heading = "Gates",
+        conflicts_with = "no_findings_gate"
+    )]
+    pub fail_on_findings: bool,
+
+    /// Disable default findings gates. Explicit thresholds and other gates still apply.
+    #[arg(long, global = true, hide_short_help = true, help_heading = "Gates")]
+    pub no_findings_gate: bool,
 
     /// Write SARIF output to a file in addition to the primary `--format`
     /// output. Supported by bare `fallow`, `dead-code`, `architecture`, and
