@@ -49,8 +49,7 @@ impl GateTargets {
                     .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
             }
             // Refuse a foreign script before registering a command that runs it.
-            if self.agent == HookAgentArg::Grok
-                && !force
+            if !force
                 && let Some(script) = read_optional_text(&self.script_path)
                     .map_err(|e| format!("Failed to read {}: {e}", self.script_path.display()))?
                 && !is_generated_gate_script(&script)

@@ -163,3 +163,24 @@ fn grok_hooks_replace_invalid_json_only_on_forced_install() {
     execute_agent_hooks(&options, Mode::Install).unwrap();
     assert!(crate::setup_hooks::grok_status(root.path(), false).installed);
 }
+
+#[test]
+fn installs_do_not_register_foreign_scripts() {
+    use crate::setup_hooks::{HookAgentArg, Mode, execute_agent_hooks, tests::opts};
+    for (agent, dir, config) in [
+        (HookAgentArg::Claude, ".claude", "settings.json"),
+        (HookAgentArg::Codex, ".codex", "hooks.json"),
+        (HookAgentArg::Grok, ".cursor", "hooks.json"),
+    ] {
+        let root = tempdir().unwrap();
+        let base = root.path().join(dir);
+        std::fs::create_dir_all(base.join("hooks")).unwrap();
+        let script = base.join("hooks/fallow-gate.sh");
+        std::fs::write(&script, "other").unwrap();
+        let mut options = opts(root.path());
+        options.agent = Some(agent);
+        assert!(execute_agent_hooks(&options, Mode::Install).is_err());
+        assert!(!base.join(config).exists());
+        assert_eq!(std::fs::read_to_string(script).unwrap(), "other");
+    }
+}
