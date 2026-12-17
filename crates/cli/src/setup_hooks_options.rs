@@ -24,6 +24,7 @@ fallow_types::flag_set! {
 }
 
 /// CLI options for `fallow setup hooks install --target agent`.
+#[derive(Clone)]
 pub struct SetupHooksOptions<'a> {
     pub root: &'a Path,
     pub agent: Option<HookAgentArg>,

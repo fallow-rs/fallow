@@ -2,7 +2,7 @@
 
 use super::{
     GROK_GATE_DIR, HOOK_SCRIPT_MARKER, display_rel, extract_installer_version,
-    extract_min_version_floor, grok, read_in_root, read_optional_text,
+    extract_min_version_floor, grok, read_in_root, read_optional_text, settings_has_fallow_handler,
 };
 use serde::Serialize;
 use std::path::Path;
@@ -51,7 +51,7 @@ pub fn grok_status(root: &Path, user: bool) -> HookSurfaceStatus {
     script_status(root, &script_path, managed, read(&script_path).as_deref())
 }
 
-pub(super) fn script_status(
+fn script_status(
     root: &Path,
     script_path: &Path,
     settings_has_handler: bool,
@@ -66,4 +66,29 @@ pub(super) fn script_status(
         script_version: script.and_then(extract_installer_version),
         min_version_floor: script.and_then(extract_min_version_floor),
     }
+}
+
+/// Status of a script-backed PreToolUse gate: a handler in the harness hook
+/// config plus the generated gate script.
+pub(super) fn gate_hook_status(
+    root: &Path,
+    settings_path: &Path,
+    script_path: &Path,
+    expected_handler: &str,
+) -> (HookSurfaceStatus, bool) {
+    let settings = read_in_root(root, settings_path).ok().flatten();
+    let settings_has_handler = settings.as_deref().is_some_and(settings_has_fallow_handler);
+    let handler_stale = settings_has_handler
+        && !settings.as_deref().is_some_and(|raw| {
+            raw.contains(&serde_json::to_string(expected_handler).unwrap_or_default())
+        });
+    (
+        script_status(
+            root,
+            script_path,
+            settings_has_handler,
+            read_in_root(root, script_path).ok().flatten().as_deref(),
+        ),
+        handler_stale,
+    )
 }

@@ -783,8 +783,8 @@ gate_json() {
 }
 
 gate_try_json_runner() {
-  local anchor="$1" probe
-  shift
+  local role="$1" anchor="$2" probe
+  shift 2
   ! gate_runner_excluded "$1" || return 1
   case "$1" in
     /* | [A-Za-z]:[\\/]*) ;;
@@ -793,9 +793,8 @@ gate_try_json_runner() {
   # A probe never gets the hook stdin, so a launcher cannot read the payload.
   probe="$(CDPATH='' cd -P "$anchor" && "$@" hooks gate-runtime probe </dev/null 2>/dev/null)" || return 1
   [ "$probe" = fallow-gate-json-v1 ] || return 1
-  # Older v1 readers only know the PreToolUse payload. Probe the shell
-  # operation with an empty object before selecting a reader for Grok Build.
-  if [ "$GATE_EVENT" = beforeShellExecution ]; then
+  # Older v1 readers can decode reports but lack the Grok Build input operation.
+  if [ "$role" = input ] && [ "$GATE_EVENT" = beforeShellExecution ]; then
     (CDPATH='' cd -P "$anchor" && "$@" hooks gate-runtime shell-input <<<'{}' >/dev/null 2>&1) || return 1
   fi
   GATE_JSON_DIR="$anchor"
@@ -807,18 +806,18 @@ gate_try_json_runner() {
 # install root (project scope only).
 gate_find_json_runner() {
   local anchor
-  if [ -n "$GATE_LOCAL_FALLOW" ] && gate_try_json_runner "$PWD" "$GATE_LOCAL_FALLOW"; then
+  if [ -n "$GATE_LOCAL_FALLOW" ] && gate_try_json_runner report "$PWD" "$GATE_LOCAL_FALLOW"; then
     return 0
   fi
-  if [ -n "$GATE_PATH_FALLOW" ] && gate_try_json_runner "$PWD" "$GATE_PATH_FALLOW"; then
+  if [ -n "$GATE_PATH_FALLOW" ] && gate_try_json_runner report "$PWD" "$GATE_PATH_FALLOW"; then
     return 0
   fi
   anchor="$GATE_INSTALL_ROOT"
   [ -n "$anchor" ] && [ -f "$anchor/package.json" ] || return 1
-  if command -v yarn >/dev/null 2>&1 && gate_try_json_runner "$anchor" yarn exec fallow --; then
+  if command -v yarn >/dev/null 2>&1 && gate_try_json_runner report "$anchor" yarn exec fallow --; then
     return 0
   fi
-  command -v npx >/dev/null 2>&1 && gate_try_json_runner "$anchor" npx --no-install fallow
+  command -v npx >/dev/null 2>&1 && gate_try_json_runner report "$anchor" npx --no-install fallow
 }
 
 # Appends the UTF-8 bytes of the `\u` escape at the start of $1 (the text
@@ -2028,11 +2027,11 @@ else
   done
   GATE_PATH_FALLOW="$(gate_find_fallow || true)"
   GATE_RAN_TOOLS+=(readlink)
-  if [ -n "$GATE_LOCAL_FALLOW" ] && gate_try_json_runner "$PWD" "$GATE_LOCAL_FALLOW"; then
+  if [ -n "$GATE_LOCAL_FALLOW" ] && gate_try_json_runner input "$PWD" "$GATE_LOCAL_FALLOW"; then
     GATE_INPUT_READER="$GATE_LOCAL_FALLOW"
   elif GATE_INPUT_READER="$(gate_which jq)"; then
     GATE_RAN_TOOLS+=(jq)
-  elif [ -n "$GATE_PATH_FALLOW" ] && gate_try_json_runner "$PWD" "$GATE_PATH_FALLOW"; then
+  elif [ -n "$GATE_PATH_FALLOW" ] && gate_try_json_runner input "$PWD" "$GATE_PATH_FALLOW"; then
     GATE_INPUT_READER="$GATE_PATH_FALLOW"
   else
     GATE_INPUT_READER=""

@@ -25,7 +25,7 @@ pub use options::{HookAgentArg, SetupHooksFlags, SetupHooksOptions};
 
 #[path = "setup_hooks_status.rs"]
 mod status;
-use status::{HookInspection, script_status};
+use status::{HookInspection, gate_hook_status};
 pub use status::{HookSurfaceStatus, HooksStatusReport, grok_status};
 
 #[path = "setup_hooks_render.rs"]
@@ -282,31 +282,6 @@ fn codex_gate_status(root: &Path) -> (HookSurfaceStatus, bool) {
     )
 }
 
-/// Status of a script-backed PreToolUse gate: a handler in the harness hook
-/// config plus the generated gate script.
-fn gate_hook_status(
-    root: &Path,
-    settings_path: &Path,
-    script_path: &Path,
-    expected_handler: &str,
-) -> (HookSurfaceStatus, bool) {
-    let settings = read_in_root(root, settings_path).ok().flatten();
-    let settings_has_handler = settings.as_deref().is_some_and(settings_has_fallow_handler);
-    let handler_stale = settings_has_handler
-        && !settings.as_deref().is_some_and(|raw| {
-            raw.contains(&serde_json::to_string(expected_handler).unwrap_or_default())
-        });
-    (
-        script_status(
-            root,
-            script_path,
-            settings_has_handler,
-            read_in_root(root, script_path).ok().flatten().as_deref(),
-        ),
-        handler_stale,
-    )
-}
-
 fn codex_hook_status(root: &Path) -> HookSurfaceStatus {
     let path = root.join("AGENTS.md");
     let raw = read_in_root(root, &path).ok().flatten();
@@ -400,6 +375,22 @@ impl Plan {
 
     fn execute(&self, opts: &SetupHooksOptions<'_>, mode: Mode) -> Result<Report, String> {
         self.refuse_symlinks(opts, mode)?;
+        // Validate every detected gate before a malformed config can leave
+        // another harness partially installed or removed.
+        let count = usize::from(self.claude.is_some())
+            + usize::from(self.codex.is_some())
+            + usize::from(self.grok.is_some());
+        if count > 1 && !opts.flags.contains(SetupHooksFlags::DRY_RUN) {
+            let preview = SetupHooksOptions {
+                flags: opts.flags.with(SetupHooksFlags::DRY_RUN),
+                ..opts.clone()
+            };
+            self.apply(&preview, mode)?;
+        }
+        self.apply(opts, mode)
+    }
+
+    fn apply(&self, opts: &SetupHooksOptions<'_>, mode: Mode) -> Result<Report, String> {
         let mut report = Report::default();
         if let Some(claude) = &self.claude {
             report.claude = Some(claude.execute(opts, mode)?);

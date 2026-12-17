@@ -52,7 +52,13 @@ fn grok_hooks_return_permissions_for_shell_commands() {
         &old,
         r#"#!/bin/sh
 case "$1" in
-  hooks) [ "$3" = probe ] || exit 2; echo fallow-gate-json-v1 ;;
+  hooks)
+    case "$3" in
+      probe) echo fallow-gate-json-v1 ;;
+      report) touch .read-report; printf 'fail\000false\000\000' ;;
+      findings) echo 'unused-export unused.ts' ;;
+      *) exit 2 ;;
+    esac ;;
   --version) echo 'fallow 9.0.0' ;;
   audit) cat .stub-report; exit 1 ;;
 esac
@@ -68,6 +74,7 @@ esac
     });
     std::fs::write(&report, failing.to_string()).unwrap();
     check(&format!("git push # {}", "x".repeat(9000)), &[], "deny");
+    assert!(root.join(".read-report").exists());
     std::fs::remove_file(old).unwrap();
     for cmd in ["git commit", "git push", "git -c a.b=c push"] {
         check(cmd, &[], "deny");
@@ -183,4 +190,24 @@ fn installs_do_not_register_foreign_scripts() {
         assert!(!base.join(config).exists());
         assert_eq!(std::fs::read_to_string(script).unwrap(), "other");
     }
+}
+
+#[test]
+fn invalid_grok_config_leaves_other_gates_untouched() {
+    use crate::setup_hooks::{Mode, execute_agent_hooks, tests::opts};
+    let root = tempdir().unwrap();
+    let options = opts(root.path());
+    let claude = root.path().join(".claude");
+    let grok = root.path().join(".cursor");
+    std::fs::create_dir(&claude).unwrap();
+    std::fs::create_dir(&grok).unwrap();
+    let path = grok.join("hooks.json");
+    std::fs::write(&path, "{").unwrap();
+    assert!(execute_agent_hooks(&options, Mode::Install).is_err());
+    assert!(!claude.join("settings.json").exists());
+    std::fs::remove_file(&path).unwrap();
+    execute_agent_hooks(&options, Mode::Install).unwrap();
+    std::fs::write(path, "{").unwrap();
+    assert!(execute_agent_hooks(&options, Mode::Uninstall).is_err());
+    assert!(claude.join("hooks/fallow-gate.sh").exists());
 }
