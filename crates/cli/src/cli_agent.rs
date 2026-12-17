@@ -53,7 +53,7 @@ pub enum AgentCli {
         no_strict: bool,
     },
 
-    /// Show whether coding-agent files and hooks are installed, stale, absent, or foreign.
+    /// Show whether coding-agent files and hooks are installed, stale, edited, absent, or foreign.
     Status,
 
     /// Remove fallow-managed coding-agent files, skills, MCP entries, and hooks. Deletes fallow-created files only if unmodified, and removes only managed blocks from shared files.

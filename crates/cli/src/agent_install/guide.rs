@@ -340,7 +340,7 @@ fn normalized_for_hash(text: &str) -> String {
     body
 }
 
-fn content_hash(normalized: &str) -> String {
+pub(super) fn content_hash(normalized: &str) -> String {
     use std::fmt::Write as _;
     let digest = Sha256::digest(normalized.as_bytes());
     let mut hex = String::with_capacity(64);

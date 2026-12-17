@@ -13215,7 +13215,7 @@
                     {
                       "name": "skill",
                       "aliases": [],
-                      "help": "The fallow skills under `.claude/skills/` or `.agents/skills/`",
+                      "help": "The fallow skills under `.claude/skills/`, `.agents/skills/`, or project `.grok/skills/`",
                       "hidden": false
                     },
                     {
@@ -13404,7 +13404,7 @@
               "path": "setup agent status",
               "aliases": [],
               "help_group": null,
-              "about": "Show whether coding-agent files and hooks are installed, stale, absent, or foreign",
+              "about": "Show whether coding-agent files and hooks are installed, stale, edited, absent, or foreign",
               "long_about": null,
               "hidden": false,
               "usage": "fallow setup agent status [OPTIONS]",
