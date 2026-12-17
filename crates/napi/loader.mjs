@@ -8,7 +8,6 @@ const require = createRequire(import.meta.url);
 const binding = require("./loader.js");
 
 export const {
-  audit,
   computeComplexity,
   computeHealth,
   detectArchitecture,

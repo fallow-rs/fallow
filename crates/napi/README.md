@@ -40,7 +40,6 @@ The ES module entry also has a default export with all functions.
 - `detectSimilarCode(options?)`
 - `detectFeatureFlags(options?)`
 - `computeComplexity(options?)`
-- `audit(options?)` checks changed code. Set `failOnFindings` or `failOnWarnings` to fail on counted warnings.
 - `computeHealth(options?)`
 
 All functions are async and return the same JSON-shaped report contracts that the CLI emits for `--format json`.
