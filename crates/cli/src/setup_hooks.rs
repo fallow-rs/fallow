@@ -1,17 +1,9 @@
-//! `fallow setup hooks install --target agent`: generate or remove the Claude Code and Codex
-//! PreToolUse gate files for this repo. For Codex it also maintains a routing
-//! block in `AGENTS.md`.
-//!
-//! Both harnesses run the same gate script. Claude Code reads the handler from
-//! `.claude/settings.json`, and Codex reads it from `.codex/hooks.json`.
-//!
-//! The gate intercepts the agent's Bash tool when the command is `git commit`
-//! or `git push`, runs `fallow audit --format json --quiet --explain`, and
-//! blocks only on `verdict: "fail"`. The audit JSON is written to stderr so
-//! the agent can read `_meta.docs` links and `actions`, fix the findings,
-//! and retry.
-//!
+//! Install and remove the commit and push gates for Claude Code, Codex
+//! and Grok Build (formerly Cursor). Codex also owns a routing block in
+//! `AGENTS.md`. All three gates use the same shell command parser.
 
+#[path = "setup_hooks_grok.rs"]
+mod grok;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -42,15 +34,13 @@ mod render;
 mod script;
 #[path = "user_launcher.rs"]
 pub mod user_launcher;
+use render::posix_single_quote;
 #[cfg(test)]
-pub use render::FALLOW_GATE_SCRIPT;
+pub use render::{FALLOW_GATE_SCRIPT, render_gate_script, rendered_gate_script};
 pub use render::{
-    is_generated_gate_script, is_strict_gate_script, is_user_scope_gate_script, render_gate_script,
-    rendered_gate_script,
+    is_generated_gate_script, is_strict_gate_script, is_user_scope_gate_script, render_event_script,
 };
-use render::{posix_single_quote, user_fallow_bin};
 pub use script::strict_choice;
-use script::{existing_gate_is_strict, remove_gate_script, write_executable_script};
 
 /// Static content of `.claude/settings.json` when no prior file exists.
 pub const CLAUDE_SETTINGS_DEFAULT: &str = include_str!("setup_hooks/settings.json");
@@ -68,8 +58,10 @@ pub const AGENTS_BLOCK_END: &str = "<!-- fallow:setup-hooks:end -->";
 // a duplicate.
 #[path = "setup_hooks_agents_block.rs"]
 mod agents_block;
-use agents_block::refresh_claude_agents_block;
-pub use agents_block::{CLAUDE_GATE_DIR, CODEX_GATE_DIR, agents_block_body, agents_block_strict};
+use agents_block::refresh_agents_block;
+pub use agents_block::{
+    CLAUDE_GATE_DIR, CODEX_GATE_DIR, GROK_GATE_DIR, agents_block_body, agents_block_strict,
+};
 
 /// Marker embedded in generated hook scripts so uninstall (and upgrades)
 /// can recognize a previously-generated file and remove it without `--force`.
@@ -168,9 +160,7 @@ pub fn run_setup_hooks_with_label(opts: &SetupHooksOptions<'_>, command_label: &
     };
 
     if plan.is_empty() {
-        eprintln!(
-            "No .claude/, AGENTS.md, or .codex/ found; pass --agent claude or --agent codex to force a target."
-        );
+        eprintln!("No agent hooks found. Pass --agent claude, --agent codex, or --agent grok.");
         return crate::exit_codes::exit_invalid_input();
     }
 
@@ -208,6 +198,7 @@ pub fn run_hooks_status(
         fallow_config::OutputFormat::Human => {
             println!("Git hook: {}", describe_status(&report.git));
             println!("Claude hook: {}", describe_status(&report.claude));
+            println!("Grok Build hook: {}", describe_status(&report.grok));
             println!("Codex hook: {}", describe_status(&report.codex_gate));
             println!("Codex block: {}", describe_status(&report.codex));
             ExitCode::SUCCESS
@@ -225,23 +216,16 @@ fn render_hooks_status_json(
 
 #[derive(Debug, Default)]
 struct Plan {
-    claude: Option<ClaudeTargets>,
+    claude: Option<GateTargets>,
+    grok: Option<GateTargets>,
     codex: Option<CodexTargets>,
-}
-
-#[derive(Debug)]
-struct ClaudeTargets {
-    settings_path: PathBuf,
-    script_path: PathBuf,
 }
 
 #[derive(Debug)]
 struct CodexTargets {
     /// `None` under `--user`: the routing block lives in the project only.
     agents_path: Option<PathBuf>,
-    hooks_path: PathBuf,
-    script_path: PathBuf,
-    user: bool,
+    gate: GateTargets,
 }
 
 pub fn build_hooks_status(root: &Path) -> HooksStatusReport {
@@ -257,6 +241,7 @@ pub fn inspect_hooks(root: &Path) -> HookInspection {
             claude,
             codex: codex_hook_status(root),
             codex_gate,
+            grok: grok_status(root, false),
         },
         claude_handler_stale,
         codex_handler_stale,
@@ -297,6 +282,15 @@ fn codex_gate_status(root: &Path) -> (HookSurfaceStatus, bool) {
     )
 }
 
+pub fn grok_status(root: &Path, user: bool) -> HookSurfaceStatus {
+    let dir = root.join(GROK_GATE_DIR);
+    let managed = read_in_root(root, &dir.join("hooks.json"))
+        .ok()
+        .flatten()
+        .is_some_and(|raw| grok::installed(&raw, user));
+    script_status(root, &dir.join("hooks/fallow-gate.sh"), managed)
+}
+
 /// Status of a script-backed PreToolUse gate: a handler in the harness hook
 /// config plus the generated gate script.
 fn gate_hook_status(
@@ -311,21 +305,25 @@ fn gate_hook_status(
         && !settings.as_deref().is_some_and(|raw| {
             raw.contains(&serde_json::to_string(expected_handler).unwrap_or_default())
         });
+    (
+        script_status(root, script_path, settings_has_handler),
+        handler_stale,
+    )
+}
+
+fn script_status(root: &Path, script_path: &Path, settings_has_handler: bool) -> HookSurfaceStatus {
     let script = read_in_root(root, script_path).ok().flatten();
     let script_managed = script
         .as_deref()
         .is_some_and(|text| text.contains(HOOK_SCRIPT_MARKER));
-    (
-        HookSurfaceStatus {
-            installed: settings_has_handler && script_managed,
-            managed_block_present: settings_has_handler,
-            user_edited: script.is_some() && !script_managed,
-            path: display_rel(root, script_path),
-            script_version: script.as_deref().and_then(extract_installer_version),
-            min_version_floor: script.as_deref().and_then(extract_min_version_floor),
-        },
-        handler_stale,
-    )
+    HookSurfaceStatus {
+        installed: settings_has_handler && script_managed,
+        managed_block_present: settings_has_handler,
+        user_edited: script.is_some() && !script_managed,
+        path: display_rel(root, script_path),
+        script_version: script.as_deref().and_then(extract_installer_version),
+        min_version_floor: script.as_deref().and_then(extract_min_version_floor),
+    }
 }
 
 fn codex_hook_status(root: &Path) -> HookSurfaceStatus {
@@ -395,15 +393,19 @@ fn describe_status(status: &HookSurfaceStatus) -> String {
 
 impl Plan {
     fn resolve(opts: &SetupHooksOptions<'_>, mode: Mode) -> Result<Self, String> {
-        let (want_claude, want_codex) = match opts.agent {
-            Some(HookAgentArg::Claude) => (true, false),
-            Some(HookAgentArg::Codex) => (false, true),
-            None => auto_detect(opts.root, mode),
+        let (want_claude, want_codex, want_grok) = match opts.agent {
+            Some(HookAgentArg::Claude) => (true, false, false),
+            Some(HookAgentArg::Codex) => (false, true, false),
+            Some(HookAgentArg::Grok) => (false, false, true),
+            None => auto_detect(&opts.scope_base()?, mode),
         };
 
         let mut plan = Self::default();
         if want_claude {
-            plan.claude = Some(ClaudeTargets::resolve(opts)?);
+            plan.claude = Some(GateTargets::resolve(opts, HookAgentArg::Claude)?);
+        }
+        if want_grok {
+            plan.grok = Some(GateTargets::resolve(opts, HookAgentArg::Grok)?);
         }
         if want_codex {
             plan.codex = Some(CodexTargets::resolve(opts)?);
@@ -412,7 +414,7 @@ impl Plan {
     }
 
     fn is_empty(&self) -> bool {
-        self.claude.is_none() && self.codex.is_none()
+        self.claude.is_none() && self.codex.is_none() && self.grok.is_none()
     }
 
     fn execute(&self, opts: &SetupHooksOptions<'_>, mode: Mode) -> Result<Report, String> {
@@ -421,6 +423,9 @@ impl Plan {
         if let Some(claude) = &self.claude {
             report.claude = Some(claude.execute(opts, mode)?);
         }
+        if let Some(grok) = &self.grok {
+            report.grok = Some(grok.execute(opts, mode)?);
+        }
         // A dry run writes no gate script, so the block takes the strict
         // choice of this run for each gate of the plan.
         let mut rewritten = Vec::new();
@@ -428,17 +433,20 @@ impl Plan {
             if self.claude.is_some() {
                 rewritten.push(CLAUDE_GATE_DIR);
             }
+            if self.grok.is_some() {
+                rewritten.push(GROK_GATE_DIR);
+            }
             if self.codex.is_some() {
                 rewritten.push(CODEX_GATE_DIR);
             }
         }
         if let Some(codex) = &self.codex {
             report.codex = Some(codex.execute(opts, mode, &rewritten)?);
-        } else if self.claude.is_some()
+        } else if (self.claude.is_some() || self.grok.is_some())
             && mode == Mode::Install
             && !opts.flags.contains(SetupHooksFlags::USER)
         {
-            report.agents_block = refresh_claude_agents_block(opts, &rewritten)?;
+            report.agents_block = refresh_agents_block(opts, &rewritten)?;
         }
         if mode == Mode::Install
             && self.claude.is_some()
@@ -459,11 +467,12 @@ impl Plan {
 
 /// Detect which surfaces are present in `root`.
 ///
-/// During install, falls back to Claude when neither surface is present so
+/// During install, falls back to Claude when no surface is present so
 /// the tool always produces a useful default. During uninstall, returns the
 /// actual state so we can report "no artifacts present" cleanly rather than
 /// creating scaffolding we'd immediately try to remove.
-fn auto_detect(root: &Path, mode: Mode) -> (bool, bool) {
+fn auto_detect(root: &Path, mode: Mode) -> (bool, bool, bool) {
+    let has_grok = root.join(".grok").is_dir() || root.join(GROK_GATE_DIR).is_dir();
     let has_claude = root.join(".claude").is_dir();
     // `AGENTS.md` is not a Codex signal: Grok Build and fallow also write it, the
     // same rule as `agent_install::hosts`.
@@ -474,47 +483,17 @@ fn auto_detect(root: &Path, mode: Mode) -> (bool, bool) {
             && std::fs::read_to_string(root.join("AGENTS.md"))
                 .is_ok_and(|text| find_managed_block_bounds(&text).is_some()));
     match mode {
-        Mode::Install if !has_claude && !has_codex => (true, false),
-        _ => (has_claude, has_codex),
-    }
-}
-
-impl ClaudeTargets {
-    fn resolve(opts: &SetupHooksOptions<'_>) -> Result<Self, String> {
-        let base = opts.scope_base()?;
-        Ok(Self {
-            settings_path: base.join(".claude").join("settings.json"),
-            script_path: base.join(".claude").join("hooks").join("fallow-gate.sh"),
-        })
-    }
-
-    fn execute(&self, opts: &SetupHooksOptions<'_>, mode: Mode) -> Result<GateReport, String> {
-        let files = GateFiles {
-            settings_path: &self.settings_path,
-            script_path: &self.script_path,
-            matcher: CLAUDE_HOOK_MATCHER,
-            delete_emptied_config: false,
-            remove_emptied_script_dir: false,
-        };
-        match mode {
-            Mode::Install => files.install(
-                &desired_claude_settings(opts.flags.contains(SetupHooksFlags::USER))?,
-                opts,
-            ),
-            Mode::Uninstall => files.uninstall(opts),
-        }
+        Mode::Install if !has_claude && !has_codex && !has_grok => (true, false, false),
+        _ => (has_claude, has_codex, has_grok),
     }
 }
 
 impl CodexTargets {
     fn resolve(opts: &SetupHooksOptions<'_>) -> Result<Self, String> {
-        let base = opts.scope_base()?;
         Ok(Self {
             agents_path: (!opts.flags.contains(SetupHooksFlags::USER))
                 .then(|| opts.root.join("AGENTS.md")),
-            hooks_path: base.join(".codex").join("hooks.json"),
-            script_path: base.join(".codex").join("hooks").join("fallow-gate.sh"),
-            user: opts.flags.contains(SetupHooksFlags::USER),
+            gate: GateTargets::resolve(opts, HookAgentArg::Codex)?,
         })
     }
 
@@ -524,17 +503,7 @@ impl CodexTargets {
         mode: Mode,
         rewritten: &[&str],
     ) -> Result<CodexReport, String> {
-        let files = GateFiles {
-            settings_path: &self.hooks_path,
-            script_path: &self.script_path,
-            matcher: CODEX_HOOK_MATCHER,
-            delete_emptied_config: true,
-            remove_emptied_script_dir: true,
-        };
-        let gate = match mode {
-            Mode::Install => files.install(&desired_codex_hooks(self.user, opts.root), opts)?,
-            Mode::Uninstall => files.uninstall(opts)?,
-        };
+        let gate = self.gate.execute(opts, mode)?;
         let agents_block = match &self.agents_path {
             Some(path) => {
                 let outcome = match mode {
@@ -565,102 +534,14 @@ impl CodexTargets {
     }
 }
 
-/// The two files of one script-backed PreToolUse gate. Claude Code and Codex
-/// share this installer, so both run the same gate script and keep user
-/// handlers the same way.
-struct GateFiles<'a> {
-    settings_path: &'a Path,
-    script_path: &'a Path,
-    matcher: &'a str,
-    /// Delete the hook config when uninstall leaves an empty JSON object.
-    delete_emptied_config: bool,
-    /// Remove the script directory when uninstall leaves it empty.
-    remove_emptied_script_dir: bool,
-}
-
-impl GateFiles<'_> {
-    fn install(
-        &self,
-        desired: &serde_json::Value,
-        opts: &SetupHooksOptions<'_>,
-    ) -> Result<GateReport, String> {
-        if !opts.flags.contains(SetupHooksFlags::DRY_RUN) {
-            for parent in [self.settings_path.parent(), self.script_path.parent()]
-                .into_iter()
-                .flatten()
-            {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
-            }
-        }
-        let settings_outcome = merge_hook_settings(
-            self.settings_path,
-            desired,
-            self.matcher,
-            opts.flags.contains(SetupHooksFlags::FORCE),
-            opts.flags.contains(SetupHooksFlags::DRY_RUN),
-        )?;
-        let fallow_bin = if opts.flags.contains(SetupHooksFlags::USER) {
-            user_fallow_bin(opts.root)
-        } else {
-            None
-        };
-        let strict = opts
-            .strict
-            .unwrap_or_else(|| existing_gate_is_strict(self.script_path));
-        let script_outcome = write_executable_script(
-            self.script_path,
-            &render_gate_script(
-                opts.flags.contains(SetupHooksFlags::USER),
-                fallow_bin.as_deref(),
-                strict,
-            ),
-            opts.flags.contains(SetupHooksFlags::FORCE),
-            opts.flags.contains(SetupHooksFlags::DRY_RUN),
-        )?;
-        Ok(self.report(settings_outcome, script_outcome))
-    }
-
-    fn uninstall(&self, opts: &SetupHooksOptions<'_>) -> Result<GateReport, String> {
-        let settings_outcome = uninstall_hook_settings(
-            self.settings_path,
-            self.matcher,
-            self.delete_emptied_config,
-            opts.flags.contains(SetupHooksFlags::DRY_RUN),
-        )?;
-        let script_outcome = remove_gate_script(
-            self.script_path,
-            opts.flags.contains(SetupHooksFlags::FORCE),
-            opts.flags.contains(SetupHooksFlags::DRY_RUN),
-        )?;
-        if self.remove_emptied_script_dir
-            && matches!(script_outcome, ScriptOutcome::Removed)
-            && !opts.flags.contains(SetupHooksFlags::DRY_RUN)
-            && let Some(dir) = self.script_path.parent()
-        {
-            // Fails when the user keeps other files there, which is the intent.
-            let _ = std::fs::remove_dir(dir);
-        }
-        Ok(self.report(settings_outcome, script_outcome))
-    }
-
-    fn report(
-        &self,
-        settings_outcome: SettingsOutcome,
-        script_outcome: ScriptOutcome,
-    ) -> GateReport {
-        GateReport {
-            settings_path: self.settings_path.to_path_buf(),
-            settings_outcome,
-            script_path: self.script_path.to_path_buf(),
-            script_outcome,
-        }
-    }
-}
+#[path = "setup_hooks_files.rs"]
+mod files;
+use files::GateTargets;
 
 #[derive(Debug, Default)]
 pub struct Report {
     pub claude: Option<GateReport>,
+    pub grok: Option<GateReport>,
     pub codex: Option<CodexReport>,
     /// `Some(true)` when `--gitignore-claude` added `.claude/` to
     /// `.gitignore` (or would add it in a dry run), `Some(false)` when the
@@ -1429,6 +1310,9 @@ fn print_summary(report: &Report, opts: &SetupHooksOptions<'_>, mode: Mode, comm
         print_gate(claude);
     }
 
+    if let Some(grok) = &report.grok {
+        print_gate(grok);
+    }
     if let Some(codex) = &report.codex {
         print_gate(&codex.gate);
         if let Some(block) = &codex.agents_block {
@@ -1621,7 +1505,7 @@ mod tests {
     #[test]
     fn auto_defaults_to_claude_when_no_surface_exists() {
         let tmp = tempdir().unwrap();
-        let (claude, codex) = auto_detect(tmp.path(), Mode::Install);
+        let (claude, codex, _) = auto_detect(tmp.path(), Mode::Install);
         assert!(claude);
         assert!(!codex);
     }
@@ -1629,7 +1513,7 @@ mod tests {
     #[test]
     fn auto_uninstall_does_not_fabricate_missing_surfaces() {
         let tmp = tempdir().unwrap();
-        let (claude, codex) = auto_detect(tmp.path(), Mode::Uninstall);
+        let (claude, codex, _) = auto_detect(tmp.path(), Mode::Uninstall);
         assert!(!claude);
         assert!(!codex);
     }
@@ -1639,7 +1523,7 @@ mod tests {
         let tmp = tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join(".claude")).unwrap();
         std::fs::create_dir_all(tmp.path().join(".codex")).unwrap();
-        let (claude, codex) = auto_detect(tmp.path(), Mode::Install);
+        let (claude, codex, _) = auto_detect(tmp.path(), Mode::Install);
         assert!(claude);
         assert!(codex);
     }
@@ -1650,9 +1534,9 @@ mod tests {
         let body = agents_block_body(tmp.path(), false);
         let block = format!("# agents\n\n{AGENTS_BLOCK_START}\n{body}{AGENTS_BLOCK_END}\n");
         std::fs::write(tmp.path().join("AGENTS.md"), block).unwrap();
-        let (_, codex) = auto_detect(tmp.path(), Mode::Uninstall);
+        let (_, codex, _) = auto_detect(tmp.path(), Mode::Uninstall);
         assert!(codex);
-        let (_, codex) = auto_detect(tmp.path(), Mode::Install);
+        let (_, codex, _) = auto_detect(tmp.path(), Mode::Install);
         assert!(!codex);
     }
 
@@ -1678,7 +1562,7 @@ mod tests {
         let tmp = tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join(".claude")).unwrap();
         std::fs::write(tmp.path().join("AGENTS.md"), "# agents\n").unwrap();
-        let (claude, codex) = auto_detect(tmp.path(), Mode::Install);
+        let (claude, codex, _) = auto_detect(tmp.path(), Mode::Install);
         assert!(claude);
         assert!(!codex);
     }

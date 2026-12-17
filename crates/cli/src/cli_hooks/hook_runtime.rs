@@ -16,6 +16,7 @@ const MAX_REPORT_BYTES: u64 = 64 * 1024 * 1024;
 pub enum Operation {
     Probe,
     Input,
+    ShellInput,
     Report,
     Findings,
 }
@@ -27,6 +28,7 @@ struct ToolInput {
 
 #[derive(Deserialize)]
 struct Payload {
+    command: Option<String>,
     cwd: Option<String>,
     tool_input: Option<ToolInput>,
 }
@@ -54,20 +56,21 @@ fn process(
     if matches!(operation, Operation::Probe) {
         return writeln!(output, "{PROTOCOL}").map_err(|error| error.to_string());
     }
-    let limit = if matches!(operation, Operation::Input) {
+    let limit = if matches!(operation, Operation::Input | Operation::ShellInput) {
         MAX_PAYLOAD_BYTES
     } else {
         MAX_REPORT_BYTES
     };
     let bytes = bounded_input(input, limit)?;
-    if matches!(operation, Operation::Input) {
+    if matches!(operation, Operation::Input | Operation::ShellInput) {
         let payload: Payload = serde_json::from_slice(&bytes)
             .map_err(|error| format!("invalid hook payload: {error}"))?;
-        let command = payload
-            .tool_input
-            .unwrap_or_default()
-            .command
-            .unwrap_or_default();
+        let command = if matches!(operation, Operation::ShellInput) {
+            payload.command
+        } else {
+            payload.tool_input.unwrap_or_default().command
+        }
+        .unwrap_or_default();
         return write_fields(
             output,
             &[&command, payload.cwd.as_deref().unwrap_or_default()],
@@ -140,6 +143,15 @@ struct Finding<'a> {
     value: &'a Value,
 }
 
+/// The v4 dead-code envelope keeps attribution and location in `details`.
+/// Other audit sections and older reports put them on the finding itself.
+fn details(value: &Value) -> &Value {
+    value
+        .get("details")
+        .filter(|v| v.is_object())
+        .unwrap_or(value)
+}
+
 fn is_finding(value: &Value) -> bool {
     value.get("actions").is_some_and(Value::is_array)
         && [
@@ -155,7 +167,7 @@ fn is_finding(value: &Value) -> bool {
             "package_roots",
         ]
         .iter()
-        .any(|key| value.get(key).is_some())
+        .any(|key| details(value).get(key).is_some())
 }
 
 fn collect_findings<'a>(value: &'a Value, keys: &mut Vec<&'a str>, found: &mut Vec<Finding<'a>>) {
@@ -184,7 +196,12 @@ fn collect_findings<'a>(value: &'a Value, keys: &mut Vec<&'a str>, found: &mut V
 
 fn is_warning(finding: &Finding<'_>) -> bool {
     matches!(
-        first(finding.value, &["/effective_severity", "/severity"]).and_then(Value::as_str),
+        first(
+            details(finding.value),
+            &["/effective_severity", "/severity"]
+        )
+        .or_else(|| finding.value.get("severity"))
+        .and_then(Value::as_str),
         Some("warn" | "off")
     )
 }
@@ -198,9 +215,9 @@ fn blocking_findings(report: &Value) -> Vec<Finding<'_>> {
     }
     let introduced = all
         .iter()
-        .any(|finding| finding.value.get("introduced") == Some(&Value::Bool(true)));
+        .any(|finding| details(finding.value).get("introduced") == Some(&Value::Bool(true)));
     if introduced {
-        all.retain(|finding| finding.value.get("introduced") == Some(&Value::Bool(true)));
+        all.retain(|finding| details(finding.value).get("introduced") == Some(&Value::Bool(true)));
         if all.iter().any(|finding| !is_warning(finding)) {
             all.retain(|finding| !is_warning(finding));
         }
@@ -263,6 +280,7 @@ fn format_finding(finding: &Finding<'_>) -> String {
             }
             .to_string()
         });
+    let value = details(value);
     let location = first(
         value,
         &[

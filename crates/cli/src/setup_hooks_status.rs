@@ -10,6 +10,7 @@ pub struct HooksStatusReport {
     pub codex: HookSurfaceStatus,
     /// The `.codex/hooks.json` PreToolUse gate and its script.
     pub codex_gate: HookSurfaceStatus,
+    pub grok: HookSurfaceStatus,
 }
 
 #[derive(Debug, Serialize)]

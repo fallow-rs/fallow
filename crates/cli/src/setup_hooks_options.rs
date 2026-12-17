@@ -8,6 +8,8 @@ pub enum HookAgentArg {
     /// Codex: `.codex/hooks.json` PreToolUse gate + hook script, plus a
     /// routing block in `AGENTS.md`.
     Codex,
+    /// Grok Build (formerly Cursor) uses beforeShellExecution in `.cursor/hooks.json`.
+    Grok,
 }
 
 fallow_types::flag_set! {

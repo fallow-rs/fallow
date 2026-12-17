@@ -80,7 +80,7 @@ impl GateRuntime {
     fn probe(root: &Path, hooks: &crate::setup_hooks::HooksStatusReport) -> Self {
         Self {
             jq_missing: mcp::find_on_path("jq").is_none(),
-            native_gates: [&hooks.claude, &hooks.codex_gate]
+            native_gates: [&hooks.claude, &hooks.codex_gate, &hooks.grok]
                 .into_iter()
                 .filter_map(|status| native_gate_probe(root, status))
                 .collect(),
@@ -124,11 +124,12 @@ fn native_gate_probe(
     // A user-scope gate records the path of its fallow. The comparison
     // accepts any recorded path in the exact line that the install writes.
     let user = crate::setup_hooks::is_user_scope_gate_script(&text);
-    let trusted = if user {
-        crate::setup_hooks::render_gate_script(true, None, false)
-    } else {
-        crate::setup_hooks::rendered_gate_script()
-    };
+    let trusted = crate::setup_hooks::render_event_script(
+        user,
+        None,
+        false,
+        status.path.starts_with(".cursor/"),
+    );
     if !gate_matches_template(&text, &trusted, user) {
         return Some((status.path.clone(), NativeGateState::Modified));
     }
@@ -404,6 +405,12 @@ fn surfaces(root: &Path, home: Option<&Path>) -> Vec<SurfaceStatus> {
     let hooks = inspection.report;
     let runtime = GateRuntime::probe(root, &hooks);
     rows.push(hook_row(
+        Some(Harness::Grok),
+        &hooks.grok,
+        false,
+        &runtime,
+    ));
+    rows.push(hook_row(
         Some(Harness::Claude),
         &hooks.claude,
         inspection.claude_handler_stale,
@@ -520,7 +527,11 @@ fn runs_a_package_runner(command: &mcp::McpCommand) -> bool {
 /// without the user scope comes from an older fallow and searches launchers in
 /// the session tree, so it is stale.
 fn user_gate_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
-    [(Harness::Claude, ".claude"), (Harness::Codex, ".codex")]
+    [
+        (Harness::Claude, ".claude"),
+        (Harness::Codex, ".codex"),
+        (Harness::Grok, ".cursor"),
+    ]
         .into_iter()
         .filter_map(|(harness, dir)| {
             let path = home.join(dir).join("hooks").join("fallow-gate.sh");
@@ -528,7 +539,11 @@ fn user_gate_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
             if !crate::setup_hooks::is_generated_gate_script(&text) {
                 return None;
             }
-            let (state, detail) = if crate::setup_hooks::is_user_scope_gate_script(&text) {
+            let (state, detail) = if harness == Harness::Grok
+                && !crate::setup_hooks::grok_status(home, true).installed
+            {
+                (SurfaceState::Stale, "missing beforeShellExecution handler")
+            } else if crate::setup_hooks::is_user_scope_gate_script(&text) {
                 (SurfaceState::Installed, "user-level gate script")
             } else {
                 (

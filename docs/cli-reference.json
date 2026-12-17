@@ -12620,7 +12620,7 @@
               "path": "setup hooks status",
               "aliases": [],
               "help_group": null,
-              "about": "Show installed hook status for Git, Claude Code, and Codex",
+              "about": "Show installed hook status for Git, Claude Code, Codex, and Grok Build (formerly Cursor)",
               "long_about": null,
               "hidden": false,
               "usage": "fallow setup hooks status [OPTIONS]",
@@ -12666,7 +12666,7 @@
                     {
                       "name": "agent",
                       "aliases": [],
-                      "help": "Commit gate for Claude Code and Codex",
+                      "help": "Commit gate for Claude Code, Codex, and Grok Build (formerly Cursor)",
                       "hidden": false
                     }
                   ],
@@ -12707,6 +12707,12 @@
                       "name": "codex",
                       "aliases": [],
                       "help": "Codex: `.codex/hooks.json` PreToolUse gate + hook script, plus a routing block in `AGENTS.md`",
+                      "hidden": false
+                    },
+                    {
+                      "name": "grok",
+                      "aliases": [],
+                      "help": "Grok Build (formerly Cursor) uses beforeShellExecution in `.cursor/hooks.json`",
                       "hidden": false
                     }
                   ],
@@ -12939,7 +12945,7 @@
                     {
                       "name": "agent",
                       "aliases": [],
-                      "help": "Commit gate for Claude Code and Codex",
+                      "help": "Commit gate for Claude Code, Codex, and Grok Build (formerly Cursor)",
                       "hidden": false
                     }
                   ],
@@ -12980,6 +12986,12 @@
                       "name": "codex",
                       "aliases": [],
                       "help": "Codex: `.codex/hooks.json` PreToolUse gate + hook script, plus a routing block in `AGENTS.md`",
+                      "hidden": false
+                    },
+                    {
+                      "name": "grok",
+                      "aliases": [],
+                      "help": "Grok Build (formerly Cursor) uses beforeShellExecution in `.cursor/hooks.json`",
                       "hidden": false
                     }
                   ],

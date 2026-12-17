@@ -12,7 +12,7 @@ mod hook_runtime;
 pub enum HooksTargetArg {
     /// Git pre-commit hook under `.git/hooks/` or `.husky/`.
     Git,
-    /// Commit gate for Claude Code and Codex.
+    /// Commit gate for Claude Code, Codex, and Grok Build (formerly Cursor).
     Agent,
 }
 
@@ -33,7 +33,7 @@ pub fn run_gate(command: GateCli) -> ExitCode {
 
 #[derive(clap::Subcommand)]
 pub enum HooksCli {
-    /// Show installed hook status for Git, Claude Code, and Codex.
+    /// Show installed hook status for Git, Claude Code, Codex, and Grok Build (formerly Cursor).
     Status,
 
     /// Install a fallow-managed hook.

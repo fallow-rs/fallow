@@ -97,6 +97,16 @@ fn gate_runtime_keeps_the_installed_protocol_silent() {
     for (operation, input, expected) in [
         ("probe", "", "fallow-gate-json-v1\n"),
         ("input", "{}", "\0\0"),
+        (
+            "shell-input",
+            r#"{"command":"git push","cwd":"/app","sandbox":true}"#,
+            "git push\0/app\0",
+        ),
+        (
+            "findings",
+            r#"{"dead_code":{"findings":[{"rule":"unused-export","actions":[],"details":{"introduced":true,"path":"lib.ts","line":2,"export_name":"unused"}}]}}"#,
+            "unused-export lib.ts:2 unused\n",
+        ),
         ("report", r#"{"verdict":"fail"}"#, "fail\0false\0\0"),
     ] {
         let mut child = Command::new(crate::common::fallow_bin())
