@@ -37,7 +37,12 @@ export const identifyD3Binaries = ({ fallowBin, mcpBin }) => ({
   mcp: identifyBinary(mcpBin),
 });
 
-export const d3Observation = (trace, graded, { version, expectedTool, expectedOperation }) => {
+export const d3Observation = (
+  trace,
+  graded,
+  { version, expectedTool, expectedOperation },
+  finalMessage,
+) => {
   const requests = trace.filter((entry) => entry.type === "tool_request");
   const firstTool = requests[0]?.tool ?? null;
   const firstOperation = d3Operation(version, firstTool, requests[0]?.args);
@@ -51,6 +56,7 @@ export const d3Observation = (trace, graded, { version, expectedTool, expectedOp
       Object.entries(expectedOperation).every(([key, value]) => firstOperation[key] === value),
     reportObtained: graded.checks.some((check) => check.id === "task-report" && check.passed),
     requestCount: requests.length,
+    ...(requests.length === 0 ? { finalMessage: finalMessage ?? null } : {}),
   };
 };
 

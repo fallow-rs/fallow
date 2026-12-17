@@ -233,9 +233,12 @@ export const runWithCodex = ({
     maxBuffer: 16 * 1024 * 1024,
   });
 
+  // Keep the Codex JSON event stream out of D3 results if the last message is missing.
   const responseText = existsSync(lastMessageFile)
     ? readFileSync(lastMessageFile, "utf8").trim()
-    : (result.stdout ?? "").trim();
+    : mcpServer?.d3
+      ? ""
+      : (result.stdout ?? "").trim();
   const codexStats = extractCodexUsage(result.stdout ?? "", codexHomeDir);
 
   return {

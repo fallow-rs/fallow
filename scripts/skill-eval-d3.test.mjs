@@ -159,6 +159,17 @@ test("D3 keeps the first request and counts recovered reports independently of e
   }
 });
 
+test("D3 preserves the full final message only for trials without a tool request", () => {
+  const message = "A".repeat(610) + "\nFinal line beyond the response preview.";
+  for (const version of ["v3", "v4"]) {
+    const { mcp } = d3Cases(version)[0];
+    const observe = (trace) => d3Observation(trace, { checks: [] }, mcp, message);
+    assert.equal(observe([{ type: "tools_list" }]).finalMessage, message);
+    assert.equal(observe([]).finalMessage, message);
+    assert.ok(!Object.hasOwn(observe([{ type: "tool_request", tool: "analyze" }]), "finalMessage"));
+  }
+});
+
 test("File evidence accepts JSON and compact inspection results with both fixture findings", () => {
   const workspaceDir = makeTempDir("eval-d3-file-");
   const header = "fallow src/utils.ts";

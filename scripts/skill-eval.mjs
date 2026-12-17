@@ -436,7 +436,9 @@ export const executeLiveRun = ({
 
         return {
           ...graded,
-          ...(evalCase.mcp?.expectedTool ? d3Observation(trace, graded, evalCase.mcp) : {}),
+          ...(evalCase.mcp?.expectedTool
+            ? d3Observation(trace, graded, evalCase.mcp, execution.responseText)
+            : {}),
           modelIds: execution.modelIds ?? [],
           mode,
           durationMs: execution.durationMs,
