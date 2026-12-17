@@ -162,6 +162,9 @@ export const buildCodexArgs = ({
       "-c",
       `mcp_servers.fallow.env=${tomlInlineTable(mcpServer.env)}`,
     );
+    if (mcpServer.d3) {
+      args.push("-c", 'mcp_servers.fallow.default_tools_approval_mode="approve"');
+    }
   }
   args.push(
     "--sandbox",

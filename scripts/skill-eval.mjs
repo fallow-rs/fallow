@@ -43,9 +43,11 @@ D3 MCP evaluation (25 tasks, baseline mode):
   before v4 starts. The release gate requires both runners and 3 trials
   (default). Use --runner claude or codex or another --trials count for a
   diagnostic comparison. A diagnostic pass exits 0 with gatePassed set
-  to null. A refusal after discovery removes that task and
-  trial from both versions. Each runner fails if v4 has more refusals than
-  v3 or if more than 3 of 75 pairs are removed (4% rounded down).
+  to null. Each runner fails if v4 has more refusals than v3 or makes
+  no call in more than 3 of 75 trials (4% rounded down). All v4 trials
+  with calls count toward first-choice accuracy and total tool errors.
+  Only pairs with calls on both versions count toward report and
+  error-rate comparisons.
   On each runner, v4 must obtain at least as many reports as v3, have no
   higher tool error rate, and choose the right tool first at least 95% of the time.
   The first call must match the reference tool and its kind or target
@@ -200,6 +202,7 @@ const withEvalSandbox = (
     let mcpRunner = null;
     if (surface === "mcp") {
       mcpServer = createMcpProxyConfig({
+        d3: Boolean(evalCase.mcp?.expectedTool),
         metaDir,
         mcpBin,
         fallowBin,

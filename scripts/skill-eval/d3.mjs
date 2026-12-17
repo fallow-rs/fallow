@@ -7,6 +7,9 @@ import { d3Cases, d3Operation } from "./d3-cases.mjs";
 
 const versions = ["v3", "v4"];
 const runners = ["claude", "codex"];
+const codexApprovalNote =
+  "3.x sets read_only_hint = false on analyze, check_changed, find_dupes and check_health. " +
+  "On v4 only fix_apply and feedback set it to false. D3 approves Fallow calls through the same guarded proxy on both versions.";
 
 // Different revisions can report the same release version before a version bump.
 const identifyBinary = (path) => {
@@ -54,10 +57,10 @@ export const d3Observation = (trace, graded, { version, expectedTool, expectedOp
 const summarize = (rows) => {
   const calls = rows.reduce((sum, row) => sum + row.mcpMetrics.toolCalls, 0);
   const errors = rows.reduce((sum, row) => sum + row.mcpMetrics.errorCalls, 0);
-  const rightToolFirst = rows.filter((row) => row.requestCount > 0 && row.rightToolFirst).length;
+  const rightToolFirst = rows.filter((row) => row.rightToolFirst).length;
   return {
     trials: rows.length,
-    reportsObtained: rows.filter((row) => row.requestCount > 0 && row.reportObtained).length,
+    reportsObtained: rows.filter((row) => row.reportObtained).length,
     calls,
     errors,
     errorRate: calls ? errors / calls : null,
@@ -79,13 +82,14 @@ export const compareD3 = (results) => {
   }
   const refusals = { v3: [], v4: [] };
   const invalidTrials = [];
-  const excluded = new Set();
+  const noCall = { v3: new Set(), v4: new Set() };
   const modelIds = {};
   for (const version of versions) {
     const rows = results[version];
     modelIds[version] = [...new Set(rows.flatMap((row) => row.modelIds))];
     for (const row of rows) {
       const { id, trial, requestCount, mcpMetrics } = row;
+      if (!requestCount) noCall[version].add(trialKey(row));
       const reasons = [];
       if (row.runnerExitCode !== 0 || row.runnerError) reasons.push("runner failed");
       if (!row.modelIds.length) reasons.push("missing model ID");
@@ -96,23 +100,29 @@ export const compareD3 = (results) => {
         invalidTrials.push({ version, id, trial, reasons });
       } else if (requestCount === 0) {
         refusals[version].push({ id, trial });
-        excluded.add(trialKey(row));
       }
     }
   }
 
-  // A refusal removes the full pair, including retries on the other version.
-  const paired = (rows) => summarize(rows.filter((row) => !excluded.has(trialKey(row))));
-  const v3 = paired(results.v3);
-  const v4 = paired(results.v4);
+  const calledV3 = (row) => !noCall.v3.has(trialKey(row));
+  const calledV4 = (row) => !noCall.v4.has(trialKey(row));
+  const v3Rows = results.v3.filter(calledV3);
+  const v4Rows = results.v4.filter(calledV4);
+  const v4 = summarize(v4Rows);
+  const old = summarize(v3Rows.filter(calledV4));
+  const current = summarize(v4Rows.filter(calledV3));
+  const excludedPairs = noCall.v4.size;
   const maxExcludedPairs = Math.floor((4 * results.v3.length) / 100);
   const checks = {
-    validTrials: invalidTrials.length === 0 && v4.trials > 0,
+    validTrials: invalidTrials.length === 0 && current.trials > 0,
     refusalBalance: refusals.v4.length <= refusals.v3.length,
-    excludedPairs: excluded.size <= maxExcludedPairs,
+    excludedPairs: excludedPairs <= maxExcludedPairs,
     sameModels: isDeepStrictEqual(new Set(modelIds.v3), new Set(modelIds.v4)),
-    reportsObtained: v4.trials > 0 && v4.reportsObtained >= v3.reportsObtained,
-    errorRate: v3.calls > 0 && v4.calls > 0 && v4.errors * v3.calls <= v3.errors * v4.calls,
+    reportsObtained: current.trials > 0 && current.reportsObtained >= old.reportsObtained,
+    errorRate:
+      old.calls > 0 &&
+      current.calls > 0 &&
+      current.errors * old.calls <= old.errors * current.calls,
     rightToolFirst: v4.trials > 0 && 100 * v4.rightToolFirst >= 95 * v4.trials,
   };
   return {
@@ -121,10 +131,12 @@ export const compareD3 = (results) => {
     checks,
     modelIds,
     refusals,
-    excludedPairs: excluded.size,
+    v3OnlyRefusals: refusals.v3.filter(calledV4),
+    excludedPairs,
     maxExcludedPairs,
     invalidTrials,
-    v3,
+    paired: { v3: old, v4: current },
+    v3: summarize(v3Rows),
     v4,
   };
 };
@@ -144,6 +156,7 @@ export const runD3 = (
   const results = Object.fromEntries(selected.map((name) => [name, { v3: [], v4: [] }]));
   const gate = runner === "both" && trials === 3;
   const report = { suite: "d3", surface: "mcp", mode: "baseline", runner, trials, builds, results };
+  if (selected.includes("codex")) report.codexApprovalNote = codexApprovalNote;
 
   // The synchronous runner must finish every trial on v3 before v4 starts.
   for (const version of versions) {
@@ -196,6 +209,7 @@ export const formatD3Report = (report) => {
     const { fallow, mcp } = report.builds[version];
     lines.push(`- ${version} binaries: ${fallow.version}, ${mcp.version}`);
   }
+  if (report.codexApprovalNote) lines.push(`- Codex approvals: ${report.codexApprovalNote}`);
   if (report.failure) {
     const { runner, version, trial, message } = report.failure;
     lines.push(`- Invalid ${runner} ${version} trial ${trial}: ${message}`);
@@ -203,15 +217,18 @@ export const formatD3Report = (report) => {
   for (const [runner, comparison] of Object.entries(report.comparisons)) {
     lines.push("", `## ${runner} ${comparison.passed ? "PASS" : "FAIL"}`);
     lines.push(
-      `- Excluded pairs: ${comparison.excludedPairs} (limit ${comparison.maxExcludedPairs})`,
+      `- Excluded pairs (no v4 call): ${comparison.excludedPairs} (limit ${comparison.maxExcludedPairs})`,
+      `- 3.x-only refusals (outside limit): ${comparison.v3OnlyRefusals.map(trialKey).join(", ") || "none"}`,
     );
     for (const version of versions) {
       const m = comparison[version];
+      const pair = comparison.paired[version];
       const refused = comparison.refusals[version].map(trialKey);
       lines.push(
         `- ${version} models: ${comparison.modelIds[version].join(", ") || "unknown"}`,
         `- ${version} refusals: ${refused.length} ${refused.join(", ")}`.trimEnd(),
-        `- ${version} reports: ${m.reportsObtained}/${m.trials}, tool errors: ${m.errors}/${m.calls}, right tool first: ${m.rightToolFirst}/${m.trials}`,
+        `- ${version} paired reports: ${pair.reportsObtained}/${pair.trials}, paired tool errors: ${pair.errors}/${pair.calls}`,
+        `- ${version} all trials with calls: tool errors: ${m.errors}/${m.calls}, right tool first: ${m.rightToolFirst}/${m.trials}`,
       );
     }
     for (const row of comparison.invalidTrials) {

@@ -16,6 +16,7 @@ import {
 } from "./skill-eval/d3.mjs";
 import { createFixture } from "./skill-eval/fixtures.mjs";
 import { gradeCase } from "./skill-eval/grader.mjs";
+import { createMcpProxyConfig, mcpBlockedReason } from "./skill-eval/mcp-proxy.mjs";
 import { buildCodexArgs, extractClaudeResult, extractCodexUsage } from "./skill-eval/runners.mjs";
 
 const live = ["--suite", "d3", "--runner", "both", "--v3-bin-dir", "old", "--v4-bin-dir", "new"];
@@ -158,6 +159,35 @@ test("D3 keeps the first request and counts recovered reports independently of e
   }
 });
 
+test("File evidence accepts JSON and compact inspection results with both fixture findings", () => {
+  const workspaceDir = makeTempDir("eval-d3-file-");
+  const header = "fallow src/utils.ts";
+  const first = "finding unused-export src/utils.ts:3 `unusedFunction` is never imported";
+  const second = "finding unused-export src/utils.ts:5 `anotherUnused` is never imported";
+  const compact = [header, first, second, ""].join("\n");
+  for (const version of ["v3", "v4"]) {
+    const item = d3Cases(version).find((c) => c.id === "file-evidence");
+    const matches = (textPreview, extra = {}) => {
+      const trace = [{ type: "tool_call", tool: item.mcp.expectedTool, textPreview, ...extra }];
+      const graded = gradeCase(item, {
+        surface: "mcp",
+        trace,
+        workspaceDir,
+        initialSnapshot: new Map(),
+      });
+      return d3Observation(trace, graded, item.mcp).reportObtained;
+    };
+    assert.ok(matches('{"kind":"inspect_target","target":{"type":"file","file":"src/utils.ts"}}'));
+    assert.ok(matches(compact));
+    assert.ok(!matches(compact, { isError: true }));
+    assert.ok(!matches(compact, { blocked: true }));
+    assert.ok(!matches(compact, { tool: "analyze" }));
+    assert.ok(!matches([header, first].join("\n")));
+    assert.ok(!matches(compact.replace("src/utils.ts", "src/index.ts")));
+    assert.ok(!matches(compact.replace("src/utils.ts:5", "src/index.ts:5")));
+  }
+});
+
 test("First choice matches the reference operation even when the tool serves several tasks", () => {
   const first = (id, tool, args, version = "v4") => {
     const item = d3Cases(version).find((c) => c.id === id);
@@ -240,6 +270,31 @@ test("Runner metadata preserves exact Claude modelUsage keys and Codex session m
   );
   assert.deepEqual(codex.modelIds, ["gpt-test", "gpt-5.5-2026-01-01"]);
   assert.equal(codex.usage.input_tokens, 10);
+});
+
+test("Only the guarded D3 Fallow proxy gets noninteractive Codex approvals", () => {
+  const dir = makeTempDir("eval-d3-proxy-");
+  for (const d3 of [true, false]) {
+    const mcpServer = createMcpProxyConfig({
+      d3,
+      metaDir: dir,
+      workspaceDir: dir,
+      tracePath: join(dir, "calls"),
+      mcpBin: "test-mcp",
+    });
+    const args = buildCodexArgs({
+      surface: "mcp",
+      mcpServer,
+      workspaceDir: dir,
+      traceDir: dir,
+      lastMessageFile: join(dir, "out"),
+    });
+    assert.equal(args.includes('mcp_servers.fallow.default_tools_approval_mode="approve"'), d3);
+    assert.equal(mcpServer.env.FALLOW_EVAL_D3 === "1", d3);
+    assert.equal(Boolean(mcpBlockedReason("fix_apply", {}, d3)), d3);
+    assert.ok(mcpBlockedReason("feedback", { submit: true }, d3));
+    assert.equal(mcpBlockedReason("fix_preview", {}, d3), null);
+  }
 });
 
 const row = (id, calls = 1, errors = 0) => ({
@@ -342,7 +397,7 @@ test("An interrupted D3 batch fails the gate and preserves the completed batches
   }
 });
 
-test("Refusals remove both results and retries only for the matching task and trial", () => {
+test("Paired comparisons omit one-sided calls and retries but v4 retains its absolute totals", () => {
   const result = compareD3({
     v3: [row("a", 0), row("b", 5, 4), row("c", 0), { ...row("a"), trial: 2 }],
     v4: [row("a", 4, 3), row("b", 0), row("c", 0), { ...row("a"), trial: 2 }],
@@ -355,12 +410,16 @@ test("Refusals remove both results and retries only for the matching task and tr
     { id: "b", trial: 1 },
     { id: "c", trial: 1 },
   ]);
-  assert.equal(result.excludedPairs, 3);
-  assert.deepEqual(result.v3, result.v4);
-  assert.equal(result.v4.trials, 1);
-  assert.equal(result.v4.calls, 1);
-  assert.equal(result.v4.errors, 0);
-  assert.equal(result.v4.reportsObtained, 1);
+  assert.deepEqual(result.v3OnlyRefusals, [{ id: "a", trial: 1 }]);
+  assert.equal(result.excludedPairs, 2);
+  assert.deepEqual(result.paired.v3, result.paired.v4);
+  assert.equal(result.paired.v4.trials, 1);
+  assert.equal(result.paired.v4.calls, 1);
+  assert.equal(result.paired.v4.errors, 0);
+  assert.equal(result.v4.trials, 2);
+  assert.equal(result.v4.calls, 5);
+  assert.equal(result.v4.errors, 3);
+  assert.equal(result.v4.reportsObtained, 2);
   assert.equal(result.v4.rightToolFirstRate, 1);
   assert.equal(result.passed, false);
   assert.equal(compareD3({ v3: [row("a", 0)], v4: [row("a")] }).passed, false);
@@ -368,7 +427,24 @@ test("Refusals remove both results and retries only for the matching task and tr
   assert.throws(() => compareD3({ v3: [row("a")], v4: [row("a"), row("a")] }), /one result/u);
 });
 
-test("D28 checks the refusal balance and the union of excluded pairs for each runner", () => {
+test("A 3.x-only refusal cannot hide a v4 first-choice miss or mask a paired report loss", () => {
+  const result = compareD3({
+    v3: [row("a", 0), row("b")],
+    v4: [
+      { ...row("a", 2, 1), rightToolFirst: false },
+      { ...row("b"), reportObtained: false },
+    ],
+  });
+  assert.equal(result.excludedPairs, 0);
+  assert.equal(result.checks.excludedPairs, true);
+  assert.equal(result.v4.rightToolFirstRate, 0.5);
+  assert.equal(result.checks.rightToolFirst, false);
+  assert.equal(result.v4.errors, 1);
+  assert.equal(result.checks.errorRate, true);
+  assert.equal(result.checks.reportsObtained, false);
+});
+
+test("D28 counts v4-only and shared refusals once each per runner", () => {
   const run = (oldRefusals, newRefusals, trials = 3) => {
     const counts = new Map();
     return runD3(
@@ -398,15 +474,26 @@ test("D28 checks the refusal balance and the union of excluded pairs for each ru
   assert.equal(unbalanced.comparisons.codex.checks.refusalBalance, false);
   assert.equal(unbalanced.gatePassed, false);
   assert.match(formatD3Report(unbalanced), /Failed: refusalBalance/u);
-  const four = run([0, 1], [2, 3]);
+  const baseline = run([0, 1, 2, 3], []);
+  assert.equal(baseline.comparisons.codex.excludedPairs, 0);
+  assert.equal(baseline.comparisons.codex.v4.trials, 75);
+  assert.equal(baseline.comparisons.codex.paired.v4.trials, 71);
+  assert.equal(baseline.gatePassed, true);
+  assert.match(formatD3Report(baseline), /3.x-only refusals .*unused-files:1/u);
+  assert.match(
+    formatD3Report(baseline),
+    /read_only_hint = false on analyze, check_changed, find_dupes and check_health/u,
+  );
+  const four = run([0, 1, 2, 3], [2, 3, 4, 5]);
   assert.equal(four.comparisons.codex.checks.refusalBalance, true);
   assert.equal(four.comparisons.codex.checks.excludedPairs, false);
   assert.equal(four.gatePassed, false);
   assert.match(formatD3Report(four), /Failed: excludedPairs/u);
-  const three = run([0, 1], [1, 2]);
+  const three = run([0, 1, 2], [1, 2, 3]);
   assert.equal(three.comparisons.codex.excludedPairs, 3);
   assert.equal(three.comparisons.codex.maxExcludedPairs, 3);
   assert.equal(three.comparisons.codex.v4.trials, 72);
+  assert.equal(three.comparisons.codex.paired.v4.trials, 71);
   assert.equal(three.gatePassed, true);
 });
 
