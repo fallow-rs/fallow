@@ -505,29 +505,57 @@ pub fn append_workspace_diagnostics(root: &Path, additions: Vec<WorkspaceDiagnos
         && let Ok(mut map) = registry.lock()
     {
         let existing = map.entry(canonical).or_default();
-        let mut seen: FxHashSet<(String, String, String)> = existing
-            .iter()
-            .map(|d| {
-                (
-                    d.kind.id().to_owned(),
-                    dunce::canonicalize(&d.path)
-                        .unwrap_or_else(|_| d.path.clone())
-                        .display()
-                        .to_string(),
-                    d.message.clone(),
-                )
-            })
-            .collect();
-        for addition in additions {
-            let key = (
-                addition.kind.id().to_owned(),
-                dunce::canonicalize(&addition.path)
-                    .unwrap_or_else(|_| addition.path.clone())
-                    .display()
-                    .to_string(),
-                addition.message.clone(),
-            );
-            if seen.insert(key) {
+        let keep: Vec<bool> = {
+            let mut addition_counts: FxHashMap<(&str, &str), usize> =
+                FxHashMap::with_capacity_and_hasher(additions.len(), rustc_hash::FxBuildHasher);
+            for addition in &additions {
+                *addition_counts
+                    .entry((addition.kind.id(), addition.message.as_str()))
+                    .or_insert(0) += 1;
+            }
+            let mut existing_matches: FxHashSet<(&str, &str)> = FxHashSet::default();
+            let mut canonical_paths: FxHashMap<&Path, String> = FxHashMap::default();
+            let mut seen: FxHashSet<(&str, String, &str)> = FxHashSet::default();
+            for d in existing.iter() {
+                let pair = (d.kind.id(), d.message.as_str());
+                if addition_counts.contains_key(&pair) {
+                    existing_matches.insert(pair);
+                    let path_str = canonical_paths
+                        .entry(d.path.as_path())
+                        .or_insert_with(|| {
+                            dunce::canonicalize(&d.path)
+                                .unwrap_or_else(|_| d.path.clone())
+                                .display()
+                                .to_string()
+                        })
+                        .clone();
+                    seen.insert((pair.0, path_str, pair.1));
+                }
+            }
+            additions
+                .iter()
+                .map(|addition| {
+                    let pair = (addition.kind.id(), addition.message.as_str());
+                    if !existing_matches.contains(&pair)
+                        && addition_counts.get(&pair).copied().unwrap_or(0) == 1
+                    {
+                        return true;
+                    }
+                    let path_str = canonical_paths
+                        .entry(addition.path.as_path())
+                        .or_insert_with(|| {
+                            dunce::canonicalize(&addition.path)
+                                .unwrap_or_else(|_| addition.path.clone())
+                                .display()
+                                .to_string()
+                        })
+                        .clone();
+                    seen.insert((pair.0, path_str, pair.1))
+                })
+                .collect()
+        };
+        for (addition, keep) in additions.into_iter().zip(keep) {
+            if keep {
                 existing.push(addition);
             }
         }
