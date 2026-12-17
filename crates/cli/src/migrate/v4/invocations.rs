@@ -1111,7 +1111,7 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             }
         };
         match edits {
-            Ok(found) if found.is_empty() => {}
+            Ok(found) if found.is_empty() && !starts_command => {}
             Ok(_) if !starts_command => skipped.push(format!(
                 "`{invocation}` names fallow but does not start it. Check it by hand"
             )),

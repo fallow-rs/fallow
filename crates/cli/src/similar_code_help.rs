@@ -308,7 +308,6 @@ Options:
   -w, --workspace <WORKSPACE>             Scope output to selected workspaces
       --changed-workspaces <REF>          Scope output to workspaces touched since this git ref
       --max-file-size <MB>                Skip source files larger than this many megabytes
-      --explain                           Include metric and model interpretation metadata
       --threshold <0..1>                  Minimum cosine similarity retained
       --min-lines <N>                     Minimum source lines per extracted function
       --top <N>                           Cap displayed candidates after comparison

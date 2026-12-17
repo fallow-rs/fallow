@@ -415,13 +415,10 @@ fn dispatch_trace_dependency(
     target: trace_dependency::TraceDependencyTarget,
 ) -> ExitCode {
     trace_dependency::run_trace_dependency(&trace_dependency::TraceDependencyOptions {
-        root: dispatch.root,
         output: dispatch.output,
         json_style: dispatch.json_style,
         quiet: dispatch.quiet,
         resolve: &|| dispatch.resolve_run(),
-        workspace: dispatch.cli.workspace.as_deref(),
-        changed_workspaces: dispatch.cli.changed_workspaces.as_deref(),
         target,
     })
 }

@@ -473,6 +473,52 @@ const UPLOAD_DRY_RUN: &[&str] = &[
     "0123456789abcdef0123456789abcdef01234567",
 ];
 
+/// The test file contributes one function and is the only consumer of
+/// `helper`. Excluding it changes the inventory and the unused export count.
+#[test]
+#[cfg(feature = "coverage")]
+fn coverage_upload_counts_follow_production_overrides() {
+    let dir = project();
+    let root = canonical_root(&dir);
+    std::fs::write(
+        root.join("src/helper.ts"),
+        "export const helper = () => 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/complex.test.ts"),
+        "import { helper } from './helper';\nexport function check() { return helper(); }\n",
+    )
+    .unwrap();
+    for (command, label) in [
+        ("upload-inventory", "functions:"),
+        ("upload-static-findings", "findings:"),
+    ] {
+        let count = |flags: &[&str]| {
+            let mut args = with_args(UPLOAD_DRY_RUN, flags);
+            args[1] = command;
+            let output = run(&root, &args, &[]);
+            assert_eq!(output.code, 0, "{}", output.stderr);
+            output
+                .stdout
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(label))
+                .unwrap_or_else(|| panic!("{}", output.stdout))
+                .trim()
+                .parse::<usize>()
+                .unwrap()
+        };
+        let config = root.join(".fallowrc.json");
+        std::fs::write(&config, r#"{"production":false}"#).unwrap();
+        let all = count(&[]);
+        let production = count(&["--production"]);
+        assert_ne!(all, production, "{command}");
+        std::fs::write(&config, r#"{"production":true}"#).unwrap();
+        assert_eq!(count(&[]), production, "{command}");
+        assert_eq!(count(&["--no-production"]), all, "{command}");
+    }
+}
+
 /// A coverage upload names an explicit config that does not load once, with
 /// the cause of the parser.
 #[test]

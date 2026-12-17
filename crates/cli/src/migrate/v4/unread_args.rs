@@ -15,14 +15,39 @@ fn name(token: Token<'_>) -> &str {
 pub(super) fn target(tokens: &[Token<'_>]) -> Option<Target> {
     let index = first_word(tokens)?;
     let command = word(tokens[index]);
-    let command = if command == "project" {
-        let child = first_word(&tokens[index + 1..])?;
-        if word(tokens[index + 1 + child]) != "info" {
-            return None;
+    let tail = &tokens[index + 1..];
+    let child = first_word(tail).map(|pos| (pos, word(tail[pos])));
+    let path;
+    let command = match (command, child) {
+        (
+            "project" | "config" | "setup" | "coverage" | "schema" | "impact" | "rule-pack",
+            Some((pos, name)),
+        )
+        | ("security", Some((pos, name @ ("blind-spots" | "survivors"))))
+        | (
+            "similar-code",
+            Some((pos, name @ ("status" | "setup" | "inspect" | "review" | "cache"))),
+        )
+        | (
+            "mutation",
+            Some((
+                pos,
+                name @ ("inspect" | "tasks" | "claims" | "laws" | "export" | "test-run"
+                | "verify-tests"),
+            )),
+        ) => {
+            path = format!("{command} {name}");
+            let rest = &tail[pos + 1..];
+            if matches!(
+                path.as_str(),
+                "project impact" | "config cache" | "config rule-pack"
+            ) && let Some(next) = first_word(rest)
+            {
+                return Target::from_command(&format!("{path} {}", word(rest[next])), |_| false);
+            }
+            path.as_str()
         }
-        "project info"
-    } else {
-        command
+        _ => command,
     };
     Target::from_command(command, |flag| tokens.iter().any(|&t| name(t) == flag))
 }
@@ -36,7 +61,15 @@ pub(super) fn dynamic_mode(args: &[Token<'_>]) -> bool {
             command,
             "inspect" | "list" | "security" | "dupes" | "duplication"
         ) || command.contains('$')
-            || target(args).is_some()
+            || matches!(
+                target(args),
+                Some(
+                    Target::ImpactClosure
+                        | Target::Info
+                        | Target::EntryWeight
+                        | Target::AffectedTests
+                )
+            )
     })
 }
 
@@ -50,6 +83,11 @@ pub(super) fn check(
     };
     let words = tokens.iter().copied().map(word).collect::<Vec<_>>();
     let mut notices = Vec::new();
+    for option in &words {
+        if target.classify(option, false) == Some(Migration::Applied) {
+            notices.push(format!("Version 3 ignores {option} on this command. Version 4 applies it. Remove the option to keep the version 3 result."));
+        }
+    }
     for removal in removals(target, &words)? {
         let start = tokens[removal.first].start;
         let start = if removal.keep.is_empty() {
@@ -106,6 +144,14 @@ pub fn removals<'a>(target: Target, words: &[&'a str]) -> Result<Vec<Removal<'a>
     let mut result = Vec::new();
     let mut args = words.iter().copied().enumerate().peekable();
     while let Some((first, word)) = args.next() {
+        if matches!(
+            word,
+            "--task" | "--command" | "--expected" | "--actual" | "--agent"
+        ) && words.contains(&"feedback")
+        {
+            args.next();
+            continue;
+        }
         let flag = word.split('=').next().unwrap_or_default();
         let short = flag.strip_prefix('-').map(|s| s.trim_start_matches('q'));
         let workspace = short.is_some_and(|s| s.starts_with('w'));
@@ -115,8 +161,8 @@ pub fn removals<'a>(target: Target, words: &[&'a str]) -> Result<Vec<Removal<'a>
             canonical(flag)
         };
         let keep = match target.classify(option, growth_gate) {
-            None | Some(Migration::Unavailable) => continue,
-            Some(Migration::Manual(note)) => return Err(note.into()),
+            None | Some(Migration::Unavailable | Migration::Applied) => continue,
+            Some(Migration::Manual(note)) => return Err(format!("{flag}: {note}")),
             Some(Migration::SplitGate) => return Err(
                 "Split the command into the trace and a separate `fallow dead-code` gate run. Version 4 rejects --fail-on-baseline-growth with --impact-closure.".into(),
             ),
@@ -151,6 +197,49 @@ mod tests {
     use super::super::rewrite_command;
 
     #[test]
+    fn newly_effective_options_stay_in_place_with_a_notice() {
+        for line in [
+            "fallow trace file.ts:name --production",
+            "fallow --no-production trace --path a.ts b.ts",
+            "fallow trace error stack.txt --production",
+            "fallow coverage analyze --no-production",
+            "fallow config rule-pack test --production",
+            "fallow config plugins --production",
+            "fallow mutation --no-production --plan",
+            "fallow mutation test-run --production -- npm test",
+            "fallow mutation verify-tests --no-production",
+        ] {
+            let result = rewrite_command(line);
+            assert_eq!(result.text, None, "{line}");
+            assert!(result.skipped.is_empty());
+            assert_eq!(result.notices.len(), 1);
+            assert!(result.notices[0].contains("Version 4 applies it"));
+        }
+        for line in [
+            "fallow plugin-check --production",
+            "fallow rule-pack test --no-production",
+        ] {
+            let result = rewrite_command(line);
+            assert_eq!(result.notices.len(), 1);
+            assert!(result.notices[0].contains("Version 4 applies it"));
+            assert!(result.text.unwrap().ends_with("production"));
+        }
+        let result = rewrite_command("fallow --production trace-error stack.txt --workspace a");
+        assert_eq!(
+            result.text.as_deref(),
+            Some("fallow --production trace error stack.txt")
+        );
+        assert_eq!(result.notices.len(), 2);
+        for line in [
+            "fallow trace --dependency foo --production",
+            "fallow coverage analyze --production",
+            "fallow trace file.ts:name -- --production",
+        ] {
+            assert!(rewrite_command(line).notices.is_empty(), "{line}");
+        }
+    }
+
+    #[test]
     fn remove_only_unused_options_and_keep_their_neighbors() {
         for (old, new, count) in [
             ("--base main list -wapp --files", "project info --files", 2),
@@ -174,6 +263,22 @@ mod tests {
                 "security -- --type-aware",
                 1,
             ),
+            (
+                "trace --dependency dep --workspace app --changed-workspaces HEAD",
+                "trace --dependency dep",
+                2,
+            ),
+            (
+                "config --resolved --type-aware-require complete --workspace a",
+                "config show --resolved --type-aware-require complete",
+                1,
+            ),
+            ("decision-surface --explain", "audit --decisions", 1),
+            (
+                "feedback --command '--production' --dry-run --explain",
+                "feedback --command '--production' --dry-run",
+                1,
+            ),
             ("dupes --type-aware-require=complete", "duplication", 1),
             (
                 "inspect --file a --format json --summary",
@@ -181,6 +286,16 @@ mod tests {
                 1,
             ),
             ("list --summary", "project info", 1),
+            (
+                "list --boundaries --production --explain",
+                "project boundaries --production",
+                1,
+            ),
+            (
+                "--no-production list --boundaries --workspace a",
+                "--no-production project boundaries",
+                1,
+            ),
             (
                 "list --format github-annotations --report-path-prefix app",
                 "project info --format github-annotations",
@@ -201,6 +316,46 @@ mod tests {
             assert_eq!(result.text, Some(format!("fallow {new}")), "{old}");
             assert_eq!(result.notices.len(), count, "{old}");
             assert_eq!(rewrite_command(&format!("fallow {new}")).text, None);
+        }
+    }
+
+    #[test]
+    fn focused_reports_keep_only_the_options_they_read() {
+        for (old, new, count) in [
+            (
+                "check --trace=src.ts:x --workspace a --explain",
+                "dead-code --trace=src.ts:x --explain",
+                1,
+            ),
+            (
+                "--base main dead-code --trace-file src.ts --no-type-aware",
+                "dead-code --trace-file src.ts",
+                2,
+            ),
+            (
+                "dead-code --trace-dependency dep -w b",
+                "dead-code --trace-dependency dep",
+                1,
+            ),
+            (
+                "dead-code --symbol-impact src.ts:x --type-aware --diff-file patch",
+                "dead-code --symbol-impact src.ts:x --type-aware",
+                1,
+            ),
+            (
+                "dupes --trace src.ts:3 --diff-file patch --no-package-baselines",
+                "duplication --trace src.ts:3 --no-package-baselines",
+                1,
+            ),
+            (
+                "audit --walkthrough-file guide.json --explain",
+                "audit --walkthrough-file guide.json",
+                1,
+            ),
+        ] {
+            let result = rewrite_command(&format!("fallow {old}"));
+            assert_eq!(result.text, Some(format!("fallow {new}")), "{old}");
+            assert_eq!(result.notices.len(), count, "{old}");
         }
     }
 

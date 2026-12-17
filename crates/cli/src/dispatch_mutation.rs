@@ -6,7 +6,7 @@ use crate::similar_code_cli::SimilarCodeCliInputFlags;
 use std::process::ExitCode;
 
 use crate::cli_args::Command;
-use crate::{DispatchContext, error, mutation_cli, similar_code_cli};
+use crate::{DispatchContext, mutation_cli, similar_code_cli};
 
 /// Run `fallow mutation`.
 pub(super) fn dispatch_mutation_command(
@@ -14,28 +14,15 @@ pub(super) fn dispatch_mutation_command(
     subcommand: Option<mutation_cli::MutationSubcommand>,
     args: mutation_cli::MutationArgs,
 ) -> ExitCode {
-    let cli = dispatch.cli;
-    let workspace_flag = if cli.workspace.is_some() {
-        Some("--workspace")
-    } else if cli.changed_workspaces.is_some() {
-        Some("--changed-workspaces")
-    } else {
-        None
-    };
-    if let Some(flag) = workspace_flag {
-        return error::emit_input_error_with_style(
-            &format!(
-                "{flag} does not narrow `fallow mutation` yet; pass the workspace directory as a path, for example `fallow mutation packages/app`"
-            ),
-            dispatch.output,
-            dispatch.json_style,
-        );
-    }
     #[cfg(not(feature = "mutation"))]
     let extension = match mutation_cli::installed() {
         Ok(extension) => extension,
         Err(error) => {
-            return error::emit_programmatic_error(&error, dispatch.output, dispatch.json_style);
+            return crate::error::emit_programmatic_error(
+                &error,
+                dispatch.output,
+                dispatch.json_style,
+            );
         }
     };
     let (config, production) = if matches!(

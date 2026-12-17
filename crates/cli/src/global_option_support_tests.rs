@@ -712,7 +712,8 @@ fn decision_report_preserves_the_standalone_options() {
         );
     }
     for row in GLOBAL_OPTION_SUPPORT {
-        let expected = matches!(row.option, "--report-only" | "--type-aware-project")
+        let expected = modes::analysis_option(row.option)
+            || matches!(row.option, "--report-only" | "--type-aware-project")
             || !matches!(row.default, Support::Rejected { .. });
         assert_eq!(
             paths::decision_option(row.option),
@@ -774,6 +775,21 @@ fn migration_matches_shared_option_rejections_in_every_report_mode() {
     for (command, mode) in [
         ("security", ""),
         ("duplication", ""),
+        ("duplication", "--trace file.ts:3"),
+        ("audit", "--decisions"),
+        ("audit", "--brief"),
+        ("audit", "--walkthrough"),
+        ("audit", "--walkthrough-file judgments.json"),
+        ("audit", "--walkthrough-guide"),
+        ("dead-code", "--trace file.ts:symbol"),
+        ("dead-code", "--trace-file file.ts"),
+        ("dead-code", "--trace-dependency dep"),
+        ("dead-code", "--symbol-impact file.ts:symbol"),
+        ("trace", "--path a.ts b.ts"),
+        ("trace", "--dependency react"),
+        ("trace", "src/index.ts:main"),
+        ("config show", "--resolved"),
+        ("config show", ""),
         ("project info", ""),
         ("project info", "--entry-weight"),
         ("project info", "--affected-tests"),
@@ -791,21 +807,8 @@ fn migration_matches_shared_option_rejections_in_every_report_mode() {
         let matches = Cli::command().try_get_matches_from(args).unwrap();
         let (_, leaf) = command_path(&matches);
         for row in GLOBAL_OPTION_SUPPORT {
-            if target == Target::Duplication
-                && !matches!(
-                    row.option,
-                    "--production"
-                        | "--no-production"
-                        | "--changed-since"
-                        | "--diff-file"
-                        | "--workspace"
-                        | "--changed-workspaces"
-                        | "--explain"
-                        | "--no-package-baselines"
-                        | "--type-aware"
-                        | "--no-type-aware"
-                        | "--type-aware-require"
-                )
+            if matches!(target, Target::Duplication | Target::Scope(_))
+                && !modes::analysis_option(row.option)
             {
                 continue;
             }
@@ -818,8 +821,11 @@ fn migration_matches_shared_option_rejections_in_every_report_mode() {
                 row.option
             );
             for growth_gate in [false, true] {
+                let action = target.classify(row.option, growth_gate);
                 assert_eq!(
-                    target.classify(row.option, growth_gate).is_some(),
+                    action.is_some_and(
+                        |action| action != crate::migrate::v4::unread::Migration::Applied
+                    ),
                     rejected,
                     "{command} {mode} {}, growth gate {growth_gate}",
                     row.option
@@ -830,8 +836,65 @@ fn migration_matches_shared_option_rejections_in_every_report_mode() {
 }
 
 #[test]
+fn migration_matches_analysis_option_rejections_on_every_command() {
+    use crate::migrate::v4::unread::Target;
+
+    fn visit(cmd: &clap::Command, path: &str) {
+        // Group commands require a child. Inspect and the default trace
+        // and config views have their own mode checks above.
+        if !cmd.is_subcommand_required_set()
+            && !matches!(path, "inspect" | "trace" | "config show" | "project info")
+        {
+            let target = Target::from_command(path, |_| false)
+                .unwrap_or_else(|| panic!("missing migration for {path}"));
+            for row in GLOBAL_OPTION_SUPPORT
+                .iter()
+                .filter(|row| modes::analysis_option(row.option))
+            {
+                let rejected = matches!(row.support_for(path), Support::Rejected { .. });
+                let action = target.classify(row.option, false);
+                assert_eq!(
+                    action.is_some_and(
+                        |action| action != crate::migrate::v4::unread::Migration::Applied
+                    ),
+                    rejected,
+                    "{path} {}",
+                    row.option
+                );
+            }
+        }
+        for child in cmd
+            .get_subcommands()
+            .filter(|child| child.get_name() != "help")
+        {
+            let name = child.get_name();
+            let next = if path == BARE_RUN {
+                name.to_owned()
+            } else {
+                format!("{path} {name}")
+            };
+            visit(child, &next);
+        }
+    }
+
+    let mut root = Cli::command();
+    root.build();
+    visit(&root, BARE_RUN);
+}
+
+#[test]
 fn mode_checks_use_explicit_values_even_before_the_command() {
     for (args, command, option) in [
+        (
+            "--production similar-code status",
+            "similar-code status",
+            "--production",
+        ),
+        (
+            "security blind-spots --no-production",
+            "security blind-spots",
+            "--no-production",
+        ),
         ("--base main project info", "project info", "--base"),
         (
             "--workspace pkg project info --entry-weight",

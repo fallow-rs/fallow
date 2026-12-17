@@ -13,7 +13,19 @@ fn can_rewrite(
 ) -> bool {
     let mut words = value.split_whitespace().take_while(|word| *word != "--");
     let summary = words.clone().any(|word| word == "--summary");
-    let targeted = matches!(selected, Some("security" | "dupes" | "duplication"));
+    let targeted = matches!(
+        selected,
+        Some(
+            "dead-code"
+                | "check"
+                | "security"
+                | "dupes"
+                | "duplication"
+                | "health"
+                | "audit"
+                | "fix"
+        )
+    );
     let dynamic = dynamic_value(value);
     if !unknown && !dynamic {
         return summary || targeted;
@@ -21,17 +33,28 @@ fn can_rewrite(
     if summary {
         notes.push((line, invocations::SUMMARY_NOTE.to_owned()));
     }
-    let semantic = words.any(|word| {
+    let affected = words.any(|word| {
         matches!(
             word.split('=').next(),
-            Some("--type-aware" | "--no-type-aware" | "--type-aware-require")
+            Some(
+                "--trace"
+                    | "--trace-file"
+                    | "--trace-dependency"
+                    | "--symbol-impact"
+                    | "--impact-closure"
+                    | "--type-aware"
+                    | "--no-type-aware"
+                    | "--type-aware-require"
+                    | "--no-package-baselines"
+                    | "--explain"
+            )
         )
     });
-    if semantic || (dynamic && (unknown || targeted)) {
+    if affected || (dynamic && (unknown || targeted)) {
         notes.push((
             line,
             format!(
-                "Check {args} by hand. Remove type-aware options for security and duplication only."
+                "Check {args} by hand. Check which analysis options the selected command reads."
             ),
         ));
     }
@@ -102,6 +125,34 @@ mod tests {
                     Some("--explain"),
                 ),
                 ("duplication", "--no-type-aware", false, Some("")),
+                (
+                    "dead-code",
+                    "--trace-dependency react --workspace a",
+                    false,
+                    Some("--trace-dependency react"),
+                ),
+                (
+                    "duplication",
+                    "--trace a.ts:1 --explain",
+                    false,
+                    Some("--trace a.ts:1"),
+                ),
+                (
+                    "audit",
+                    "--walkthrough --explain",
+                    false,
+                    Some("--walkthrough"),
+                ),
+                ("dead-code", "--trace-file a.ts --workspace a", true, None),
+                (
+                    "audit",
+                    "--no-package-baselines --type-aware",
+                    false,
+                    Some("--type-aware"),
+                ),
+                ("health", "--no-package-baselines", false, Some("")),
+                ("fix", "--explain --dry-run", false, Some("--dry-run")),
+                ("$COMMAND", "--no-package-baselines", false, None),
                 ("$COMMAND", "--type-aware", false, None),
                 ("security", "--type-aware-require $LEVEL", false, None),
                 ("security", "--no-type-aware", true, None),

@@ -490,7 +490,12 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
                 });
             }
         }
-        if let Err(reason) = filter_replacement(view.new, &mut words) {
+        let command = if view.new == "project impact" && child.as_deref() == Some("statusline") {
+            "project impact statusline"
+        } else {
+            view.new
+        };
+        if let Err(reason) = filter_replacement(command, &mut words) {
             let target = replacement(&format!("`fallow {}`", view.new));
             return Some(format!("{target} {reason}"));
         }
@@ -848,11 +853,16 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
         &matches,
         fmt.output,
         match cli.command.as_ref() {
-            Some(Command::Extension(args))
-                if args.first().is_some_and(|arg| arg == "coverage")
-                    && args.get(1).is_some_and(|arg| arg == "analyze") =>
-            {
-                Some("coverage analyze")
+            Some(Command::Extension(args)) if args.first().is_some_and(|arg| arg == "coverage") => {
+                Some(match args.get(1).and_then(|arg| arg.to_str()) {
+                    Some("analyze") => "coverage analyze",
+                    Some("setup") => "coverage setup",
+                    Some("upload-inventory") => "coverage upload-inventory",
+                    Some("upload-static-findings") => "coverage upload-static-findings",
+                    Some("review-packet") => "coverage review-packet",
+                    Some("deployment-changes") => "coverage deployment-changes",
+                    _ => "coverage",
+                })
             }
             other => crate::ext_dispatch::command_name(other),
         },

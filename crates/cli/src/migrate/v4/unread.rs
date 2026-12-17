@@ -1,8 +1,12 @@
 //! Global options that stop working in v4. Both CLI versions use this list
 //! when rewriting scripts, including options before the command name.
 
+#[path = "unread_scope.rs"]
+mod scope;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    Scope(scope::Report),
     Security,
     Duplication,
     Info,
@@ -13,9 +17,11 @@ pub enum Target {
     ImpactClosure,
 }
 
-/// How to handle an option that version 4 rejects on this report.
+/// How to migrate an option whose behavior changes on this report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Migration {
+    /// Version 4 applies an option that version 3 ignored.
+    Applied,
     /// Version 3 accepted the option without using it.
     Remove,
     /// Version 3 already refused this option.
@@ -30,17 +36,22 @@ pub enum Migration {
 
 impl Target {
     pub fn from_command(command: &str, has: impl Fn(&str) -> bool) -> Option<Self> {
+        // Replacement hints can supply a mode as part of the command path.
+        let (command, mode) = command.split_once(" --").unwrap_or((command, ""));
+        let has = |flag: &str| flag.strip_prefix("--") == Some(mode) || has(flag);
         match command {
             "security" => Some(Self::Security),
-            "duplication" | "dupes" => Some(Self::Duplication),
-            "list" if has("--boundaries") || has("--workspaces") => None,
+            "duplication" | "dupes" if !has("--trace") => Some(Self::Duplication),
+            "list" if has("--boundaries") || has("--workspaces") => {
+                scope::Report::from_command(command, has).map(Self::Scope)
+            }
             "list" | "project info" if has("--entry-weight") => Some(Self::EntryWeight),
             "list" | "project info" if has("--affected-tests") => Some(Self::AffectedTests),
             "list" | "project info" => Some(Self::Info),
             "inspect" if has("--symbol") => Some(Self::InspectSymbol),
             "inspect" if has("--file") => Some(Self::InspectFile),
             "dead-code" | "check" if has("--impact-closure") => Some(Self::ImpactClosure),
-            _ => None,
+            _ => scope::Report::from_command(command, has).map(Self::Scope),
         }
     }
 
@@ -49,6 +60,7 @@ impl Target {
         use Migration::{Manual, QuietTrace, SplitGate};
         use Target::{AffectedTests, ImpactClosure};
         match (self, option) {
+            (Self::Scope(report), _) => report.classify(option),
             (ImpactClosure, "--baseline" | "--baseline-base" | "--changed-since")
                 if growth_gate =>
             {

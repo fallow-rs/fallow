@@ -46,6 +46,21 @@ const NOT_RUNNABLE: &[(&str, &str)] = &[
         "similar-code",
         "needs the similar-code companion binary, which the test build does not have",
     ),
+    (
+        "coverage setup",
+        "prints setup instructions without loading the project config",
+    ),
+    ("coverage review-packet", "requires a Cloud API key"),
+    ("coverage deployment-changes", "requires a Cloud API key"),
+    ("mutation inspect", "requires a saved mutation report"),
+    ("mutation tasks", "requires a saved mutation report"),
+    ("mutation export", "requires a saved mutation report"),
+    ("mutation claims", "requires a claims artifact"),
+    ("mutation laws", "requires a laws artifact"),
+    (
+        "mutation verify-tests",
+        "requires a test runner and a changed test",
+    ),
     #[cfg(not(feature = "coverage"))]
     ("cloud", "the CLI lacks the `coverage` feature"),
     #[cfg(not(feature = "viz"))]
@@ -53,6 +68,10 @@ const NOT_RUNNABLE: &[(&str, &str)] = &[
     #[cfg(not(unix))]
     ("watch", "the test stops `watch` with SIGTERM"),
 ];
+
+fn skip_command(command: &str) -> bool {
+    command.starts_with("similar-code ") || NOT_RUNNABLE.iter().any(|(name, _)| *name == command)
+}
 
 /// The longest time that the test waits for a command.
 const FILE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -178,6 +197,32 @@ fn save_health_baseline(project: &Path, baseline: &Path, type_aware: bool) {
     );
 }
 
+fn trace_error_args(scratch: &Path) -> Vec<String> {
+    let stack = scratch.join("stack.txt");
+    std::fs::write(&stack, "Error: example\n    at main (src/index.ts:1:1)\n").unwrap();
+    vec![
+        "trace".into(),
+        "error".into(),
+        stack.to_str().unwrap().to_owned(),
+    ]
+}
+
+fn survivor_args(scratch: &Path) -> Vec<String> {
+    let candidates = scratch.join("candidates.json");
+    let verdicts = scratch.join("verdicts.json");
+    std::fs::write(&candidates, r#"{"kind":"security","security_findings":[]}"#)
+        .expect("write candidates");
+    std::fs::write(&verdicts, "[]").expect("write verdicts");
+    vec![
+        "security".into(),
+        "survivors".into(),
+        "--candidates".into(),
+        candidates.to_str().unwrap().to_owned(),
+        "--verdicts".into(),
+        verdicts.to_str().unwrap().to_owned(),
+    ]
+}
+
 /// The arguments that run `command` on `project` without interaction, or
 /// `None` for a command that the test does not know. `scratch` holds the
 /// input files, outside the project.
@@ -202,24 +247,12 @@ fn command_args(
         | "project workspaces"
         | "project suppressions"
         | "config plugins"
+        | "config rule-pack list"
+        | "config rule-pack schema"
         | "config show"
         | "doctor" => command.split_whitespace().map(str::to_owned).collect(),
         "security blind-spots" => vec!["security".into(), "blind-spots".into()],
-        "security survivors" => {
-            let candidates = scratch.join("candidates.json");
-            let verdicts = scratch.join("verdicts.json");
-            std::fs::write(&candidates, r#"{"kind":"security","security_findings":[]}"#)
-                .expect("write candidates");
-            std::fs::write(&verdicts, "[]").expect("write verdicts");
-            vec![
-                "security".into(),
-                "survivors".into(),
-                "--candidates".into(),
-                path(&candidates),
-                "--verdicts".into(),
-                path(&verdicts),
-            ]
-        }
+        "security survivors" => survivor_args(scratch),
         "audit" => {
             // A changed file, so the audit runs its analyses.
             let index = project.join("src/index.ts");
@@ -229,6 +262,12 @@ fn command_args(
             vec![command.into(), "--base".into(), "HEAD".into()]
         }
         "setup type-aware" => vec!["setup".into(), "type-aware".into(), "status".into()],
+        "coverage upload-inventory" | "coverage upload-static-findings" => command
+            .split_whitespace()
+            .chain(["--project-id", "acme/app", "--dry-run", "--allow-dirty"])
+            .map(str::to_owned)
+            .collect(),
+        "trace error" => trace_error_args(scratch),
         "guard" => vec!["guard".into(), "src/index.ts".into()],
         "config baselines" => {
             let baseline = scratch.join("health-baseline.json");
@@ -296,10 +335,8 @@ fn command_args(
         }
         "cloud" => vec!["cloud".into(), "logout".into()],
         "coverage" => vec!["coverage".into(), "analyze".into()],
-        "config rule-pack" | "config rule-pack list" => {
-            vec!["config".into(), "rule-pack".into(), "list".into()]
-        }
-        "config rule-pack schema" => vec!["config".into(), "rule-pack".into(), "schema".into()],
+        "config rule-pack" => vec!["config".into(), "rule-pack".into(), "list".into()],
+        "config rule-pack test" => rule_pack_test_args(project),
         "viz" => vec![
             "viz".into(),
             "--no-open".into(),
@@ -323,6 +360,21 @@ fn command_args(
         _ => return None,
     };
     Some(args)
+}
+
+fn rule_pack_test_args(project: &Path) -> Vec<String> {
+    let pack = "team-policy.jsonc";
+    std::fs::copy(
+        crate::common::fixture_path("rule-packs/packs").join(pack),
+        project.join(pack),
+    )
+    .expect("copy rule pack into the project");
+    vec![
+        "config".into(),
+        "rule-pack".into(),
+        "test".into(),
+        pack.into(),
+    ]
 }
 
 /// Run fallow in `project` and return its stdout.
@@ -683,7 +735,7 @@ fn each_supported_file_option_writes_its_file() {
     );
     let tasks: Vec<_> = pairs
         .iter()
-        .filter(|pair| !NOT_RUNNABLE.iter().any(|(name, _)| name == &pair.command))
+        .filter(|pair| !skip_command(&pair.command))
         .flat_map(|pair| {
             let formats: Vec<Option<&str>> = pair.formats.as_ref().map_or_else(
                 || vec![None],
@@ -858,7 +910,7 @@ fn each_supported_read_option_reads_its_path() {
         .flat_map(|case| {
             supported_pairs_for(&[case.option])
                 .into_iter()
-                .filter(|pair| !NOT_RUNNABLE.iter().any(|(name, _)| name == &pair.command))
+                .filter(|pair| !skip_command(&pair.command))
                 .map(move |pair| (case, pair))
         })
         .collect();
@@ -951,4 +1003,32 @@ fn viz_rejects_output_file_and_writes_no_file() {
     );
     assert!(!project.path().join("out.html").exists());
     assert!(!project.path().join("fallow-viz.html").exists());
+}
+
+#[test]
+fn rejected_scope_cannot_overwrite_a_map() {
+    let project = copy_fixture("basic-project");
+    let map = project.path().join("map.html");
+    std::fs::write(&map, "original").unwrap();
+    let mut cmd = Command::new(fallow_bin());
+    scrub_analysis_env(&mut cmd);
+    let output = cmd
+        .current_dir(project.path())
+        .args([
+            "--workspace",
+            "app",
+            "viz",
+            "--no-open",
+            "--out",
+            "map.html",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("viz") && stderr.contains("--workspace"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read_to_string(map).unwrap(), "original");
 }
