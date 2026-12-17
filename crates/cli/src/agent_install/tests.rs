@@ -1080,6 +1080,9 @@ fn grok_hooks_preserve_other_tools() {
 fn grok_hooks_run_from_the_user_config_directory() {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
+    // User installs follow dotfiles linked outside the home directory.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path(), home.path().join(".cursor")).unwrap();
     let mut user = ctx(dir.path(), Mode::Install);
     user.flags = user.flags.with(CtxFlags::USER);
     user.home = Some(home.path().to_path_buf());

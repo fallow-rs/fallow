@@ -25,8 +25,8 @@ pub use options::{HookAgentArg, SetupHooksFlags, SetupHooksOptions};
 
 #[path = "setup_hooks_status.rs"]
 mod status;
-use status::HookInspection;
-pub use status::{HookSurfaceStatus, HooksStatusReport};
+use status::{HookInspection, script_status};
+pub use status::{HookSurfaceStatus, HooksStatusReport, grok_status};
 
 #[path = "setup_hooks_render.rs"]
 mod render;
@@ -282,15 +282,6 @@ fn codex_gate_status(root: &Path) -> (HookSurfaceStatus, bool) {
     )
 }
 
-pub fn grok_status(root: &Path, user: bool) -> HookSurfaceStatus {
-    let dir = root.join(GROK_GATE_DIR);
-    let managed = read_in_root(root, &dir.join("hooks.json"))
-        .ok()
-        .flatten()
-        .is_some_and(|raw| grok::installed(&raw, user));
-    script_status(root, &dir.join("hooks/fallow-gate.sh"), managed)
-}
-
 /// Status of a script-backed PreToolUse gate: a handler in the harness hook
 /// config plus the generated gate script.
 fn gate_hook_status(
@@ -306,24 +297,14 @@ fn gate_hook_status(
             raw.contains(&serde_json::to_string(expected_handler).unwrap_or_default())
         });
     (
-        script_status(root, script_path, settings_has_handler),
+        script_status(
+            root,
+            script_path,
+            settings_has_handler,
+            read_in_root(root, script_path).ok().flatten().as_deref(),
+        ),
         handler_stale,
     )
-}
-
-fn script_status(root: &Path, script_path: &Path, settings_has_handler: bool) -> HookSurfaceStatus {
-    let script = read_in_root(root, script_path).ok().flatten();
-    let script_managed = script
-        .as_deref()
-        .is_some_and(|text| text.contains(HOOK_SCRIPT_MARKER));
-    HookSurfaceStatus {
-        installed: settings_has_handler && script_managed,
-        managed_block_present: settings_has_handler,
-        user_edited: script.is_some() && !script_managed,
-        path: display_rel(root, script_path),
-        script_version: script.as_deref().and_then(extract_installer_version),
-        min_version_floor: script.as_deref().and_then(extract_min_version_floor),
-    }
 }
 
 fn codex_hook_status(root: &Path) -> HookSurfaceStatus {
