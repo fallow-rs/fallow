@@ -927,12 +927,16 @@ fn each_supported_read_option_reads_its_path() {
         let scratch = tempfile::tempdir().expect("scratch dir");
         let home = scratch.path().join("home");
         std::fs::create_dir_all(&home).expect("home dir");
-        let Some(args) = command_args(command, project.path(), scratch.path(), case.sidecar) else {
+        let Some(mut args) = command_args(command, project.path(), scratch.path(), case.sidecar)
+        else {
             return vec![format!(
                 "{command} {}: the table marks the pair as supported, but the test has no command line for {command}",
                 case.option
             )];
         };
+        if command == "config show" && case.option == "--type-aware-project" {
+            args.push("--resolved".into());
+        }
         match check_missing_path(&args, case, project.path(), &home) {
             FileCheck::Pass => Vec::new(),
             FileCheck::Problem(problem) => vec![format!(
