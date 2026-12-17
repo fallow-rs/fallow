@@ -99,7 +99,7 @@ Run `fallow schema` for the machine-readable list of commands, flags, output for
 - **Finishes in seconds on large monorepos.** Scans the 20,558-file Next.js monorepo in 2.95s. Measured on fallow 2.100.0; see [BENCHMARKS.md](BENCHMARKS.md) and [CodSpeed](https://app.codspeed.io/fallow-rs/fallow). Needs no `tsc` pass and no Node.js runtime for static checks.
 - **Zero config for real stacks.** Over 150 built-in [framework plugins](https://fallow.tools/docs/frameworks/built-in/) understand Next.js, Vite, Nuxt, Astro, SvelteKit, Angular, Vitest, and workspaces in npm, yarn, and pnpm out of the box (`--workspace <name>` scopes one package).
 - **Safe to add to legacy codebases on day one.** `fallow audit` fails only on problems introduced by the current branch. Full runs accept baseline files so older debt does not block merges.
-- **Made for both humans and coding agents.** Deterministic findings, stable fingerprints, typed JSON (`--format json`), documented exit codes, a published [output schema](docs/output-schema.json), and one-command setup (`fallow agent install`) for Claude Code, Codex, and Cursor.
+- **Made for both humans and coding agents.** Deterministic findings, stable fingerprints, typed JSON (`--format json`), documented exit codes, a published [output schema](docs/output-schema.json), and one-command setup (`fallow agent install`) for Claude Code, Codex, Grok Build (formerly Cursor), OpenCode, Gemini CLI, and GitHub Copilot.
 - **Runs locally.** Nothing leaves your machine or CI runner. Static checks use no AI (only the opt-in `similar-code` command downloads a pinned local model). Telemetry is opt-in ([what fallow collects](docs/telemetry.md)).
 
 ## In your terminal
@@ -173,7 +173,7 @@ GitLab CI:
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/fallow-rs/fallow/v3.58.0/ci/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/fallow-rs/fallow/v3.59.0/ci/gitlab-ci.yml'
 
 fallow:
   extends: .fallow
@@ -227,7 +227,7 @@ npx fallow agent install --dry-run   # show the plan
 npx fallow agent install             # apply it
 ```
 
-`fallow agent install` sets up the agents that it detects (Claude Code, Codex, and Cursor) in one pass. It writes an `AGENTS.md` guide, installs the `fallow` and `fallow-setup` skills, registers the MCP server, and adds a gate on `git commit` and `git push`. Run `npx fallow agent status` to see these changes. Run `npx fallow agent uninstall` to remove them.
+`fallow agent install` sets up the agents that it detects (Claude Code, Codex, Grok Build, OpenCode, Gemini CLI, and GitHub Copilot) in one pass. It writes an `AGENTS.md` guide (plus `CLAUDE.md` and `GEMINI.md` imports when applicable), installs the `fallow` and `fallow-setup` skills, registers the MCP server, and adds a gate on `git commit` and `git push` where supported. Run `npx fallow agent status` to see these changes. Run `npx fallow agent uninstall` to remove them.
 
 To register only the [MCP server](https://fallow.tools/docs/integrations/mcp/):
 
@@ -271,8 +271,20 @@ Thank you to everyone who contributes code, bug reports and ideas.
   <img src="https://raw.githubusercontent.com/fallow-rs/fallow/badges/contributors.png" alt="Contributors, including people who open issues. Follow the link for their names.">
 </a>
 
+## Sponsors
+
+Sponsored by [Neon](https://neon.com). If fallow helps your team, you can support its development through [GitHub Sponsors](https://github.com/sponsors/fallow-rs).
+
+<p>
+  <a href="https://neon.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/fallow-rs/fallow/main/assets/sponsors/neon-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/fallow-rs/fallow/main/assets/sponsors/neon-light.svg">
+      <img src="https://raw.githubusercontent.com/fallow-rs/fallow/main/assets/sponsors/neon-light.svg" alt="Sponsored by Neon" width="160">
+    </picture>
+  </a>
+</p>
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-If fallow helps you or your team, you can support its development through [GitHub Sponsors](https://github.com/sponsors/fallow-rs).

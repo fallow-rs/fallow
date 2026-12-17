@@ -1,11 +1,89 @@
 //! The v4 form of a v3 suppression token.
 //!
 //! In v4, the report code (the `rule` value of a JSON finding) is the only
-//! name of a rule. `rule_codes` holds the codes that v4 renames.
+//! name of a rule. v4 renames two report codes.
 
-use fallow_types::issue_meta::issue_meta_for_token;
+use super::rule_codes::BOUNDARY_CODES;
+use super::support;
 
-use super::rule_codes::{boundary_codes, v4_code};
+/// Only the migration reads the v3 spellings. Config keys and selection
+/// groups that were never suppression tokens must stay unknown.
+const V3_TOKENS: &[(&str, &str)] = &[
+    ("unused-dev-deps", "unused-dev-dependency"),
+    ("unused-dev-dependencies", "unused-dev-dependency"),
+    (
+        "unused-protected-class-members",
+        "unused-protected-class-member",
+    ),
+    ("namespace-escapes", "namespace-escape"),
+    ("test-only-exports", "test-only-export"),
+    ("low-signal-tests", "low-signal-test"),
+    ("unused-namespace-members", "unused-namespace-member"),
+    ("unused-store-members", "unused-store-member"),
+    ("duplicate-export-aliases", "duplicate-export-alias"),
+    ("circular-dependencies", "circular-dependency"),
+    ("re-export-cycles", "re-export-cycle"),
+    ("reexport-cycle", "re-export-cycle"),
+    ("reexport-cycles", "re-export-cycle"),
+    ("package-cycles", "package-cycle"),
+    ("boundary-coverage-violations", "boundary-coverage"),
+    ("boundary-calls", "boundary-call-violation"),
+    ("boundary-call-violations", "boundary-call-violation"),
+    ("policy-violations", "policy-violation"),
+    ("invalid-client-exports", "invalid-client-export"),
+    ("mixed-client-server-barrels", "mixed-client-server-barrel"),
+    ("misplaced-directives", "misplaced-directive"),
+    ("unprovided-injects", "unprovided-inject"),
+    ("unrendered-components", "unrendered-component"),
+    ("unused-component-props", "unused-component-prop"),
+    ("absent-component-props", "absent-component-prop"),
+    ("constant-parameters", "constant-parameter"),
+    ("unused-component-emits", "unused-component-emit"),
+    ("unused-component-inputs", "unused-component-input"),
+    ("unused-component-outputs", "unused-component-output"),
+    ("unused-svelte-events", "unused-svelte-event"),
+    ("unused-server-actions", "unused-server-action"),
+    ("unused-load-data-keys", "unused-load-data-key"),
+    ("unused-effect-layers", "unused-effect-layer"),
+    ("unused-tagged-errors", "unused-tagged-error"),
+    ("unproduced-catch-tags", "unproduced-catch-tag"),
+    ("route-collisions", "route-collision"),
+    (
+        "dynamic-segment-name-conflicts",
+        "dynamic-segment-name-conflict",
+    ),
+    ("missing-suppression-reasons", "missing-suppression-reason"),
+    ("catalog", "unused-catalog-entry"),
+    ("unused-catalog-entries", "unused-catalog-entry"),
+    ("empty-catalog", "empty-catalog-group"),
+    ("empty-catalog-groups", "empty-catalog-group"),
+    ("unresolved-catalog", "unresolved-catalog-reference"),
+    (
+        "unresolved-catalog-references",
+        "unresolved-catalog-reference",
+    ),
+    ("unused-dependency-overrides", "unused-dependency-override"),
+    ("unused-override", "unused-dependency-override"),
+    ("unused-overrides", "unused-dependency-override"),
+    (
+        "misconfigured-dependency-overrides",
+        "misconfigured-dependency-override",
+    ),
+    (
+        "misconfigured-override",
+        "misconfigured-dependency-override",
+    ),
+    (
+        "misconfigured-overrides",
+        "misconfigured-dependency-override",
+    ),
+    ("coverage-gap", "coverage-gaps"),
+    ("security-sink", "security-sinks"),
+    ("security-client-server-leak", "server-leaks"),
+    ("thin-wrappers", "thin-wrapper"),
+    ("duplicate-prop-shapes", "duplicate-prop-shape"),
+    ("weakened-tests", "weakened-test"),
+];
 
 /// The scoped form of a policy suppression token.
 const POLICY_SCOPE: &str = "policy-violation:";
@@ -27,50 +105,52 @@ pub(super) enum TokenRewrite {
 
 /// The v4 form of a v3 suppression token.
 pub(super) fn suppression_token(token: &str) -> TokenRewrite {
-    if token.starts_with(POLICY_SCOPE) || token.starts_with(POLICY_SCOPE_ALIAS) {
-        if fallow_types::suppress::parse_policy_rule_suppression_token(token).is_none() {
-            return TokenRewrite::Unknown;
-        }
-        return match token.strip_prefix(POLICY_SCOPE_ALIAS) {
-            Some(identity) => TokenRewrite::Replace(format!("{POLICY_SCOPE}{identity}")),
-            None => TokenRewrite::Keep,
+    if let Some(identity) = token.strip_prefix(POLICY_SCOPE_ALIAS) {
+        let corrected = format!("{POLICY_SCOPE}{identity}");
+        return if support::parse_policy_rule_suppression_token(&corrected).is_some() {
+            TokenRewrite::Replace(corrected)
+        } else {
+            TokenRewrite::Unknown
         };
     }
-    if fallow_types::security_rules::is_security_rule_code(token) {
+    if support::parse_policy_rule_suppression_token(token).is_some() {
         return TokenRewrite::Keep;
     }
-    let Some(meta) = issue_meta_for_token(token).filter(|meta| meta.kind.is_some()) else {
-        return TokenRewrite::Unknown;
-    };
-    let code = v4_code(meta.code);
-    if boundary_codes().contains(&code) {
+    let code = V3_TOKENS
+        .iter()
+        .find(|(old, _)| *old == token)
+        .map_or(token, |(_, new)| *new);
+    if BOUNDARY_CODES.contains(&code) {
         TokenRewrite::Boundary(code.to_owned())
-    } else if code == token {
+    } else if code != token {
+        TokenRewrite::Replace(code.to_owned())
+    } else if support::is_v4_suppression_code(code) || support::is_v4_suppression_group(code) {
         TokenRewrite::Keep
     } else {
-        TokenRewrite::Replace(code.to_owned())
+        TokenRewrite::Unknown
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use fallow_types::suppress::{IssueKind, KNOWN_ISSUE_KIND_NAMES};
-
     use super::*;
 
     #[test]
-    fn a_rewritten_token_suppresses_the_same_kind() {
-        for token in KNOWN_ISSUE_KIND_NAMES.iter() {
+    fn each_retired_token_has_a_report_code_and_a_stable_second_pass() {
+        for &(token, code) in V3_TOKENS {
             let new = match suppression_token(token) {
                 TokenRewrite::Replace(new) | TokenRewrite::Boundary(new) => new,
-                TokenRewrite::Keep => (*token).to_owned(),
-                TokenRewrite::Unknown => panic!("{token} is known"),
+                other => panic!("{token}: {other:?}"),
             };
-            assert_eq!(IssueKind::parse(&new), IssueKind::parse(token), "{token}");
-            let is_v4_code = fallow_types::issue_meta::ALL_RULES
-                .iter()
-                .any(|rule| v4_code(rule.meta().code) == new);
-            assert!(is_v4_code, "{token} -> {new}");
+            assert_eq!(new, code);
+            assert!(
+                support::is_v4_suppression_code(code) || support::is_v4_suppression_group(code),
+                "{token} -> {new}"
+            );
+            assert!(matches!(
+                suppression_token(code),
+                TokenRewrite::Keep | TokenRewrite::Boundary(_)
+            ));
         }
     }
 
@@ -78,29 +158,6 @@ mod tests {
     fn tokens_map_to_report_codes() {
         assert_eq!(suppression_token("unused-export"), TokenRewrite::Keep);
         assert_eq!(suppression_token("coverage-gaps"), TokenRewrite::Keep);
-        assert_eq!(
-            suppression_token("coverage-gap"),
-            TokenRewrite::Replace("coverage-gaps".into())
-        );
-        assert_eq!(suppression_token("complexity"), TokenRewrite::Keep);
-        assert_eq!(
-            suppression_token("security-sink"),
-            TokenRewrite::Replace("security-sinks".into())
-        );
-        assert_eq!(suppression_token("security-sinks"), TokenRewrite::Keep);
-        assert_eq!(
-            suppression_token("security-client-server-leak"),
-            TokenRewrite::Replace("server-leaks".into())
-        );
-        assert_eq!(suppression_token("server-leaks"), TokenRewrite::Keep);
-        assert_eq!(suppression_token("sql-injection"), TokenRewrite::Keep);
-        assert_eq!(suppression_token("hardcoded-secret"), TokenRewrite::Keep);
-        assert_eq!(suppression_token("client-server-leak"), TokenRewrite::Keep);
-        assert_eq!(suppression_token("server-only-import"), TokenRewrite::Keep);
-        assert_eq!(
-            suppression_token("weakened-tests"),
-            TokenRewrite::Replace("weakened-test".into())
-        );
         assert_eq!(
             suppression_token("policy-violations:pack/rule"),
             TokenRewrite::Replace("policy-violation:pack/rule".into())

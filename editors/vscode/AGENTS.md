@@ -16,7 +16,7 @@ Use this file when editing `editors/vscode/**`.
 - Source changes only need to compile (`pnpm run build`); the bundle is gitignored and rebuilt by CI/release, never committed.
 - Keep generated output types in sync with the Rust schema. Run codegen rather than editing generated files.
 - Binary resolution order is user path, workspace dependency, system path, managed binary, then auto-download.
-- Do not silently change the VS Code engine floor. It affects Cursor, Windsurf, and VS Code compatibility.
+- Do not silently change the VS Code engine floor. It affects Grok Build (formerly Cursor), Windsurf, and VS Code compatibility.
 - Health, audit, and sidebar analyses are intentionally separate spawns. Do not fold them together unless the UX and latency tradeoff is explicit.
 
 ## Validation

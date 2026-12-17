@@ -1,0 +1,84 @@
+{
+  "files": {
+    ".fallowrc.json": "{\"extends\":\"./preset.json\",\"audit\":{\"healthBaseline\":\"health.json\"},\"duplicates\":{\"ignore\":[\"packages/app/gen/**\",\"other/**\"],\"ignoredClones\":[\"dup:0123abcd0123abcd:2\"]},\"health\":{\"ignore\":[\"packages/app/out/**\"],\"thresholdOverrides\":[{\"files\":[\"packages/app/src/**\"],\"maxCyclomatic\":15,\"reason\":\"App\"}]}}\n",
+    "preset.json": "{\"baselines\":{\"dead_code\":\"dead.json\",\"duplication\":\"dup.json\"}}\n",
+    "packages/app/package.json": "{}\n",
+    "packages/app/fallow-regression.json": "{\"schema_version\":1,\"fallow_version\":\"2.0.0\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"check\":{\"total_issues\":4,\"unused_files\":4}}\n",
+    "packages/app/dup.json": "{\"clone_groups\":[\"a.ts:1-9\"],\"normalized_clone_fingerprints\":[\"dup:0123abcd0123abcd:2\"]}\n",
+    "packages/app/health.json": "{\"file_lines_categories\":true,\"identity_finding_counts\":{},\"target_keys\":[]}\n",
+    "packages/app/dead.json": "{\"kind\":\"dead-code\",\"identity\":\"dc1\",\"unused_files\":[],\"unused_exports\":[],\"unused_types\":[],\"unused_dependencies\":[],\"unused_dev_dependencies\":[]}\n"
+  },
+  "root": "packages/app",
+  "default": {
+    "exit": 0,
+    "output": {
+      "kind": "migrate-v4",
+      "protocol_version": 1,
+      "schema_version": 1,
+      "dry_run": true,
+      "changes": [
+        {
+          "path": "fallow-regression.json",
+          "diff": "--- v3/fallow-regression.json\n+++ v4/fallow-regression.json\n@@ -1 +1,9 @@\n-{\"schema_version\":1,\"fallow_version\":\"2.0.0\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"check\":{\"total_issues\":4,\"unused_files\":4}}\n+{\n+  \"schema_version\": 3,\n+  \"fallow_version\": \"2.0.0\",\n+  \"timestamp\": \"2026-01-01T00:00:00Z\",\n+  \"dead_code\": {\n+    \"unused_files\": 4,\n+    \"total_findings\": 4\n+  }\n+}\n"
+        },
+        {
+          "path": "dead.json",
+          "diff": "--- v3/dead.json\n+++ v4/dead.json\n@@ -1 +1,77 @@\n-{\"kind\":\"dead-code\",\"identity\":\"dc1\",\"unused_files\":[],\"unused_exports\":[],\"unused_types\":[],\"unused_dependencies\":[],\"unused_dev_dependencies\":[]}\n+{\n+  \"version\": 4,\n+  \"dead_code\": {\n+    \"settings\": {\n+      \"mode\": \"dead-code\",\n+      \"production\": false,\n+      \"type_aware\": false,\n+      \"thresholds\": {\n+        \"include_entry_exports\": false\n+      }\n+    },\n+    \"analysis_identity\": {\n+      \"mode\": \"syntactic\",\n+      \"semantic_schema_version\": 1,\n+      \"capabilities\": [],\n+      \"project_config_hash\": \"\",\n+      \"backend_family\": \"\",\n+      \"completeness\": \"complete\"\n+    },\n+    \"identity\": \"dc1\",\n+    \"unused_files\": [],\n+    \"unused_exports\": [],\n+    \"unused_types\": [],\n+    \"private_type_leaks\": [],\n+    \"deprecated_exports_in_use\": [],\n+    \"unused_dependencies\": [],\n+    \"unused_dev_dependencies\": [],\n+    \"circular_dependencies\": [],\n+    \"re_export_cycles\": [],\n+    \"package_cycles\": [],\n+    \"unused_optional_dependencies\": [],\n+    \"unused_enum_members\": [],\n+    \"unused_class_members\": [],\n+    \"unused_store_members\": [],\n+    \"unused_namespace_members\": [],\n+    \"unprovided_injects\": [],\n+    \"unrendered_components\": [],\n+    \"unused_component_props\": [],\n+    \"absent_component_props\": [],\n+    \"constant_parameters\": [],\n+    \"unused_component_emits\": [],\n+    \"unused_component_inputs\": [],\n+    \"unused_component_outputs\": [],\n+    \"unused_svelte_events\": [],\n+    \"unused_effect_layers\": [],\n+    \"unused_tagged_errors\": [],\n+    \"unproduced_catch_tags\": [],\n+    \"unused_server_actions\": [],\n+    \"unused_load_data_keys\": [],\n+    \"unresolved_imports\": [],\n+    \"unlisted_dependencies\": [],\n+    \"unlisted_binaries\": [],\n+    \"duplicate_exports\": [],\n+    \"duplicate_export_aliases\": [],\n+    \"type_only_dependencies\": [],\n+    \"test_only_dependencies\": [],\n+    \"dev_dependencies_in_production\": [],\n+    \"boundary_violations\": [],\n+    \"boundary_coverage_violations\": [],\n+    \"boundary_call_violations\": [],\n+    \"policy_violations\": [],\n+    \"stale_suppressions\": [],\n+    \"unused_catalog_entries\": [],\n+    \"empty_catalog_groups\": [],\n+    \"unresolved_catalog_references\": [],\n+    \"unused_dependency_overrides\": [],\n+    \"misconfigured_dependency_overrides\": [],\n+    \"invalid_client_exports\": [],\n+    \"mixed_client_server_barrels\": [],\n+    \"misplaced_directives\": [],\n+    \"route_collisions\": [],\n+    \"dynamic_segment_name_conflicts\": [],\n+    \"prop_drilling_chains\": [],\n+    \"thin_wrappers\": [],\n+    \"duplicate_prop_shapes\": []\n+  }\n+}\n\\ No newline at end of file\n"
+        },
+        {
+          "path": "health.json",
+          "diff": "--- v3/health.json\n+++ v4/health.json\n@@ -1 +1,34 @@\n-{\"file_lines_categories\":true,\"identity_finding_counts\":{},\"target_keys\":[]}\n+{\n+  \"version\": 4,\n+  \"health\": {\n+    \"settings\": {\n+      \"mode\": \"identity\",\n+      \"production\": false,\n+      \"type_aware\": false,\n+      \"thresholds\": {\n+        \"max_cyclomatic\": 20,\n+        \"max_cognitive\": 15,\n+        \"max_crap\": 30.0,\n+        \"max_file_lines\": 0,\n+        \"max_unit_size\": 60,\n+        \"cyclomatic_policy\": \"standard\",\n+        \"threshold_overrides\": [\n+          {\n+            \"files\": [\n+              \"src/**\"\n+            ],\n+            \"max_cyclomatic\": 15\n+          }\n+        ],\n+        \"ignore\": [\n+          \"out/**\"\n+        ],\n+        \"crap_coverage\": \"estimate\",\n+        \"inline_threshold_overrides\": true\n+      }\n+    },\n+    \"identity_finding_counts\": {},\n+    \"runtime_coverage_findings\": [],\n+    \"target_keys\": []\n+  }\n+}\n\\ No newline at end of file\n"
+        },
+        {
+          "path": "dup.json",
+          "diff": "--- v3/dup.json\n+++ v4/dup.json\n@@ -1 +1,40 @@\n-{\"clone_groups\":[\"a.ts:1-9\"],\"normalized_clone_fingerprints\":[\"dup:0123abcd0123abcd:2\"]}\n+{\n+  \"version\": 4,\n+  \"duplication\": {\n+    \"settings\": {\n+      \"mode\": \"exact\",\n+      \"production\": false,\n+      \"type_aware\": false,\n+      \"thresholds\": {\n+        \"min_tokens\": 50,\n+        \"min_lines\": 5,\n+        \"min_occurrences\": 2,\n+        \"threshold\": null,\n+        \"tests\": {\n+          \"ignore\": false\n+        },\n+        \"normalization\": {\n+          \"ignore_identifiers\": false,\n+          \"locals_only\": false,\n+          \"ignore_string_values\": false,\n+          \"ignore_numeric_values\": false,\n+          \"consistent_identifiers\": false\n+        },\n+        \"ignore_imports\": true,\n+        \"cross_language\": false,\n+        \"skip_local\": false,\n+        \"ignore_symlinks\": false,\n+        \"ignore_defaults\": true,\n+        \"ignore\": [\n+          \"gen/**\"\n+        ],\n+        \"ignored_clones\": [\n+          \"dup:0123abcd0123abcd:2\"\n+        ]\n+      }\n+    },\n+    \"normalized_clone_fingerprints\": [\n+      \"dup:0123abcd0123abcd:2\"\n+    ]\n+  }\n+}\n\\ No newline at end of file\n"
+        }
+      ],
+      "notes": [
+        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `duplication.ignore`, `health.ignore`, `health.thresholdOverrides.files`. The migration keeps the paths unchanged."
+      ],
+      "exit_code": 0,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      }
+    }
+  },
+  "preserve": {
+    "exit": 0,
+    "output": {
+      "kind": "migrate-v4",
+      "protocol_version": 1,
+      "schema_version": 1,
+      "dry_run": true,
+      "changes": [
+        {
+          "path": "fallow-regression.json",
+          "diff": "--- v3/fallow-regression.json\n+++ v4/fallow-regression.json\n@@ -1 +1,9 @@\n-{\"schema_version\":1,\"fallow_version\":\"2.0.0\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"check\":{\"total_issues\":4,\"unused_files\":4}}\n+{\n+  \"schema_version\": 3,\n+  \"fallow_version\": \"2.0.0\",\n+  \"timestamp\": \"2026-01-01T00:00:00Z\",\n+  \"dead_code\": {\n+    \"unused_files\": 4,\n+    \"total_findings\": 4\n+  }\n+}\n"
+        },
+        {
+          "path": "dead.json",
+          "diff": "--- v3/dead.json\n+++ v4/dead.json\n@@ -1 +1,77 @@\n-{\"kind\":\"dead-code\",\"identity\":\"dc1\",\"unused_files\":[],\"unused_exports\":[],\"unused_types\":[],\"unused_dependencies\":[],\"unused_dev_dependencies\":[]}\n+{\n+  \"version\": 4,\n+  \"dead_code\": {\n+    \"settings\": {\n+      \"mode\": \"dead-code\",\n+      \"production\": false,\n+      \"type_aware\": false,\n+      \"thresholds\": {\n+        \"include_entry_exports\": false\n+      }\n+    },\n+    \"analysis_identity\": {\n+      \"mode\": \"syntactic\",\n+      \"semantic_schema_version\": 1,\n+      \"capabilities\": [],\n+      \"project_config_hash\": \"\",\n+      \"backend_family\": \"\",\n+      \"completeness\": \"complete\"\n+    },\n+    \"identity\": \"dc1\",\n+    \"unused_files\": [],\n+    \"unused_exports\": [],\n+    \"unused_types\": [],\n+    \"private_type_leaks\": [],\n+    \"deprecated_exports_in_use\": [],\n+    \"unused_dependencies\": [],\n+    \"unused_dev_dependencies\": [],\n+    \"circular_dependencies\": [],\n+    \"re_export_cycles\": [],\n+    \"package_cycles\": [],\n+    \"unused_optional_dependencies\": [],\n+    \"unused_enum_members\": [],\n+    \"unused_class_members\": [],\n+    \"unused_store_members\": [],\n+    \"unused_namespace_members\": [],\n+    \"unprovided_injects\": [],\n+    \"unrendered_components\": [],\n+    \"unused_component_props\": [],\n+    \"absent_component_props\": [],\n+    \"constant_parameters\": [],\n+    \"unused_component_emits\": [],\n+    \"unused_component_inputs\": [],\n+    \"unused_component_outputs\": [],\n+    \"unused_svelte_events\": [],\n+    \"unused_effect_layers\": [],\n+    \"unused_tagged_errors\": [],\n+    \"unproduced_catch_tags\": [],\n+    \"unused_server_actions\": [],\n+    \"unused_load_data_keys\": [],\n+    \"unresolved_imports\": [],\n+    \"unlisted_dependencies\": [],\n+    \"unlisted_binaries\": [],\n+    \"duplicate_exports\": [],\n+    \"duplicate_export_aliases\": [],\n+    \"type_only_dependencies\": [],\n+    \"test_only_dependencies\": [],\n+    \"dev_dependencies_in_production\": [],\n+    \"boundary_violations\": [],\n+    \"boundary_coverage_violations\": [],\n+    \"boundary_call_violations\": [],\n+    \"policy_violations\": [],\n+    \"stale_suppressions\": [],\n+    \"unused_catalog_entries\": [],\n+    \"empty_catalog_groups\": [],\n+    \"unresolved_catalog_references\": [],\n+    \"unused_dependency_overrides\": [],\n+    \"misconfigured_dependency_overrides\": [],\n+    \"invalid_client_exports\": [],\n+    \"mixed_client_server_barrels\": [],\n+    \"misplaced_directives\": [],\n+    \"route_collisions\": [],\n+    \"dynamic_segment_name_conflicts\": [],\n+    \"prop_drilling_chains\": [],\n+    \"thin_wrappers\": [],\n+    \"duplicate_prop_shapes\": []\n+  }\n+}\n\\ No newline at end of file\n"
+        },
+        {
+          "path": "health.json",
+          "diff": "--- v3/health.json\n+++ v4/health.json\n@@ -1 +1,34 @@\n-{\"file_lines_categories\":true,\"identity_finding_counts\":{},\"target_keys\":[]}\n+{\n+  \"version\": 4,\n+  \"health\": {\n+    \"settings\": {\n+      \"mode\": \"identity\",\n+      \"production\": false,\n+      \"type_aware\": false,\n+      \"thresholds\": {\n+        \"max_cyclomatic\": 20,\n+        \"max_cognitive\": 15,\n+        \"max_crap\": 30.0,\n+        \"max_file_lines\": 0,\n+        \"max_unit_size\": 60,\n+        \"cyclomatic_policy\": \"standard\",\n+        \"threshold_overrides\": [\n+          {\n+            \"files\": [\n+              \"src/**\"\n+            ],\n+            \"max_cyclomatic\": 15\n+          }\n+        ],\n+        \"ignore\": [\n+          \"out/**\"\n+        ],\n+        \"crap_coverage\": \"estimate\",\n+        \"inline_threshold_overrides\": true\n+      }\n+    },\n+    \"identity_finding_counts\": {},\n+    \"runtime_coverage_findings\": [],\n+    \"target_keys\": []\n+  }\n+}\n\\ No newline at end of file\n"
+        },
+        {
+          "path": "dup.json",
+          "diff": "--- v3/dup.json\n+++ v4/dup.json\n@@ -1 +1,40 @@\n-{\"clone_groups\":[\"a.ts:1-9\"],\"normalized_clone_fingerprints\":[\"dup:0123abcd0123abcd:2\"]}\n+{\n+  \"version\": 4,\n+  \"duplication\": {\n+    \"settings\": {\n+      \"mode\": \"exact\",\n+      \"production\": false,\n+      \"type_aware\": false,\n+      \"thresholds\": {\n+        \"min_tokens\": 50,\n+        \"min_lines\": 5,\n+        \"min_occurrences\": 2,\n+        \"threshold\": null,\n+        \"tests\": {\n+          \"ignore\": false\n+        },\n+        \"normalization\": {\n+          \"ignore_identifiers\": false,\n+          \"locals_only\": false,\n+          \"ignore_string_values\": false,\n+          \"ignore_numeric_values\": false,\n+          \"consistent_identifiers\": false\n+        },\n+        \"ignore_imports\": true,\n+        \"cross_language\": false,\n+        \"skip_local\": false,\n+        \"ignore_symlinks\": false,\n+        \"ignore_defaults\": true,\n+        \"ignore\": [\n+          \"gen/**\"\n+        ],\n+        \"ignored_clones\": [\n+          \"dup:0123abcd0123abcd:2\"\n+        ]\n+      }\n+    },\n+    \"normalized_clone_fingerprints\": [\n+      \"dup:0123abcd0123abcd:2\"\n+    ]\n+  }\n+}\n\\ No newline at end of file\n"
+        }
+      ],
+      "notes": [
+        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "`../../.fallowrc.json` belongs to `../..`. This run does not change it. Run `fallow migrate v4` in that directory. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `duplication.ignore`, `health.ignore`, `health.thresholdOverrides.files`. The migration keeps the paths unchanged."
+      ],
+      "exit_code": 0,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      }
+    }
+  }
+}

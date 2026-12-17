@@ -1,0 +1,21 @@
+{
+  "files": {
+    ".fallowrc.json": "{\"extends\":\"./parent.json\"}\n",
+    "parent.json": "{\"rules\":{\"coverage-gaps\":\"off\"}}\n",
+    "package.json": "{\"scripts\":{\"health\":\"fallow health --coverage-gaps\"}}\n"
+  },
+  "default": {
+    "exit": 2,
+    "output": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
+      "error": true,
+      "message": "package.json uses --coverage-gaps but rules.coverage-gaps is off in parent.json. Remove the flag or remove the inherited off setting before migration.",
+      "exit_code": 2
+    }
+  }
+}

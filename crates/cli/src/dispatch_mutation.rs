@@ -43,7 +43,27 @@ pub(super) fn dispatch_mutation_command(
         })
         .resolve_run()
         {
-            Ok(run) => run.config().mutation.clone(),
+            Ok(run) => {
+                let mode = match subcommand {
+                    None => Some("mutation"),
+                    Some(mutation_cli::MutationSubcommand::TestRun { .. }) => {
+                        Some("mutation test-run")
+                    }
+                    Some(mutation_cli::MutationSubcommand::VerifyTests) => {
+                        Some("mutation verify-tests")
+                    }
+                    _ => None,
+                };
+                if let Some(command) = mode {
+                    crate::cli_startup::warn_production_env(
+                        dispatch.run_inputs,
+                        &run,
+                        dispatch.quiet,
+                        command,
+                    );
+                }
+                run.config().mutation.clone()
+            }
             Err(code) => return code,
         }
     };

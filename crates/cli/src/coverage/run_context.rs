@@ -49,13 +49,19 @@ impl<'a> RunContext<'a> {
     /// The run of an upload: no parse cache and no progress output, as the
     /// upload reads the whole project once. A config file that does not load
     /// gives `config load failed:` and the error of the parser.
-    pub(super) fn upload_run(&self) -> Result<fallow_engine::resolved_run::ResolvedRun, String> {
+    pub(super) fn upload_run(
+        &self,
+        command: &str,
+    ) -> Result<fallow_engine::resolved_run::ResolvedRun, String> {
         self.resolve_inputs(|inputs| {
             inputs.no_cache = Some(fallow_types::sourced::Given {
                 value: true,
                 origin: fallow_types::sourced::Origin::Flag("--no-cache"),
             });
             inputs.quiet = true;
+        })
+        .inspect(|run| {
+            crate::cli_startup::warn_production_env(self.run_inputs, run, self.quiet, command);
         })
         .map_err(|err| {
             let message = match &err {

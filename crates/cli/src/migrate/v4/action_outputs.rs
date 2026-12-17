@@ -1,0 +1,92 @@
+//! Only a reference to a Fallow step in the same job can change. Read scalar
+//! spans from the YAML parser to leave comments and unrelated jobs intact.
+use super::support;
+use support::yaml::YamlNode;
+
+pub(super) fn old_pin(reference: &str) -> bool {
+    if reference.len() >= 7 && reference.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return true;
+    }
+    let mut parts = reference.trim_start_matches('v').split('.');
+    match parts.next().and_then(|part| part.parse::<u32>().ok()) {
+        Some(3) => parts
+            .next()
+            .and_then(|minor| minor.parse::<u32>().ok())
+            .is_some_and(|minor| minor < 59),
+        Some(major) => major < 3,
+        None => false,
+    }
+}
+
+/// Collect byte offsets before any other edit changes the lengths of lines.
+pub(super) fn collect(source: &str, job: YamlNode<'_>, ids: &[&str], edits: &mut Vec<usize>) {
+    if ids.is_empty() {
+        return;
+    }
+    let mut pending = vec![(job, false)];
+    while let Some((node, condition)) = pending.pop() {
+        if let Some(map) = node.as_mapping() {
+            pending.extend(map.iter().map(|(key, value)| {
+                (
+                    value,
+                    key.as_str() == Some("if")
+                        && (map.contains_key("steps")
+                            || map.contains_key("uses")
+                            || map.contains_key("run")),
+                )
+            }));
+        } else if let Some(items) = node.as_sequence() {
+            pending.extend(items.map(|item| (item, false)));
+        } else if let Some(span) = node.byte_range() {
+            let text = &source[span.clone()];
+            if !text.contains(".outputs.issues") {
+                continue;
+            }
+            let quoted = text.starts_with('\'') && text.ends_with('\'');
+            if condition && !text.contains("${{") {
+                let offset = usize::from(quoted);
+                references(&text[offset..], span.start + offset, ids, edits, quoted);
+            } else {
+                let mut from = 0;
+                while let Some(open) = text[from..].find("${{") {
+                    let start = from + open + 3;
+                    let Some(close) = text[start..].find("}}") else {
+                        break;
+                    };
+                    references(
+                        &text[start..start + close],
+                        span.start + start,
+                        ids,
+                        edits,
+                        quoted,
+                    );
+                    from = start + close + 2;
+                }
+            }
+        }
+    }
+}
+
+fn references(text: &str, base: usize, ids: &[&str], edits: &mut Vec<usize>, quoted: bool) {
+    let word = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-');
+    for id in ids {
+        let name = format!("steps.{id}.outputs.issues");
+        for (start, _) in text.match_indices(&name) {
+            let end = start + name.len();
+            // Expressions use single quotes around literal strings. A single-quoted
+            // YAML scalar encodes each of those quotes twice.
+            let quotes = text[..start].matches('\'').count();
+            let delimiters = if quoted { quotes / 2 } else { quotes };
+            if delimiters % 2 == 1
+                || text[..start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|ch| word(ch) || ch == '.')
+                || text[end..].starts_with(word)
+            {
+                continue;
+            }
+            edits.push(base + end - "issues".len());
+        }
+    }
+}

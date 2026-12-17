@@ -614,6 +614,28 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SECURITY_SUBCOMMANDS,
         ],
     ),
+    row(
+        "--fail-on-findings",
+        &[
+            OUTPUT_GATE_REJECTED,
+            FLAGS_GATE_REJECTED,
+            DOCTOR,
+            SIMILAR_CODE,
+            IMPACT_STATUSLINE,
+            SECURITY_SUBCOMMANDS,
+        ],
+    ),
+    row(
+        "--no-findings-gate",
+        &[
+            OUTPUT_GATE_REJECTED,
+            FLAGS_GATE_REJECTED,
+            DOCTOR,
+            SIMILAR_CODE,
+            IMPACT_STATUSLINE,
+            SECURITY_SUBCOMMANDS,
+        ],
+    ),
     GlobalOptionSupport {
         option: "--sarif-file",
         default: Support::Rejected {

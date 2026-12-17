@@ -16,9 +16,23 @@ use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["postcss"];
 
-const CONFIG_PATTERNS: &[&str] = &["postcss.config.{ts,js,cjs,mjs}"];
+/// Script configs, which export the config object as `default`.
+const JS_CONFIG_PATTERNS: &[&str] = &[
+    "postcss.config.{ts,cts,mts,js,cjs,mjs}",
+    ".postcssrc.{ts,cts,mts,js,cjs,mjs}",
+];
 
-const ALWAYS_USED: &[&str] = &["postcss.config.{ts,js,cjs,mjs}"];
+/// The script configs plus the data-only rc files. `.postcssrc` has no
+/// extension and is parsed as YAML by `postcss-load-config`, which also covers
+/// JSON content.
+const CONFIG_PATTERNS: &[&str] = &[
+    "postcss.config.{ts,cts,mts,js,cjs,mjs}",
+    ".postcssrc.{ts,cts,mts,js,cjs,mjs}",
+    ".postcssrc",
+    ".postcssrc.{json,yaml,yml}",
+];
+
+const ALWAYS_USED: &[&str] = CONFIG_PATTERNS;
 
 const CONFIG_EXPORTS: &[&str] = &["default"];
 
@@ -51,7 +65,10 @@ impl Plugin for PostCssPlugin {
     }
 
     fn used_exports(&self) -> Vec<(&'static str, &'static [&'static str])> {
-        vec![(CONFIG_PATTERNS[0], CONFIG_EXPORTS)]
+        JS_CONFIG_PATTERNS
+            .iter()
+            .map(|pattern| (*pattern, CONFIG_EXPORTS))
+            .collect()
     }
 
     fn tooling_dependencies(&self) -> &'static [&'static str] {
@@ -59,7 +76,22 @@ impl Plugin for PostCssPlugin {
     }
 
     fn resolve_config(&self, config_path: &Path, source: &str, _root: &Path) -> PluginResult {
-        config_parser::with_config_ast(source, config_path, |ast| {
+        let extension = config_path.extension().and_then(|ext| ext.to_str());
+        let is_extensionless_rc = config_path
+            .file_name()
+            .is_some_and(|name| name == ".postcssrc");
+        if is_extensionless_rc || matches!(extension, Some("yaml" | "yml")) {
+            return resolve_yaml_config(source);
+        }
+        let (parse_source, parse_path) = if extension == Some("json") {
+            (
+                config_parser::wrap_json_as_expression(source),
+                config_path.with_extension("js"),
+            )
+        } else {
+            (source.to_string(), config_path.to_path_buf())
+        };
+        config_parser::with_config_ast(&parse_source, &parse_path, |ast| {
             let mut result = PluginResult::default();
 
             let imports = ast.imports();
@@ -95,17 +127,87 @@ impl Plugin for PostCssPlugin {
     }
 }
 
+/// Credit plugin names from the `plugins` key of a YAML (or JSON) rc file.
+fn resolve_yaml_config(source: &str) -> PluginResult {
+    let mut result = PluginResult::default();
+    let Ok(document) = fallow_config::yaml::parse(source) else {
+        return result;
+    };
+    let Some(plugins) = document.root().get("plugins") else {
+        return result;
+    };
+    let names: Vec<&str> = if let Some(mapping) = plugins.as_mapping() {
+        mapping.str_keys().collect()
+    } else if let Some(items) = plugins.as_sequence() {
+        items.filter_map(|item| item.as_str()).collect()
+    } else {
+        Vec::new()
+    };
+    result
+        .referenced_dependencies
+        .extend(names.into_iter().map(crate::resolve::extract_package_name));
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn resolve(file: &str, source: &str) -> Vec<String> {
+        PostCssPlugin
+            .resolve_config(
+                std::path::Path::new("/project").join(file).as_path(),
+                source,
+                std::path::Path::new("/project"),
+            )
+            .referenced_dependencies
+    }
+
     #[test]
-    fn used_exports_credits_default_of_config_files() {
+    fn used_exports_only_covers_script_configs() {
         let exports = PostCssPlugin.used_exports();
         assert_eq!(
             exports,
-            vec![("postcss.config.{ts,js,cjs,mjs}", &["default"][..])]
+            vec![
+                ("postcss.config.{ts,cts,mts,js,cjs,mjs}", &["default"][..]),
+                (".postcssrc.{ts,cts,mts,js,cjs,mjs}", &["default"][..]),
+            ]
         );
+    }
+
+    #[test]
+    fn postcssrc_json_credits_plugins() {
+        let deps = resolve(
+            ".postcssrc.json",
+            r#"{"plugins": {"postcss-preset-env": {}}}"#,
+        );
+        assert!(deps.contains(&"postcss-preset-env".to_string()));
+    }
+
+    #[test]
+    fn extensionless_postcssrc_is_yaml_or_json() {
+        let yaml = resolve(".postcssrc", "plugins:\n  postcss-nested: {}\n");
+        assert!(yaml.contains(&"postcss-nested".to_string()));
+        let json = resolve(".postcssrc", r#"{"plugins":{"postcss-preset-env":{}}}"#);
+        assert!(json.contains(&"postcss-preset-env".to_string()));
+        for file in [".postcssrc.yaml", ".postcssrc.yml"] {
+            let deps = resolve(file, "plugins:\n  - autoprefixer\n");
+            assert!(deps.contains(&"autoprefixer".to_string()), "{file}");
+        }
+    }
+
+    #[test]
+    fn postcssrc_js_credits_plugins() {
+        let deps = resolve(
+            ".postcssrc.js",
+            "module.exports = { plugins: { autoprefixer: {} } };",
+        );
+        assert!(deps.contains(&"autoprefixer".to_string()));
+    }
+
+    #[test]
+    fn malformed_yaml_rc_is_empty() {
+        assert!(resolve(".postcssrc", "plugins: [unclosed").is_empty());
     }
 
     #[test]

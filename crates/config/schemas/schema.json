@@ -2502,6 +2502,26 @@
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
+        "invalid-suppression-marker": {
+          "description": "Accepted for v4 compatibility. Has no effect in v3.",
+          "$ref": "#/$defs/Severity"
+        },
+        "invalid-threshold-override": {
+          "description": "Accepted for v4 compatibility. Has no effect in v3.",
+          "$ref": "#/$defs/Severity"
+        },
+        "code-duplication": {
+          "description": "Accepted for v4 compatibility. Has no effect in v3.",
+          "$ref": "#/$defs/Severity"
+        },
+        "untested-file": {
+          "description": "Accepted for v4 compatibility. Has no effect in v3.",
+          "$ref": "#/$defs/Severity"
+        },
+        "untested-export": {
+          "description": "Accepted for v4 compatibility. Has no effect in v3.",
+          "$ref": "#/$defs/Severity"
+        },
         "high-cyclomatic-complexity": {
           "description": "The v4 name of `complexity-cyclomatic`. It takes the same severity.",
           "$ref": "#/$defs/Severity"
@@ -4312,6 +4332,61 @@
             }
           ]
         },
+        "invalid-suppression-marker": {
+          "description": "Accepted for v4 compatibility. Has no effect in v3.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "invalid-threshold-override": {
+          "description": "Accepted for v4 compatibility. Has no effect in v3.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code-duplication": {
+          "description": "Accepted for v4 compatibility. Has no effect in v3.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "untested-file": {
+          "description": "Accepted for v4 compatibility. Has no effect in v3.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "untested-export": {
+          "description": "Accepted for v4 compatibility. Has no effect in v3.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "high-cyclomatic-complexity": {
           "description": "The v4 name of `complexity-cyclomatic`. It takes the same severity.",
           "anyOf": [
@@ -5373,12 +5448,44 @@
             "$ref": "#/$defs/ApprovedDependencyRule"
           }
         },
+        "failOnFindings": {
+          "description": "The v4 name of `audit.failOnWarnings`. It takes the same value. Set one of the two keys: a config source that sets both fails to load.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "duplication": {
           "description": "The v4 name of `audit.dupes`. It takes the same value. Set one of the two keys: a config source that sets both fails to load.",
           "type": [
             "boolean",
             "null"
           ]
+        },
+        "worsenedTolerance": {
+          "description": "Version 4 margins for worsened health findings. Version 3 ignores these settings.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "cyclomatic": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "cognitive": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "lines": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

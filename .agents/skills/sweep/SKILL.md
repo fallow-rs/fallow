@@ -23,7 +23,8 @@ at the end of every objective, without a prompt from the maintainer.
    no known need instead of opening an issue or adding a PR note. Track each
    item of needed work:
    - in a `fallow-rs` repository, open a GitHub issue only for work that is
-     known to be needed. Write it for the maintainer as the reader, not about
+     known to be needed. A wrong result needs observed reach (see "Reach
+     evidence for a wrong result" in `docs/development/quality-gates.md`). Write it for the maintainer as the reader, not about
      them. Put an open decision for the maintainer in the final report, with
      a recommended answer, and open no issue for it;
    - do not propose to move release-only checks (the full Windows suite,

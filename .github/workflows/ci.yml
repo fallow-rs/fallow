@@ -235,6 +235,7 @@ jobs:
               - 'crates/cli/tests/integration/exit_code_tests.rs'
               - 'crates/cli/tests/integration/global_option_support_tests.rs'
               - 'crates/cli/tests/integration/regression_flag_scope_tests.rs'
+              - 'crates/cli/tests/integration/v359_matrix/fixture.rs'
               - 'crates/cli/src/agent_install/mcp.rs'
               - 'crates/cli/src/agent_install/mod.rs'
               - 'crates/cli/src/agent_install/status.rs'
@@ -533,6 +534,17 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Configure Docker Hub mirror
+        shell: bash
+        run: |
+          config=/etc/docker/daemon.json
+          if sudo test -f "$config"; then
+            sudo cat "$config"
+          else
+            echo '{}'
+          fi | jq -e '."registry-mirrors" |= (["https://mirror.gcr.io"] + .)' > "$RUNNER_TEMP/daemon.json"
+          sudo install -D -m 0644 "$RUNNER_TEMP/daemon.json" "$config"
+          sudo systemctl restart docker
       - name: Build image
         run: docker build -t fallow:ci .
       - name: Run version
@@ -548,7 +560,7 @@ jobs:
           PINNED_VERSION="$(grep -m1 '^ARG FALLOW_VERSION=' Dockerfile | cut -d '=' -f2)"
           OUTPUT="$(docker run --rm fallow:ci --version)"
           echo "${OUTPUT}"
-          echo "${OUTPUT}" | grep -qF "${PINNED_VERSION}"
+          grep -qF "${PINNED_VERSION}" <<< "${OUTPUT}"
       - name: Check exit code propagation
         shell: bash
         run: |
@@ -637,7 +649,7 @@ jobs:
       - name: Install mutation runner dependencies
         run: npm ci --prefix tools/mutation-runner --no-audit --no-fund --ignore-scripts
 
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-nextest
 
@@ -855,7 +867,7 @@ jobs:
         with:
           components: clippy
           shared-key: windows-debug
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-nextest
       # One nextest run replaces ten `cargo test` calls. The calls had no
@@ -1764,7 +1776,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-audit
       - run: cargo audit
@@ -1779,7 +1791,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-deny
+      - run: cargo deny check
 
   # cargo-fallow checks the Rust workspace: unused dependencies and files,
   # visibility, crate boundaries, complexity and duplication. The
@@ -1818,7 +1833,7 @@ jobs:
       # step of the "Fallow Self Analysis" job checks .mjs and .ts files.
       - name: Static checks
         if: always() && !cancelled() && (github.event_name != 'pull_request' || steps.structure-inputs.outcome != 'success' || steps.structure-inputs.outputs.scan != 'false')
-        uses: fallow-rs/cargo-fallow@623615bccb7881746c48107414d6a58dec7804a3 # v0.5.0
+        uses: fallow-rs/cargo-fallow@8ed43e04f2d2d8d8fbc2ca25e3326cbf8a95b27a # v0.6.0
         with:
           install: release
           baseline: cargo-fallow-baseline.json

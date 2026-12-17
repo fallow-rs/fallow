@@ -116,11 +116,14 @@ impl crate::DispatchContext<'_> {
     /// has no effect: these commands read the production mode from the
     /// config only.
     fn note_inert_production(&self, run: &ResolvedRun) {
-        let reads_config_only = matches!(
-            run.command(),
-            CommandKind::TracePath | CommandKind::TraceChain | CommandKind::TraceError
-        );
-        if self.cli.production && reads_config_only {
+        let command = match run.command() {
+            CommandKind::TracePath => "trace --path",
+            CommandKind::TraceChain => "trace",
+            CommandKind::TraceError => "trace error",
+            _ => return,
+        };
+        crate::cli_startup::warn_production_env(self.run_inputs, run, self.quiet, command);
+        if self.cli.production {
             crate::report::notices::record_inert_flag(
                 run.root().value(),
                 "--production",

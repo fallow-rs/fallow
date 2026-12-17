@@ -39,7 +39,7 @@ describe("openSettingsSearch", () => {
 
 });
 
-// In Cursor, `workbench.action.openSettings` with a query can freeze the
+// In Grok Build (formerly Cursor), `workbench.action.openSettings` with a query can freeze the
 // Settings editor when the extension host gets the Settings editor pane as
 // the command result (#4553, #4595). Only `src/openSettings.ts` may call it.
 describe("workbench.action.openSettings callers", () => {

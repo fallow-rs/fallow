@@ -1608,7 +1608,7 @@ fn run_resolved_audit(
             coverage_root: inputs.coverage_root.as_deref(),
             gate: args.gate.map_or(inputs.audit_cfg.gate, Into::into),
             worsened: args.worsened.map_or(inputs.audit_cfg.worsened, Into::into),
-            fail_on_warnings: audit_fail_on_warnings(&inputs.audit_cfg, args),
+            fail_on_warnings: audit_fail_on_warnings(&inputs.audit_cfg, args, cli.fail_on_findings),
             fail_on_weakening: audit_fail_on_weakening(&inputs.audit_cfg, args),
             gate_test_files: audit_gate_test_files(&inputs.audit_cfg, args),
             include_entry_exports: cli.include_entry_exports,

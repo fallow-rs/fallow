@@ -5898,6 +5898,11 @@ else
   fail "gate: audit with fail-on-issues false stays a reporting configuration" "got $GATE_EXIT: $GATE_STDOUT"
 fi
 
+run_gate_analyze "$(gate_envelope '{"audit-verdict":{"status":"fail","enforced":true}}' '"verdict":"fail","attribution":{"gate":"all"}')" \
+  INPUT_COMMAND="audit" INPUT_FAIL_ON_ISSUES="false" INPUT_FAIL_ON_FINDINGS="true" INPUT_GATE="all"
+assert_contains "$GATE_STDOUT" "::error::Fallow audit failed" \
+  "gate: explicit fail-on-findings enforces the audit verdict"
+
 # A pinned binary older than the index: the gates that already published a
 # feature-local field still work, and only the three that never had one warn.
 run_gate_analyze "$(gate_envelope '' '"regression":{"exceeded":true,"delta":4,"baseline_total":1,"current_total":5}')" \
@@ -6244,6 +6249,10 @@ run_gate_analyze "$(gate_envelope '{"error-severity-findings":{"status":"fail","
   INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="true"
 assert_contains "$GATE_STDOUT" "::error::Fallow found 2 unused code issues." \
   "severity count: a fail entry without observed gates on the full count"
+run_gate_analyze "$(gate_envelope '{"error-severity-findings":{"status":"fail","enforced":true}}' | jq -c '.total_issues = 2 | .summary.total_issues = 2')" \
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false" INPUT_FAIL_ON_FINDINGS="true"
+assert_contains "$GATE_STDOUT" "::error::Fallow found 2 unused code issues." \
+  "severity count: fail-on-findings enables the dead-code gate"
 # A fallow older than 3.29.0 publishes no gate_outcomes. The count gate then
 # falls back to the full count.
 run_gate_analyze "$(gate_envelope '' | jq -c '.total_issues = 2 | .summary.total_issues = 2')" \

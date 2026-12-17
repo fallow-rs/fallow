@@ -344,14 +344,30 @@ mod tests {
         assert_ne!(disk, Some(buffer_hash("export const other = 1;\n")));
     }
 
+    /// A path without a drive letter is relative on Windows, so each
+    /// platform needs its own absolute path.
+    #[cfg(not(windows))]
+    const SPELLINGS: [&str; 3] = [
+        "file:///work/app/%28group%29/%2Bpage.ts",
+        "file:///work/app/(group)/+page.ts",
+        "/work/app/(group)/+page.ts",
+    ];
+    #[cfg(windows)]
+    const SPELLINGS: [&str; 3] = [
+        "file:///C%3A/work/app/%28group%29/%2Bpage.ts",
+        "file:///C:/work/app/(group)/+page.ts",
+        r"C:\work\app\(group)\+page.ts",
+    ];
+
     #[test]
     fn every_valid_spelling_of_a_file_uri_has_one_key() {
-        let encoded: Uri = "file:///work/app/%28group%29/%2Bpage.ts".parse().unwrap();
-        let plain: Uri = "file:///work/app/(group)/+page.ts".parse().unwrap();
+        let [encoded, plain, path] = SPELLINGS;
+        let encoded: Uri = encoded.parse().unwrap();
+        let plain: Uri = plain.parse().unwrap();
         assert_eq!(document_key(&plain), encoded);
         assert_eq!(document_key(&encoded), encoded);
         assert_eq!(
-            Uri::from_file_path("/work/app/(group)/+page.ts").unwrap(),
+            Uri::from_file_path(path).unwrap(),
             encoded,
             "the diagnostics of a run use the key spelling"
         );

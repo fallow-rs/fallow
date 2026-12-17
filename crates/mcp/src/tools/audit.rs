@@ -164,7 +164,7 @@ pub fn build_audit_args(params: &AuditParams) -> Result<Vec<String>, String> {
     push_str_flag(&mut args, "--group-by", params.group_by.as_deref());
     push_str_flag(&mut args, "--gate", params.gate.as_deref());
     push_str_flag(&mut args, "--worsened", params.worsened.as_deref());
-    match params.fail_on_warnings {
+    match params.fail_on_findings.or(params.fail_on_warnings) {
         Some(true) => args.push("--fail-on-warnings".to_string()),
         Some(false) => args.push("--no-fail-on-warnings".to_string()),
         None => {}
@@ -386,7 +386,7 @@ pub(super) fn audit_options_from_params(
         css_deep: params.css_deep,
         gate,
         worsened,
-        fail_on_warnings: params.fail_on_warnings,
+        fail_on_warnings: params.fail_on_findings.or(params.fail_on_warnings),
         gate_test_files: params.gate_test_files,
         max_crap: params.max_crap,
         coverage: non_empty_path(params.coverage.as_deref()),
@@ -434,6 +434,33 @@ mod tests {
     use super::super::base_root_fixture::{git, git_capture};
     use super::super::coverage_fixture::{COVERAGE_ROOT, CoverageFixture, branchy_finding};
     use super::*;
+
+    #[test]
+    fn v359_audit_both_routes_honor_the_findings_flag() {
+        for enabled in [true, false] {
+            let params = AuditParams {
+                fail_on_findings: Some(enabled),
+                ..Default::default()
+            };
+            assert_eq!(
+                audit_options_from_params(&params, None, EnvSnapshot::none())
+                    .unwrap()
+                    .fail_on_warnings,
+                Some(enabled)
+            );
+            let flag = if enabled {
+                "--fail-on-warnings"
+            } else {
+                "--no-fail-on-warnings"
+            };
+            assert!(
+                build_audit_args(&params)
+                    .unwrap()
+                    .iter()
+                    .any(|arg| arg == flag)
+            );
+        }
+    }
 
     /// The typed route and the CLI route must agree: the CLI route pushes a
     /// per-analysis flag only for `true`.

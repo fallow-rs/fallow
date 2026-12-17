@@ -177,6 +177,9 @@ export const namePatternText = (parts) =>
     .map(escapeRegExp)
     .join(" ")
     .replace(/\s+/gu, "\\s*")
+    // Process arguments cannot contain NUL. A fixed-width escape keeps
+    // any following digits separate from the escape.
+    .replaceAll("\0", "\\u0000")
     .replace(LONE_SURROGATE, escapeSurrogate);
 
 /**
