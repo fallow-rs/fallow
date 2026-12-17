@@ -102,6 +102,9 @@ const stopChildProcess = async (child) => {
   });
 };
 
+export const readMcpContract = (command) =>
+  runOneShotSession({ command, args: [], env: { DO_NOT_TRACK: "1" }, discoveryOnly: true });
+
 const runOneShotSession = async (spec) => {
   const child = spawn(spec.command, spec.args, {
     cwd: spec.cwd,
@@ -165,6 +168,7 @@ const runOneShotSession = async (spec) => {
       index = buffer.indexOf("\n");
     }
   });
+  child.stdin.on("error", failAll);
   child.on("error", failAll);
   child.on("close", (code) => {
     if (waiters.size > 0) {
@@ -256,6 +260,9 @@ const runOneShotSession = async (spec) => {
       );
     }
 
+    if (spec.discoveryOnly) {
+      return { toolsListResult: listed.result, instructions: init.result?.instructions };
+    }
     return {
       toolsList: listed.result.tools,
       results,

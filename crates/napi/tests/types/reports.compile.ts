@@ -5,7 +5,7 @@ async function consume(file: string, summary: boolean) {
   const counts = await security({ summary: true });
   const either = await security({ summary });
   const info = await project({ sections: ["files", "entry_points"] });
-  const trace = await impactClosure({ file });
+  const trace = await impactClosure({ file, production: true });
   const kind: "trace" = trace.kind;
   void [
     full.findings[0]?.rule,
@@ -20,6 +20,8 @@ async function consume(file: string, summary: boolean) {
   void counts.findings;
   // @ts-expect-error Select the file list with sections.
   await project({ files: true });
+  // @ts-expect-error Impact closure follows consumers across all workspaces.
+  await impactClosure({ file, workspace: ["app"] });
   // @ts-expect-error Impact closure requires one file.
   await impactClosure({ files: [file] });
   // @ts-expect-error Security accepts a file list.

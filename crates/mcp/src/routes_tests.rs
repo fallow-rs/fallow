@@ -263,6 +263,12 @@ fn parameter_name_type_and_required_hints_cover_common_misuse() {
             ],
             "maxCyclomatic",
         ),
+        (
+            "inspect",
+            json!({"kind":"impact-closure","file":"src/lib.ts","workspace":"app"}),
+            &["Parameter 'workspace' requires kind = target or file or export."],
+            "workspace",
+        ),
         // 4b. Multiple unknown / wrong-variant parameters reported together in one error
         (
             "analyze",

@@ -607,7 +607,7 @@ impl FallowMcp {
         self.dispatch("audit", params.0).await
     }
 
-    /// Trace file or export consumers before deletion without the TypeScript companion. Use `{kind:"target",target:{type:"file",file:"src/lib.ts"}}` for a report, `{kind:"file",file:"src/lib.ts"}` or `{kind:"export",file:"src/lib.ts",export_name:"parse"}` for consumers and `{kind:"impact-closure",file:"src/lib.ts"}` for transitive impact.
+    /// Trace file or export consumers before deletion without the TypeScript companion. Use `{kind:"target",target:{type:"file",file:"src/lib.ts"}}` for a report, `{kind:"file",file:"src/lib.ts"}` or `{kind:"export",file:"src/lib.ts",export_name:"parse"}` for consumers and `{kind:"impact-closure",file:"src/lib.ts"}` for transitive impact across the project. Omit `workspace` for `impact-closure`.
     #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
     async fn inspect(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("inspect", params.0).await

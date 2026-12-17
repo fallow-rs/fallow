@@ -333,7 +333,7 @@ export interface ProjectReport extends Pick<WorkspacesOutput, "protocol_version"
   workspace_diagnostics?: WorkspacesOutput["workspace_diagnostics"];
 }
 
-export interface ImpactClosureOptions extends ReportInput, Pick<AnalysisOptions, "production" | "workspace"> {
+export interface ImpactClosureOptions extends ReportInput, Pick<AnalysisOptions, "production"> {
   file: string;
 }
 

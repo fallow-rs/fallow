@@ -180,7 +180,6 @@ struct ImpactClosureInput {
     #[serde(flatten)]
     common: ReportInput,
     production: Option<bool>,
-    workspace: Option<Vec<String>>,
     file: String,
 }
 
@@ -191,7 +190,6 @@ pub fn impact_closure_task(options: Value, env: EnvSnapshot) -> napi::Result<Pro
     }
     let common = CommonOptionsInput {
         production: input.production,
-        workspace: input.workspace,
         ..input.common.into()
     };
     let analysis = map_common_options(common, env)?;
