@@ -15869,8 +15869,10 @@
                 },
                 {
                   "name": "cursor",
-                  "aliases": [],
-                  "help": "Cursor",
+                  "aliases": [
+                    "grok"
+                  ],
+                  "help": "Grok Build (formerly Cursor). Alias: `grok`",
                   "hidden": false
                 }
               ],
@@ -16181,8 +16183,10 @@
                 },
                 {
                   "name": "cursor",
-                  "aliases": [],
-                  "help": "Cursor",
+                  "aliases": [
+                    "grok"
+                  ],
+                  "help": "Grok Build (formerly Cursor). Alias: `grok`",
                   "hidden": false
                 }
               ],

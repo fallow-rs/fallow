@@ -1047,7 +1047,7 @@ runs. The gate fails when these conditions occur:
     request in `fallow-rs/fallow-skills` with the new `fallowVersion`, rebuilt
     `codex-app` bundle, and bumped plugin version. Merge that pull request to
     update the Claude marketplace, Claude Plugin Directory, Codex marketplace,
-    and Cursor plugin and to publish the `fallow-skills` GitHub Release with
+    and Grok Build (formerly Cursor) plugin and to publish the `fallow-skills` GitHub Release with
     the OpenAI submission ZIP and Claude Desktop `.mcpb` extension.
     Then verify every published crate, npm package, editor package, MCP
     Registry entry, binary, schema, documentation deployment, and companion

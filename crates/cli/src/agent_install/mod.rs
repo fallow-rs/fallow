@@ -42,7 +42,7 @@ pub enum Harness {
     Claude,
     /// OpenAI Codex CLI: `.codex/config.toml`, `.agents/skills/`, `.codex/hooks.json` gate, `AGENTS.md` block.
     Codex,
-    /// Cursor: `.cursor/mcp.json`, `.agents/skills/`, `AGENTS.md`.
+    /// Grok Build (formerly Cursor): `.cursor/mcp.json`, `.agents/skills/`, `AGENTS.md`.
     Cursor,
 }
 
@@ -61,7 +61,15 @@ impl Harness {
         match self {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
-            Self::Cursor => "Cursor",
+            Self::Cursor => "Grok Build",
+        }
+    }
+
+    const fn report_name(self, first: bool) -> &'static str {
+        match self {
+            Self::Cursor if first => "grok (Grok Build, formerly Cursor)",
+            Self::Cursor => "grok",
+            _ => self.as_str(),
         }
     }
 }
@@ -75,7 +83,8 @@ pub enum HarnessArg {
     Claude,
     /// OpenAI Codex CLI.
     Codex,
-    /// Cursor.
+    /// Grok Build (formerly Cursor). Alias: `grok`.
+    #[value(alias = "grok")]
     Cursor,
 }
 
@@ -708,7 +717,7 @@ fn next_actions(
         next.push(NextAction {
             id: "choose-harness",
             command: follow_up.claude_install(false),
-            reason: "No harness was detected; pass --harness claude, codex, or cursor to wire one explicitly."
+            reason: "No harness was detected; pass --harness claude, codex, or grok to wire one explicitly."
                 .to_string(),
             mutating: true,
         });
@@ -820,7 +829,11 @@ fn render_human(report: &Report) -> String {
     let suffix = if report.dry_run { " (dry run)" } else { "" };
     let _ = writeln!(out, "fallow agent {}{suffix}", report.mode.as_str());
     let _ = writeln!(out, "  root: {}", report.root);
-    let names: Vec<&str> = report.harnesses.iter().map(|h| h.as_str()).collect();
+    let names: Vec<&str> = report
+        .harnesses
+        .iter()
+        .map(|h| h.report_name(true))
+        .collect();
     let origin = if report.detected {
         "detected"
     } else {
@@ -922,7 +935,7 @@ fn render_step(step: &StepReport, dry_run: bool) -> String {
         (StepStatus::Failed, _) => "failed",
     };
     let label = match step.harness {
-        Some(harness) => format!("{} ({})", step.step.as_str(), harness.as_str()),
+        Some(harness) => format!("{} ({})", step.step.as_str(), harness.report_name(false)),
         None => step.step.as_str().to_string(),
     };
     let path = step.path.as_deref().unwrap_or("-");

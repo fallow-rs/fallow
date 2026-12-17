@@ -91,7 +91,7 @@ pub enum SkillState {
     Foreign,
 }
 
-/// Where one skill goes for a set of harnesses. Codex and Cursor share the
+/// Where one skill goes for a set of harnesses. Codex and Grok Build (formerly Cursor) share the
 /// cross-harness `.agents/skills/` root; Claude Code reads `.claude/skills/`.
 #[derive(Clone, Debug)]
 pub struct Target {

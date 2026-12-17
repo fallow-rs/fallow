@@ -53,7 +53,7 @@ Project inspection:
 Setup and configuration:
   doctor            Diagnose project setup without running analysis or modifying files
   init              Create a fallow config file, optionally with a Git hook
-  agent             Set up fallow for Claude Code, Codex, or Cursor in one pass
+  agent             Set up fallow for Claude Code, Codex, or Grok Build (formerly Cursor) in one pass
   audit-cache       Maintain reusable audit base-snapshot caches
   baselines         Prune committed baselines to remove resolved findings
   recommend         Recommend a project-tailored config file

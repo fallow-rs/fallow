@@ -882,7 +882,7 @@ fn render_human(report: &StatusReport) -> String {
             let _ = writeln!(
                 out,
                 "  detected: {} ({})",
-                detection.harness.as_str(),
+                detection.harness.report_name(true),
                 detection.evidence.join(", ")
             );
         }
@@ -890,7 +890,10 @@ fn render_human(report: &StatusReport) -> String {
     out.push('\n');
     for row in &report.surfaces {
         let label = match row.harness {
-            Some(harness) => format!("{} ({})", row.step.as_str(), harness.as_str()),
+            Some(harness) => {
+                let first = !report.evidence.iter().any(|d| d.harness == harness);
+                format!("{} ({})", row.step.as_str(), harness.report_name(first))
+            }
             None => row.step.as_str().to_string(),
         };
         let state = match row.state {

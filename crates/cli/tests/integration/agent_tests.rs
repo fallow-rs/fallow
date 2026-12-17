@@ -63,6 +63,43 @@ fn run_agent(root: &Path, home: &Path, args: &[&str]) -> crate::common::CommandO
     )
 }
 
+#[test]
+fn grok_alias_and_detection_keep_cursor_reports_and_paths() {
+    let dir = agent_temp_dir("grok");
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir(dir.join(".grok")).unwrap();
+    let status = run_agent(&dir, &home, &["status"]);
+    let json = crate::common::parse_json(&status);
+    assert_eq!(
+        json["evidence"],
+        serde_json::json!([{"harness":"cursor","evidence":[".grok"]}])
+    );
+    assert!(
+        json["surfaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["harness"] == "cursor")
+    );
+
+    let install = run_agent(&dir, &home, &["install", "--harness=grok"]);
+    assert_eq!(install.code, 0, "{}", install.stderr);
+    assert_eq!(
+        crate::common::parse_json(&install)["harnesses"],
+        serde_json::json!(["cursor"])
+    );
+    assert!(dir.join(".cursor/mcp.json").is_file());
+    assert!(dir.join("AGENTS.md").is_file());
+    assert!(!dir.join(".grok/mcp.json").exists());
+    let remove = run_agent(&dir, &home, &["uninstall", "--harness", "grok,cursor"]);
+    assert_eq!(
+        crate::common::parse_json(&remove)["harnesses"],
+        serde_json::json!(["cursor"])
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
 /// The hooks that `fallow agent install` writes run the local `fallow`
 /// package. Without a fallow config, those hooks are the only use of the
 /// `fallow` devDependency, so dead-code must not report it as unused.

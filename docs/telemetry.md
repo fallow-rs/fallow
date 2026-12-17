@@ -62,6 +62,8 @@ Agents and wrappers can identify their integration with one normalized allowlist
 export FALLOW_AGENT_SOURCE=codex
 ```
 
+For Grok Build (formerly Cursor), set `FALLOW_AGENT_SOURCE` to `grok`, `grok_build`, `grok-build`, or `cursor`. All four values send `cursor`. Fallow also recognizes `CURSOR`, `CURSOR_AGENT`, `GROK_SESSION_ID`, `GROK_HOOK_EVENT`, and `GROK_WORKSPACE_ROOT`. Neither `GROK` nor `GROK_API_KEY` identifies the agent.
+
 Accepted values are `codex`, `claude_code`, `cursor`, `copilot`, `opencode`, `aider`, `roo`, `windsurf`, `gemini`, `cline`, `continue`, `zed`, `goose`, `other_known`, `unknown`, and `none`. Hyphen aliases such as `claude-code` and CLI aliases such as `gemini_cli` / `antigravity` (both map to `gemini`) are normalized. Unrecognized values are ignored rather than uploaded.
 
 ## What Is Collected
