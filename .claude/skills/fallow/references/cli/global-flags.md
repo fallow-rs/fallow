@@ -39,7 +39,7 @@ Available on all commands:
 | `--summary` | `bool` | `false` | Show only category counts without individual findings |
 | `--ci` | `bool` | `false` | CI mode: equivalent to `--format sarif --fail-on-issues --quiet` |
 | `--fail-on-issues` | `bool` | `false` | Exit with code 1 if findings are reported, including commands that normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate, GitHub, comment, and review formats) |
-| `--fail-on-findings` | `bool` | `false` | Fail audit on counted warnings. On other analyses, use --fail-on-issues |
+| `--fail-on-findings` | `bool` | `false` | Fail audit on counted warnings. On other analyses, this is equivalent to --fail-on-issues |
 | `--no-findings-gate` | `bool` | `false` | Disable default findings gates. Explicit thresholds and other gates still apply |
 | `--sarif-file` | `string` | - | Write SARIF output to a file in addition to the primary `--format` output. Supported by bare `fallow`, `dead-code`, `architecture`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory |
 | `--json-file` | `string` | - | Write the JSON report to a file in addition to the primary `--format` output, for example to keep the full report as a CI artifact while the log shows `human` output. The file holds what `--format json` prints; `--pretty` indents it, `--lean` changes stdout only. Supported by bare `fallow`, `dead-code`, `architecture`, `dupes`, `health`, `audit`, and `security`. The path must resolve inside the project root, its Git work tree, the CI workspace, or a temp directory |

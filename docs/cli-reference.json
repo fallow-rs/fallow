@@ -2403,16 +2403,14 @@
       "possible_values": [],
       "default": null,
       "env": null,
-      "help": "Fail audit on counted warnings. On other analyses, use --fail-on-issues",
+      "help": "Fail audit on counted warnings. On other analyses, this is equivalent to --fail-on-issues",
       "long_help": null,
       "hidden": false,
       "hidden_in_short_help": true,
       "global": true,
       "help_heading": "Gates",
       "required": false,
-      "conflicts_with": [
-        "--no-findings-gate"
-      ],
+      "conflicts_with": [],
       "negates": null,
       "negated_by": null,
       "command_support": {

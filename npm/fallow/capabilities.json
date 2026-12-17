@@ -1335,7 +1335,7 @@
       "name": "--fail-on-findings",
       "type": "bool",
       "required": false,
-      "description": "Fail audit on counted warnings. On other analyses, use --fail-on-issues",
+      "description": "Fail audit on counted warnings. On other analyses, this is equivalent to --fail-on-issues",
       "possible_values": [
         "true",
         "false"
