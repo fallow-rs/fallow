@@ -43,7 +43,10 @@ impl GatedServer {
         use futures::StreamExt;
 
         let dir = tempfile::tempdir().expect("temp dir");
-        let root = dir.path().canonicalize().expect("canonical root");
+        // The server canonicalizes its root with `dunce`, which gives
+        // `C:\...` on Windows. `std::fs::canonicalize` gives `\\?\C:\...`,
+        // and the URIs of that spelling name no file of the run.
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
         let index = root.join("src/index.ts");
         let lib = root.join(lib_rel);
         std::fs::create_dir_all(lib.parent().unwrap()).unwrap();
@@ -357,7 +360,14 @@ async fn buffer_reopened_with_other_content_at_the_same_version_gets_no_publish(
 /// `(` and `)`: the `url` crate, and so Zed and Helix, leave them as they
 /// are. `Uri::from_file_path` encodes them.
 fn unencoded_lib_uri(server: &GatedServer) -> Uri {
-    let uri: Uri = format!("file://{}", server.lib.display()).parse().unwrap();
+    // Decode only the parentheses. Other characters of the temp path, such
+    // as a space, must stay encoded in a valid URI.
+    let uri: Uri = lib_uri(server)
+        .as_str()
+        .replace("%28", "(")
+        .replace("%29", ")")
+        .parse()
+        .unwrap();
     assert_ne!(uri, lib_uri(server), "the two spellings must differ");
     uri
 }
