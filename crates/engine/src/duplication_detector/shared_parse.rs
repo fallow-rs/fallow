@@ -27,6 +27,16 @@ const SHARED_PARSE_SHARDS: usize = 16;
 pub(super) enum SharedParseEntry {
     /// Complete token data, hashes, source text, and suppressions.
     Full(Box<TokenCacheEntry>),
+    /// Uncached exact-clone file without suppression markers: keeps hashes,
+    /// compact exact token data, invocation spans, and line count, omitting
+    /// full source text, token strings, and function spans.
+    Compact {
+        hashed_tokens: Vec<HashedToken>,
+        exact: super::token_stream::ExactTokens,
+        atomic_invocation_spans: Vec<oxc_span::Span>,
+        literal_argument_spans: Vec<oxc_span::Span>,
+        line_count: usize,
+    },
     /// Non-focus file without suppression markers: keeps only hashed tokens
     /// and line count until shingle prefiltering selects the file as a clone
     /// candidate.
@@ -89,6 +99,10 @@ pub struct SharedParseTokens {
     /// `hashed_tokens` and `line_count` and hydrate full tokens only if
     /// shingle prefiltering keeps them.
     focused: Option<FocusedDeferral>,
+    /// When set, uncached exact-clone runs without identifier consistency
+    /// compact files without suppression markers during parse and drop files
+    /// shorter than this token threshold.
+    compact_min_tokens: Option<usize>,
     /// The tokens of each file, sharded by path hash.
     entries: [Mutex<FxHashMap<PathBuf, SharedParseEntry>>; SHARED_PARSE_SHARDS],
 }
@@ -100,7 +114,22 @@ impl SharedParseTokens {
     /// time of this call as the time before the source reads.
     #[must_use]
     pub fn new(root: &Path, config: &DuplicationConfig) -> Self {
-        Self::new_inner(root, config, None)
+        Self::new_inner(root, config, None, None)
+    }
+
+    /// An empty store for an uncached exact-clone analysis that compacts
+    /// files without suppression markers directly during parse.
+    #[must_use]
+    pub fn new_compact(root: &Path, config: &DuplicationConfig) -> Self {
+        let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
+            config.mode,
+            &config.normalization,
+        ));
+        let compact_min_tokens = (!config.near
+            && super::consistency_scope_for_plan(normalization)
+                == super::ConsistencyScope::Disabled)
+            .then_some(config.min_tokens);
+        Self::new_inner(root, config, None, compact_min_tokens)
     }
 
     /// An empty store for an uncached focused exact-clone analysis.
@@ -115,13 +144,14 @@ impl SharedParseTokens {
         focus_files: &FxHashSet<PathBuf>,
     ) -> Self {
         let focused = (!config.near).then(|| FocusedDeferral::new(focus_files, config.min_tokens));
-        Self::new_inner(root, config, focused)
+        Self::new_inner(root, config, focused, None)
     }
 
     fn new_inner(
         root: &Path,
         config: &DuplicationConfig,
         focused: Option<FocusedDeferral>,
+        compact_min_tokens: Option<usize>,
     ) -> Self {
         Self {
             root: root.to_path_buf(),
@@ -134,6 +164,7 @@ impl SharedParseTokens {
             skip_imports: config.ignore_imports,
             read_started_ns: fallow_types::source_fingerprint::now_ns(),
             focused,
+            compact_min_tokens,
             entries: std::array::from_fn(|_| Mutex::new(FxHashMap::default())),
         }
     }
@@ -160,6 +191,13 @@ impl SharedParseTokens {
                 && has_focus
                 && !config.near
                 && config.min_tokens == focused.min_tokens;
+        }
+        if let Some(min_tokens) = self.compact_min_tokens {
+            return !has_cache
+                && !config.near
+                && config.min_tokens == min_tokens
+                && super::consistency_scope_for_plan(normalization)
+                    == super::ConsistencyScope::Disabled;
         }
         true
     }
@@ -230,6 +268,31 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
             self.insert(program.path.to_path_buf(), entry);
             return;
         }
+        if let Some(min_tokens) = self.compact_min_tokens
+            && !program.source.contains("fallow-")
+        {
+            let file_tokens = tokenize_js_ts_program_without_source(
+                &parsed,
+                self.type_stripping,
+                self.skip_imports,
+            );
+            let entry = if file_tokens.tokens.is_empty() || file_tokens.tokens.len() < min_tokens {
+                SharedParseEntry::TooSmall
+            } else {
+                let hashed_tokens =
+                    normalize_and_hash_plan(&file_tokens.tokens, self.normalization);
+                let exact = file_tokens.tokens.into_exact();
+                SharedParseEntry::Compact {
+                    hashed_tokens,
+                    exact,
+                    atomic_invocation_spans: file_tokens.atomic_invocation_spans,
+                    literal_argument_spans: file_tokens.literal_argument_spans,
+                    line_count: file_tokens.line_count,
+                }
+            };
+            self.insert(program.path.to_path_buf(), entry);
+            return;
+        }
         let file_tokens = tokenize_js_ts_program(&parsed, self.type_stripping, self.skip_imports);
         let entry = token_cache_entry(program.source, file_tokens, self.normalization);
         self.insert(
@@ -282,6 +345,35 @@ pub(super) fn tokenized_file_from_shared(
 ) -> Option<TokenizeOutcome> {
     match entry {
         SharedParseEntry::TooSmall => None,
+        SharedParseEntry::Compact {
+            hashed_tokens,
+            exact,
+            atomic_invocation_spans,
+            literal_argument_spans,
+            line_count,
+        } => {
+            if hashed_tokens.len() < min_tokens {
+                return None;
+            }
+            Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
+                path: path.to_path_buf(),
+                hashed_tokens,
+                file_tokens: FileTokens {
+                    tokens: TokenStream::default(),
+                    function_spans: Vec::new(),
+                    atomic_invocation_spans,
+                    literal_argument_spans,
+                    source: String::new(),
+                    line_count,
+                },
+                metadata,
+                cache_hit: false,
+                suppressions: Vec::new(),
+                range_problems: Vec::new(),
+                file_suppressed: false,
+                detail: super::TokenDetail::Exact(exact),
+            })))
+        }
         SharedParseEntry::Deferred {
             hashed_tokens,
             line_count,

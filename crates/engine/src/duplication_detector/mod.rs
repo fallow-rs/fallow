@@ -263,7 +263,7 @@ fn tokenize_corpus_for_duplication_with_plan(
         return corpus;
     }
 
-    let (file_data, small_files) = focused_stream::tokenize_duplication_files(&input, &ctx);
+    let (mut file_data, small_files) = focused_stream::tokenize_duplication_files(&input, &ctx);
 
     if let (Some(cache_root), Some(cache)) = (cache_root, token_cache) {
         save_duplication_token_cache(
@@ -276,6 +276,21 @@ fn tokenize_corpus_for_duplication_with_plan(
                 read_started_ns,
             },
         );
+        if input.focus_files.is_none()
+            && !input.retain_full_corpus
+            && !config.near
+            && consistency_scope_for_plan(normalization) == ConsistencyScope::Disabled
+        {
+            use rayon::prelude::*;
+            file_data.par_iter_mut().for_each(|file| {
+                if file.suppressions.is_empty() && matches!(file.detail, TokenDetail::Full) {
+                    let tokens = std::mem::take(&mut file.file_tokens.tokens);
+                    file.detail = TokenDetail::Exact(tokens.into_exact());
+                    file.file_tokens.function_spans = Vec::new();
+                    file.file_tokens.source = String::new();
+                }
+            });
+        }
     }
 
     tracing::info!(

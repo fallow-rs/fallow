@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::FileData;
@@ -99,9 +100,61 @@ fn remove_token_subsets<I: SuffixIndex>(
     surviving
 }
 
+#[inline]
+fn source_for<'a>(file: &'a FileData, loaded: Option<&'a str>) -> &'a str {
+    loaded.unwrap_or(file.file_tokens.source.as_str())
+}
+
+/// Load source text from disk for surviving clone files whose source was
+/// omitted during compact tokenization.
+fn load_missing_sources(files: &[FileData], surviving: &[RawGroup]) -> Vec<Option<String>> {
+    let mut needed = vec![false; files.len()];
+    let mut missing_count = 0usize;
+    for rg in surviving {
+        for &(fid, _) in &rg.instances {
+            if let Some(slot) = needed.get_mut(fid)
+                && !*slot
+                && files[fid].file_tokens.source.is_empty()
+            {
+                *slot = true;
+                missing_count += 1;
+            }
+        }
+    }
+    if missing_count == 0 {
+        return vec![None; files.len()];
+    }
+    files
+        .par_iter()
+        .zip(needed.par_iter())
+        .map(|(file, &need)| {
+            if !need {
+                return None;
+            }
+            let raw = std::fs::read_to_string(&file.path).ok()?;
+            let stripped = super::super::without_byte_order_mark(&raw);
+            if stripped.len() == raw.len() {
+                Some(raw)
+            } else {
+                Some(stripped.to_owned())
+            }
+        })
+        .collect()
+}
+
 /// Build a sorted vec of newline byte positions per file referenced by
 /// `surviving` using SIMD `memchr` scanning.
+#[cfg(test)]
 fn build_line_tables(files: &[FileData], surviving: &[RawGroup]) -> Vec<Vec<usize>> {
+    let empty = vec![None; files.len()];
+    build_line_tables_with_sources(files, &empty, surviving)
+}
+
+fn build_line_tables_with_sources(
+    files: &[FileData],
+    loaded_sources: &[Option<String>],
+    surviving: &[RawGroup],
+) -> Vec<Vec<usize>> {
     let mut needed = vec![false; files.len()];
     for rg in surviving {
         for &(fid, _) in &rg.instances {
@@ -112,12 +165,14 @@ fn build_line_tables(files: &[FileData], surviving: &[RawGroup]) -> Vec<Vec<usiz
     }
     files
         .iter()
+        .zip(loaded_sources.iter())
         .zip(needed)
-        .map(|(f, need)| {
+        .map(|((f, loaded), need)| {
             if !need {
                 return Vec::new();
             }
-            memchr::memchr_iter(b'\n', f.file_tokens.source.as_bytes()).collect()
+            let source = source_for(f, loaded.as_deref());
+            memchr::memchr_iter(b'\n', source.as_bytes()).collect()
         })
         .collect()
 }
@@ -196,9 +251,22 @@ fn is_atomic_invocation_group(rg: &RawGroup, files: &[FileData]) -> bool {
 /// Convert a single `RawGroup` into a `CloneGroup`, returning `None` when
 /// the group should be filtered out (too few instances, below min_lines,
 /// or same-directory when skip_local is set).
+#[cfg(test)]
 fn build_clone_group(
     rg: &RawGroup,
     files: &[FileData],
+    line_tables: &[Vec<usize>],
+    min_lines: usize,
+    skip_local: bool,
+) -> Option<CloneGroup> {
+    let empty = vec![None; files.len()];
+    build_clone_group_with_sources(rg, files, &empty, line_tables, min_lines, skip_local)
+}
+
+fn build_clone_group_with_sources(
+    rg: &RawGroup,
+    files: &[FileData],
+    loaded_sources: &[Option<String>],
     line_tables: &[Vec<usize>],
     min_lines: usize,
     skip_local: bool,
@@ -207,9 +275,10 @@ fn build_clone_group(
     for &(file_id, offset) in &rg.instances {
         let file = &files[file_id];
         if let Some((start, end)) = token_span_for_raw_instance(file, offset, rg.length) {
-            let source = &file.file_tokens.source;
+            let source = source_for(file, loaded_sources[file_id].as_deref());
             ranges.push(CloneRange {
                 file,
+                source,
                 start: SourcePosition::at(source, start as usize, &line_tables[file_id]),
                 end: SourcePosition::at(source, end as usize, &line_tables[file_id]),
             });
@@ -244,6 +313,7 @@ fn build_clone_group(
 
 struct CloneRange<'a> {
     file: &'a FileData,
+    source: &'a str,
     start: SourcePosition,
     end: SourcePosition,
 }
@@ -256,7 +326,7 @@ impl CloneRange<'_> {
             start_col: self.start.column,
             end_line: self.end.line,
             end_col: self.end.column,
-            fragment: self.file.file_tokens.source[self.start.offset..self.end.offset].to_owned(),
+            fragment: self.source[self.start.offset..self.end.offset].to_owned(),
             is_symlink: false,
             added: None,
         }
@@ -370,19 +440,30 @@ pub(super) fn build_groups<I: SuffixIndex>(
     let raw_count = raw_groups.len();
 
     let t0 = std::time::Instant::now();
-    let surviving = remove_token_subsets(raw_groups, files.len());
+    let mut surviving = remove_token_subsets(raw_groups, files.len());
+    surviving.retain(|rg| !is_atomic_invocation_group(rg, files));
     let token_subset_us = t0.elapsed().as_micros();
 
     let t0 = std::time::Instant::now();
-    let line_tables = build_line_tables(files, &surviving);
+    let loaded_sources = load_missing_sources(files, &surviving);
+    let line_tables = build_line_tables_with_sources(files, &loaded_sources, &surviving);
     let line_tables_us = t0.elapsed().as_micros();
 
     let t0 = std::time::Instant::now();
     let mut clone_groups: Vec<CloneGroup> = surviving
         .iter()
-        .filter(|rg| !is_atomic_invocation_group(rg, files))
-        .filter_map(|rg| build_clone_group(rg, files, &line_tables, min_lines, skip_local))
+        .filter_map(|rg| {
+            build_clone_group_with_sources(
+                rg,
+                files,
+                &loaded_sources,
+                &line_tables,
+                min_lines,
+                skip_local,
+            )
+        })
         .collect();
+    drop(loaded_sources);
     let build_clone_us = t0.elapsed().as_micros();
 
     let t0 = std::time::Instant::now();

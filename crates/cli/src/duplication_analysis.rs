@@ -104,12 +104,12 @@ pub fn shared_parse_tokens(
     let duplication_config = super::build_duplication_config(opts, &config.duplication);
     let large_enough = file_count
         .is_some_and(|count| count >= duplication_config.min_corpus_size_for_shingle_filter);
-    if opts.flags.contains(DuplicationFlags::NO_CACHE)
-        && !duplication_config.near
-        && large_enough
-        && let Some(focus_files) = opts.changed_files
-    {
-        SharedParseTokens::new_focused(&config.root, &duplication_config, focus_files)
+    if opts.flags.contains(DuplicationFlags::NO_CACHE) && !duplication_config.near {
+        if large_enough && let Some(focus_files) = opts.changed_files {
+            SharedParseTokens::new_focused(&config.root, &duplication_config, focus_files)
+        } else {
+            SharedParseTokens::new_compact(&config.root, &duplication_config)
+        }
     } else {
         SharedParseTokens::new(&config.root, &duplication_config)
     }
