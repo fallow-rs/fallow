@@ -490,6 +490,9 @@ impl McpServer {
     /// Start the server with the default options and extra environment.
     pub fn start_with_env(extra_env: &[(&str, &str)]) -> Self {
         let mut command = Self::command(false, None, false, None, None, None);
+        command
+            .env_remove("FALLOW_PRODUCTION")
+            .env_remove("FALLOW_PRODUCTION_DEAD_CODE");
         for (name, value) in extra_env {
             command.env(name, value);
         }

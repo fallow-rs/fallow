@@ -231,6 +231,8 @@ fn coverage_environment_names(capability: Option<&str>) -> Vec<&'static str> {
     }
     if capability.is_none() {
         names.extend([
+            fallow_config::EnvVar::Production.name(),
+            fallow_config::EnvVar::ProductionDeadCode.name(),
             "FALLOW_RUNTIME_COVERAGE_SOURCE",
             "EMAIL",
             "GITHUB_REPOSITORY",
@@ -426,7 +428,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn coverage_forwards_network_settings_only_to_cloud_and_interactive_commands() {
+    fn coverage_forwards_network_and_production_settings_by_capability() {
         let runtime = coverage_environment_names(Some(wire::RUNTIME_COVERAGE_CAPABILITY));
         let cloud = coverage_environment_names(Some(wire::CLOUD_INSPECT_CAPABILITY));
         let interactive = coverage_environment_names(None);
@@ -437,6 +439,11 @@ mod tests {
             assert!(!runtime.contains(name), "{name}");
             assert!(cloud.contains(name), "{name}");
             assert!(interactive.contains(name), "{name}");
+        }
+        for name in ["FALLOW_PRODUCTION", "FALLOW_PRODUCTION_DEAD_CODE"] {
+            assert!(interactive.contains(&name), "{name}");
+            assert!(!cloud.contains(&name), "{name}");
+            assert!(!runtime.contains(&name), "{name}");
         }
         assert!(!cloud.contains(&"FALLOW_LICENSE"));
         assert!(runtime.contains(&"FALLOW_LICENSE"));

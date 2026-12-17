@@ -22,7 +22,7 @@ pub(super) struct StaticAnalysisRun {
 }
 
 /// The run of a static analysis. `production` is a given production mode;
-/// `None` lets the `--production` flag and then the config decide.
+/// `None` keeps the production inputs of the command line.
 pub(super) fn static_run(
     ctx: &RunContext<'_>,
     production: Option<bool>,

@@ -168,10 +168,10 @@ impl ProgrammaticEntry {
     }
 
     /// Whether the runner of the entry reads the production options of
-    /// [`AnalysisOptions`]. The mutation, similar-code and doctor runners
+    /// [`AnalysisOptions`]. The similar-code and doctor runners
     /// take the production mode from the config only.
     const fn reads_production(&self) -> bool {
-        !matches!(self, Self::Mutation | Self::SimilarCode | Self::Doctor)
+        !matches!(self, Self::SimilarCode | Self::Doctor)
     }
 }
 

@@ -148,33 +148,6 @@ fn a_human_run_prints_one_note_per_notice_and_quiet_prints_none() {
 }
 
 #[test]
-fn production_on_trace_path_is_an_inert_flag_note() {
-    let tmp = project("{}");
-    let root = root_arg(&tmp);
-    let output = run_fallow_raw_with_env(
-        &[
-            "trace",
-            "--root",
-            &root,
-            "--path",
-            "src/index.js",
-            "src/lib.js",
-            "--production",
-        ],
-        &[],
-    );
-
-    assert!(output.code == 0 || output.code == 1, "{}", output.stderr);
-    assert!(
-        output
-            .stderr
-            .contains("Note: --production has no effect: this command does not read"),
-        "{}",
-        output.stderr
-    );
-}
-
-#[test]
 fn list_does_not_count_a_run_notice_as_a_workspace_diagnostic() {
     let tmp = project("{}");
     fs::create_dir_all(tmp.path().join("node_modules")).unwrap();

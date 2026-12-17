@@ -118,6 +118,13 @@ pub fn main_from_args(args: Vec<OsString>, mut host: HostContext) -> ExitCode {
     if cli.command.force_json() {
         host.output = fallow_output::OutputFormat::Json;
     }
+    if cli.no_production && (cli.production || cli.command.production()) {
+        return error::emit_input_error_with_style(
+            "--production cannot be used with --no-production",
+            host.output,
+            host.json_style,
+        );
+    }
     let inputs = cli_production::command_inputs(&cli, &host);
     cli.command
         .run(&host, Some(&inputs), HostCallbacks::default())

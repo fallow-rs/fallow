@@ -67,6 +67,7 @@ fn input(root: &Path, args: MutationArgs, config: MutationConfig) -> MutationCli
         output_file: None,
         allow_remote_extends: false,
         no_cache: false,
+        production: None,
         threads: 1,
         changed_since: None,
         diff_file: None,
@@ -83,9 +84,8 @@ fn input(root: &Path, args: MutationArgs, config: MutationConfig) -> MutationCli
 #[test]
 fn mutation_cli_resolves_as_cli_surface() {
     let root = Path::new("/repo");
-    let host = crate::run_inputs::cli_host(None);
     let options = run_options(&MutationCliInput {
-        host: Some(host),
+        host: Some(crate::run_inputs::cli_host(None)),
         ..input(root, MutationArgs::default(), MutationConfig::default())
     })
     .expect("run options");

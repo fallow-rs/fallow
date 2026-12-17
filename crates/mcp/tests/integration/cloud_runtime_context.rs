@@ -105,6 +105,69 @@ fn tools_list_advertises_the_cloud_tool_and_its_inputs() {
 }
 
 #[test]
+fn cloud_context_production_precedence() {
+    let project = tempfile::tempdir().expect("project");
+    let root = project.path();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"web","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/covered.ts"),
+        include_str!("../../../../tests/fixtures/coverage-gaps/src/covered.ts"),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { covered } from './covered'; covered();",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/caller.test.ts"),
+        "import { indirectlyCovered } from './covered'; indirectlyCovered();",
+    )
+    .unwrap();
+    for config in [false, true] {
+        std::fs::write(
+            root.join(".fallowrc.json"),
+            format!(r#"{{"production":{config}}}"#),
+        )
+        .unwrap();
+        for (production, variable) in [
+            (None, None),
+            (Some(true), None),
+            (Some(false), None),
+            (None, Some(!config)),
+            (Some(config), Some(!config)),
+        ] {
+            let (endpoint, _, handle) = serve_once(RUNTIME_CONTEXT_BODY);
+            let mut server = McpServer::start_with_production(Some(&endpoint), variable);
+            let mut args = serde_json::json!({"kind":"cloud-context","repo":"acme/web","root":root,"no_cache":true});
+            if let Some(value) = production {
+                args["production"] = value.into();
+            }
+            let result = server.call_tool("coverage", &args);
+            assert_ne!(result["isError"], true, "{result}");
+            handle.join().expect("stub server joins");
+            let payload = tool_payload(&result);
+            let finding = payload["runtime_coverage"]["findings"]
+                .as_array()
+                .expect("findings")
+                .iter()
+                .find(|f| f["function"] == "indirectlyCovered")
+                .expect("test-only function");
+            assert_eq!(
+                finding["evidence"]["test_only_reference"],
+                serde_json::json!(production.or(variable).unwrap_or(config).then_some(true)),
+                "{args} {payload}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_call_with_a_key_returns_the_runtime_coverage_block() {
     let (endpoint, request, handle) = serve_once(RUNTIME_CONTEXT_BODY);
     let mut server = McpServer::start(Some(&endpoint));
@@ -424,7 +487,14 @@ impl McpServer {
     /// API key, or, with `None`, one with neither, which is the shape the
     /// refusal path needs.
     pub fn start(api_endpoint: Option<&str>) -> Self {
+        Self::start_with_production(api_endpoint, None)
+    }
+
+    fn start_with_production(api_endpoint: Option<&str>, production: Option<bool>) -> Self {
         let (mut command, installation) = Self::command();
+        if let Some(on) = production {
+            command.env("FALLOW_PRODUCTION", if on { "1" } else { "0" });
+        }
         match api_endpoint {
             Some(endpoint) => {
                 command
@@ -465,6 +535,8 @@ impl McpServer {
             .env("FALLOW_TELEMETRY_DISABLED", "1")
             .env("NO_COLOR", "1")
             .env("RUST_LOG", "")
+            .env_remove("FALLOW_PRODUCTION")
+            .env_remove("FALLOW_PRODUCTION_DEAD_CODE")
             .env_remove("FALLOW_REPO")
             .env_remove("FALLOW_COV_BIN")
             .env_remove("FALLOW_COV_BINARY_PATH")

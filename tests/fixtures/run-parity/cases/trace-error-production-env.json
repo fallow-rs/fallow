@@ -1,5 +1,5 @@
 {
-  "name": "trace-error-production-env-ignored",
+  "name": "trace-error-production-env",
   "files": {
     ".fallowrc.json": "{\"production\":true}",
     "package.json": "{}"
@@ -40,8 +40,19 @@
     "surface": "<row>",
     "command": "trace-error",
     "analyses.dead_code.production": {
-      "value": true,
-      "source": "config-file:production"
+      "value": false,
+      "source": "environment:FALLOW_PRODUCTION"
+    }
+  },
+  "deviations": {
+    "api": {
+      "reason": "The Rust API reads no production environment variables",
+      "expected": {
+        "analyses.dead_code.production": {
+          "value": true,
+          "source": "config-file:production"
+        }
+      }
     }
   }
 }

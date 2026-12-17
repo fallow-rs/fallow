@@ -60,6 +60,11 @@ const NAME_OWNERS: &[NameOwner] = &[
         why: "the cache directory source and the replacement for the removed duplication variable",
     },
     NameOwner {
+        path: "crates/engine/src/programmatic/extensions.rs",
+        names: 2,
+        why: "the signed coverage command receives the two production variables for its own EnvSnapshot",
+    },
+    NameOwner {
         path: "crates/engine/src/programmatic/run.rs",
         names: 1,
         why: "the error of an invalid type-aware variable names it",

@@ -15,7 +15,7 @@ struct ProductionRow {
 /// The rows of the production variables. A command that is in no row reads
 /// no production variable. The Rust API, the Node bindings and the language
 /// server read no production variable for any command.
-const PRODUCTION_ROWS: [ProductionRow; 9] = [
+const PRODUCTION_ROWS: [ProductionRow; 7] = [
     // Flags, then variables, then config: `crates/cli/src/lib.rs:1059`,
     // `crates/cli/src/dispatch_audit_inputs.rs:32`,
     // `crates/cli/src/dispatch.rs:1652`, `:1762`, `:2284`. MCP: the `analyze`,
@@ -50,32 +50,29 @@ const PRODUCTION_ROWS: [ProductionRow; 9] = [
         cli: true,
         mcp: true,
     },
-    // `crates/cli/src/dispatch.rs:495`. MCP: `trace_dependency`.
+    // MCP resolves trace and mutation plans in process. Cloud context
+    // delegates to the CLI coverage analysis.
     ProductionRow {
-        commands: &[CommandKind::TraceDependency],
+        commands: &[
+            CommandKind::TraceDependency,
+            CommandKind::TracePath,
+            CommandKind::TraceError,
+            CommandKind::TraceChain,
+            CommandKind::CoverageAnalyze,
+            CommandKind::Mutation,
+        ],
         cli: true,
         mcp: true,
     },
-    // `crates/cli/src/dispatch_baselines.rs:62`.
     ProductionRow {
-        commands: &[CommandKind::BaselinesPrune],
+        commands: &[
+            CommandKind::BaselinesPrune,
+            CommandKind::CoverageUpload,
+            CommandKind::RulePack,
+            CommandKind::PluginCheck,
+        ],
         cli: true,
         mcp: false,
-    },
-    // Config only: `crates/cli/src/trace_path.rs`, `docs/environment-variables.md:69`.
-    // MCP: `trace_import_path` and `trace_error` take the parameter only.
-    ProductionRow {
-        commands: &[CommandKind::TracePath, CommandKind::TraceError],
-        cli: false,
-        mcp: false,
-    },
-    // The export and file traces. The CLI runs them as `fallow dead-code
-    // --trace` and `--trace-file`, a dead-code command. The MCP tools
-    // `trace_export` and `trace_file` read the variables on both routes.
-    ProductionRow {
-        commands: &[CommandKind::TraceChain],
-        cli: false,
-        mcp: true,
     },
     // Security and doctor read the production setting from the config.
     // The CLI rejects the production flag for both commands.
@@ -93,23 +90,10 @@ const PRODUCTION_ROWS: [ProductionRow; 9] = [
         cli: true,
         mcp: false,
     },
-    // Config only or a local flag: `crates/coverage-runner/src/coverage/analyze.rs:502`,
-    // `crates/coverage-runner/src/coverage/upload_common.rs:362`,
-    // `crates/cli/src/guard.rs:28`, `crates/cli/src/rule_pack/list.rs:11`,
-    // `load_session` in `crates/mutation-runner/src/runtime/mutation.rs`,
-    // `crates/similar/src/similar_code/runtime.rs:1562`,
-    // `crates/cli/src/plugin_check.rs:74`,
-    // `crates/mcp/src/tools/decision_surface.rs:36`. The editor uses the
-    // `fallow.production` setting.
     ProductionRow {
         commands: &[
-            CommandKind::CoverageAnalyze,
-            CommandKind::CoverageUpload,
             CommandKind::Guard,
-            CommandKind::RulePack,
-            CommandKind::Mutation,
             CommandKind::SimilarCode,
-            CommandKind::PluginCheck,
             CommandKind::DecisionSurface,
             CommandKind::Editor,
         ],

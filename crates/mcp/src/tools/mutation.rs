@@ -159,7 +159,7 @@ pub fn mutation_plan_options(
         analysis: typed_call(
             TypedTool::MutationPlan,
             shared_params!(params),
-            ToolProduction::default(),
+            ToolProduction::global(params.production),
             env,
             cancellation,
         )

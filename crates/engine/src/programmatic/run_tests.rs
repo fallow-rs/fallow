@@ -252,11 +252,7 @@ fn the_config_only_entries_ignore_the_production_options() {
     let (_dir, root) = project(None);
     let mut analysis = options(&root, Surface::Api, &[]);
     analysis.production_override = Some(true);
-    for entry in [
-        ProgrammaticEntry::Mutation,
-        ProgrammaticEntry::SimilarCode,
-        ProgrammaticEntry::Doctor,
-    ] {
+    for entry in [ProgrammaticEntry::SimilarCode, ProgrammaticEntry::Doctor] {
         let run = resolve_programmatic_run(&analysis, &entry).expect("run");
         assert!(
             !*run.production(PlannedAnalysis::DeadCode).value(),

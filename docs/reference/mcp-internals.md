@@ -712,10 +712,12 @@ resolver of `fallow-engine` decides the production mode of each analysis: the
 parameter, then the `FALLOW_PRODUCTION*` variable of the analysis, then
 `FALLOW_PRODUCTION`, then the config. The env policy of the engine
 (`crates/engine/src/resolved_run/env_policy.rs`) decides for each command
-whether the MCP surface reads the variables. `trace` with `kind = import-path` and
-`trace` with `kind = error` read no variable, because `fallow trace --path` and `fallow
-trace-error` read none. `audit` with `kind = decision-surface` and `mutation` with `kind = plan` take the
-production mode from the config. `audit` passes a
+whether the MCP surface reads the variables. The import-path and error
+traces read them in the same order as the CLI. The `coverage` tool forwards
+`production: false` to `coverage analyze` as `--no-production` for
+`kind = cloud-context`. The `mutation` plan checks the parameter before the
+variables and config for JavaScript and TypeScript projects. `audit` with
+`kind = decision-surface` takes the production mode from the config. `audit` passes a
 per-analysis parameter only when it is `true`, as the CLI flag can only turn
 production mode on.
 

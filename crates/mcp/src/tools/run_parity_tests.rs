@@ -200,7 +200,7 @@ fn wrong_tool_kind_fails_the_matrix() {
     let cases = load_cases();
     let failures = assert_rows(ROW, &cases, |case, root, env| {
         let entry_of = |tool| match tool {
-            TypedTool::TraceImportPath => ProgrammaticEntry::DeadCode,
+            TypedTool::TraceImportPath => ProgrammaticEntry::Doctor,
             other => table(other),
         };
         translate_with(case, root, env, entry_of, |_| {})
@@ -505,7 +505,6 @@ const fn has_production_param(tool: TypedTool) -> bool {
             | TypedTool::TraceClone
             | TypedTool::Security
             | TypedTool::DecisionSurface
-            | TypedTool::MutationPlan
     )
 }
 
@@ -542,12 +541,14 @@ fn reference_override(
         | TypedTool::TraceFile
         | TypedTool::ImpactClosure
         | TypedTool::TraceDependency
+        | TypedTool::TraceImportPath
+        | TypedTool::TraceError
         | TypedTool::ProjectInfo
         | TypedTool::ListBoundaries
+        | TypedTool::MutationPlan
         | TypedTool::Combined => param.or(env),
         TypedTool::FindDuplication | TypedTool::TraceClone => env,
-        TypedTool::TraceImportPath | TypedTool::TraceError => param,
-        TypedTool::DecisionSurface | TypedTool::MutationPlan | TypedTool::Security => None,
+        TypedTool::DecisionSurface | TypedTool::Security => None,
         TypedTool::Audit => own_param.filter(|&on| on).or(param).or(env),
     }
 }

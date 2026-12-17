@@ -67,21 +67,32 @@ root, so the two runs can replace the graph cache of each other.
 | `FALLOW_PRODUCTION_HEALTH` | Override production mode for health analysis only. | unset | `FALLOW_PRODUCTION_HEALTH=true` |
 | `FALLOW_PRODUCTION_DUPLICATION` | Override production mode for duplication analysis only. | unset | `FALLOW_PRODUCTION_DUPLICATION=false` |
 
-The CLI and the MCP server read these variables. These CLI commands read them:
-the bare `fallow` run, `audit`, `decision-surface`, `dead-code`, `duplication`,
-`health`, `list`, `workspaces`, `fix`, `watch`, `viz`, `flags`,
-`suppressions`, `trace` for a dependency, `baselines prune` and `inspect`. On
-each of these commands, `--production` and `--no-production` come first, then
-the variable of the analysis, then `FALLOW_PRODUCTION`, then the `production`
-config field. So `FALLOW_PRODUCTION=false` turns off a config `production:
-true`. The other commands do not read them. An MCP tool reads them on its
-typed route and on its CLI route with the precedence of the CLI: the tool
-parameter, then the variable of the analysis, then `FALLOW_PRODUCTION`, then
-the `production` config field. A tool whose CLI command does not read them
-does not read them on either route: `trace_import_path` (`fallow trace
---path`) and `trace_error` (`fallow trace error`). The programmatic API and
-the Node bindings do not read them: pass the production options. The
-language server uses the `fallow.production` editor setting.
+The CLI checks `--production` or `--no-production` first, then the variable
+for the analysis, then `FALLOW_PRODUCTION`, then the `production` config field.
+For example, `FALLOW_PRODUCTION=0` overrides `production: true`, and an explicit
+`--production` overrides both.
+
+These commands read the variables.
+
+- The bare `fallow` run, `audit`, `dead-code`, `architecture`, `duplication`,
+  `health`, `fix`, `watch`, `viz`, `flags` and `inspect`.
+- `project info` (except `--affected-tests`, which needs test files),
+  `project workspaces`, `project boundaries` and `project suppressions`.
+- `trace FILE:SYMBOL`, `trace --path`, `trace error` and `trace --dependency`.
+- `coverage analyze`, `coverage upload-inventory` and
+  `coverage upload-static-findings`.
+- `config baselines prune`, `config rule-pack test`, `config plugins` and
+  `config show --resolved` for the selected analysis.
+- `mutation` (including `--plan`), `mutation test-run` and `mutation verify-tests`.
+  Production mode can exclude changed test files and change the exit code of
+  `mutation verify-tests`.
+
+MCP uses the same order on the corresponding routes. A `production` parameter
+of `false` has the effect of `--no-production`, including on `coverage` with
+`kind = cloud-context`. The `mutation` plan accepts the same
+parameter for JavaScript and TypeScript projects. The Rust API and Node bindings
+use explicit options and config. The language server uses the
+`fallow.production` editor setting.
 
 ## Licensing
 

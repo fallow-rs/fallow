@@ -245,8 +245,7 @@ fn push_scope(args: &mut Vec<String>, production: Option<bool>, workspace: Optio
 
 /// Push the production choice of a call. `false` is an explicit opt-out, as
 /// `production_override: Some(false)` is on the typed route, so it overrides
-/// a config that turns production mode on. `None` leaves it to the config.
-#[cfg(test)]
+/// a config that turns production mode on. `None` leaves the environment and config in effect.
 fn push_production(args: &mut Vec<String>, production: Option<bool>) {
     match production {
         Some(true) => args.push("--production".to_string()),

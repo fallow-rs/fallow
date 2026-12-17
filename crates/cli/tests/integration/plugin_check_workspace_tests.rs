@@ -144,6 +144,39 @@ fn plugin_check_counts_a_root_tool_that_a_workspace_script_calls() {
 }
 
 #[test]
+fn plugin_check_production_precedence() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    monorepo(
+        root,
+        r#"{"name":"app","scripts":{"test":"route-kit test"}}"#,
+    );
+    write(
+        root,
+        "package.json",
+        r#"{"name":"root","private":true,"workspaces":["packages/*"],"devDependencies":{"route-kit":"1.0.0"}}"#,
+    );
+    write(
+        root,
+        "node_modules/route-kit/package.json",
+        r#"{"name":"route-kit","version":"1.0.0","bin":{"route-kit":"cli.js"}}"#,
+    );
+    super::command_production_rule_tests::production_cases(root, |mut cmd, production| {
+        cmd.args(["config", "plugins", "--format", "json", "--quiet"]);
+        let output = crate::common::execute_command(cmd);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let json = parse_json(&output);
+        let active = &json["plugins"][0]["active_in"];
+        let expected = if production {
+            vec!["."]
+        } else {
+            vec![".", "packages/app"]
+        };
+        assert_eq!(*active, serde_json::json!(expected), "{json}");
+    });
+}
+
+#[test]
 fn plugin_check_reads_a_workspace_that_only_the_config_declares() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
