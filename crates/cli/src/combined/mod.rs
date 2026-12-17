@@ -172,11 +172,8 @@ pub fn begin_bare_run(
     dispatch: &crate::DispatchContext<'_>,
 ) -> Result<(crate::cli_production::PendingRun, BareAnalyses), ExitCode> {
     let pending = dispatch.begin_run()?;
-    let run = dispatch.checked_run(&pending)?;
-    let analyses = bare_analyses(crate::cli_production::run_plan(run));
-    if !analyses.run_check && !analyses.run_health {
-        crate::check::validate_skipped_type_aware_inputs(run, dispatch.output)?;
-    }
+    let plan = crate::cli_production::run_plan(dispatch.checked_run(&pending)?);
+    let analyses = bare_analyses(plan);
     Ok((pending, analyses))
 }
 
@@ -280,6 +277,11 @@ fn execute_sections(
     dead_code_filters: &FindingFilters,
     report: bool,
 ) -> Result<CombinedResults, ExitCode> {
+    if !opts.flags.contains(CombinedFlags::RUN_CHECK)
+        && !opts.flags.contains(CombinedFlags::RUN_HEALTH)
+    {
+        crate::check::validate_skipped_type_aware_inputs(opts.run, opts.output)?;
+    }
     let filters = FindingFilters {
         architecture_selection: opts.architecture,
         ..dead_code_filters.clone()

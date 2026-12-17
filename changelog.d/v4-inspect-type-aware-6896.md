@@ -10,9 +10,12 @@
 - **Enable analysis before supplying projects or a policy.** Both inspection
   targets now exit 2 when you pass `--type-aware-project` or
   `--type-aware-require` while analysis is off. The same applies to
-  `audit` with only health or only duplication. With analysis off, `health` and
-  `fallow --only-analyses duplication` now exit 2 for an explicit
-  `--type-aware-require` policy. MCP and Node calls to
+  `audit` with only health or only duplication and to `config baselines prune`
+  with only duplication. With analysis off, an explicit `--type-aware-require`
+  policy now gives exit 2 on `health`, `fix`, `project suppressions`, a bare
+  run with only health or only duplication, and `config baselines prune`
+  with only health. With that policy and analysis off, `watch` now exits 2
+  at startup instead of starting the watcher. MCP and Node calls to
   inspect, analyze or audit that relied on implied enabling now get an
   input error. Set `type_aware: true` in MCP or `typeAware.enabled`
   to `true` in Node. The MCP parameter references describe this rule,
