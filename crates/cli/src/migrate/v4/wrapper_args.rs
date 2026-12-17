@@ -60,12 +60,13 @@ fn can_rewrite(
         )
     });
     if affected || (dynamic && (unknown || targeted)) {
-        notes.push((
-            line,
-            format!(
-                "Check {args} by hand. Check which analysis options the selected command reads."
-            ),
-        ));
+        let mut note = format!(
+            "Check {args} by hand. Check which analysis options the selected command reads."
+        );
+        if dynamic && selected != Some("audit") {
+            note.push_str(" On a bare run include architecture wherever the list names dead-code.");
+        }
+        notes.push((line, note));
     }
     false
 }
@@ -112,16 +113,18 @@ pub(super) fn expand_structured(
     let Some(list) = selection(lines, indices) else {
         return false;
     };
-    let mut words = vec![list.as_str()];
-    for key in indices.iter().filter_map(|&i| key_line(&lines[i])) {
-        if matches!(key.key, "args" | "FALLOW_ARGS") {
-            words.extend(key.value.split_whitespace());
-        }
-    }
-    super::super::unread::architecture_change(&words).is_some()
+    let extra = indices
+        .iter()
+        .filter_map(|&i| key_line(&lines[i]))
+        .find(|key| matches!(key.key, "args" | "FALLOW_ARGS"))
+        .map_or("", |key| key.value);
+    invocations::expand_wrapper_selection(&list, extra)
 }
 
 fn selector_source(key: &super::KeyLine<'_>) -> Option<&'static str> {
+    if key.value.trim().is_empty() {
+        return None;
+    }
     if matches!(key.key, "args" | "FALLOW_ARGS") {
         let mut words = key
             .value
@@ -144,6 +147,22 @@ fn has_selector(lines: &[String], indices: &[usize]) -> bool {
         .any(|key| selector_source(&key).is_some())
 }
 
+/// The published template supplies the runner. A local definition or an
+/// additional parent can supply variables that change the analysis.
+fn custom_parent(root: YamlNode<'_>, job: YamlNode<'_>) -> bool {
+    let Some(parent) = job.get("extends") else {
+        return false;
+    };
+    if root.get(".fallow").is_some() {
+        return true;
+    }
+    if let Some(mut items) = parent.as_sequence() {
+        return items.next().and_then(|item| item.as_str()) != Some(".fallow")
+            || items.next().is_some();
+    }
+    parent.as_str() != Some(".fallow")
+}
+
 /// A parent can supply an audit view or an additional selector. Leave
 /// settings shared through templates and their children for manual review.
 fn template_lines(source: &str, root: YamlNode<'_>) -> FxHashSet<usize> {
@@ -161,7 +180,7 @@ fn template_lines(source: &str, root: YamlNode<'_>) -> FxHashSet<usize> {
     }
     for (key, job) in jobs.iter() {
         let name = key.as_str().unwrap_or_default();
-        if (name.starts_with('.') || parents.contains(name) || job.get("extends").is_some())
+        if (name.starts_with('.') || parents.contains(name) || custom_parent(root, job))
             && let Some(vars) = job.get("variables")
         {
             shared.extend(mapping_lines(source, vars));
@@ -279,15 +298,20 @@ impl CommandMode {
             .as_deref()
             .or_else(|| (args == "args").then_some(""));
         let list = selection(lines, indices);
-        let unknown = shared || selected.is_none_or(dynamic_value) || list.is_none();
-        if shared || (unknown && has_selector(lines, indices)) {
-            note_shared_selection(lines, indices, notes);
-        }
         let extra = indices.iter().find_map(|&i| {
             key_line(&lines[i])
                 .filter(|key| key.key == args)
                 .map(|key| (i, key))
         });
+        let unknown = shared
+            || selected.is_none_or(dynamic_value)
+            || list.is_none()
+            || extra
+                .as_ref()
+                .is_some_and(|(_, key)| dynamic_value(key.value));
+        if shared || (unknown && has_selector(lines, indices)) {
+            note_shared_selection(lines, indices, notes);
+        }
         if let Some((index, key)) = &extra {
             if !can_rewrite(args, key.value, selected, unknown, index + 1, notes) {
                 return;
@@ -330,8 +354,42 @@ mod tests {
     use super::CommandMode;
 
     #[test]
+    fn gitlab_template_jobs_migrate_local_arguments_unless_the_parent_is_custom() {
+        for parent in [".fallow", "[.fallow]"] {
+            let job = format!(
+                "job:\n  extends: {parent}\n  variables:\n    FALLOW_COMMAND: dupes\n    FALLOW_ARGS: '--summary'\n"
+            );
+            let defaults = "variables:\n  FALLOW_ONLY: ''\n  FALLOW_SKIP: ''\n";
+            let active = "code:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: dead-code\n    FALLOW_TYPE_AWARE: 'true'\n";
+            let source = format!("{defaults}{job}{active}");
+            let mut notes = Vec::new();
+            let doc = super::super::yaml_document(&source, &mut notes).unwrap();
+            let after = super::super::gitlab_document(
+                &source,
+                doc.root(),
+                None,
+                &mut notes,
+                &mut CommandMode::default(),
+            );
+            assert!(after.contains("FALLOW_ARGS: ''"), "{after}");
+            assert!(after.contains(active), "{after}");
+            assert!(
+                notes
+                    .iter()
+                    .all(|(_, note)| !note.contains("FALLOW_TYPE_AWARE")),
+                "{notes:?}"
+            );
+        }
+    }
+
+    #[test]
     fn gitlab_inherited_type_aware_settings_need_a_review_in_either_direction() {
         for (global, local, line) in [
+            (
+                "FALLOW_ARGS: '--decisions'",
+                "FALLOW_TYPE_AWARE: 'true'\n    FALLOW_COMMAND: audit\n    FALLOW_ONLY_ANALYSES: health",
+                6,
+            ),
             (
                 "FALLOW_ARGS: '--brief'",
                 "FALLOW_TYPE_AWARE: 'true'\n    FALLOW_COMMAND: audit\n    FALLOW_ONLY_ANALYSES: health",
@@ -407,6 +465,12 @@ mod tests {
                     "--no-package-baselines --type-aware",
                     false,
                     Some("--type-aware"),
+                ),
+                (
+                    "audit",
+                    "--decisions --no-findings-gate --type-aware",
+                    false,
+                    Some("--decisions --type-aware"),
                 ),
                 ("health", "--no-package-baselines", false, Some("")),
                 ("fix", "--explain --dry-run", false, Some("--dry-run")),

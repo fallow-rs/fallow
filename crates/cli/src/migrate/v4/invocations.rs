@@ -670,6 +670,20 @@ fn summary_changes(line: &str, tokens: &[Token<'_>]) -> Vec<Change> {
         .collect()
 }
 
+/// Parse quoted selector values exactly as in the argument rewrite. An
+/// unresolved extra list cannot cancel a literal dead-code selection.
+pub(super) fn expand_wrapper_selection(list: &str, extra: &str) -> bool {
+    use super::analysis_selection::Selection;
+    let parts = commands(extra);
+    let mut words = vec![list];
+    if let [tokens] = parts.as_slice() {
+        words.extend(options_part(tokens).iter().map(|token| token.text));
+    }
+    Selection::parse(&words)
+        .or_else(|| Selection::parse(&[list]))
+        .is_some_and(|selection| selection.architecture_change().is_some())
+}
+
 /// The CI wrappers select JSON and own the command name. Only edit arguments.
 pub(super) fn wrapper_args(
     command: &str,

@@ -167,6 +167,8 @@ impl Options {
                 Some(Migration::Remove)
             }
             "audit" if has("--decisions") => Some(Migration::Remove),
+            "project boundaries" | "project workspaces" => Some(Migration::Unavailable),
+            "list" if has("--boundaries") && !has("--workspaces") => Some(Migration::Unavailable),
             "list" if has("--workspaces") => Some(Migration::Manual(
                 "Version 3 already rejected --no-findings-gate on list --workspaces. Check the intended gate before changing the command.",
             )),
