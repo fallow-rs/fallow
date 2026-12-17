@@ -70,28 +70,23 @@ pub fn credit_workspace_package_usage(
             }
 
             // A path alias can use a different scope and directory name from
-            // the package it reaches.
+            // the package it reaches, so the workspace that owns the target
+            // file names the package. An edge inside one workspace uses no
+            // package.
             let target = edge.target().internal_file_id().and_then(owner);
             let name = match (importer, target) {
-                (Some(from), Some(to)) => {
-                    if from == to {
-                        continue;
-                    }
-                    to
-                }
-                _ => {
+                (Some(from), Some(to)) if from == to => continue,
+                (_, Some(to)) => to,
+                (_, None) => {
                     let package = resolve::extract_package_name(source);
                     let Some(&name) = workspace_names.get(package.as_str()) else {
                         continue;
                     };
                     // A missing build output still uses its package. A failed
-                    // alias pointing elsewhere cannot establish that usage.
+                    // alias that points into another workspace does not.
                     if module.missing_export_targets.iter().any(|missing| {
                         missing.specifier == source
-                            && !missing
-                                .paths
-                                .iter()
-                                .any(|path| owner_of_path(path) == Some(name))
+                            && points_into_other_workspace(&missing.paths, name, owner_of_path)
                     }) {
                         continue;
                     }
@@ -101,6 +96,24 @@ pub fn credit_workspace_package_usage(
             record_graph_package_usage(graph, name, module.file_id, edge.is_type_only());
         }
     }
+}
+
+/// Whether one of `paths` belongs to a workspace other than `name` and none
+/// belongs to `name`. A path outside every workspace decides nothing.
+fn points_into_other_workspace<'a>(
+    paths: &[std::path::PathBuf],
+    name: &str,
+    owner_of_path: impl Fn(&std::path::Path) -> Option<&'a str>,
+) -> bool {
+    let mut elsewhere = false;
+    for path in paths {
+        match owner_of_path(path) {
+            Some(owner) if owner == name => return false,
+            Some(_) => elsewhere = true,
+            None => {}
+        }
+    }
+    elsewhere
 }
 
 /// Credit the package behind each package path and module augmentation in

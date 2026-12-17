@@ -1990,11 +1990,13 @@ Resolver fallbacks in `crates/graph/src/resolve/` preserve tracked source
 identity when package exports point to ignored output, pnpm virtual-store paths
 or workspace self-references. Keep dependency-usage metadata when an npm
 specifier resolves back to workspace source. When a bare import or re-export
-resolves through TypeScript `paths` to another workspace's source, count the
-target workspace's declared package name as used by the importing workspace.
-The alias scope and directory name can both differ from the package name.
-An alias that stays within one workspace gives no other workspace dependency
-credit. Package `imports` aliases are
+resolves through TypeScript `paths` to the source of another workspace, count
+the declared package name of the target workspace as used by the importing
+workspace or root project. The alias scope and directory name can both differ
+from the package name. An alias that stays within one workspace gives no
+dependency credit. A failed alias that points into another workspace gives no
+credit, but a failed alias outside every workspace keeps the credit of the
+package that the specifier names. Package `imports` aliases are
 owned by the nearest package manifest; do not turn unmatched hash specifiers
 into global aliases. Per-file tsconfig failure may degrade to ordinary relative
 or package resolution, with diagnostics, without inventing missing path aliases.
