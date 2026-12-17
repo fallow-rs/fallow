@@ -162,3 +162,34 @@ fn narrow_root_warns_about_moved_paths_and_unlisted_plugins_only() {
     assert!(!output.stderr.contains("cache.dir"));
     assert!(!output.stderr.contains("ignorePatterns"));
 }
+
+#[test]
+fn migration_recognizes_every_v3_suppression_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let tokens = fallow_types::suppress::KNOWN_ISSUE_KIND_NAMES.join(", ");
+    fs::write(
+        dir.path().join("index.ts"),
+        format!("// fallow-ignore-next-line {tokens}, unknown-probe\nexport const x = 1;\n"),
+    )
+    .unwrap();
+    let output = crate::common::run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let json = crate::common::parse_json(&output);
+    let unknown: Vec<_> = json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|note| note.contains("is not a rule code"))
+        .collect();
+    assert_eq!(unknown.len(), 1, "{unknown:?}");
+    assert!(unknown[0].contains("unknown-probe"), "{unknown:?}");
+}

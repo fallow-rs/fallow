@@ -562,6 +562,10 @@ variables:
         fi
         FALLOW_SKIP=$(v4_analyses "$FALLOW_SKIP_ANALYSES")
       fi
+      if [ "${FALLOW_FINDINGS_GATE:-}" = "false" ] && [ "${FALLOW_FAIL_ON_FINDINGS:-}" = "true" ]; then
+        echo "ERROR: Enable FALLOW_FINDINGS_GATE to use FALLOW_FAIL_ON_FINDINGS."
+        exit 2
+      fi
       if [ -n "${FALLOW_FINDINGS_GATE:-}" ]; then
         FALLOW_FAIL_ON_ISSUES="$FALLOW_FINDINGS_GATE"
       elif [ "${FALLOW_COMMAND:-}" = "audit" ] && [ "${FALLOW_FAIL_ON_FINDINGS:-}" = "true" ]; then

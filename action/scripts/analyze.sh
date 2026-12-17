@@ -100,6 +100,10 @@ if [ -n "${INPUT_SKIP_ANALYSES:-}" ]; then
   fi
   INPUT_SKIP=$(v4_analyses "$INPUT_SKIP_ANALYSES")
 fi
+if [ "${INPUT_FINDINGS_GATE:-}" = "false" ] && [ "${INPUT_FAIL_ON_FINDINGS:-}" = "true" ]; then
+  echo "::error::Enable findings-gate to use fail-on-findings."
+  exit 2
+fi
 if [ -n "${INPUT_FINDINGS_GATE:-}" ]; then
   INPUT_FAIL_ON_ISSUES="$INPUT_FINDINGS_GATE"
 elif [ "${INPUT_COMMAND:-}" = "audit" ] && [ "${INPUT_FAIL_ON_FINDINGS:-}" = "true" ]; then

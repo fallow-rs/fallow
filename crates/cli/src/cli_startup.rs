@@ -549,7 +549,7 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
         matches,
     } = parse_command_line().map_err(|err| handle_cli_parse_error(&err))?;
     warn_legacy_check_alias_if_needed(used_legacy_check_alias, cli.quiet);
-    warn_deprecated_options(&deprecated_options, cli.quiet || bridged);
+    warn_deprecated_options(&deprecated_options, cli.quiet);
     apply_review_alias(
         &mut cli,
         std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
@@ -570,8 +570,12 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
         v4_warnings::warn(&root, &matches);
     }
     // Global options can straddle the command, so check the merged arguments.
-    let rejected_option = if cli.no_findings_gate && (cli.fail_on_findings || cli.ci) {
-        Some("Do not combine --no-findings-gate with --fail-on-findings or --ci.".into())
+    let explicit_gate = cli.fail_on_findings || cli.fail_on_issues || cli.ci;
+    let rejected_option = if cli.no_findings_gate && explicit_gate {
+        Some(
+            "Do not combine --no-findings-gate with --fail-on-findings, --fail-on-issues or --ci."
+                .into(),
+        )
     } else {
         crate::global_option_support::rejected_option(&root, &matches, fmt.output)
     };

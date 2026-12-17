@@ -233,7 +233,10 @@ pub(super) fn group_member_codes(target: &str) -> impl Iterator<Item = &'static 
     members.iter().copied()
 }
 pub(super) fn is_v4_suppression_code(code: &str) -> bool {
+    // Inventory rules such as shared-state have no configurable default.
     codes().contains_key(code)
+        || fallow_types::issue_meta::issue_meta_for_token(code)
+            .is_some_and(|meta| meta.kind.is_some() && meta.code == code)
 }
 pub(super) fn is_v4_suppression_group(code: &str) -> bool {
     group_member_codes(code).next().is_some()

@@ -207,7 +207,7 @@ fn v359_audit_findings_policy_is_independent_of_ci_and_flag_position() {
 
 #[test]
 fn v359_rejects_conflicting_findings_flags_across_the_command() {
-    for flag in ["--ci", "--fail-on-findings"] {
+    for flag in ["--ci", "--fail-on-findings", "--fail-on-issues"] {
         for args in [
             [flag, "audit", "--no-findings-gate"],
             ["--no-findings-gate", "audit", flag],
