@@ -39,7 +39,7 @@ export const childRunnerSuite = ({
         'import { appendFileSync } from "node:fs";',
         "const log = " + JSON.stringify(log) + ";",
         'test("a12", () => appendFileSync(log, "other"));',
-        'test("a\\u000012", () => appendFileSync(log, "selected"));',
+        'test("a\\u000012", () => appendFileSync(log, "selected:" + process.env.AGENT));',
       ].join("\n"),
     );
     const companion = startCompanion({ runtime });
@@ -53,13 +53,13 @@ export const childRunnerSuite = ({
       config_path: null,
       run_dir: project.runDir,
       path_map: project.pathMap,
-      options: { env: {} },
+      options: { env: { AGENT: "1" } },
     });
     assert.equal(ready.type, "ready", JSON.stringify(ready));
     const dry = await companion.request({ v: 1, id: 2, type: "dry_run", test_files: [FILE] });
     assert.equal(dry.type, "dry_run_result", JSON.stringify(dry));
     assert.equal(dry.tests[1].test_id, id("a\u000012"));
-    assert.equal(readFileSync(log, "utf8"), "otherselected");
+    assert.equal(readFileSync(log, "utf8"), "otherselected:1");
     writeFileSync(log, "");
     const result = await companion.request({
       v: 1,
@@ -71,7 +71,7 @@ export const childRunnerSuite = ({
       bail: false,
     });
     assert.equal(result.status, "survived", JSON.stringify(result));
-    assert.equal(readFileSync(log, "utf8"), "selected");
+    assert.equal(readFileSync(log, "utf8"), "selected:1");
   });
 
   describe(`${runner} adapter`, { skip }, () => {

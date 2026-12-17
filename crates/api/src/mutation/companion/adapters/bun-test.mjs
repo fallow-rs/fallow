@@ -447,6 +447,10 @@ const nodeOptions = (overlayPath, mutantId) => {
 const childEnv = (workDir, hits, mutantId, loopBudgetMs = null) => {
   const env = {
     ...process.env,
+    // Bun hides passing titles in agent sessions. The preload restores AGENT
+    // before project code runs.
+    AGENT: "0",
+    [CHILD_ENV.agent]: process.env.AGENT,
     [CHILD_ENV.overlay]: workDir.overlayPath,
     BUN_OPTIONS: bunOptions(workDir.overlayPath, mutantId),
     NODE_OPTIONS: nodeOptions(workDir.overlayPath, mutantId),

@@ -20,6 +20,12 @@ const active = takeChildEnv(CHILD_ENV.active);
 const loopBudget = takeChildEnv(CHILD_ENV.loopBudget);
 const hitsFile = takeChildEnv(CHILD_ENV.hits);
 const loaded = serveBunOverlay(readOverlay(overlayPath), overlayPath);
+if (overlayPath !== null) {
+  const agent = process.env[CHILD_ENV.agent];
+  delete process.env[CHILD_ENV.agent];
+  if (agent === undefined) delete process.env.AGENT;
+  else process.env.AGENT = agent;
+}
 const startEnv = { ...process.env };
 
 const FALLOW_PRELOAD = /fallow-subprocess-[0-9a-f]{16}\.cjs|node-subprocess-preload\.mjs/u;
