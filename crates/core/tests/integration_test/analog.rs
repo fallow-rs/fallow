@@ -119,7 +119,7 @@ fn analog_vite_config_options_add_pages_api_and_custom_nitro_dir() {
                 plugins: [
                     analog({
                         additionalPagesDirs: ["/libs/blog/pages"],
-                        additionalAPIDirs: ["./libs/blog/api"],
+                        additionalAPIDirs: ["/libs/blog/api"],
                         nitro: { srcDir: "server" },
                     }),
                 ],
@@ -131,7 +131,16 @@ fn analog_vite_config_options_add_pages_api_and_custom_nitro_dir() {
         "libs/blog/pages/post.page.ts",
         "export default class PostPage {}\n",
     );
-    write_file(root, "libs/blog/api/posts.ts", "export default () => [];\n");
+    write_file(
+        root,
+        "libs/blog/api/routes/posts.ts",
+        "export default () => [];\n",
+    );
+    write_file(
+        root,
+        "libs/blog/api/helper.ts",
+        "export const helper = 1;\n",
+    );
     write_file(
         root,
         "server/routes/health.ts",
@@ -139,8 +148,13 @@ fn analog_vite_config_options_add_pages_api_and_custom_nitro_dir() {
     );
     write_file(
         root,
-        "src/server/routes/default.ts",
-        "export default () => 'default';\n",
+        "server/src/server/api/ping.mts",
+        "export default () => 'pong';\n",
+    );
+    write_file(
+        root,
+        "src/server/routes/stale.ts",
+        "export default () => 'stale';\n",
     );
 
     let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
@@ -148,13 +162,21 @@ fn analog_vite_config_options_add_pages_api_and_custom_nitro_dir() {
 
     for reachable in [
         "libs/blog/pages/post.page.ts",
-        "libs/blog/api/posts.ts",
+        "libs/blog/api/routes/posts.ts",
         "server/routes/health.ts",
-        "src/server/routes/default.ts",
+        "server/src/server/api/ping.mts",
     ] {
         assert!(
             !unused_files.contains(&reachable.to_string()),
             "{reachable} should be reachable, unused: {unused_files:?}"
+        );
+    }
+    // Nitro scans only its route subdirectories of an API dir, and resolves
+    // the `src/server` scan dir of Analog against a custom `srcDir`.
+    for unused in ["libs/blog/api/helper.ts", "src/server/routes/stale.ts"] {
+        assert!(
+            unused_files.contains(&unused.to_string()),
+            "{unused} should stay unused: {unused_files:?}"
         );
     }
 }
