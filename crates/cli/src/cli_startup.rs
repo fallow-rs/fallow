@@ -420,11 +420,16 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     use crate::migrate::v4::paths::{self, Kind};
     let name = argv.get(start)?.to_str()?;
     let row = paths::lookup(name)?;
-    let args: Vec<_> = argv.iter().map(|arg| arg.to_string_lossy()).collect();
-    let tail = &args[start + 1..];
+    let mut args: Vec<_> = argv.iter().map(|arg| arg.to_string_lossy()).collect();
     let mut tokens = args[start..].iter().map(ToString::to_string);
     let child = command_token(&mut tokens).map(|(name, _)| name);
-    let child_index = tail.len().checked_sub(tokens.len() + 1);
+    let remaining = tokens.len();
+    let hint = match (name, child.as_deref()) {
+        ("agent", Some("install" | "uninstall")) => update_legacy_harness(&mut args[start + 1..]),
+        _ => None,
+    };
+    let tail = &args[start + 1..];
+    let child_index = tail.len().checked_sub(remaining + 1);
     if paths::preserved(row, child.as_deref())
         || (name == "config"
             && (help
@@ -440,12 +445,6 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
         .take_while(|arg| *arg != "--")
         .map(AsRef::as_ref)
         .collect::<Vec<_>>();
-    if name == "agent"
-        && matches!(child.as_deref(), Some("install" | "uninstall"))
-        && let Some(message) = legacy_harness_hint(&options)
-    {
-        return Some(message);
-    }
     let mut commands = Vec::new();
     for view in paths::views(row, &options) {
         let mut words = vec!["fallow"];
@@ -475,21 +474,35 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
         ));
     }
     let target = commands.join(" and ");
-    Some(if row.kind == Kind::Removed {
+    Some(if let Some(message) = hint {
+        format!("{message} Run {target}.")
+    } else if row.kind == Kind::Removed {
         format!("`fallow {name}` was removed. {}", row.advice(&target))
     } else {
         format!("`fallow {name}` moved to {target}.")
     })
 }
 
-fn legacy_harness_hint(options: &[&str]) -> Option<String> {
-    options.iter().enumerate().find_map(|(index, option)| {
-        let list = match *option {
-            "--harness" => *options.get(index + 1)?,
-            other => other.strip_prefix("--harness=")?,
+/// Keep the root, scope, dry-run flag and other harnesses in the suggested command.
+fn update_legacy_harness(args: &mut [std::borrow::Cow<'_, str>]) -> Option<String> {
+    let mut hint = None;
+    let mut values = args.iter_mut().take_while(|arg| *arg != "--");
+    while let Some(arg) = values.next() {
+        let (target, prefix) = match arg.as_ref() {
+            "--harness" => (values.next()?, ""),
+            word if word.starts_with("--harness=") => (arg, "--harness="),
+            _ => continue,
         };
-        list.split(',').find_map(harness_hint)
-    })
+        let mut names: Vec<_> = target[prefix.len()..].split(',').collect();
+        for name in &mut names {
+            if let Some(message) = harness_hint(name) {
+                hint.get_or_insert(message);
+                *name = "grok";
+            }
+        }
+        *target = format!("{prefix}{}", names.join(",")).into();
+    }
+    hint
 }
 
 fn harness_hint(value: &str) -> Option<String> {

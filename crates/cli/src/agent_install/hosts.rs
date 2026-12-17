@@ -50,16 +50,15 @@ pub fn detect_with(
             }
         }
         if let Some(home) = home {
-            for relative in home_signals(harness) {
-                if home.join(relative).is_dir() {
+            for &(relative, kind) in project_signals(harness) {
+                if matches!(kind, SignalKind::Dir) && home.join(relative).is_dir() {
                     evidence.push(format!("~/{relative}"));
                 }
             }
         }
-        for session in session_signals(harness) {
-            if env_set(session) {
-                evidence.push(format!("${session}"));
-            }
+        let session = session_signal(harness);
+        if env_set(session) {
+            evidence.push(format!("${session}"));
         }
         if !evidence.is_empty() {
             found.push(Detection { harness, evidence });
@@ -89,24 +88,11 @@ const fn project_signals(harness: Harness) -> &'static [(&'static str, SignalKin
     }
 }
 
-const fn home_signals(harness: Harness) -> &'static [&'static str] {
-    match harness {
-        Harness::Claude => &[".claude"],
-        Harness::Codex => &[".codex"],
-        Harness::Grok => &[".cursor", ".grok"],
-    }
-}
-
 /// Environment variable each harness sets in the processes it spawns.
-const fn session_signals(harness: Harness) -> &'static [&'static str] {
+pub const fn session_signal(harness: Harness) -> &'static str {
     match harness {
-        Harness::Claude => &["CLAUDECODE"],
-        Harness::Codex => &["CODEX_THREAD_ID"],
-        Harness::Grok => &[
-            "CURSOR_AGENT",
-            "GROK_SESSION_ID",
-            "GROK_HOOK_EVENT",
-            "GROK_WORKSPACE_ROOT",
-        ],
+        Harness::Claude => "CLAUDECODE",
+        Harness::Codex => "CODEX_THREAD_ID",
+        Harness::Grok => "CURSOR_AGENT",
     }
 }

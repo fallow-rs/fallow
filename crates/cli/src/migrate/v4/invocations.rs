@@ -470,7 +470,6 @@ fn invocation_changes(
 ) -> Result<Vec<Change>, String> {
     let tokens = options_part(tokens);
     let mut changes = renamed_names(line, tokens, preserve)?;
-    migrate_agent_harness(tokens, &mut changes)?;
     for change in selection_changes(line, tokens)? {
         // A selected architecture rule can change the target of `check`.
         changes.retain(|edit| edit.0 != change.0);
@@ -511,7 +510,7 @@ fn migrate_agent_harness(tokens: &[Token<'_>], changes: &mut Vec<Change>) -> Res
         };
         if value.contains(['$', '%', '`', '{', '*', '?']) {
             return Err(
-                "Check the dynamic `--harness` value by hand. Replace `cursor` with `grok`."
+                "uses a variable or dynamic `--harness` value. Replace `cursor` with `grok`"
                     .to_owned(),
             );
         }
@@ -1026,6 +1025,23 @@ pub(super) fn rewrite_command_for_migration(line: &str, preserve: bool) -> Rewri
     rewrite_command_inner(line, true, preserve)
 }
 
+fn check_dynamic_values(
+    invocation: &str,
+    args: &[Token<'_>],
+    edits: &mut Result<Vec<Change>, String>,
+    variable: bool,
+) -> Result<(), String> {
+    if let Ok(changes) = edits {
+        migrate_agent_harness(options_part(args), changes)
+            .map_err(|reason| format!("`{invocation}` {reason}"))?;
+    }
+    let renames = edits.as_ref().map_or(true, |found| !found.is_empty());
+    if variable && (selects(args) || renames) {
+        return Err(variable_notice(invocation, args));
+    }
+    Ok(())
+}
+
 fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
     let mut skipped = Vec::new();
@@ -1065,10 +1081,9 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             ));
             continue;
         }
-        let edits = invocation_changes(line, args, preserve);
-        let renames = edits.as_ref().map_or(true, |found| !found.is_empty());
-        if variable && (selects(args) || renames) {
-            skipped.push(variable_notice(invocation, args));
+        let mut edits = invocation_changes(line, args, preserve);
+        if let Err(note) = check_dynamic_values(invocation, args, &mut edits, variable) {
+            skipped.push(note);
             continue;
         }
         match edits {

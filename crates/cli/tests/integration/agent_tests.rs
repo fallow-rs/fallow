@@ -59,9 +59,6 @@ fn run_agent(root: &Path, home: &Path, args: &[&str]) -> crate::common::CommandO
             ("CLAUDECODE", ""),
             ("CODEX_THREAD_ID", ""),
             ("CURSOR_AGENT", ""),
-            ("GROK_SESSION_ID", ""),
-            ("GROK_HOOK_EVENT", ""),
-            ("GROK_WORKSPACE_ROOT", ""),
         ],
     )
 }
@@ -288,9 +285,6 @@ fn install_dry_run_apply_command_repeats_a_detected_harness() {
             ("CLAUDECODE", "1"),
             ("CODEX_THREAD_ID", ""),
             ("CURSOR_AGENT", ""),
-            ("GROK_SESSION_ID", ""),
-            ("GROK_HOOK_EVENT", ""),
-            ("GROK_WORKSPACE_ROOT", ""),
         ],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
@@ -346,9 +340,6 @@ fn codex_mcp_add_uses_the_user_level_launcher() {
             ("CLAUDECODE", ""),
             ("CODEX_THREAD_ID", ""),
             ("CURSOR_AGENT", ""),
-            ("GROK_SESSION_ID", ""),
-            ("GROK_HOOK_EVENT", ""),
-            ("GROK_WORKSPACE_ROOT", ""),
         ],
     );
     let json = crate::common::parse_json(&output);
@@ -379,9 +370,6 @@ fn status_json(dir: &Path, home: &Path) -> serde_json::Value {
             ("CLAUDECODE", ""),
             ("CODEX_THREAD_ID", ""),
             ("CURSOR_AGENT", ""),
-            ("GROK_SESSION_ID", ""),
-            ("GROK_HOOK_EVENT", ""),
-            ("GROK_WORKSPACE_ROOT", ""),
         ],
     );
     crate::common::parse_json(&output)
@@ -622,9 +610,6 @@ fn plain_cli_binary_is_not_an_mcp_launcher() {
             ("CLAUDECODE", ""),
             ("CODEX_THREAD_ID", ""),
             ("CURSOR_AGENT", ""),
-            ("GROK_SESSION_ID", ""),
-            ("GROK_HOOK_EVENT", ""),
-            ("GROK_WORKSPACE_ROOT", ""),
         ],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
@@ -688,6 +673,25 @@ fn grok_harness_has_one_cli_and_json_spelling() {
             "{report}"
         );
     }
+    let legacy = crate::common::run_fallow_raw(&[
+        "agent",
+        "install",
+        "--harness",
+        "cursor",
+        "--format",
+        "json",
+        "--root",
+        dir.to_str().unwrap(),
+    ]);
+    assert_eq!(legacy.code, 2);
+    let error = crate::common::parse_json(&legacy);
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("fallow setup agent install --harness grok"),
+        "{error}"
+    );
     assert!(!dir.join("AGENTS.md").exists());
     fs::create_dir(dir.join(".grok")).unwrap();
     let output = run_agent(&dir, &home, &["install"]);
@@ -778,9 +782,6 @@ fn status_reports_path_drift_only_when_the_gate_runs_the_path_fallow() {
                 ("CLAUDECODE", ""),
                 ("CODEX_THREAD_ID", ""),
                 ("CURSOR_AGENT", ""),
-                ("GROK_SESSION_ID", ""),
-                ("GROK_HOOK_EVENT", ""),
-                ("GROK_WORKSPACE_ROOT", ""),
             ],
         );
         let json = crate::common::parse_json(&output);

@@ -132,9 +132,6 @@ fn agent_install_resolves_the_multicall_binary_as_mcp_launcher() {
         .env("CLAUDECODE", "")
         .env("CODEX_THREAD_ID", "")
         .env("CURSOR_AGENT", "")
-        .env("GROK_SESSION_ID", "")
-        .env("GROK_HOOK_EVENT", "")
-        .env("GROK_WORKSPACE_ROOT", "")
         .output()
         .expect("run agent install");
     let _ = std::fs::remove_dir_all(&scratch);
