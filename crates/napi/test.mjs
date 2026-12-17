@@ -561,6 +561,14 @@ for (const kind of [
   assert.ok(validator(report), JSON.stringify(validator.errors));
 }
 {
+  const fixture = join(napiRoot, "../../tests/fixtures/basic-project");
+  for (const kind of ["report", "brief"]) {
+    const report = await audit({ root: fixture, base: "HEAD", kind });
+    assert.equal(report.kind, kind === "brief" ? "audit-brief" : "audit");
+    assert.ok(validator(report), JSON.stringify(validator.errors));
+  }
+}
+{
   const fixture = join(napiRoot, "../../tests/fixtures/security-client-server-leak");
   const file = "src/direct-client.tsx";
   const options = { root: fixture, noCache: true, files: [file], failOnFindings: true };
@@ -631,6 +639,12 @@ for (const kind of [
 assert.equal((await analyze({ root })).kind, "combined");
 for (const key of ["cycles", "boundaries", "policy"]) {
   await assert.rejects(analyze({ kind: "architecture", [key]: true }), /onlyRules/);
+}
+for (const options of [{ view: "brief" }, { kind: "brief", view: "report" }]) {
+  await assert.rejects(audit(options), {
+    code: "FALLOW_INVALID_INPUT",
+    message: "Unknown parameter 'view'. Use kind.",
+  });
 }
 await assert.rejects(audit({ failOnWarnings: false }), /failOnFindings/);
 await assert.rejects(audit({ only: ["health"] }), /onlyAnalyses/);

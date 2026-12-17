@@ -1,6 +1,6 @@
 ### Added
 
-- **Use `guard` and `inspect` from Node.** Check the rules for a proposed file or inspect a file or symbol. Set `view: "brief"` on `audit` for a review brief.
+- **Use `guard` and `inspect` from Node.** Check the rules for a proposed file or inspect a file or symbol. Set `kind: "brief"` on `audit` for a review brief.
 
 ### Changed
 

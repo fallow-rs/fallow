@@ -907,7 +907,7 @@ struct CombinedInput {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AuditInput {
-    view: Option<AuditView>,
+    kind: Option<AuditKind>,
     runtime_coverage: Option<std::path::PathBuf>,
     min_invocations_hot: Option<u64>,
     group_by: Option<String>,
@@ -945,7 +945,7 @@ fn selection_error(message: &str) -> napi::Error {
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "kebab-case")]
-enum AuditView {
+enum AuditKind {
     Report,
     Brief,
 }
@@ -972,7 +972,7 @@ impl AuditInput {
             )
             .map_err(|error| selection_error(&error))?;
         analysis.gates = gates;
-        if analysis.gates.includes_health() || matches!(self.view, Some(AuditView::Brief)) {
+        if analysis.gates.includes_health() || matches!(self.kind, Some(AuditKind::Brief)) {
             analysis.semantic_refinement = Some(fallow_type_aware::refine_audit);
         }
         Ok(api::AuditOptions {
@@ -1293,6 +1293,9 @@ pub fn analyze(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTas
 pub fn audit(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>> {
     let mut args = options.unwrap_or_else(|| serde_json::json!({}));
     let summary = take_summary(&mut args)?;
+    if args.get("view").is_some() {
+        return Err(selection_error("Unknown parameter 'view'. Use kind."));
+    }
     if args.get("failOnWarnings").is_some() {
         return Err(selection_error(
             "Unknown parameter 'failOnWarnings'. Use failOnFindings.",
@@ -1300,7 +1303,7 @@ pub fn audit(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>
     }
     validate_analysis_input(&Value::from("audit"), &args)?;
     let input = decode::<AuditInput>(args)?;
-    let brief = matches!(input.view, Some(AuditView::Brief));
+    let brief = matches!(input.kind, Some(AuditKind::Brief));
     let options = input.options(EnvSnapshot::capture())?;
     let mut task = ProgrammaticTask::new(move || {
         if brief {

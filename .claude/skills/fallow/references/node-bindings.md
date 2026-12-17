@@ -22,8 +22,10 @@ Set `summary: true` on `analyze` or `audit` for counts without individual
 findings. For example, `analyze({ kind: "flags", summary: true })` returns
 `total_flags` and omits `feature_flags`. Gates still use all findings.
 
-Use `audit({ view: "brief" })` for a review brief. Use `guard` before
-creating a file to check which boundaries and policy rules apply.
+The default for `audit` is `kind: "report"`. Use `audit({ kind: "brief" })`
+for a review brief.
+
+Use `guard` before creating a file to check which boundaries and policy rules apply.
 To inspect an export, set `target` to
 `{ type: "symbol", file: "src/index.ts", exportName: "main" }`.
 

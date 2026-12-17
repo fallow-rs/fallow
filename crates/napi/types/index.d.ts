@@ -188,7 +188,7 @@ export interface CombinedOptions extends TypeAwareAnalysisOptions {
 export interface AuditOptions extends TypeAwareAnalysisOptions {
   /** Return counts without individual findings, as with CLI --summary. */
   summary?: boolean;
-  view?: "report" | "brief";
+  kind?: "report" | "brief";
   groupBy?: ReportOptions["groupBy"];
   explainSkipped?: boolean;
   deadCodeBaseline?: string;
@@ -249,8 +249,8 @@ export function analyze<S extends boolean = false>(options: DuplicationOptions &
 export function analyze<S extends boolean = false>(options: ComplexityOptions & { kind: "health"; summary?: S }): Promise<AnalysisReport<"health", S>>;
 export function analyze<S extends boolean = false>(options: FeatureFlagsOptions & { kind: "flags"; summary?: S }): Promise<AnalysisReport<"feature-flags", S>>;
 export function analyze(options: AnalyzeOptions): Promise<Report<"combined"|"dead-code"|"dead-code-grouped"|"architecture"|"architecture-grouped"|"duplication"|"health"|"feature-flags">>;
-export function audit<S extends boolean = false>(options: AuditOptions & { view: "brief"; summary?: S }): Promise<AnalysisReport<"audit-brief", S>>;
-export function audit<S extends boolean = false>(options?: AuditOptions & { view?: "report"; summary?: S }): Promise<AuditReport<S>>;
+export function audit<S extends boolean = false>(options: AuditOptions & { kind: "brief"; summary?: S }): Promise<AnalysisReport<"audit-brief", S>>;
+export function audit<S extends boolean = false>(options?: AuditOptions & { kind?: "report"; summary?: S }): Promise<AuditReport<S>>;
 export function audit(options: AuditOptions): Promise<Report<"audit" | "audit-brief">>;
 
 export interface GuardOptions extends AnalysisOptions {

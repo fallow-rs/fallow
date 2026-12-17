@@ -34,7 +34,7 @@ The ES module entry also has a default export with all functions.
 
 - `analyze(options?)` runs the combined analysis by default. To run one check, set `kind` to `dead-code`, `architecture`, `duplication`, `health`, or `flags`.
 - `audit(options?)` compares changes with a Git base.
-  Set `view: "brief"` for a review brief.
+  The default is `kind: "report"`. Set `kind: "brief"` for a review brief.
 - `guard({ files: ["src/new.ts"] })` lists the architecture rules for a path, even if the file does not exist.
 - `impactClosure({ file: "src/index.ts" })` lists the files that depend on the specified file, directly or indirectly.
 - `inspect({ target: { type: "file", file: "src/index.ts" } })` collects evidence for one file. Use `type: "symbol"` with `exportName` for one export.
@@ -42,7 +42,7 @@ The ES module entry also has a default export with all functions.
 - `security(options?)` returns findings and gate outcomes. Use `files` to limit the report to specific files. Set `summary: true` to get counts and gate outcomes without individual findings.
 - `similarCode(options?)` finds candidates for review.
 
-For all `analyze` kinds and both `audit` views, set `summary: true` to
+For any `analyze` or `audit` kind, set `summary: true` to
 get counts without individual findings. Read `summary.total_findings`
 or `total_flags` for flags. Gates use the full report. Omit `summary`
 to read the findings.

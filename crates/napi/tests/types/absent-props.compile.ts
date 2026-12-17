@@ -30,7 +30,7 @@ async function consume() {
   }
   const flags = await analyze({ kind: "flags", summary: true });
   const flagCount: number = flags.total_flags;
-  const auditCounts = await audit({ summary: true });
+  const auditCounts = await audit({ kind: "report", summary: true });
   const introduced: number = auditCounts.attribution.dead_code_introduced;
   // @ts-expect-error Audit summaries omit the rows but keep attribution counts.
   void auditCounts.dead_code?.findings;
@@ -43,7 +43,10 @@ async function consume() {
   // @ts-expect-error A section in a combined summary omits its findings.
   void combinedCounts.health?.findings;
   const review: "audit" = (await audit({ onlyAnalyses: ["dead-code"] })).kind;
-  const brief = await audit({ view: "brief" });
+  const brief = await audit({ kind: "brief" });
+  const briefKind: "audit-brief" = brief.kind;
+  // @ts-expect-error The audit selector is kind.
+  await audit({ view: "brief" });
   const { files, exit_code, type_aware } = await guard({ files: ["src/main.ts"] });
   const evidence = await inspect({
     target: { type: "symbol", file: "src/main.ts", exportName: "main" },
@@ -51,6 +54,7 @@ async function consume() {
   void [
     combined,
     review,
+    briefKind,
     brief.verdict,
     exit_code,
     type_aware.enabled,
