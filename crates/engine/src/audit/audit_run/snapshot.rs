@@ -509,7 +509,7 @@ impl AuditKeySnapshot {
         let paths = self
             .skipped_projects
             .iter()
-            .map(|path| format!("{path:?}"))
+            .map(|path| format!("\"{path}\""))
             .collect::<Vec<_>>()
             .join(", ");
         Some(format!(

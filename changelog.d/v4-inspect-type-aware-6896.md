@@ -3,7 +3,7 @@
 - **Type-aware settings apply to the entire inspection.** File inspections
   now read `--type-aware`, `--no-type-aware`, `--type-aware-project`,
   `--type-aware-require` and `--report-only`. File and symbol inspections
-  again read `FALLOW_TYPE_AWARE`, `FALLOW_TYPE_AWARE_PROJECTS` and
+  read `FALLOW_TYPE_AWARE`, `FALLOW_TYPE_AWARE_PROJECTS` and
   `FALLOW_TYPE_AWARE_REQUIRE`. Each explicit option wins over its variable,
   which wins over config. An MCP server or Node process with
   `FALLOW_TYPE_AWARE_REQUIRE=complete` can now fail calls that used to pass.
@@ -29,6 +29,8 @@
   with a missing companion under `complete` now exits 2 instead of returning
   a section error and exit 0. Incomplete evidence under `complete` fails
   the `type-aware-require` gate unless `--report-only` is set.
+  The `inspect` report includes `gate_outcomes` for `type-aware-require`
+  and `type-aware-fallback` when they apply and omits the field otherwise.
   [#6896](https://github.com/fallow-rs/fallow/issues/6896)
 
 ### Fixed
