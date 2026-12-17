@@ -18,7 +18,7 @@ const MAX_CANDIDATE_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 /// not inline the whole snapshot shape, so the shape check happens here and
 /// must name itself rather than leaking a serde parser message.
 const INVALID_SNAPSHOT_CODE: &str = "FALLOW_MCP_INVALID_CANDIDATE_SNAPSHOT";
-const INVALID_SNAPSHOT_HELP: &str = "Pass the snapshot from similar_code with action = find unchanged. See fallow://schema/similar-code-snapshot.";
+const INVALID_SNAPSHOT_HELP: &str = "Pass the snapshot from similar_code with kind = find unchanged. See fallow://schema/similar-code-snapshot.";
 
 pub(super) fn similar_code_timeout() -> Duration {
     timeout_duration_with_default(SIMILAR_CODE_TIMEOUT_SECS)
@@ -144,7 +144,7 @@ fn validate_inspect_similar_code(
 }
 
 #[cfg(test)]
-/// Build CLI arguments for `similar_code` with `action = inspect`.
+/// Build CLI arguments for `similar_code` with `kind = inspect`.
 pub fn build_inspect_similar_code_args(
     params: &InspectSimilarCodeParams,
     snapshot: &fallow_output::output_contracts::SimilarCodeCandidateSnapshot,
@@ -205,7 +205,7 @@ fn validate_find_similar_code(params: &FindSimilarCodeParams) -> Result<(), Stri
 }
 
 #[cfg(test)]
-/// Build CLI arguments for `similar_code` with `action = find`.
+/// Build CLI arguments for `similar_code` with `kind = find`.
 pub fn build_find_similar_code_args(params: &FindSimilarCodeParams) -> Result<Vec<String>, String> {
     validate_find_similar_code(params)?;
     let mut args = vec![

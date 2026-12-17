@@ -266,7 +266,7 @@ pub fn mutation_plan_call(
     params: &MutationPlanParams,
     manifest: &Path,
 ) -> Result<RustCall, String> {
-    check_params("mutation with action = plan", params, MUTATION_PLAN_PARAMS)?;
+    check_params("mutation with kind = plan", params, MUTATION_PLAN_PARAMS)?;
     check_package(params.package.as_deref())?;
     let scope = plan_scope(params)?;
     let mut args = base_args("mutants", manifest);
@@ -297,7 +297,7 @@ pub fn mutation_inspect_call(
     manifest: &Path,
 ) -> Result<RustCall, String> {
     check_params(
-        "mutation with action = inspect",
+        "mutation with kind = inspect",
         params,
         MUTATION_INSPECT_PARAMS,
     )?;
@@ -817,7 +817,7 @@ mod tests {
         let body = mutation_inspect_call(&params, Path::new("Cargo.toml")).expect_err("report");
         assert_eq!(
             error_value(&body)["message"],
-            "mutation with action = inspect on a Rust workspace does not support: report"
+            "mutation with kind = inspect on a Rust workspace does not support: report"
         );
         let body =
             mutation_inspect_call(&inspect_params("  "), Path::new("Cargo.toml")).expect_err("id");
@@ -827,7 +827,7 @@ mod tests {
     #[test]
     fn a_rust_only_tool_error_names_the_tool_and_the_code() {
         let value = error_value(&unsupported_tool_body(
-            "project with view = info",
+            "project with kind = info",
             "Call analyze.",
         ));
         assert_eq!(value["code"], UNSUPPORTED_TOOL_CODE);
@@ -835,7 +835,7 @@ mod tests {
         assert_eq!(value["exit_code"], 2);
         assert_eq!(
             value["message"],
-            "project with view = info has no route for a Rust workspace yet"
+            "project with kind = info has no route for a Rust workspace yet"
         );
         assert_eq!(value["help"], "Call analyze.");
     }

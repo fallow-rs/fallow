@@ -1677,7 +1677,7 @@ mod tests {
         let output = execute_code_mode_off_rust(
             "/definitely/not/fallow".to_string(),
             CodeExecuteParams {
-                code: "return fallow.project({ view: 'boundaries', no_cache: true });".to_string(),
+                code: "return fallow.project({ kind: 'boundaries', no_cache: true });".to_string(),
                 root: Some(temp.path().display().to_string()),
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(200_000),

@@ -19922,7 +19922,7 @@
       "name": "FALLOW_MCP_OPERATION",
       "group": "telemetry",
       "default": null,
-      "description": "The MCP server sets this telemetry label to a known kind, action or view for FALLOW_MCP_TOOL."
+      "description": "The MCP server sets this telemetry label to a known kind for FALLOW_MCP_TOOL."
     },
     {
       "name": "FALLOW_MCP_TOOL",
@@ -27395,7 +27395,7 @@
         "report": "fallow audit --format json --quiet"
       },
       "key_params": [
-        "view",
+        "kind",
         "summary",
         "base",
         "only_analyses",
@@ -27548,7 +27548,7 @@
         "tasks": "fallow mutation tasks [--report <report.json>] --format json --quiet"
       },
       "key_params": [
-        "action"
+        "kind"
       ],
       "license": "free",
       "license_note": null,
@@ -27566,7 +27566,7 @@
         "inspect": "fallow similar-code inspect <candidate-id> --candidates <report.json> --format json --quiet"
       },
       "key_params": [
-        "action",
+        "kind",
         "files"
       ],
       "license": "free",
@@ -27591,7 +27591,7 @@
         "summary": "fallow health --runtime-coverage <path> --format json --quiet"
       },
       "key_params": [
-        "view"
+        "kind"
       ],
       "license": "freemium",
       "license_note": "A single local runtime-coverage capture is free; continuous or multi-capture runtime monitoring requires an active license (fallow license activate).",
@@ -27610,7 +27610,7 @@
         "suppressions": "fallow project suppressions --format json --quiet"
       },
       "key_params": [
-        "view",
+        "kind",
         "sections",
         "files"
       ],
@@ -27715,7 +27715,7 @@
       "uri": "fallow://schema/similar-code-snapshot",
       "name": "schema-similar-code-snapshot",
       "title": "Similar-code snapshot JSON Schema",
-      "description": "Schema for the similar_code snapshot. Pass the snapshot from action = find unchanged to action = inspect.",
+      "description": "Schema for the similar_code snapshot. Pass the snapshot from kind = find unchanged to kind = inspect.",
       "mime_type": "application/json",
       "template": false
     },

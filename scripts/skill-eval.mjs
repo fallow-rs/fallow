@@ -48,7 +48,7 @@ D3 MCP evaluation (25 tasks, baseline mode):
   v3 or if more than 3 of 75 pairs are removed (4% rounded down).
   On each runner, v4 must obtain at least as many reports as v3, have no
   higher tool error rate, and choose the right tool first at least 95% of the time.
-  The first call must match the reference tool and its kind, view or target
+  The first call must match the reference tool and its kind or target
   type after defaults apply. A first call to code_execute misses this check.
   Each runner must report the same set of model IDs on both versions.
   A blocked call or an incomplete trial invalidates the run.

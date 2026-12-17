@@ -9647,7 +9647,7 @@
     "FALLOW_MCP_WARM_SESSION": "MCP server: set to 0, false, off, or no to disable keeping parsed modules in memory between in-process tool calls (default on).",
     "FALLOW_MCP_SKILLS": "MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow setup agent install sets this to off when it installs the skills on disk.",
     "FALLOW_INTEGRATION_SURFACE": "Telemetry integration_surface override for non-CLI integrations: mcp, lsp, vscode, napi, or programmatic. Set automatically by fallow-mcp on spawned CLI processes.",
-    "FALLOW_MCP_OPERATION": "The MCP server sets this telemetry label to a known kind, action or view for FALLOW_MCP_TOOL.",
+    "FALLOW_MCP_OPERATION": "The MCP server sets this telemetry label to a known kind for FALLOW_MCP_TOOL.",
     "FALLOW_MCP_TOOL": "Telemetry mcp_tool label, validated against the MCP tool-name allowlist. Set automatically by fallow-mcp alongside FALLOW_INTEGRATION_SURFACE=mcp.",
     "FALLOW_LSP_REUSE_SESSION": "Language server: set to 0, false, off, or no to start a fresh project session on each analysis run (default on). By default, the server reuses a session per project root across saves and reparses only changed files.",
     "FALLOW_GATE_REPORT": "Commit gate (installed by fallow setup agent install): path where the commit gate writes the full JSON report when it blocks a commit or push (default .fallow/gate-report.json). Not read by the fallow binary.",
@@ -10256,7 +10256,7 @@
           "report": "fallow audit --format json --quiet"
         },
         "key_params": [
-          "view",
+          "kind",
           "summary",
           "base",
           "only_analyses",
@@ -10409,7 +10409,7 @@
           "tasks": "fallow mutation tasks [--report <report.json>] --format json --quiet"
         },
         "key_params": [
-          "action"
+          "kind"
         ],
         "license": "free",
         "license_note": null,
@@ -10427,7 +10427,7 @@
           "inspect": "fallow similar-code inspect <candidate-id> --candidates <report.json> --format json --quiet"
         },
         "key_params": [
-          "action",
+          "kind",
           "files"
         ],
         "license": "free",
@@ -10452,7 +10452,7 @@
           "summary": "fallow health --runtime-coverage <path> --format json --quiet"
         },
         "key_params": [
-          "view"
+          "kind"
         ],
         "license": "freemium",
         "license_note": "A single local runtime-coverage capture is free; continuous or multi-capture runtime monitoring requires an active license (fallow license activate).",
@@ -10471,7 +10471,7 @@
           "suppressions": "fallow project suppressions --format json --quiet"
         },
         "key_params": [
-          "view",
+          "kind",
           "sections",
           "files"
         ],
@@ -10580,7 +10580,7 @@
         "uri": "fallow://schema/similar-code-snapshot",
         "name": "schema-similar-code-snapshot",
         "title": "Similar-code snapshot JSON Schema",
-        "description": "Schema for the similar_code snapshot. Pass the snapshot from action = find unchanged to action = inspect.",
+        "description": "Schema for the similar_code snapshot. Pass the snapshot from kind = find unchanged to kind = inspect.",
         "mime_type": "application/json",
         "template": false
       },

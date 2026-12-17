@@ -224,7 +224,7 @@ fn get_cloud_review_packet_posts_the_scope_and_returns_the_packet() {
     let mut server = McpServer::start(Some(&endpoint));
     let result = server.call_tool(
         "coverage",
-        &serde_json::json!({"view":"cloud-review-packet",
+        &serde_json::json!({"kind":"cloud-review-packet",
             "repo": "acme/web",
             "files": ["src/a.ts"],
             "functions": [{ "file": "src/b.ts", "name": "handler", "line": 3 }],
@@ -258,7 +258,7 @@ fn get_cloud_deployment_changes_reads_the_change_report() {
     let mut server = McpServer::start(Some(&endpoint));
     let result = server.call_tool(
         "coverage",
-        &serde_json::json!({"view":"cloud-deployment-changes",  "repo": "acme/web", "sha": "abc1234", "base": "def5678" }),
+        &serde_json::json!({"kind":"cloud-deployment-changes",  "repo": "acme/web", "sha": "abc1234", "base": "def5678" }),
     );
     handle.join().expect("stub server joins");
     assert_ne!(result["isError"], true, "call must succeed: {result}");
@@ -303,11 +303,11 @@ fn the_scoped_cloud_tools_refuse_without_a_key() {
     for (tool, arguments) in [
         (
             "coverage",
-            serde_json::json!({"view":"cloud-review-packet",  "repo": "acme/web", "files": ["src/a.ts"] }),
+            serde_json::json!({"kind":"cloud-review-packet",  "repo": "acme/web", "files": ["src/a.ts"] }),
         ),
         (
             "coverage",
-            serde_json::json!({"view":"cloud-deployment-changes",  "repo": "acme/web", "sha": "abc1234" }),
+            serde_json::json!({"kind":"cloud-deployment-changes",  "repo": "acme/web", "sha": "abc1234" }),
         ),
     ] {
         let result = server.call_tool(tool, &arguments);
@@ -318,7 +318,7 @@ fn the_scoped_cloud_tools_refuse_without_a_key() {
             payload["context"],
             format!(
                 "get_{}.api_key",
-                arguments["view"].as_str().unwrap().replace('-', "_")
+                arguments["kind"].as_str().unwrap().replace('-', "_")
             )
         );
     }
@@ -540,7 +540,7 @@ impl McpServer {
                    "method": "tools/call",
                    "params": {
                        "name":"coverage",
-        "arguments":{"view":"cloud-context",
+        "arguments":{"kind":"cloud-context",
                            "repo": "acme/web",
                            "root": root.display().to_string(),
                            "no_cache": true

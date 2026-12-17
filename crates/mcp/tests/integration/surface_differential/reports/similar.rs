@@ -81,7 +81,7 @@ fn similar_code() {
     let response = mcp_with_binary(
         root,
         "similar_code",
-        json!({"action":"find","no_cache":true,"files":["src/a.ts"]}),
+        json!({"kind":"find","no_cache":true,"files":["src/a.ts"]}),
         &binary,
     );
     assert_eq!(reference, normalize::report(response));
@@ -109,6 +109,6 @@ fn similar_code() {
             path.to_str().unwrap(),
         ],
         "similar_code",
-        json!({"action":"inspect","candidate_id":id,"snapshot":snapshot}),
+        json!({"kind":"inspect","candidate_id":id,"snapshot":snapshot}),
     );
 }

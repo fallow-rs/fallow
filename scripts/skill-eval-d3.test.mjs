@@ -180,15 +180,18 @@ test("First choice matches the reference operation even when the tool serves sev
     first("file-evidence", "inspect_target", { target: { type: "export" } }, "v3"),
     false,
   );
-  assert.equal(first("entry-points", "project", { view: "boundaries" }), false);
-  assert.equal(first("entry-points", "project", { view: "info" }), true);
+  assert.equal(first("entry-points", "project", { kind: "boundaries" }), false);
+  assert.equal(first("entry-points", "project", { kind: "info" }), true);
   assert.equal(first("entry-points", "project", { sections: ["entry_points"] }), true);
-  assert.equal(first("entry-points", "project", { view: null }), false);
+  assert.equal(first("entry-points", "project", { kind: null }), false);
+  assert.equal(first("entry-points", "project", { view: "info" }), false);
+  assert.equal(first("suppressions", "project", { kind: "suppressions" }), true);
+  assert.equal(first("diff", "audit", { action: "report" }), false);
   assert.equal(first("file-evidence", "inspect", { target: { type: "file" } }), true);
   assert.equal(first("file-evidence", "inspect", { target: {} }), false);
   assert.equal(first("file-consumers", "inspect", {}), false);
   assert.equal(first("diff", "audit", { base: "HEAD" }), true);
-  assert.equal(first("diff", "audit", { view: "other" }), false);
+  assert.equal(first("diff", "audit", { kind: "other" }), false);
   assert.equal(first("import-path", "trace", {}), false);
   assert.equal(first("import-path", "trace", { kind: "dependency" }), false);
   assert.equal(first("diff", "code_execute", {}), false);

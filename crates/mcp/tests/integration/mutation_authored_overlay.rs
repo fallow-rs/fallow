@@ -239,7 +239,7 @@ fn mutation_tasks_and_inspect_expose_overlay_mode_over_mcp() {
     let tasks = server.call_tool(
         2,
         "mutation",
-        &serde_json::json!({"action":"tasks",
+        &serde_json::json!({"kind":"tasks",
             "root": root_str,
             "report": "report.json",
             "mutants": "authored.json"
@@ -271,7 +271,7 @@ fn mutation_tasks_and_inspect_expose_overlay_mode_over_mcp() {
     let packet = server.call_tool(
         3,
         "mutation",
-        &serde_json::json!({"action":"inspect",
+        &serde_json::json!({"kind":"inspect",
             "root": root_str,
             "mutant_id": "limit-raised",
             "report": "report.json",

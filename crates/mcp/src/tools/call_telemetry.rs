@@ -716,7 +716,7 @@ mod tests {
             String::new(),
             crate::params::CodeExecuteParams {
                 root: Some(project.path().to_string_lossy().into_owned()),
-                code: "({ fallow }) => fallow.project({ view: 'info' })".to_string(),
+                code: "({ fallow }) => fallow.project({ kind: 'info' })".to_string(),
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(50),
             },
@@ -733,7 +733,7 @@ mod tests {
             String::new(),
             crate::params::CodeExecuteParams {
                 root: Some(project.path().to_string_lossy().into_owned()),
-                code: "({ fallow }) => { try { fallow.project({ view: 'info' }); } catch (e) { return 1; } return 0; }".to_string(),
+                code: "({ fallow }) => { try { fallow.project({ kind: 'info' }); } catch (e) { return 1; } return 0; }".to_string(),
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(50),
             },

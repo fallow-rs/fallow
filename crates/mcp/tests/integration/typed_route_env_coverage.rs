@@ -243,7 +243,7 @@ fn listing_tools_fail_on_an_ambient_ref_that_does_not_resolve() {
         let mut server = McpServer::start_with_changed_since("refs/heads/does-not-exist");
         let result = server.call_raw(
             "project",
-            &serde_json::json!({ "view":tool,"root": root, "no_cache": true }),
+            &serde_json::json!({ "kind":tool,"root": root, "no_cache": true }),
         );
         assert_eq!(result["isError"], true, "`{tool}` must fail: {result}");
         let text = result["content"][0]["text"].as_str().unwrap_or_default();

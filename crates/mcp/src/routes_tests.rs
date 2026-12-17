@@ -52,7 +52,7 @@ fn file_parameter_hints_follow_the_selected_operation() {
         ),
         (
             "project",
-            json!({"view":"suppressions","file":["a.ts"]}),
+            json!({"kind":"suppressions","file":["a.ts"]}),
             "file",
             "files",
         ),
@@ -73,7 +73,7 @@ fn file_parameter_hints_follow_the_selected_operation() {
         ("security", json!({"paths":["a.ts"]}), "paths", "files"),
         (
             "similar_code",
-            json!({"action":"find","paths":["a.ts"]}),
+            json!({"kind":"find","paths":["a.ts"]}),
             "paths",
             "files",
         ),
@@ -126,16 +126,16 @@ fn selector_and_legacy_hints_cover_common_misuse() {
         ),
         (
             "audit",
-            json!({ "view": "report", "select": ["dead-code"] }),
+            json!({ "kind": "report", "select": ["dead-code"] }),
             &["Unknown parameter 'select'", "Use 'only_analyses'"],
             "select",
         ),
         (
             "audit",
-            json!({ "view": "decision-surface", "only": ["health"] }),
+            json!({ "kind": "decision-surface", "only": ["health"] }),
             &[
-                "Unknown parameter 'only' for audit (view = decision-surface)",
-                "Use 'only_analyses' with view = report or brief.",
+                "Unknown parameter 'only' for audit (kind = decision-surface)",
+                "Use 'only_analyses' with kind = report or brief.",
             ],
             "only",
         ),
@@ -181,7 +181,7 @@ fn selector_and_legacy_hints_cover_common_misuse() {
 }
 
 #[test]
-fn selector_value_and_key_swap_hints_cover_common_misuse() {
+fn selector_value_hints_cover_common_misuse() {
     assert_validation_cases(&[
         (
             "analyze",
@@ -213,38 +213,31 @@ fn selector_value_and_key_swap_hints_cover_common_misuse() {
             &["trace requires kind", "symbol"],
             "kind",
         ),
-        // 3. Selector key swap (both default-selector and required-selector tools)
-        (
-            "analyze",
-            json!({ "view": "health" }),
-            &["analyze selects with kind", "Pass kind = health."],
-            "view",
-        ),
-        (
-            "audit",
-            json!({ "kind": "brief" }),
-            &["audit selects with view", "Pass view = brief."],
-            "kind",
-        ),
-        (
-            "trace",
-            json!({ "view": "symbol", "file": "src/a.ts", "export_name": "foo" }),
-            &["trace selects with kind", "Pass kind = symbol."],
-            "view",
-        ),
-        (
-            "mutation",
-            json!({ "kind": "inspect" }),
-            &["mutation selects with action", "Pass action = inspect."],
-            "kind",
-        ),
-        (
-            "project",
-            json!({ "action": "unknown_view" }),
-            &["project selects with view, not 'action'"],
-            "action",
-        ),
     ]);
+}
+
+#[test]
+fn grouped_tools_reserve_selector_names_and_reject_old_keys() {
+    for group in GROUPS.iter().filter(|group| group.variants.len() > 1) {
+        assert_eq!(group.key, "kind", "{}", group.name);
+        for (kind, schema) in &group.variants {
+            for key in ["kind", "view", "action"] {
+                assert!(
+                    schema["properties"].get(key).is_none(),
+                    "{} {kind} defines reserved parameter {key}",
+                    group.name
+                );
+            }
+        }
+        for old in ["view", "action"] {
+            let kind = group.variants[0].0;
+            for args in [json!({old: kind}), json!({"kind": kind, old: null})] {
+                let (message, field) = validate_err(group.name, &args);
+                assert_eq!(field, old);
+                assert_eq!(message, format!("Unknown parameter '{old}'. Use 'kind'."));
+            }
+        }
+    }
 }
 
 #[test]

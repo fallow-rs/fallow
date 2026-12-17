@@ -18,7 +18,7 @@ Set `findings_gate: false` to keep explicit gates active and report default verd
 | Tool | Kind | License | CLI fallback | Key params | Description |
 |---|---|---|---|---|---|
 | `analyze` | analysis | free | `fallow --format json --quiet` | `kind`, `summary`, `files`, `only_rules`, `skip_rules`, `only_analyses`, `skip_analyses`, `changed_since`, `findings_gate`, `fail_on_findings`, `report_only` | Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags. |
-| `audit` | analysis | free | `fallow audit --format json --quiet` | `view`, `summary`, `base`, `only_analyses`, `skip_analyses`, `findings_gate`, `fail_on_findings`, `report_only` | Review a diff and check gates against a Git base. |
+| `audit` | analysis | free | `fallow audit --format json --quiet` | `kind`, `summary`, `base`, `only_analyses`, `skip_analyses`, `findings_gate`, `fail_on_findings`, `report_only` | Review a diff and check gates against a Git base. |
 | `inspect` | trace | free | `fallow inspect --format json --quiet` | `kind`, `target`, `file` | Inspect a file or exported symbol and its consumers. |
 | `trace` | trace | free | `fallow dead-code --type-aware --trace <file:export> --format json --quiet` | `kind`, `file` | Trace type-aware symbols, import paths, dependencies, clones or errors. For syntactic file or export traces, use `inspect`. |
 | `guard` | analysis | free | `fallow guard --format json --quiet` | `files` | Check architecture rules before you edit files. |
@@ -26,10 +26,10 @@ Set `findings_gate: false` to keep explicit gates active and report default verd
 | `fix_apply` | fix | free | `fallow fix --plan <file> --format json --quiet` | `plan`, `root` | Apply approved fixes to source files. |
 | `explain` | introspection | free | `fallow explain --format json --quiet` | `rule`, `tool` | Look up a rule or read a tool guide. |
 | `security` | analysis | free | `fallow security --format json --quiet` | `candidates`, `files`, `summary`, `findings_gate`, `fail_on_findings`, `report_only` | Find security findings for review. |
-| `mutation` | analysis | free | `fallow mutation --plan --format json --quiet` | `action` | Use `action: "plan"` to list mutants without tests. Use `inspect` with a saved report or plan file. Use `tasks` after a completed run. |
-| `similar_code` | analysis | free | `fallow similar-code --format json --quiet` | `action`, `files` | Find semantically similar code or inspect one candidate. |
-| `coverage` | runtime-coverage | freemium | `fallow health --runtime-coverage <path> --format json --quiet` | `view` | Check runtime coverage, hot paths, blast radius, importance and cleanup candidates. |
-| `project` | introspection | free | `fallow project info --files --entry-points --plugins --format json --quiet` | `view`, `sections`, `files` | List project entry points, plugins, architecture boundaries or suppressions. |
+| `mutation` | analysis | free | `fallow mutation --plan --format json --quiet` | `kind` | Use `kind: "plan"` to list mutants without tests. Use `inspect` with a saved report or plan file. Use `tasks` after a completed run. |
+| `similar_code` | analysis | free | `fallow similar-code --format json --quiet` | `kind`, `files` | Find semantically similar code or inspect one candidate. |
+| `coverage` | runtime-coverage | freemium | `fallow health --runtime-coverage <path> --format json --quiet` | `kind` | Check runtime coverage, hot paths, blast radius, importance and cleanup candidates. |
+| `project` | introspection | free | `fallow project info --files --entry-points --plugins --format json --quiet` | `kind`, `sections`, `files` | List project entry points, plugins, architecture boundaries or suppressions. |
 | `code_execute` | composition | free | - | `code`, `timeout_ms` | Combine read-only analyses with sandboxed JavaScript. |
 | `feedback` | introspection | free | `fallow feedback --format json --quiet` | `message`, `submit`, `confirm` | Prepare feedback or submit a GitHub issue. |
 <!-- generated:mcp-tools:end -->
@@ -58,7 +58,7 @@ Read `fallow://explain/{rule}` when you need only the reference document. `expla
 | `fallow://schema/config` | `schema-config` | static | `application/json` | JSON Schema of the fallow config file (same document as fallow schema config) |
 | `fallow://schema/plugin` | `schema-plugin` | static | `application/json` | JSON Schema of a user-authored external plugin (same document as fallow schema plugin) |
 | `fallow://schema/rule-pack` | `schema-rule-pack` | static | `application/json` | JSON Schema of a declarative rule pack (same document as fallow schema rule-pack) |
-| `fallow://schema/similar-code-snapshot` | `schema-similar-code-snapshot` | static | `application/json` | Schema for the `similar_code` snapshot. Pass the snapshot from `action = find` unchanged to `action = inspect`. |
+| `fallow://schema/similar-code-snapshot` | `schema-similar-code-snapshot` | static | `application/json` | Schema for the `similar_code` snapshot. Pass the snapshot from `kind = find` unchanged to `kind = inspect`. |
 | `fallow://tools/{name}` | `tool-guide` | template | `application/json` | Per-flag detail for one MCP tool (payload shapes, unit vocabularies, suppression placements) kept out of its tools/list description; name is the wire tool name. Not every tool has a guide |
 | `fallow://explain/{rule}` | `explain-rule` | template | `application/json` | Explain document for one rule (same payload as fallow explain <rule> --format json): name, summary, rationale, example, fix guidance, docs URL |
 <!-- generated:mcp-resources:end -->
@@ -88,12 +88,12 @@ ambiguity or reachable references.
 
 ## Scoped cloud reads
 
-Use these reads when the project sends production coverage to Fallow Cloud. The CLI reads the key from `--api-key` or `FALLOW_API_KEY`; the MCP tools read `FALLOW_API_KEY` from the server environment only. Prefer the two scoped reads: they return only the functions or the deploy you ask about. `coverage` with `view = cloud-context` downloads the evidence of every function and runs a full local analysis first, so keep it for whole-project questions.
+Use these reads when the project sends production coverage to Fallow Cloud. The CLI reads the key from `--api-key` or `FALLOW_API_KEY`; the MCP tools read `FALLOW_API_KEY` from the server environment only. Prefer the two scoped reads: they return only the functions or the deploy you ask about. `coverage` with `kind = cloud-context` downloads the evidence of every function and runs a full local analysis first, so keep it for whole-project questions.
 
 | Question | CLI | MCP tool |
 |:---------|:----|:---------|
-| Is a changed function hot, cold, or tested? | `fallow coverage review-packet --repo <owner/repo>` | `coverage` with `view = cloud-review-packet` |
-| Did the last deploy change what runs? | `fallow coverage deployment-changes --repo <owner/repo>` | `coverage` with `view = cloud-deployment-changes` |
+| Is a changed function hot, cold, or tested? | `fallow coverage review-packet --repo <owner/repo>` | `coverage` with `kind = cloud-review-packet` |
+| Did the last deploy change what runs? | `fallow coverage deployment-changes --repo <owner/repo>` | `coverage` with `kind = cloud-deployment-changes` |
 
 **Before an edit.** Without `--file` or `--function`, `review-packet` sends the source files changed against the base (`--base`, then `FALLOW_AUDIT_BASE`, then the merge-base). Narrow it with `--file <path>` or `--function <file>:<name>[:<line>]`, both repeatable; over MCP pass `files[]` or `functions[{file, name, line?}]`. Per function, read:
 
@@ -151,7 +151,7 @@ The hosted data is context. It never proves that code is dead: the delete rule o
 
 Most tools accept `root`, `config`, `no_cache`, and `threads` params. The `code_execute` tool takes `code`, optional `root`, `timeout_ms`, and `max_output_bytes`.
 
-Set `summary: true` for counts without individual findings. Use it with any `analyze` kind, `audit` with view `report` or `brief`, or `security`. This matches CLI `--summary --format json`. For dead code, architecture, duplication and health, use `group_by` to get counts for each group. Read `summary.total_findings`, `total_flags` for flags or `summary.security_findings` for security. A summary omits the finding lists. The exit code and gate outcomes stay the same.
+Set `summary: true` for counts without individual findings. Use it with any `analyze` kind, `audit` with kind `report` or `brief`, or `security`. This matches CLI `--summary --format json`. For dead code, architecture, duplication and health, use `group_by` to get counts for each group. Read `summary.total_findings`, `total_flags` for flags or `summary.security_findings` for security. A summary omits the finding lists. The exit code and gate outcomes stay the same.
 
 Use `file` for one file and `files` for a list. Use `files` to limit dead-code and architecture reports, suppressions, security reports and similar-code searches. For project information, select `entry_points`, `files`, `plugins` or `boundaries` in one list, for example `sections: ["files", "plugins"]`. Mutation plans accept files and directories in `paths`.
 
@@ -162,7 +162,7 @@ Use `file` for one file and `files` for a list. Use `files` to limit dead-code a
 | Find export consumers | `{"kind":"export","file":"src/lib.ts","export_name":"parse"}` |
 | Trace transitive impact | `{"kind":"impact-closure","file":"src/lib.ts"}` |
 
-MCP subprocesses default to 120 seconds, except similar-code discovery and inspection which default to 15 minutes for cold local inference. A request that declares the MCP tasks extension (`io.modelcontextprotocol/tasks`) in its `_meta` client capabilities gets a task handle from `audit`, `mutation` with `action = plan`, `similar_code` with `action = find`, and `analyze` with type-aware analysis (from a parameter, `FALLOW_TYPE_AWARE` or `typeAware.enabled`). Poll `tasks/get` for the result and stop the run with `tasks/cancel`. A task run defaults to 30 minutes. `FALLOW_TIMEOUT_SECS` overrides each default. A tool response over 1,000,000 bytes is refused with `isError: true` and `code: FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`; call again with the parameters in its `narrow` list. `FALLOW_MCP_MAX_OUTPUT_BYTES` sets that cap for the server, up to 16 MiB. Code Mode does not expose similar-code because its 30-second cap cannot satisfy that contract.
+MCP subprocesses default to 120 seconds, except similar-code discovery and inspection which default to 15 minutes for cold local inference. A request that declares the MCP tasks extension (`io.modelcontextprotocol/tasks`) in its `_meta` client capabilities gets a task handle from `audit`, `mutation` with `kind = plan`, `similar_code` with `kind = find`, and `analyze` with type-aware analysis (from a parameter, `FALLOW_TYPE_AWARE` or `typeAware.enabled`). Poll `tasks/get` for the result and stop the run with `tasks/cancel`. A task run defaults to 30 minutes. `FALLOW_TIMEOUT_SECS` overrides each default. A tool response over 1,000,000 bytes is refused with `isError: true` and `code: FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`; call again with the parameters in its `narrow` list. `FALLOW_MCP_MAX_OUTPUT_BYTES` sets that cap for the server, up to 16 MiB. Code Mode does not expose similar-code because its 30-second cap cannot satisfy that contract.
 
 The server accepts a `root` only inside a root that the MCP client declares, or inside the working directory of the server when the client declares no root. A call without `root` uses the working directory of the server and gets the same check. A call with another `root` fails with `isError: true` and `code: FALLOW_MCP_ROOT_OUTSIDE_SCOPE`; a Code Mode host call with such a root fails too. When the client declares roots but the server cannot read them, the call fails with `code: FALLOW_MCP_CLIENT_ROOTS_UNAVAILABLE`. On protocol `2026-07-28`, the first call can return `input_required` with a `roots/list` request; answer it and call again. To analyze a sibling directory on purpose, start the server with `FALLOW_MCP_ALLOW_ANY_ROOT=1`.
 

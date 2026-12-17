@@ -8,7 +8,7 @@
     "mcp": {
       "tool": "audit",
       "params": {
-        "view": "report"
+        "kind": "report"
       }
     },
     "cli": {

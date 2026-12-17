@@ -374,7 +374,7 @@ struct TelemetryEvent {
     /// server. Allowlisted to the fixed set of tool names; absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     mcp_tool: Option<&'static str>,
-    /// The registered kind, action or view of this tool.
+    /// The registered kind of this tool.
     #[serde(skip_serializing_if = "Option::is_none")]
     mcp_operation: Option<&'static str>,
     has_parent_run: bool,

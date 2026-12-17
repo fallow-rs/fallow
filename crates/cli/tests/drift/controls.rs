@@ -984,7 +984,7 @@ fn check_suppressions_parity(root: &std::path::Path, root_str: &str) {
     let mcp_supps = with_server(|server| {
         server.call_tool(
             "project",
-            &json!({ "view":"suppressions", "root": root_str, "no_cache": true }),
+            &json!({ "kind":"suppressions", "root": root_str, "no_cache": true }),
         )
     });
     assert_eq!(
@@ -1010,7 +1010,7 @@ fn check_decision_surface_parity(root: &std::path::Path, root_str: &str) {
     let mcp_ds = with_typed_server(|server| {
         server.call_tool(
             "audit",
-            &json!({ "view":"decision-surface", "root": root_str, "base": BASE_REF, "no_cache": true }),
+            &json!({ "kind":"decision-surface", "root": root_str, "base": BASE_REF, "no_cache": true }),
         )
     });
     let api_ds = api_decision_surface(root);

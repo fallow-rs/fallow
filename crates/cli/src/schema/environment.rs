@@ -426,7 +426,7 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_MCP_OPERATION",
         TELEMETRY,
         None,
-        "The MCP server sets this telemetry label to a known kind, action or view for FALLOW_MCP_TOOL.",
+        "The MCP server sets this telemetry label to a known kind for FALLOW_MCP_TOOL.",
     ),
     var(
         "FALLOW_MCP_TOOL",

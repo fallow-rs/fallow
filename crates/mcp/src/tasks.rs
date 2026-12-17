@@ -277,15 +277,11 @@ mod tests {
             Some(TaskPace::Short)
         );
         assert_eq!(
-            task_pace(&request("mutation", serde_json::json!({"action":"plan"}))).await,
+            task_pace(&request("mutation", serde_json::json!({"kind":"plan"}))).await,
             Some(TaskPace::Short)
         );
         assert_eq!(
-            task_pace(&request(
-                "similar_code",
-                serde_json::json!({"action":"find"})
-            ))
-            .await,
+            task_pace(&request("similar_code", serde_json::json!({"kind":"find"}))).await,
             Some(TaskPace::Long)
         );
         assert_eq!(

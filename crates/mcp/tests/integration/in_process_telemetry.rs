@@ -34,7 +34,7 @@ fn an_in_process_call_and_a_cli_call_each_give_one_event() {
     server.call("project", &root);
     server.call(
         "project",
-        &serde_json::json!({"root":project.path(),"view":"suppressions"}),
+        &serde_json::json!({"root":project.path(),"kind":"suppressions"}),
     );
     wait_for_spool(home.path(), &["project", "project"]);
 
@@ -266,7 +266,7 @@ fn validation_refusals_removed_tools_truncation_and_code_execute_record_friction
     let before_limit = stderr.len();
     server.call_raw(
         "project",
-        &serde_json::json!({ "view": "info", "root": project.path() }),
+        &serde_json::json!({ "kind": "info", "root": project.path() }),
     );
     server.wait_for_events("\"mcp_tool\": \"project\"", 1);
     let stderr = server.stderr();
