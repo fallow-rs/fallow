@@ -38,7 +38,7 @@ A dev dependency pins one Fallow version for every developer, every agent, and C
 
 ## Agent wiring
 
-`fallow agent install` wires Fallow into Claude Code, Codex, and Cursor in one pass. It detects the harnesses from the project, the home directory, and the session environment. `--harness` selects them explicitly.
+`fallow agent install` wires Fallow into Claude Code, Codex, and Grok Build (formerly Cursor) in one pass. It detects the harnesses from the project, the home directory, and the session environment. `--harness` selects them explicitly.
 
 1. Run `fallow agent install --dry-run --format json --quiet`. Each entry in `steps[]` has a `step`, a `status`, and a `path`. Show the plan to the user.
 2. Run `fallow agent install`. Add `--without <step>` to skip a step. The steps are `guide`, `skill`, `mcp`, and `hooks`.

@@ -225,7 +225,7 @@ describe("Fallow VS Code extension", () => {
     });
   }
 
-  // `fallow.openSettings` goes through `runCommands` so that Cursor does not
+  // `fallow.openSettings` goes through `runCommands` so that Grok Build (formerly Cursor) does not
   // send the Settings editor pane to the extension host (#4595). The Settings
   // editor must still open in VS Code.
   it("opens the Settings editor from fallow.openSettings", async () => {

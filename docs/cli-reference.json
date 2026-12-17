@@ -15869,8 +15869,10 @@
                 },
                 {
                   "name": "cursor",
-                  "aliases": [],
-                  "help": "Cursor",
+                  "aliases": [
+                    "grok"
+                  ],
+                  "help": "Grok Build (formerly Cursor). Alias: `grok`",
                   "hidden": false
                 }
               ],
@@ -16131,7 +16133,62 @@
           "always_json": false,
           "exit_codes": [],
           "positionals": [],
-          "options": [],
+          "options": [
+            {
+              "id": "harness",
+              "long": "--harness",
+              "short": null,
+              "aliases": [],
+              "value_name": "HARNESS",
+              "value_names": [
+                "HARNESS"
+              ],
+              "value_optional": false,
+              "action": "append",
+              "takes_value": true,
+              "multiple": true,
+              "possible_values": [
+                {
+                  "name": "auto",
+                  "aliases": [],
+                  "help": "Select every harness with evidence in the project, home directory, or environment",
+                  "hidden": false
+                },
+                {
+                  "name": "claude",
+                  "aliases": [],
+                  "help": "Claude Code",
+                  "hidden": false
+                },
+                {
+                  "name": "codex",
+                  "aliases": [],
+                  "help": "OpenAI Codex CLI",
+                  "hidden": false
+                },
+                {
+                  "name": "cursor",
+                  "aliases": [
+                    "grok"
+                  ],
+                  "help": "Grok Build (formerly Cursor). Alias: `grok`",
+                  "hidden": false
+                }
+              ],
+              "default": null,
+              "env": null,
+              "help": "Show only these agents and shared files (repeatable). Omit to show all agents",
+              "long_help": null,
+              "hidden": false,
+              "hidden_in_short_help": false,
+              "global": false,
+              "help_heading": null,
+              "required": false,
+              "conflicts_with": [],
+              "negates": null,
+              "negated_by": null
+            }
+          ],
           "subcommands": []
         },
         {
@@ -16181,8 +16238,10 @@
                 },
                 {
                   "name": "cursor",
-                  "aliases": [],
-                  "help": "Cursor",
+                  "aliases": [
+                    "grok"
+                  ],
+                  "help": "Grok Build (formerly Cursor). Alias: `grok`",
                   "hidden": false
                 }
               ],

@@ -29,6 +29,7 @@ fn detection_reads_project_home_and_session_signals() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".cursor")).unwrap();
     std::fs::create_dir_all(home.path().join(".codex")).unwrap();
+    std::fs::create_dir_all(home.path().join(".grok")).unwrap();
     let found = hosts::detect_with(dir.path(), Some(home.path()), |key| key == "CLAUDECODE");
     let names: Vec<Harness> = found.iter().map(|d| d.harness).collect();
     assert_eq!(
@@ -37,7 +38,7 @@ fn detection_reads_project_home_and_session_signals() {
     );
     assert_eq!(found[0].evidence, vec!["$CLAUDECODE".to_string()]);
     assert_eq!(found[1].evidence, vec!["~/.codex".to_string()]);
-    assert_eq!(found[2].evidence, vec![".cursor".to_string()]);
+    assert_eq!(found[2].evidence, [".cursor", "~/.grok"]);
 }
 
 #[test]
@@ -104,7 +105,7 @@ fn managed_agents_block_states_the_gate_and_points_to_the_skill() {
 
 /// The managed block states the runtime-error behavior of the gates that the
 /// same install writes, and names the config file of the project (issue
-/// #6234). Cursor gets no gate, so `--strict` does not change its block.
+/// #6234). Grok Build (formerly Cursor) gets no gate, so `--strict` does not change its block.
 #[test]
 fn managed_agents_block_follows_strict_mode_and_config_format() {
     for (harness, gate) in [
@@ -145,7 +146,7 @@ fn managed_agents_block_follows_strict_mode_and_config_format() {
 }
 
 /// Without `--strict` or `--no-strict`, the block keeps the strict mode of an
-/// installed gate, as the gate script does. A Cursor install with `--strict`
+/// installed gate, as the gate script does. A Grok Build install with `--strict`
 /// keeps a non-strict gate of another harness non-strict in the block.
 #[test]
 fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
@@ -168,7 +169,7 @@ fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
         let after = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
         assert_eq!(
             after, agents,
-            "a Cursor install must not change the gate facts"
+            "a Grok Build install must not change the gate facts"
         );
     }
 }

@@ -24,7 +24,7 @@ fn run(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
             return vec![
                 StepReport::new(Some(harness), Step::Hooks, StepStatus::Skipped, ctx.scope())
                     .reason(Reason::UnsupportedHarness)
-                    .detail("Cursor's beforeShellExecution hook uses a different contract; Cursor still reads AGENTS.md"),
+                    .detail("Grok Build uses a different beforeShellExecution hook contract. It still reads AGENTS.md"),
             ];
         }
     };

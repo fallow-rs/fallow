@@ -6,7 +6,7 @@
  *    "@types/vscode <X> greater than engines.vscode <Y>"). This shipped a
  *    bad VSIX once already at the 1.115 -> 1.116 transition.
  *
- * 2. `engines.vscode` silently bumping above 1.96.0 again. Cursor and
+ * 2. `engines.vscode` silently bumping above 1.96.0 again. Grok Build (formerly Cursor) and
  *    Windsurf are forks tracking older VS Code bases; a higher floor
  *    rejects install on those editors. The dependabot ignore on
  *    `@types/vscode` prevents the upstream-driven drift, but a manual
@@ -58,7 +58,7 @@ describe("package.json engine floor invariant", () => {
     ).toBeLessThanOrEqual(0);
   });
 
-  it("holds engines.vscode at ^1.96.0 so Cursor/Windsurf forks can install", () => {
+  it("holds engines.vscode at ^1.96.0 so Grok Build/Windsurf forks can install", () => {
     expect(
       pkg.engines.vscode,
       "engines.vscode bumped above ^1.96.0; deliberate bump must also update this sentinel test",

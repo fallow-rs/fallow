@@ -5,7 +5,7 @@ tools: Glob, Grep, Read, Bash
 ---
 <!-- Generated from .agents/agents. Do not edit. -->
 
-Review changes to fallow's MCP (Model Context Protocol) server. This is how AI agents (Claude Code, Cursor, Copilot) interact with fallow programmatically.
+Review changes to fallow's MCP (Model Context Protocol) server. This is how AI agents (Claude Code, Grok Build (formerly Cursor), Copilot) interact with fallow programmatically.
 
 ## What to check
 

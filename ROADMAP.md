@@ -15,7 +15,7 @@ Large capabilities from releases 3.32.0 to 3.54.0. The [changelog](CHANGELOG.md)
 - **New rules** -- `constant-parameter` reports a parameter that each call passes in one way. `namespace-escapes` reports namespace imports that hide exports from the unused-export check.
 - **Explain and feedback** -- `fallow explain` prints a tested code example for each rule. `fallow feedback` files a report as a GitHub issue, from the CLI or from MCP.
 - **Saved reports** -- `--json-file` writes the JSON report next to the human output. `fallow report --from` renders a saved report again.
-- **Editor and agent surfaces** -- the VS Code and Cursor extension shows one status bar item. The MCP server supports the tasks and skills extensions and has a Rust route.
+- **Editor and agent surfaces** -- the VS Code and Grok Build (formerly Cursor) extension shows one status bar item. The MCP server supports the tasks and skills extensions and has a Rust route.
 
 ---
 
@@ -65,7 +65,7 @@ Continuous work across releases.
 - **Incremental analysis** -- finer-grained caching for faster watch mode and CI on large monorepos
 - **Plugin ecosystem** -- more framework coverage, better external plugin authoring, community-contributed plugins
 - **Health intelligence** -- structured fix suggestions, HTML report cards, richer regression diffing
-- **Agent integration** -- expanded MCP coverage, new editor surfaces beyond VS Code, Cursor and Zed
+- **Agent integration** -- expanded MCP coverage, new editor surfaces beyond VS Code, Grok Build and Zed
 
 ---
 
