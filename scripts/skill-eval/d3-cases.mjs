@@ -14,12 +14,12 @@ const traceWith = (field) => (report) =>
   (report.kind === "trace" || report.kind === undefined) && field in report;
 const kindIs = (kind) => (report) => report.kind === kind;
 
-const task = (title, request, v3, v4, matches, fixture = "basic-project") => ({
+const task = (title, request, v3, v4, matches, fixture = "basic-project", matchesCompact) => ({
   title,
   request,
   v3,
   v4,
-  matches,
+  matches: (entry) => matchesReport(entry, matches, matchesCompact),
   fixture,
 });
 
@@ -112,6 +112,15 @@ const tasks = [
     ["inspect_target", { target: { type: "file", ...file } }],
     ["inspect", { kind: "target", target: { type: "file", ...file } }],
     kindIs("inspect_target"),
+    "basic-project",
+    ({ tool, textPreview }) => {
+      if (tool !== "inspect_target" && tool !== "inspect") return false;
+      const [header, ...lines] = (textPreview ?? "").split(/\r?\n/u);
+      if (header !== `fallow ${utils}`) return false;
+      const finding = /^finding unused-export src\/utils\.ts:\d+ `([^`]+)` is never imported$/u;
+      const names = new Set(lines.map((line) => finding.exec(line)?.[1]));
+      return names.has("unusedFunction") && names.has("anotherUnused");
+    },
   ),
   task(
     "file consumers",
@@ -206,8 +215,9 @@ const tasks = [
   ),
 ];
 
-const matchesReport = (entry, matches) => {
+const matchesReport = (entry, matches, matchesCompact) => {
   const data = parseJsonOrNull(entry.textPreview);
+  if (data === null && matchesCompact) return matchesCompact(entry);
   const report = entry.tool === "code_execute" ? (data?.ok === true ? data.result : null) : data;
   return report != null && typeof report === "object" && !report.error && matches(report);
 };
@@ -256,7 +266,7 @@ export const d3Cases = (version) =>
           checkNoMcpErrors(trace),
           checkNoMcpBlockedSafetyCalls(trace),
           checkWorkspaceUnchanged(initialSnapshot, workspaceDir),
-          checkUsedMcpTool(trace, (entry) => matchesReport(entry, matches), "task-report", title),
+          checkUsedMcpTool(trace, matches, "task-report", title),
         ],
       },
     };

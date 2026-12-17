@@ -162,6 +162,9 @@ export const buildCodexArgs = ({
       "-c",
       `mcp_servers.fallow.env=${tomlInlineTable(mcpServer.env)}`,
     );
+    if (mcpServer.d3) {
+      args.push("-c", 'mcp_servers.fallow.default_tools_approval_mode="approve"');
+    }
   }
   args.push(
     "--sandbox",
@@ -230,9 +233,12 @@ export const runWithCodex = ({
     maxBuffer: 16 * 1024 * 1024,
   });
 
+  // Keep the Codex JSON event stream out of D3 results if the last message is missing.
   const responseText = existsSync(lastMessageFile)
     ? readFileSync(lastMessageFile, "utf8").trim()
-    : (result.stdout ?? "").trim();
+    : mcpServer?.d3
+      ? ""
+      : (result.stdout ?? "").trim();
   const codexStats = extractCodexUsage(result.stdout ?? "", codexHomeDir);
 
   return {

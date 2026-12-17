@@ -34,7 +34,10 @@ export const isJsonRpcResponse = (message) =>
   );
 
 /** Return a safety refusal reason when an MCP tool call would touch external state. */
-export const mcpBlockedReason = (tool, args) => {
+export const mcpBlockedReason = (tool, args, d3 = false) => {
+  if (d3 && tool === "fix_apply") {
+    return "D3 permits fix previews only";
+  }
   if ((tool === "submit_feedback" || tool === "feedback") && args?.submit === true) {
     return "blocked live GitHub issue submission in skill-eval sandbox";
   }
@@ -101,6 +104,7 @@ export const inspectToolCallResult = (response, tool) => {
 
 /** Write an MCP client config JSON pointing at this proxy and return its launch metadata. */
 export const createMcpProxyConfig = ({
+  d3 = false,
   metaDir,
   mcpBin,
   mcpArgs = [],
@@ -115,6 +119,7 @@ export const createMcpProxyConfig = ({
     FALLOW_EVAL_MCP_BIN: mcpBin,
     FALLOW_EVAL_MCP_TRACE: tracePath,
     FALLOW_EVAL_MCP_CWD: workspaceDir,
+    ...(d3 ? { FALLOW_EVAL_D3: "1" } : {}),
     ...(mcpArgs.length > 0 ? { FALLOW_EVAL_MCP_ARGS: JSON.stringify(mcpArgs) } : {}),
     ...(fallowBin ? { FALLOW_BIN: fallowBin } : {}),
     ...(Object.keys(extraEnv).length > 0
@@ -135,6 +140,7 @@ export const createMcpProxyConfig = ({
   };
   writeFileSync(configPath, `${JSON.stringify(configPayload, null, 2)}\n`, "utf8");
   return {
+    d3,
     configPath,
     command,
     args,
@@ -263,7 +269,7 @@ const runStdioProxy = () => {
           : {};
       // A call can reach the proxy without a reply if the server or client stops.
       appendTrace(tracePath, { type: "tool_request", requestSeq, tool, args });
-      const blocked = mcpBlockedReason(tool, args);
+      const blocked = mcpBlockedReason(tool, args, process.env.FALLOW_EVAL_D3 === "1");
       if (blocked !== null) {
         const syntheticText = JSON.stringify({
           error: true,
