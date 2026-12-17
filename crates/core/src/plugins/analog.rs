@@ -2,10 +2,11 @@
 //!
 //! AnalogJS loads file-based Angular pages under `src/app/pages/**/*.page.{ts,ag,md}`
 //! (plus optional `.server.ts` data loaders), Nitro server routes under
-//! `src/server/routes/**/*.{ts,js}`, and Nitro server middleware under
-//! `src/server/middleware/**/*.{ts,js}`. It also reads `@analogjs/platform`
-//! plugin options from `vite.config.*` (`additionalPagesDirs`,
-//! `additionalAPIDirs`, `nitro.srcDir` / `nitro.rootDir`, and `ssrEntryFile`).
+//! `src/server/{routes,api}/**/*.{ts,js}`, and Nitro server middleware and
+//! plugins under `src/server/{middleware,plugins}/**/*.{ts,js}`. It also reads
+//! `@analogjs/platform` plugin options from `vite.config.*`
+//! (`additionalPagesDirs`, `additionalAPIDirs`, `nitro.srcDir`, and
+//! `entryServer`).
 
 use std::path::Path;
 
@@ -48,11 +49,13 @@ const PAGE_EXPORTS: &[&str] = &["default", "routeMeta", "load", "action"];
 const PAGE_SERVER_EXPORTS: &[&str] = &["load", "action"];
 const DEFAULT_EXPORTS: &[&str] = &["default"];
 
+/// Nitro scans these subdirectories of each server directory.
+const NITRO_SCAN_DIRS: &str = "{routes,api,middleware,plugins}";
+
 const ENTRY_PATTERNS: &[&str] = &[
     "src/app/pages/**/*.page.{ts,ag,md}",
     "src/app/pages/**/*.server.ts",
-    "src/server/routes/**/*.{ts,js}",
-    "src/server/middleware/**/*.{ts,js}",
+    "src/server/{routes,api,middleware,plugins}/**/*.{ts,js}",
     "src/main.server.{ts,js}",
 ];
 
@@ -98,27 +101,32 @@ impl Plugin for AnalogPlugin {
         };
 
         let mut layout = Layout::default();
+        // Nitro scans `nitro.srcDir` in addition to the `src/server` scan
+        // directory that Analog always passes.
         if let Some(server_dir) = options
             .nitro_src_dir
             .and_then(|raw| normalize_dir(&raw, config_path, root))
+            && !layout.server_dirs.contains(&server_dir)
         {
-            layout.server_dir = server_dir;
+            layout.server_dirs.push(server_dir);
         }
-        if let Some(ssr_entry) = options
-            .ssr_entry_file
+        if let Some(entry_server) = options
+            .entry_server
             .and_then(|raw| normalize_dir(&raw, config_path, root))
         {
-            layout.ssr_entry = ssr_entry;
+            layout.ssr_entry = entry_server;
         }
+        // Analog resolves the additional directories against the workspace
+        // root, also without a leading `/`.
         for raw in options.additional_pages_dirs {
-            if let Some(dir) = normalize_dir(&raw, config_path, root)
+            if let Some(dir) = normalize_workspace_dir(&raw, config_path, root)
                 && !layout.additional_pages_dirs.contains(&dir)
             {
                 layout.additional_pages_dirs.push(dir);
             }
         }
         for raw in options.additional_api_dirs {
-            if let Some(dir) = normalize_dir(&raw, config_path, root)
+            if let Some(dir) = normalize_workspace_dir(&raw, config_path, root)
                 && !layout.additional_api_dirs.contains(&dir)
             {
                 layout.additional_api_dirs.push(dir);
@@ -144,9 +152,18 @@ fn normalize_dir(raw: &str, config_path: &Path, root: &Path) -> Option<String> {
         .map(|normalized| globset::escape(normalized.trim_end_matches('/')))
 }
 
+fn normalize_workspace_dir(raw: &str, config_path: &Path, root: &Path) -> Option<String> {
+    let trimmed = raw.trim().trim_start_matches('/').trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    config_parser::normalize_config_path(format!("/{trimmed}"), config_path, root)
+        .map(|normalized| globset::escape(normalized.trim_end_matches('/')))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Layout {
-    server_dir: String,
+    server_dirs: Vec<String>,
     ssr_entry: String,
     additional_pages_dirs: Vec<String>,
     additional_api_dirs: Vec<String>,
@@ -155,7 +172,7 @@ struct Layout {
 impl Default for Layout {
     fn default() -> Self {
         Self {
-            server_dir: DEFAULT_SERVER_DIR.to_string(),
+            server_dirs: vec![DEFAULT_SERVER_DIR.to_string()],
             ssr_entry: DEFAULT_SSR_ENTRY.to_string(),
             additional_pages_dirs: Vec::new(),
             additional_api_dirs: Vec::new(),
@@ -170,10 +187,11 @@ impl Layout {
     }
 
     fn server_route_globs(&self) -> Vec<String> {
-        let mut globs = vec![
-            format!("{}/routes/**/*.{{ts,js}}", self.server_dir),
-            format!("{}/middleware/**/*.{{ts,js}}", self.server_dir),
-        ];
+        let mut globs: Vec<String> = self
+            .server_dirs
+            .iter()
+            .map(|dir| format!("{dir}/{NITRO_SCAN_DIRS}/**/*.{{ts,js}}"))
+            .collect();
         for dir in &self.additional_api_dirs {
             globs.push(format!("{dir}/**/*.{{ts,js}}"));
         }
@@ -221,7 +239,7 @@ struct AnalogOptions {
     additional_pages_dirs: Vec<String>,
     additional_api_dirs: Vec<String>,
     nitro_src_dir: Option<String>,
-    ssr_entry_file: Option<String>,
+    entry_server: Option<String>,
 }
 
 fn read_options(source: &str, config_path: &Path) -> Option<AnalogOptions> {
@@ -281,10 +299,7 @@ impl<'a> Visit<'a> for AnalogCallCollector {
 fn analog_options(obj: &ObjectExpression<'_>) -> AnalogOptions {
     let nitro_obj =
         config_parser::property_expr(obj, "nitro").and_then(config_parser::object_expression);
-    let nitro_src_dir = nitro_obj.and_then(|nitro| {
-        config_parser::property_string(nitro, "srcDir")
-            .or_else(|| config_parser::property_string(nitro, "rootDir"))
-    });
+    let nitro_src_dir = nitro_obj.and_then(|nitro| config_parser::property_string(nitro, "srcDir"));
     AnalogOptions {
         additional_pages_dirs: config_parser::property_expr(obj, "additionalPagesDirs")
             .map(config_parser::expression_to_string_or_array)
@@ -293,7 +308,7 @@ fn analog_options(obj: &ObjectExpression<'_>) -> AnalogOptions {
             .map(config_parser::expression_to_string_or_array)
             .unwrap_or_default(),
         nitro_src_dir,
-        ssr_entry_file: config_parser::property_string(obj, "ssrEntryFile"),
+        entry_server: config_parser::property_string(obj, "entryServer"),
     }
 }
 
@@ -315,8 +330,7 @@ mod tests {
         let entries = plugin.entry_patterns();
         assert!(entries.contains(&"src/app/pages/**/*.page.{ts,ag,md}"));
         assert!(entries.contains(&"src/app/pages/**/*.server.ts"));
-        assert!(entries.contains(&"src/server/routes/**/*.{ts,js}"));
-        assert!(entries.contains(&"src/server/middleware/**/*.{ts,js}"));
+        assert!(entries.contains(&"src/server/{routes,api,middleware,plugins}/**/*.{ts,js}"));
 
         let rules = plugin.used_export_rules();
         assert!(rules.iter().any(|rule| {
@@ -341,15 +355,15 @@ mod tests {
                 plugins: [
                     analog({
                         additionalPagesDirs: ["/libs/shared/src/pages"],
-                        additionalAPIDirs: ["./libs/shared/src/api"],
+                        additionalAPIDirs: ["libs/shared/src/api"],
                         nitro: { srcDir: "server" },
-                        ssrEntryFile: "src/entry.server.ts",
+                        entryServer: "src/entry.server.ts",
                     }),
                 ],
             });
         "#;
         let result = AnalogPlugin.resolve_config(
-            Path::new("/project/vite.config.ts"),
+            Path::new("/project/apps/web/vite.config.ts"),
             source,
             Path::new("/project"),
         );
@@ -362,10 +376,10 @@ mod tests {
                 "src/app/pages/**/*.server.ts",
                 "libs/shared/src/pages/**/*.page.{ts,ag,md}",
                 "libs/shared/src/pages/**/*.server.ts",
-                "server/routes/**/*.{ts,js}",
-                "server/middleware/**/*.{ts,js}",
+                "src/server/{routes,api,middleware,plugins}/**/*.{ts,js}",
+                "apps/web/server/{routes,api,middleware,plugins}/**/*.{ts,js}",
                 "libs/shared/src/api/**/*.{ts,js}",
-                "src/entry.server.ts",
+                "apps/web/src/entry.server.ts",
             ]
         );
     }

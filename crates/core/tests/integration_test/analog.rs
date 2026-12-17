@@ -46,6 +46,16 @@ fn analog_convention_pages_and_server_routes_are_reachable() {
         "src/server/middleware/auth.ts",
         "export default () => {};\n",
     );
+    write_file(
+        root,
+        "src/server/api/ping.ts",
+        "export default () => 'pong';\n",
+    );
+    write_file(
+        root,
+        "src/server/plugins/log.ts",
+        "export default () => {};\n",
+    );
     write_file(root, "src/orphan.ts", "export const orphan = 1;\n");
 
     let mut config = create_config(root.to_path_buf());
@@ -59,6 +69,8 @@ fn analog_convention_pages_and_server_routes_are_reachable() {
         "src/app/pages/index.server.ts",
         "src/server/routes/v1/hello.ts",
         "src/server/middleware/auth.ts",
+        "src/server/api/ping.ts",
+        "src/server/plugins/log.ts",
     ] {
         assert!(
             !unused_files.contains(&reachable.to_string()),
@@ -127,8 +139,8 @@ fn analog_vite_config_options_add_pages_api_and_custom_nitro_dir() {
     );
     write_file(
         root,
-        "src/server/routes/stale.ts",
-        "export default () => 'stale';\n",
+        "src/server/routes/default.ts",
+        "export default () => 'default';\n",
     );
 
     let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
@@ -138,16 +150,13 @@ fn analog_vite_config_options_add_pages_api_and_custom_nitro_dir() {
         "libs/blog/pages/post.page.ts",
         "libs/blog/api/posts.ts",
         "server/routes/health.ts",
+        "src/server/routes/default.ts",
     ] {
         assert!(
             !unused_files.contains(&reachable.to_string()),
             "{reachable} should be reachable, unused: {unused_files:?}"
         );
     }
-    assert!(
-        unused_files.contains(&"src/server/routes/stale.ts".to_string()),
-        "custom nitro.srcDir replaces default src/server: {unused_files:?}"
-    );
 }
 
 fn write_file(root: &Path, rel: &str, content: &str) {
