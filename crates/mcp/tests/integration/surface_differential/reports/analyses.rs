@@ -198,6 +198,21 @@ fn suppressions() {
 }
 
 #[test]
+fn project_info_production() {
+    let run = fixture();
+    std::fs::write(run.root.join("src/a.test.ts"), "export const test = 1;\n").unwrap();
+    for (flag, production, count) in [("--production", true, 4), ("--no-production", false, 5)] {
+        let report = compare(
+            &run,
+            &["project", "info", flag],
+            "project",
+            json!({"kind":"info","production":production}),
+        );
+        assert_eq!(report["file_count"], count);
+    }
+}
+
+#[test]
 fn security() {
     let run = fixture();
     for file in ["src/a.ts", "src/b.ts"] {

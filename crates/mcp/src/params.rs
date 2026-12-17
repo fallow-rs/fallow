@@ -679,6 +679,9 @@ pub struct ProjectInfoParams {
     /// and never grants process-global trust.
     pub allow_remote_extends: Option<bool>,
 
+    /// Override production mode for this listing. Omit to use the server environment and config.
+    pub production: Option<bool>,
+
     /// Select entry_points, files, plugins or boundaries. Omit for the default report.
     #[serde(default)]
     pub sections: Vec<ProjectSection>,
@@ -1691,6 +1694,9 @@ pub struct ListBoundariesParams {
     /// Allow trusted HTTPS config `extends` for this request. Defaults to false
     /// and never grants process-global trust.
     pub allow_remote_extends: Option<bool>,
+
+    /// Override production mode for this listing. Omit to use the server environment and config.
+    pub production: Option<bool>,
 
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,

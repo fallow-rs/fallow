@@ -18,7 +18,7 @@ use super::{
     run_inputs::{ToolProduction, TypedTool, typed_call},
 };
 #[cfg(test)]
-use super::{push_global, push_remote_extends};
+use super::{push_global, push_production, push_remote_extends};
 
 /// Run `list_boundaries` through the typed API.
 pub async fn run_list_boundaries(params: ListBoundariesParams) -> Result<CallToolResult, McpError> {
@@ -69,6 +69,7 @@ pub fn build_list_boundaries_args(params: &ListBoundariesParams) -> Vec<String> 
         params.threads,
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
+    push_production(&mut args, params.production);
 
     args
 }
@@ -82,7 +83,7 @@ pub(super) fn list_boundaries_options_from_params(
         analysis: typed_call(
             TypedTool::ListBoundaries,
             shared_params!(params),
-            ToolProduction::default(),
+            ToolProduction::global(params.production),
             env,
             cancellation,
         )

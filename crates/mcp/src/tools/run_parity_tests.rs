@@ -503,9 +503,7 @@ const fn has_production_param(tool: TypedTool) -> bool {
         tool,
         TypedTool::FindDuplication
             | TypedTool::TraceClone
-            | TypedTool::ProjectInfo
             | TypedTool::Security
-            | TypedTool::ListBoundaries
             | TypedTool::DecisionSurface
             | TypedTool::MutationPlan
     )
@@ -544,11 +542,10 @@ fn reference_override(
         | TypedTool::TraceFile
         | TypedTool::ImpactClosure
         | TypedTool::TraceDependency
-        | TypedTool::Combined => param.or(env),
-        TypedTool::FindDuplication
-        | TypedTool::TraceClone
         | TypedTool::ProjectInfo
-        | TypedTool::ListBoundaries => env,
+        | TypedTool::ListBoundaries
+        | TypedTool::Combined => param.or(env),
+        TypedTool::FindDuplication | TypedTool::TraceClone => env,
         TypedTool::TraceImportPath | TypedTool::TraceError => param,
         TypedTool::DecisionSurface | TypedTool::MutationPlan | TypedTool::Security => None,
         TypedTool::Audit => own_param.filter(|&on| on).or(param).or(env),

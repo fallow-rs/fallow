@@ -65,7 +65,15 @@ fn typed_json(
         arguments[key] = value.clone();
     }
     let mut server = McpServer::start_with_env(env);
-    let result = server.call_raw(tool, &arguments);
+    call_json(&mut server, tool, &arguments)
+}
+
+fn call_json(
+    server: &mut McpServer,
+    tool: &str,
+    arguments: &serde_json::Value,
+) -> serde_json::Value {
+    let result = server.call_raw(tool, arguments);
     assert_ne!(result["isError"], true, "{tool} must succeed: {result}");
     let text = result["content"][0]["text"].as_str().expect("text content");
     serde_json::from_str(text).expect("tool payload")
@@ -107,6 +115,44 @@ fn zone_file_count(envelope: &serde_json::Value) -> u64 {
     envelope["boundaries"]["zones"][0]["file_count"]
         .as_u64()
         .unwrap_or_else(|| panic!("file_count: {envelope}"))
+}
+
+#[test]
+fn project_production_overrides_the_server_for_one_call() {
+    let project = tempfile::tempdir().expect("project dir");
+    let root = project.path();
+    write_zone_project(root);
+    write(
+        root,
+        "src/app/a.test.ts",
+        "// fallow-ignore-file unused-file\nexport const t = 1;\n",
+    );
+
+    for (default, production) in [("0", true), ("1", false)] {
+        let mut server = McpServer::start_with_env(&[("FALLOW_PRODUCTION", default)]);
+        for (setting, enabled) in [(Some(production), production), (None, !production)] {
+            let mut call = |kind: &str| {
+                let mut args = serde_json::json!({"root":root, "kind":kind});
+                if let Some(value) = setting {
+                    args["production"] = value.into();
+                }
+                call_json(&mut server, "project", &args)
+            };
+            let info = call("info");
+            let files = info["files"].as_array().expect("files");
+            assert_eq!(
+                files.contains(&serde_json::json!("src/app/a.test.ts")),
+                !enabled
+            );
+            assert_eq!(files.len(), if enabled { 2 } else { 3 });
+            assert_eq!(zone_file_count(&call("boundaries")), files.len() as u64);
+            let inventory = call("suppressions");
+            assert_eq!(
+                inventory["files"].as_array().expect("files").len(),
+                usize::from(!enabled)
+            );
+        }
+    }
 }
 
 #[test]
