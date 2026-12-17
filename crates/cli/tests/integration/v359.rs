@@ -99,14 +99,17 @@ fn accepts_v4_settings_and_reports_one_note_for_both_rule_scopes() {
     let settings = fallow_config::FallowConfig::load(&path).unwrap();
     assert_eq!(settings.audit.fail_on_warnings, Some(true));
     let run = || {
-        crate::common::run_fallow_raw(&[
-            "dead-code",
-            "--root",
-            dir.path().to_str().unwrap(),
-            "--format",
-            "json",
-            "--quiet",
-        ])
+        crate::common::run_fallow_raw_with_env(
+            &[
+                "dead-code",
+                "--root",
+                dir.path().to_str().unwrap(),
+                "--format",
+                "json",
+                "--quiet",
+            ],
+            &[("RUST_LOG", "warn")],
+        )
     };
     let output = run();
     assert_eq!(
@@ -121,4 +124,41 @@ fn accepts_v4_settings_and_reports_one_note_for_both_rule_scopes() {
     )
     .unwrap();
     assert_eq!(run().code, 2);
+}
+
+#[test]
+fn narrow_root_warns_about_moved_paths_and_unlisted_plugins_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let plugins = app.join(".fallow/plugins");
+    fs::create_dir_all(&plugins).unwrap();
+    fs::write(app.join("index.ts"), "export const entry = 1;").unwrap();
+    fs::write(app.join("package.json"), "{}").unwrap();
+    fs::write(plugins.join("extra.json"), r#"{"name":"extra"}"#).unwrap();
+    fs::write(dir.path().join(".fallowrc.json"),r#"{"entry":["app/index.ts"],"cache":{"dir":"cache"},"ignorePatterns":["**/generated/**"]}"#).unwrap();
+    let output = crate::common::run_fallow_raw_with_env(
+        &[
+            "dead-code",
+            "--root",
+            app.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ],
+        &[("RUST_LOG", "warn")],
+    );
+    assert!(
+        output.stderr.contains("ancestor config directory: entry"),
+        "{}",
+        output.stderr
+    );
+    assert!(
+        output
+            .stderr
+            .contains("ancestor config: app/.fallow/plugins/extra.json"),
+        "{}",
+        output.stderr
+    );
+    assert!(!output.stderr.contains("cache.dir"));
+    assert!(!output.stderr.contains("ignorePatterns"));
 }

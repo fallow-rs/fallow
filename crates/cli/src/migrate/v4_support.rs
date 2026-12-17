@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::v4::files::{Edit, Plan};
 pub(super) use fallow_config::{
-    ConfigFormat, FallowConfig, OutputFormat, RegressionBaseline, jsonc, render_config_edits,
-    toml_input, yaml,
+    ConfigFormat, FallowConfig, OutputFormat, jsonc, render_config_edits, toml_input, yaml,
 };
 use fallow_config::{DetectionMode, DuplicatesConfig, ResolvedNormalization};
 use fallow_engine::baseline::{
@@ -35,6 +34,41 @@ use serde_json::{Map, Value, json};
 
 #[cfg(test)]
 pub(super) const HAS_V4_COMMAND_PATHS: bool = false;
+
+/// The shared migration renames the embedded total before it validates the
+/// count keys. The v3 external baseline writer still reads total_issues.
+pub(super) struct RegressionBaseline(fallow_config::RegressionBaseline);
+
+impl std::ops::Deref for RegressionBaseline {
+    type Target = fallow_config::RegressionBaseline;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for RegressionBaseline {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut fields = Map::deserialize(deserializer)?;
+        if let Some(total) = fields.remove("totalFindings") {
+            fields.insert("totalIssues".into(), total);
+        }
+        serde_json::from_value(Value::Object(fields))
+            .map(Self)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl serde::Serialize for RegressionBaseline {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut counts = serde_json::to_value(&self.0).map_err(serde::ser::Error::custom)?;
+        if let Some(fields) = counts.as_object_mut()
+            && let Some(total) = fields.remove("totalIssues")
+        {
+            fields.insert("totalFindings".into(), total);
+        }
+        counts.serialize(serializer)
+    }
+}
 
 const RETIRED_RULE_KEYS: &[(&str, &str)] = &[
     ("complexity-cyclomatic", "high-cyclomatic-complexity"),
@@ -135,6 +169,13 @@ pub(super) fn replacement_rule_code(input: &str) -> Option<&'static str> {
         .find_map(|&(old, code)| (input == old).then_some(code))
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::expect_used,
+        reason = "The embedded rule defaults are validated by the shared migration suite."
+    )
+)]
 fn codes() -> &'static Map<String, Value> {
     static CODES: std::sync::OnceLock<Map<String, Value>> = std::sync::OnceLock::new();
     CODES.get_or_init(|| {
@@ -201,11 +242,10 @@ pub(super) fn is_v4_suppression_group(code: &str) -> bool {
 pub(super) fn legacy_rule_name(flag: &str) -> Option<&'static str> {
     match flag {
         "--cycles" => Some("cycles"),
-        "--boundaries" => Some("boundaries"),
+        "--boundaries" | "--boundary-violations" => Some("boundaries"),
         "--policy" => Some("policy-violation"),
         "--unused-deps" => Some("unused-deps"),
         "--stale-suppressions" => Some("suppressions"),
-        "--boundary-violations" => Some("boundaries"),
         _ => fallow_types::issue_meta::ISSUE_KIND_META
             .iter()
             .find(|row| row.filter_flag == Some(flag))
@@ -243,7 +283,8 @@ pub(super) fn effective_migration_input(
                 .iter()
                 .try_fold(v, |obj, key| obj.get(*key))
                 .is_some_and(|obj| obj.get(name.v3).is_some())
-        }) || !v["security"]["categories"].is_null()
+        }) || v.pointer("/workspaces/packages").is_some()
+            || !v["security"]["categories"].is_null()
             || std::iter::once(v)
                 .chain(v["overrides"].as_array().into_iter().flatten())
                 .any(|item| {
@@ -362,9 +403,11 @@ pub(super) fn add_baselines(
             continue;
         };
         let mut edit = Edit::read(&plan.root, &path)?;
+        let source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
         if kind == BaselineKind::Dupes {
-            let source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
-            let section = source.get("duplication").unwrap_or(&source["dupes"]);
+            let section = source
+                .get("duplication")
+                .unwrap_or_else(|| &source["dupes"]);
             saved_symlinks = section
                 .pointer("/settings/thresholds/ignore_symlinks")
                 .or_else(|| section.pointer("/settings/thresholds/ignoreSymlinks"))
@@ -377,7 +420,10 @@ pub(super) fn add_baselines(
             duplication_mode(config.duplicates.mode),
             clones,
         )? {
-            edit.after = if kind == BaselineKind::DeadCode {
+            // All readers of a shared container must propose the same edit.
+            edit.after = if source.get("version").is_some() {
+                content.trim_end().to_owned()
+            } else if kind == BaselineKind::DeadCode {
                 let mut document: Value =
                     serde_json::from_str(&content).map_err(|e| e.to_string())?;
                 let section = &mut document["dead_code"];

@@ -484,10 +484,9 @@ fn accept_v4_path(argv: &mut Vec<OsString>) -> bool {
     let replacement = old
         .into_iter()
         .take_while(|word| !help || !word.starts_with('-'));
-    argv.splice(
-        start..start + count,
-        replacement.map(OsString::from).collect::<Vec<_>>(),
-    );
+    // The replacement can borrow a value from the argument range it replaces.
+    let replacement: Vec<OsString> = replacement.map(OsString::from).collect();
+    argv.splice(start..start + count, replacement);
     true
 }
 
