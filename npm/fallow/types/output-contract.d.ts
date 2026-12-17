@@ -15746,6 +15746,10 @@ code: string
  * Envelope emitted by `fallow inspect --format json`.
  */
 export interface InspectOutput {
+/**
+ * Completeness and fallback verdicts for the inspected target.
+ */
+gate_outcomes?: (GateOutcomes | null)
 target: InspectTargetDescriptor
 identity: InspectIdentity
 evidence: InspectEvidence

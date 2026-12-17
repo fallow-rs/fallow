@@ -26,14 +26,6 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
             | "--report-only",
         ) => Some(Requires(&["--entry-weight"])),
         (
-            "inspect",
-            "--type-aware"
-            | "--no-type-aware"
-            | "--type-aware-project"
-            | "--type-aware-require"
-            | "--report-only",
-        ) => Some(Requires(&["--symbol"])),
-        (
             "dead-code",
             "--lean"
             | "--full-tables"
@@ -78,7 +70,7 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
 }
 
 pub(super) fn describe(option: &str, support: &mut Value) {
-    for command in [PROJECT, "inspect", "dead-code"] {
+    for command in [PROJECT, "dead-code"] {
         let Some(rule) = rule(command, option) else {
             continue;
         };

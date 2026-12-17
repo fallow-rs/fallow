@@ -73,6 +73,7 @@ fn create_inspect_output() -> InspectOutput {
         json!({"imports": 8, "exports": 12, "reachable": true}),
     );
     InspectOutput {
+        gate_outcomes: None,
         target: InspectTargetDescriptor::File {
             file: "src/module.ts".to_string(),
         },

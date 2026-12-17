@@ -21512,6 +21512,17 @@
     "InspectOutput": {
       "type": "object",
       "properties": {
+        "gate_outcomes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateOutcomes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Completeness and fallback verdicts for the inspected target."
+        },
         "target": {
           "description": "What was inspected: a file or a specific exported symbol.",
           "$ref": "#/definitions/InspectTargetDescriptor"

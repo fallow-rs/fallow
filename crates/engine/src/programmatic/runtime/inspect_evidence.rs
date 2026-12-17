@@ -13,7 +13,9 @@ use crate::programmatic::{
     DuplicationOptions, SessionDeadCode, resolve_programmatic_analysis_context,
     run::{self, ProgrammaticEntry, ResolvedRun},
 };
-use fallow_output::{SymbolReport, runtime_output::TraceExportTargetOutput};
+use fallow_output::{
+    GateName, GateOutcome, GateOutcomes, SymbolReport, runtime_output::TraceExportTargetOutput,
+};
 use fallow_types::sourced::{Given, Origin};
 use fallow_types::trace_chain::{DEFAULT_TRACE_DEPTH, SymbolChainQuery, TraceDirections};
 
@@ -118,7 +120,7 @@ pub fn run_focused_trace(
                     name,
                     host,
                 }
-                .collect(&artifacts.trace_provenance)?;
+                .collect(&artifacts.trace_provenance, config.type_aware.enabled)?;
                 render(match &output {
                     TraceExportTargetOutput::Export(trace) => SymbolReport::Export(trace),
                     TraceExportTargetOutput::Member(trace) => SymbolReport::Member(trace),
@@ -152,20 +154,31 @@ pub(super) fn trace_target(
     opts: &InspectOptions<'_>,
     target: &NormalizedTarget,
     host: &dyn InspectHost,
-) -> ProgrammaticResult<(Traces, usize)> {
+) -> ProgrammaticResult<(Traces, usize, programmatic::AnalysisSession)> {
     let analysis = &opts.analysis;
     let context = resolve_programmatic_analysis_context(analysis)?;
     let threads = section_threads(context.threads());
-    let traces = context.install(|| {
+    let (traces, session) = context.install(|| {
         // Subreports must not send their diagnostics to the outer command.
         let _quiet = tracing::dispatcher::set_default(&tracing::Dispatch::none());
         context.ensure_not_cancelled("inspect")?;
         let run = resolve(analysis, &ProgrammaticEntry::DeadCode, opts.max_file_size)?;
-        let session = dead_code::load_dead_code_session(
-            &dead_code::default_dead_code_options(analysis),
-            &context,
-            &run,
-        )?;
+        let type_aware = super::super::type_aware_config::resolved_options(&run)?;
+        let slot = run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?;
+        let mut section = slot.config().type_aware.clone();
+        section.enabled = type_aware.requested();
+        section.require = type_aware.require;
+        section.projects = type_aware
+            .projects
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let session = slot.open_session_adjusted(crate::resolved_run::SessionAdjustments {
+            type_aware: Some(section),
+            flags: crate::resolved_run::SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS,
+            ..Default::default()
+        });
+        let session = dead_code::attach_cancellation(session, &context);
         programmatic::analysis_context::validate_workspace_selection(&context, &session)?;
         let artifacts = programmatic::run_dead_code(SessionDeadCode {
             session: &session,
@@ -203,21 +216,112 @@ pub(super) fn trace_target(
                     name,
                     host,
                 };
-                let output = query.collect(provenance)?;
-                trace_json(output, opts.analysis_run_id)
+                query.inspect(provenance, &type_aware, opts.analysis_run_id)
             })
             .transpose()?;
         let impact = crate::trace::trace_impact_closure(graph, root, file)
             .ok_or_else(|| missing_file(file))
             .and_then(|closure| trace_json(closure, opts.analysis_run_id))
             .map_err(|error| error.message);
-        Ok::<_, ProgrammaticError>(Traces {
-            file: file_trace,
-            export,
-            impact,
-        })
+        Ok::<_, ProgrammaticError>((
+            Traces {
+                type_aware,
+                file: file_trace,
+                export,
+                impact,
+            },
+            session,
+        ))
     })?;
-    Ok((traces, threads))
+    Ok((traces, threads, session))
+}
+
+pub(super) struct SectionData {
+    pub value: Value,
+    pub gates: GateOutcomes,
+    pub warning: Option<String>,
+}
+
+impl SectionData {
+    pub(super) const fn plain(value: Value) -> Self {
+        Self {
+            value,
+            gates: GateOutcomes::new(),
+            warning: None,
+        }
+    }
+}
+
+pub(super) struct DeadCodeSection {
+    pub section: fallow_output::InspectEvidenceSection,
+    pub gates: GateOutcomes,
+}
+
+pub(super) fn dead_code_section(
+    source: &dyn EvidenceSource,
+) -> ProgrammaticResult<DeadCodeSection> {
+    use fallow_output::{InspectEvidenceScope::File, InspectEvidenceSection, InspectSectionStatus};
+    let result =
+        std::thread::scope(|scope| scope.spawn(|| source.section(Section::DeadCode)).join());
+    let error = match result {
+        Ok(Ok(data)) => {
+            let mut section = InspectEvidenceSection::ok(File, data.value);
+            if let Some(message) = data.warning {
+                section.status = InspectSectionStatus::Unavailable;
+                section.message = Some(message);
+            }
+            return Ok(DeadCodeSection {
+                section,
+                gates: data.gates,
+            });
+        }
+        Ok(Err(error))
+            if matches!(
+                error.code.as_deref(),
+                Some("FALLOW_TYPE_AWARE_FAILED" | super::super::gates::semantic::SIDECAR_NOT_FOUND)
+            ) =>
+        {
+            return Err(companion_error(&error.message));
+        }
+        Ok(Err(error)) => error.message,
+        Err(_) => "inspect evidence worker panicked".to_owned(),
+    };
+    Ok(DeadCodeSection {
+        section: InspectEvidenceSection::error(File, error),
+        gates: GateOutcomes::new(),
+    })
+}
+
+pub(super) fn gates(
+    settings: &programmatic::TypeAwareOptions,
+    evidence: &fallow_output::InspectEvidence,
+    meta: Option<&fallow_types::envelope::TypeAwareMeta>,
+    mut gates: GateOutcomes,
+    report_only: bool,
+) -> Option<fallow_output::GateOutcomes> {
+    // A symbol can be incomplete even when the file query succeeded.
+    // Only the dead-code analysis knows whether it lowered finding severities.
+    if settings.requested()
+        && settings.require == fallow_config::TypeAwareRequire::Complete
+        && (gates.get(&GateName::TypeAwareRequire).is_none()
+            || super::inspect_semantic_incomplete(evidence)
+            || super::super::gates::required_type_aware_incomplete(meta))
+    {
+        gates.insert(
+            GateName::TypeAwareRequire,
+            GateOutcome::new(fallow_output::GateStatus::Fail, !report_only),
+        );
+    }
+    gates.into_option()
+}
+
+pub(super) fn companion_error(message: &str) -> ProgrammaticError {
+    let detail = message
+        .strip_prefix("Type-aware trace failed: ")
+        .unwrap_or(message);
+    ProgrammaticError::new(format!("Type-aware analysis failed: {detail}"), 2)
+        .with_code("FALLOW_TYPE_AWARE_FAILED")
+        .with_context("inspect")
 }
 
 struct ExportTrace<'a> {
@@ -229,16 +333,47 @@ struct ExportTrace<'a> {
 }
 
 impl ExportTrace<'_> {
+    fn inspect(
+        &self,
+        provenance: &crate::trace::TraceProvenance,
+        settings: &programmatic::TypeAwareOptions,
+        run_id: Option<&str>,
+    ) -> ProgrammaticResult<fallow_output::InspectEvidenceSection> {
+        use fallow_output::{
+            InspectEvidenceScope::Symbol, InspectEvidenceSection, InspectSectionStatus,
+        };
+        match self.collect(provenance, settings.requested()) {
+            Ok(output) => Ok(InspectEvidenceSection::ok(
+                Symbol,
+                trace_json(output, run_id)?,
+            )),
+            Err(error) if error.context.as_deref() == Some("inspect.trace_export") => {
+                if settings.require == fallow_config::TypeAwareRequire::Complete {
+                    return Err(companion_error(&error.message));
+                }
+                let syntactic = self.collect(provenance, false)?;
+                Ok(InspectEvidenceSection {
+                    status: InspectSectionStatus::Unavailable,
+                    scope: Symbol,
+                    message: Some(error.message),
+                    data: Some(trace_json(syntactic, run_id)?),
+                })
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     fn collect(
         &self,
         provenance: &crate::trace::TraceProvenance,
+        semantic: bool,
     ) -> ProgrammaticResult<TraceExportTargetOutput> {
         let root = &self.config.root;
         if let Some(mut trace) = crate::trace::trace_export(self.graph, root, self.file, self.name)
         {
             trace.apply_plugin_credits(provenance);
             trace.apply_signature_backing(provenance);
-            if self.config.type_aware.enabled {
+            if semantic {
                 let symbol = crate::trace::semantic_symbol_for_export(
                     self.graph, root, self.file, self.name,
                 );
@@ -250,7 +385,7 @@ impl ExportTrace<'_> {
         if let Some(mut trace) =
             crate::trace::trace_class_member(self.graph, root, self.file, self.name)
         {
-            if self.config.type_aware.enabled {
+            if semantic {
                 let symbol = crate::trace::semantic_symbol_for_class_member(
                     self.graph, root, self.file, self.name,
                 );
@@ -306,24 +441,23 @@ impl EvidenceSource for Analyses<'_> {
         &self.traces
     }
 
-    fn section(&self, section: Section) -> Result<Value, String> {
+    fn section(&self, section: Section) -> ProgrammaticResult<SectionData> {
         let mut analysis = self.opts.analysis.clone();
         analysis.threads = Some(self.threads);
-        let mut value = match section {
+        let mut data = match section {
             Section::Security => {
                 analysis.production_override = None;
                 analysis.production = false;
-                self.security(analysis).map_err(|error| error.message)?
+                SectionData::plain(self.security(analysis)?)
             }
             Section::SymbolChain => {
-                return self.symbol_chain(&analysis).map_err(|error| error.message);
+                return self.symbol_chain(&analysis).map(SectionData::plain);
             }
-            _ => self
-                .analyze(analysis, section)
-                .map_err(|error| error.message)?,
+            _ => self.analyze(analysis, section)?,
         };
-        fallow_output::wire::read_report(&mut value)?;
-        Ok(value)
+        fallow_output::wire::read_report(&mut data.value)
+            .map_err(|msg| ProgrammaticError::new(msg, 2))?;
+        Ok(data)
     }
 }
 
@@ -341,7 +475,11 @@ impl Analyses<'_> {
         serialize_security_programmatic_json(result, self.opts.analysis_run_id)
     }
 
-    fn analyze(&self, analysis: AnalysisOptions, section: Section) -> ProgrammaticResult<Value> {
+    fn analyze(
+        &self,
+        analysis: AnalysisOptions,
+        section: Section,
+    ) -> ProgrammaticResult<SectionData> {
         let entry = match section {
             Section::DeadCode => ProgrammaticEntry::DeadCode,
             Section::Duplication => ProgrammaticEntry::Duplication,
@@ -369,18 +507,32 @@ impl Analyses<'_> {
                     files: vec![self.target.file.clone().into()],
                     ..Default::default()
                 };
-                let config = &run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?
-                    .config()
-                    .type_aware;
-                if config.enabled {
-                    options.analysis.type_aware.enabled = Some(true);
-                    options.analysis.type_aware.projects =
-                        config.projects.iter().map(Into::into).collect();
-                    options.analysis.type_aware.require = config.require;
-                }
+                options
+                    .analysis
+                    .type_aware
+                    .clone_from(&self.traces.type_aware);
                 let mut output = dead_code::run_dead_code_in_context(&options, &context, &run)?;
                 output.telemetry_analysis_run_id = self.opts.analysis_run_id.map(str::to_owned);
-                programmatic::serialize_dead_code_programmatic_json(output)
+                let meta = output
+                    .output
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.type_aware.as_ref());
+                let mut gates = GateOutcomes::new();
+                if let Some(outcomes) = &output.output.gate_outcomes {
+                    for name in [GateName::TypeAwareRequire, GateName::TypeAwareFallback] {
+                        gates.insert_if(name, outcomes.get(&name).cloned());
+                    }
+                }
+                let warning = meta
+                    .filter(|meta| !meta.executed)
+                    .and_then(|meta| meta.warnings.first())
+                    .cloned();
+                Ok(SectionData {
+                    value: programmatic::serialize_dead_code_programmatic_json(output)?,
+                    gates,
+                    warning,
+                })
             }
             Section::Duplication => {
                 let options = DuplicationOptions {
@@ -389,6 +541,7 @@ impl Analyses<'_> {
                 };
                 let output = duplication::run_duplication_in_context(&options, &context, &run)?;
                 programmatic::serialize_duplication_programmatic_json(output)
+                    .map(SectionData::plain)
             }
             Section::Complexity => {
                 let options = ComplexityOptions {
@@ -397,7 +550,7 @@ impl Analyses<'_> {
                     ..Default::default()
                 };
                 let output = run_health_in_run(&options, &context, &run)?;
-                programmatic::serialize_health_programmatic_json(output)
+                programmatic::serialize_health_programmatic_json(output).map(SectionData::plain)
             }
             _ => unreachable!(),
         }

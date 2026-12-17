@@ -113,6 +113,9 @@ fn audit_in_context(
     start: Instant,
 ) -> ProgrammaticResult<AuditProgrammaticOutput<EngineCloneMetadata>> {
     let run = resolve_audit_run(options, analysis)?;
+    if type_aware_config::resolves_refinement(analysis) {
+        type_aware_config::resolved_options(&run)?;
+    }
     let options =
         &options_with_audit_config(options, &run.config().audit, &run.config().duplication);
     analysis.gates.architecture = options.analysis.gates.architecture;

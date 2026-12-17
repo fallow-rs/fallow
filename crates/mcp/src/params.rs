@@ -157,7 +157,7 @@ pub struct AnalyzeParams {
     pub threads: Option<usize>,
 
     /// Refine project-wide public API findings with TypeScript symbol identity.
-    /// `false` keeps the run syntactic, also when the config turns type-aware analysis on. `type_aware_projects` or `type_aware_require` turns it on and wins over `false`.
+    /// `false` keeps the run syntactic, also when the config turns type-aware analysis on. Set `type_aware` to true or enable analysis in the environment or config before supplying `type_aware_projects` or `type_aware_require`.
     pub type_aware: Option<bool>,
 
     /// Explicit tsconfig paths for type-aware analysis.
@@ -169,6 +169,16 @@ pub struct AnalyzeParams {
 
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct CombinedParams {
+    /// Enable TypeScript semantic analysis.
+    /// `false` keeps the run syntactic, also when the config turns type-aware analysis on. Set `type_aware` to true or enable analysis in the environment or config before supplying `type_aware_projects` or `type_aware_require`.
+    pub type_aware: Option<bool>,
+
+    /// Explicit tsconfig paths for type-aware analysis.
+    pub type_aware_projects: Option<Vec<String>>,
+
+    /// Whether incomplete semantic evidence is advisory or gating.
+    pub type_aware_require: Option<TypeAwareRequireParam>,
+
     #[serde(flatten)]
     #[schemars(skip)]
     pub findings: FindingsParams,
@@ -728,8 +738,8 @@ pub struct InspectTargetParams {
     /// Parser thread count; defaults to CPU cores.
     pub threads: Option<usize>,
 
-    /// Include project-wide TypeScript semantic evidence for symbol targets.
-    /// `false` keeps the run syntactic, also when the config turns type-aware analysis on. `type_aware_projects` or `type_aware_require` turns it on and wins over `false`.
+    /// Include TypeScript semantic evidence for file and symbol targets.
+    /// `false` keeps the run syntactic, also when the config turns type-aware analysis on. Set `type_aware` to true or enable analysis in the environment or config before supplying `type_aware_projects` or `type_aware_require`.
     pub type_aware: Option<bool>,
 
     /// Explicit tsconfig paths for type-aware analysis.
@@ -1543,7 +1553,7 @@ pub struct AuditParams {
     pub threads: Option<usize>,
 
     /// Refine both audit sides with TypeScript symbol identity before attribution.
-    /// `false` keeps the run syntactic, also when the config turns type-aware analysis on. `type_aware_projects` or `type_aware_require` turns it on and wins over `false`.
+    /// `false` keeps the run syntactic, also when the config turns type-aware analysis on. Set `type_aware` to true or enable analysis in the environment or config before supplying `type_aware_projects` or `type_aware_require`.
     pub type_aware: Option<bool>,
 
     /// Explicit tsconfig paths for type-aware analysis.

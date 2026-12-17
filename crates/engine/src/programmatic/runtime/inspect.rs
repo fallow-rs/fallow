@@ -56,7 +56,12 @@ pub trait InspectHost: Sync {
     }
 
     /// Ask the companion for symbol evidence when the project enables it.
-    fn semantic(&self, _file: &str, _export_name: &str) -> InspectSemanticEvidence {
+    fn semantic(
+        &self,
+        _session: &AnalysisSession,
+        _file: &str,
+        _export_name: &str,
+    ) -> InspectSemanticEvidence {
         InspectSemanticEvidence::default()
     }
 }
@@ -104,16 +109,27 @@ pub fn run_inspect(
             .with_code("FALLOW_INVALID_INSPECT_TARGET")
             .with_context("inspect.target")
     })?;
-    let (traces, threads) = evidence::trace_target(opts, &target, host)?;
+    let (traces, threads, session) = evidence::trace_target(opts, &target, host)?;
+    let mut semantic = target
+        .export_name
+        .as_deref()
+        .map(|name| host.semantic(&session, &target.file, name))
+        .unwrap_or_default();
+    if let Some(error) = semantic.companion_error.take() {
+        return Err(error);
+    }
     let source = evidence::Analyses {
         opts,
         target: &target,
         threads,
         traces,
     };
-    let output = build_inspect_bundle(&source, &target, opts, &root, host);
+    let output = build_inspect_bundle(&source, &target, opts, &root, host, semantic)?;
     Ok(InspectRun {
-        completeness_failed: inspect_type_aware_completeness_failed(&output),
+        completeness_failed: output
+            .gate_outcomes
+            .as_ref()
+            .is_some_and(fallow_output::GateOutcomes::fails_run),
         output,
     })
 }
@@ -128,14 +144,15 @@ enum Section {
 }
 
 struct Traces {
+    type_aware: crate::programmatic::TypeAwareOptions,
     file: Value,
-    export: Option<Value>,
+    export: Option<InspectEvidenceSection>,
     impact: Result<Value, String>,
 }
 
 trait EvidenceSource: Sync {
     fn traces(&self) -> &Traces;
-    fn section(&self, section: Section) -> Result<Value, String>;
+    fn section(&self, section: Section) -> ProgrammaticResult<evidence::SectionData>;
 }
 fn build_inspect_bundle(
     source: &dyn EvidenceSource,
@@ -143,9 +160,17 @@ fn build_inspect_bundle(
     opts: &InspectOptions<'_>,
     root: &Path,
     host: &dyn InspectHost,
-) -> InspectOutput {
+    semantic: InspectSemanticEvidence,
+) -> ProgrammaticResult<InspectOutput> {
     let traces = source.traces();
-    let identity = build_inspect_identity(target, &traces.file, traces.export.as_ref());
+    let identity = build_inspect_identity(
+        target,
+        &traces.file,
+        traces
+            .export
+            .as_ref()
+            .and_then(|section| section.data.as_ref()),
+    );
     let mut warnings = Vec::new();
     if target.export_name.is_some() {
         warnings.push(
@@ -154,11 +179,12 @@ fn build_inspect_bundle(
         );
     }
 
+    let dead = evidence::dead_code_section(source)?;
     let (evidence, type_aware, semantic_warnings) = std::thread::scope(|scope| {
         let cloud = (opts.cloud && target.export_name.is_none())
             .then(|| scope.spawn(|| host.cloud(root, &target.file)));
         let (mut evidence, type_aware, warnings) =
-            build_inspect_evidence(source, target, opts, root, host);
+            build_inspect_evidence(source, target, opts, root, semantic, dead.section);
         evidence.cloud = cloud.and_then(|handle| {
             handle.join().unwrap_or_else(|_| {
                 Some(fallow_output::InspectCloudEvidence::status_only(
@@ -173,7 +199,15 @@ fn build_inspect_bundle(
     warnings.extend(semantic_warnings);
     push_inspect_warnings(&mut warnings, &evidence);
 
-    InspectOutput {
+    let gate_outcomes = evidence::gates(
+        &traces.type_aware,
+        &evidence,
+        type_aware.as_ref(),
+        dead.gates,
+        opts.analysis.gates.report_only,
+    );
+    Ok(InspectOutput {
+        gate_outcomes,
         target: target.target_descriptor(),
         identity,
         evidence,
@@ -182,7 +216,7 @@ fn build_inspect_bundle(
             type_aware: Some(type_aware),
             ..Meta::default()
         }),
-    }
+    })
 }
 
 fn build_inspect_evidence(
@@ -190,25 +224,20 @@ fn build_inspect_evidence(
     target: &NormalizedTarget,
     opts: &InspectOptions<'_>,
     root: &Path,
-    host: &dyn InspectHost,
+    semantic: InspectSemanticEvidence,
+    dead_code: InspectEvidenceSection,
 ) -> (
     InspectEvidence,
     Option<fallow_types::envelope::TypeAwareMeta>,
     Vec<String>,
 ) {
     let sections = collect_sections(source, target, opts, root);
-    let semantic = target
-        .export_name
-        .as_deref()
-        .map(|name| host.semantic(&target.file, name))
-        .unwrap_or_default();
     let trace_file = &source.traces().file;
     let trace_export = source.traces().export.clone();
     let evidence = InspectEvidence {
         trace_file: InspectEvidenceSection::ok(InspectEvidenceScope::File, trace_file.clone()),
-        trace_export: trace_export
-            .map(|value| InspectEvidenceSection::ok(InspectEvidenceScope::Symbol, value)),
-        dead_code: sections.dead_code,
+        trace_export,
+        dead_code,
         duplication: sections.duplication,
         complexity: sections.complexity,
         security: sections.security,
@@ -242,10 +271,6 @@ fn collect_sections(
         let run = |kind, level| scope.spawn(move || optional_section(source, kind, level, file));
         // Discovery replaces the diagnostics for a root. Finish each report
         // that reads them before the next section starts discovery.
-        let dead_code = join_inspect_section(
-            run(Section::DeadCode, InspectEvidenceScope::File),
-            InspectEvidenceScope::File,
-        );
         let security = join_inspect_section(
             run(Section::Security, InspectEvidenceScope::File),
             InspectEvidenceScope::File,
@@ -264,7 +289,6 @@ fn collect_sections(
             })
         });
         join_file_evidence(
-            dead_code,
             duplication,
             complexity,
             security,
@@ -281,7 +305,7 @@ fn optional_section(
     file: &str,
 ) -> InspectEvidenceSection {
     match source.section(section) {
-        Ok(value) => InspectEvidenceSection::ok(
+        Ok(evidence::SectionData { value, .. }) => InspectEvidenceSection::ok(
             scope,
             match section {
                 Section::Duplication => filter_path_array(&value, file, "clone_groups"),
@@ -289,7 +313,7 @@ fn optional_section(
                 _ => value,
             },
         ),
-        Err(message) => InspectEvidenceSection::error(scope, message),
+        Err(error) => InspectEvidenceSection::error(scope, error.message),
     }
 }
 fn collect_target_churn_section(
@@ -367,7 +391,12 @@ pub fn inspect_symbol(
     let outcome = match inspect(symbol, &entry_points) {
         Ok(outcome) => outcome,
         Err(error) => {
-            return semantic_error_sections(&error, Some(config.type_aware.require.into()));
+            let mut failed =
+                semantic_error_sections(&error, Some(config.type_aware.require.into()));
+            if config.type_aware.require == fallow_config::TypeAwareRequire::Complete {
+                failed.companion_error = Some(evidence::companion_error(&error));
+            }
+            return failed;
         }
     };
     semantic_sections(outcome, config.type_aware.require)
@@ -408,6 +437,7 @@ fn semantic_sections(
     let mut type_aware_meta = outcome.meta;
     type_aware_meta.required_completeness = Some(require.into());
     InspectSemanticEvidence {
+        companion_error: None,
         semantic_trace: Some(trace),
         api_surface: Some(api_surface),
         symbol_impact: Some(impact),
@@ -459,30 +489,6 @@ impl NormalizedTarget {
     }
 }
 
-fn inspect_type_aware_completeness_failed(bundle: &InspectOutput) -> bool {
-    let type_aware = bundle
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.type_aware.as_ref());
-    inspect_requires_complete(type_aware)
-        && (inspect_semantic_incomplete(&bundle.evidence)
-            || type_aware.is_some_and(inspect_type_aware_meta_incomplete))
-}
-
-fn inspect_requires_complete(meta: Option<&fallow_types::envelope::TypeAwareMeta>) -> bool {
-    meta.and_then(|meta| meta.required_completeness)
-        == Some(fallow_types::semantic::SemanticCompletenessRequirement::Complete)
-}
-
-fn inspect_type_aware_meta_incomplete(meta: &fallow_types::envelope::TypeAwareMeta) -> bool {
-    meta.identity.as_ref().is_some_and(|identity| {
-        identity.completeness != fallow_types::semantic::SemanticCompleteness::Complete
-    }) || meta
-        .queries
-        .iter()
-        .any(|query| query.status != fallow_types::semantic::SemanticCompleteness::Complete)
-}
-
 fn inspect_semantic_incomplete(evidence: &InspectEvidence) -> bool {
     [
         evidence.semantic_trace.as_ref(),
@@ -505,6 +511,7 @@ fn inspect_semantic_incomplete(evidence: &InspectEvidence) -> bool {
 /// Optional semantic sections with their completeness metadata.
 #[derive(Default)]
 pub struct InspectSemanticEvidence {
+    companion_error: Option<ProgrammaticError>,
     semantic_trace: Option<InspectEvidenceSection>,
     api_surface: Option<InspectEvidenceSection>,
     symbol_impact: Option<InspectEvidenceSection>,
@@ -522,6 +529,7 @@ pub fn semantic_error_sections(
     let section =
         || InspectEvidenceSection::error(InspectEvidenceScope::Symbol, message.to_string());
     InspectSemanticEvidence {
+        companion_error: None,
         semantic_trace: Some(section()),
         api_surface: Some(section()),
         symbol_impact: Some(section()),
@@ -535,7 +543,6 @@ pub fn semantic_error_sections(
 }
 
 struct FileEvidence {
-    dead_code: InspectEvidenceSection,
     duplication: InspectEvidenceSection,
     complexity: InspectEvidenceSection,
     security: InspectEvidenceSection,
@@ -549,7 +556,6 @@ const fn section_threads(parent_threads: usize) -> usize {
 }
 
 fn join_file_evidence(
-    dead_code: InspectEvidenceSection,
     duplication: std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>,
     complexity: std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>,
     security: InspectEvidenceSection,
@@ -557,7 +563,6 @@ fn join_file_evidence(
     churn: Option<std::thread::ScopedJoinHandle<'_, InspectEvidenceSection>>,
 ) -> FileEvidence {
     FileEvidence {
-        dead_code,
         duplication: join_inspect_section(duplication, InspectEvidenceScope::ProjectFilteredToFile),
         complexity: join_inspect_section(complexity, InspectEvidenceScope::ProjectFilteredToFile),
         security,
@@ -774,12 +779,8 @@ fn require_non_empty(field: &str, value: &str) -> Result<(), String> {
 /// Serialize a completed inspection with the required-completeness verdict.
 pub fn report(opts: &InspectOptions<'_>, host: &dyn InspectHost) -> ProgrammaticResult<Value> {
     let run = run_inspect(opts, host)?;
-    let mut value = fallow_output::serialize_inspect_json_output(run.output, opts.analysis_run_id)
-        .map_err(|error| ProgrammaticError::new(error.to_string(), 2))?;
-    if run.completeness_failed {
-        value["exit_code"] = fallow_output::exit_code::EXIT_GATE_FAILED.into();
-    }
-    Ok(value)
+    fallow_output::serialize_inspect_json_output(run.output, opts.analysis_run_id)
+        .map_err(|error| ProgrammaticError::new(error.to_string(), 2))
 }
 
 #[cfg(test)]
@@ -812,14 +813,19 @@ mod tests {
 
     #[test]
     fn completeness_gate_uses_effective_metadata_requirement() {
+        use crate::programmatic::gates::required_type_aware_incomplete;
         let mut meta = fallow_types::envelope::TypeAwareMeta {
+            identity: Some(fallow_types::semantic::SemanticAnalysisIdentity {
+                completeness: fallow_types::semantic::SemanticCompleteness::Complete,
+                ..Default::default()
+            }),
             required_completeness: Some(
                 fallow_types::semantic::SemanticCompletenessRequirement::Complete,
             ),
             ..Default::default()
         };
 
-        assert!(inspect_requires_complete(Some(&meta)));
+        assert!(!required_type_aware_incomplete(Some(&meta)));
         meta.queries
             .push(fallow_types::semantic::SemanticQuerySummary {
                 query_id: 0,
@@ -832,7 +838,7 @@ mod tests {
                 omissions: Vec::new(),
                 actions: Vec::new(),
             });
-        assert!(inspect_type_aware_meta_incomplete(&meta));
+        assert!(required_type_aware_incomplete(Some(&meta)));
     }
 
     #[test]
@@ -842,7 +848,9 @@ mod tests {
             Some(fallow_types::semantic::SemanticCompletenessRequirement::Complete),
         );
 
-        assert!(inspect_requires_complete(evidence.type_aware.as_ref()));
+        assert!(crate::programmatic::gates::required_type_aware_incomplete(
+            evidence.type_aware.as_ref()
+        ));
         assert_eq!(
             evidence
                 .semantic_trace
@@ -909,7 +917,12 @@ mod tests {
     }
 
     impl InspectHost for Host {
-        fn semantic(&self, _file: &str, _name: &str) -> InspectSemanticEvidence {
+        fn semantic(
+            &self,
+            _session: &AnalysisSession,
+            _file: &str,
+            _name: &str,
+        ) -> InspectSemanticEvidence {
             self.calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             semantic_error_sections("companion unavailable", None)

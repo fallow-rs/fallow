@@ -407,7 +407,9 @@ pub fn run_inputs(
             }),
         });
     }
-    if options.type_aware.require != fallow_config::TypeAwareRequire::default() {
+    if options.type_aware_require_explicit
+        || options.type_aware.require != fallow_config::TypeAwareRequire::default()
+    {
         inputs.type_aware.require = Some(Given {
             value: options.type_aware.require,
             origin: origin(OptionName {

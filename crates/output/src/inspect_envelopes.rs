@@ -68,6 +68,9 @@ pub fn serialize_explain_json_output(
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(title = "fallow inspect --format json"))]
 pub struct InspectOutput {
+    /// Completeness and fallback verdicts for the inspected target.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate_outcomes: Option<crate::GateOutcomes>,
     /// What was inspected: a file or a specific exported symbol.
     pub target: InspectTargetDescriptor,
     /// Graph identity facts about the target.
@@ -545,6 +548,7 @@ mod tests {
     #[test]
     fn inspect_json_output_uses_output_owned_root_contract() {
         let output = InspectOutput {
+            gate_outcomes: None,
             target: InspectTargetDescriptor::File {
                 file: "src/app.ts".to_string(),
             },

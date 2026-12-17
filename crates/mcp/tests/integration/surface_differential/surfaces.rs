@@ -220,10 +220,16 @@ impl Mcp {
             .unwrap_or_else(|| panic!("`{tool}` answers with text: {answer}"));
         let report: Value = serde_json::from_str(text)
             .unwrap_or_else(|error| panic!("`{tool}` answers with JSON ({error}): {text}"));
-        assert_eq!(
-            result["structuredContent"], report,
-            "{tool} content differs"
-        );
+        if report["error"] == true {
+            // Input errors are text-only tool errors. A failed gate still has a report.
+            assert_eq!(result["isError"], true, "{tool}: {report}");
+            assert!(result.get("structuredContent").is_none());
+        } else {
+            assert_eq!(
+                result["structuredContent"], report,
+                "{tool} content differs"
+            );
+        }
         (result["isError"] == true, report)
     }
 

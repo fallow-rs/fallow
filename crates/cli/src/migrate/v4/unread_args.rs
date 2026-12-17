@@ -165,9 +165,9 @@ mod tests {
                 1,
             ),
             (
-                "inspect --file a.ts --type-aware --type-aware-require complete --no-cache",
-                "inspect --file a.ts --no-cache",
-                2,
+                "inspect --file a.ts --type-aware --type-aware-require complete --summary",
+                "inspect --file a.ts --type-aware --type-aware-require complete",
+                1,
             ),
             (
                 "security --no-type-aware -- --type-aware",
@@ -248,7 +248,7 @@ mod tests {
             "fallow inspect $TARGET --type-aware",
             "fallow security $FALLOW_ARGS",
             "$FALLOW security --type-aware",
-            "fallow inspect --file a --type-aware-require $LEVEL",
+            "fallow check --impact-closure a --type-aware-require $LEVEL",
         ] {
             let result = rewrite_command(line);
             assert!(result.text.is_none() && result.notices.is_empty(), "{line}");

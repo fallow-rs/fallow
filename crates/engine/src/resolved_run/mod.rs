@@ -170,7 +170,6 @@ fn skip_key(selection: AnalysisSelection) -> Option<ConfigKey> {
 
 impl ResolvedRun {
     /// The surface that started the run.
-    #[cfg(test)]
     pub(crate) const fn surface(&self) -> Surface {
         self.surface
     }

@@ -31,11 +31,67 @@ pub(super) fn resolved_options(run: &ResolvedRun) -> ProgrammaticResult<TypeAwar
     let values = run
         .type_aware()
         .map_err(|error| ProgrammaticError::new(error.message(), 2))?;
+    validate_inputs(run, *values.enabled.value())?;
+    if !values.enabled.value() {
+        return Ok(TypeAwareOptions {
+            enabled: Some(false),
+            ..Default::default()
+        });
+    }
     Ok(TypeAwareOptions {
         enabled: Some(*values.enabled.value()),
         projects: values.projects.value().clone(),
         require: *values.require.value(),
     })
+}
+
+fn validate_inputs(run: &ResolvedRun, enabled: bool) -> ProgrammaticResult<()> {
+    use fallow_config::Surface;
+    let given = run.type_aware_inputs();
+    if enabled
+        && run.surface() == Surface::Cli
+        && let Some(projects) = &given.projects
+        && let Some(path) = projects
+            .value
+            .iter()
+            .find(|p| !run.root().value().join(p).exists())
+    {
+        return Err(ProgrammaticError::new(
+            format!(
+                "--type-aware-project {} does not exist. Pass the path of a tsconfig file, relative to the project root.",
+                path.display()
+            ),
+            2,
+        ));
+    }
+    if enabled || (given.projects.is_none() && given.require.is_none()) {
+        return Ok(());
+    }
+    let (projects, require, switch) = match run.surface() {
+        Surface::Cli => (
+            "--type-aware-project",
+            "--type-aware-require",
+            "--type-aware",
+        ),
+        Surface::Mcp => (
+            "type_aware_projects",
+            "type_aware_require",
+            "type_aware: true",
+        ),
+        _ => (
+            "typeAware.projects",
+            "typeAware.require",
+            "typeAware.enabled: true",
+        ),
+    };
+    let field = if given.projects.is_some() {
+        projects
+    } else {
+        require
+    };
+    Err(ProgrammaticError::new(format!(
+        "{field} requires type-aware analysis. Set {switch}, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config."
+    ), 2).with_code("FALLOW_INVALID_INPUT").with_context(field))
 }
 
 /// A host may supply the callback for explicit requests and handle

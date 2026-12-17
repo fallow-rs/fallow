@@ -253,6 +253,10 @@ fn map_common_options(
             )
         })?;
 
+    let type_aware_require_explicit = input
+        .type_aware
+        .as_ref()
+        .is_some_and(|opts| opts.require.is_some());
     let type_aware = map_type_aware_options(input.type_aware)?;
     Ok(fallow_engine::programmatic::AnalysisOptions {
         gates: api::GateOptions {
@@ -275,6 +279,7 @@ fn map_common_options(
         changed_workspaces: input.changed_workspaces,
         explain: input.explain.unwrap_or(false),
         type_aware,
+        type_aware_require_explicit,
         host: Some(HostInputs {
             surface: Surface::Node,
             env,

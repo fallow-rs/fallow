@@ -327,9 +327,7 @@ pub(super) fn typed_type_aware(
 ) -> fallow_engine::programmatic::TypeAwareOptions {
     use crate::params::TypeAwareRequireParam;
     fallow_engine::programmatic::TypeAwareOptions {
-        enabled: enabled.or_else(|| {
-            (projects.is_some_and(|p| !p.is_empty()) || require.is_some()).then_some(true)
-        }),
+        enabled,
         projects: projects
             .unwrap_or_default()
             .iter()
@@ -453,16 +451,6 @@ pub(super) fn typed_result_json(result: Result<CallToolResult, McpError>) -> ser
 #[cfg(test)]
 pub(super) fn write_type_aware_config(root: &std::path::Path, config: &str) {
     std::fs::write(root.join(".fallowrc.json"), config).expect("write type-aware config");
-}
-
-pub(super) fn type_aware_requested(
-    type_aware: Option<bool>,
-    projects: Option<&[String]>,
-    require: Option<&crate::params::TypeAwareRequireParam>,
-) -> bool {
-    type_aware == Some(true)
-        || projects.is_some_and(|projects| !projects.is_empty())
-        || require.is_some()
 }
 
 pub(super) fn filled(value: Option<&str>) -> bool {

@@ -2522,11 +2522,6 @@
               "--entry-weight"
             ]
           },
-          "inspect": {
-            "requires_any": [
-              "--symbol"
-            ]
-          },
           "dead-code": {
             "conflicts_with": [
               "--impact-closure"
@@ -3946,11 +3941,6 @@
           }
         ],
         "mode_restrictions": {
-          "inspect": {
-            "requires_any": [
-              "--symbol"
-            ]
-          },
           "dead-code": {
             "conflicts_with": [
               "--impact-closure"
@@ -4017,11 +4007,6 @@
           }
         ],
         "mode_restrictions": {
-          "inspect": {
-            "requires_any": [
-              "--symbol"
-            ]
-          },
           "dead-code": {
             "conflicts_with": [
               "--impact-closure"
@@ -4114,11 +4099,6 @@
           }
         ],
         "mode_restrictions": {
-          "inspect": {
-            "requires_any": [
-              "--symbol"
-            ]
-          },
           "dead-code": {
             "conflicts_with": [
               "--impact-closure"
@@ -4198,11 +4178,6 @@
           }
         ],
         "mode_restrictions": {
-          "inspect": {
-            "requires_any": [
-              "--symbol"
-            ]
-          },
           "dead-code": {
             "conflicts_with": [
               "--impact-closure"
