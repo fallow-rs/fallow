@@ -347,8 +347,8 @@ inputs:
     required: false
     default: ''
   type-aware-require:
-    description: 'Security and duplication skip type-aware-require. For other commands, set typeAware.require in .fallowrc.'
-    deprecationMessage: 'Security and duplication skip type-aware-require. For other commands, set typeAware.require in .fallowrc.'
+    description: 'Fallow v4 removed type-aware-require. Use .fallowrc typeAware.require.'
+    deprecationMessage: 'Fallow v4 removed type-aware-require. Use .fallowrc typeAware.require.'
     required: false
     default: ''
   # Audit-specific inputs

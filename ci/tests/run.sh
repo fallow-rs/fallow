@@ -130,8 +130,14 @@ for report in "$FIXTURES"/*.json; do
   fi
 done
 for command in security duplication; do
-  out=$(FALLOW_COMMAND="$command" FALLOW_TYPE_AWARE=true FALLOW_TYPE_AWARE_REQUIRE=complete FALLOW_INSTALL_DRY_RUN=true /bin/sh -c "$GITLAB_INSTALL_SCRIPT" 2>&1)
-  assert_contains "$out" "DRY RUN: npm install" "$command skips FALLOW_TYPE_AWARE_REQUIRE"
+  out=$(FALLOW_COMMAND="$command" FALLOW_TYPE_AWARE_REQUIRE=complete FALLOW_INSTALL_DRY_RUN=true /bin/sh -c "$GITLAB_INSTALL_SCRIPT" 2>&1)
+  if [ "$?" = 2 ]; then
+    assert_contains "$out" ".fallowrc typeAware.require" "$command rejects the removed FALLOW_TYPE_AWARE_REQUIRE variable"
+  else
+    fail "$command rejects the removed FALLOW_TYPE_AWARE_REQUIRE variable" "$out"
+  fi
+  out=$(FALLOW_COMMAND="$command" FALLOW_TYPE_AWARE=true FALLOW_INSTALL_DRY_RUN=true /bin/sh -c "$GITLAB_INSTALL_SCRIPT" 2>&1)
+  assert_contains "$out" "DRY RUN: npm install" "$command installs the CLI"
   assert_not_contains "$out" "fallow-type-aware@" "$command skips provisioning"
 done
 

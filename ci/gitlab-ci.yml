@@ -263,9 +263,6 @@ variables:
       removed_variables() {
         local name replacement variable failed=false
         while read -r name replacement; do
-          case "${FALLOW_COMMAND:-}:$name" in
-            security:FALLOW_TYPE_AWARE_REQUIRE|duplication:FALLOW_TYPE_AWARE_REQUIRE) continue ;;
-          esac
           variable=$name
           if [ -n "${!variable:-}" ]; then
             echo "ERROR: Fallow v4 removed $name. Use $replacement."

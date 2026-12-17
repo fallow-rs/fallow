@@ -415,6 +415,29 @@ fn option_spellings(arg: &clap::Arg) -> Vec<String> {
     longs.chain(shorts).collect()
 }
 
+/// Filter the actual argument vector before quoting it. A quoted path can
+/// contain spaces or shell operators that must stay in the same argument.
+fn filter_replacement(command: &str, words: &mut Vec<&str>) -> Result<(), String> {
+    use crate::migrate::v4::{invocations::unread_args, unread::Target};
+    let end = words
+        .iter()
+        .position(|word| *word == "--")
+        .unwrap_or(words.len());
+    let options = &words[..end];
+    let Some(target) = Target::from_command(command, |flag| {
+        options
+            .iter()
+            .any(|arg| arg.split('=').next() == Some(flag))
+    }) else {
+        return Ok(());
+    };
+    for removal in unread_args::removals(target, options)?.into_iter().rev() {
+        let keep = (!removal.keep.is_empty()).then_some(removal.keep);
+        words.splice(removal.first..=removal.last, keep);
+    }
+    Ok(())
+}
+
 /// The optional root path would otherwise accept an old command as a file.
 fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Option<String> {
     use crate::migrate::v4::paths::{self, Kind};
@@ -462,6 +485,9 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
                     arg
                 });
             }
+        }
+        if let Err(reason) = filter_replacement(view.new, &mut words) {
+            return Some(format!("`fallow {name}` was removed. {reason}"));
         }
         let line = words
             .into_iter()
@@ -1681,6 +1707,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn replacement_commands_pass_the_shared_option_check() {
+        for (old, expected) in [
+            ("list --base HEAD", "project info"),
+            (
+                "--base HEAD list --entry-weight -qw app",
+                "--base HEAD project info --entry-weight -q",
+            ),
+            (
+                "list --affected-tests --base HEAD --workspace app",
+                "project info --affected-tests --base HEAD --workspace app",
+            ),
+            ("dupes --type-aware-require complete", "duplication"),
+            (
+                "check --impact-closure a.ts --baseline b.json --quiet",
+                "dead-code --impact-closure a.ts --quiet",
+            ),
+        ] {
+            let args = |line: &str| {
+                format!("fallow {line}")
+                    .split_whitespace()
+                    .map(Into::into)
+                    .collect()
+            };
+            let error = parse_host_args(args(old), &[]).err().unwrap();
+            assert!(
+                error.to_string().contains(&format!("`fallow {expected}`")),
+                "{error}"
+            );
+            let parsed = parse_host_args(args(expected), &[]).unwrap();
+            let rejected = crate::global_option_support::rejected_option(
+                &parsed.root,
+                &parsed.matches,
+                resolve_format(&parsed.cli).output,
+                None,
+            );
+            assert_eq!(rejected, None, "{old}");
+        }
+        let args = "fallow check --impact-closure a --baseline b --fail-on-baseline-growth"
+            .split_whitespace()
+            .map(Into::into)
+            .collect();
+        let error = parse_host_args(args, &[]).err().unwrap().to_string();
+        assert!(error.contains("Split the command"), "{error}");
+        assert!(
+            !error.contains("Use `fallow dead-code --impact-closure"),
+            "{error}"
+        );
     }
 
     #[test]

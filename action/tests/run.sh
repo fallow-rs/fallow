@@ -260,10 +260,11 @@ assert_contains "$OUT" "fallow-type-aware@" "sidecar: input true installs sideca
 for command in security duplication; do
   OUT=$(INPUT_COMMAND="$command" INPUT_ROOT="$INSTALL_TMP/ta-jsonc" INPUT_TYPE_AWARE=true FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
   assert_not_contains "$OUT" "fallow-type-aware@" "sidecar: $command skips provisioning"
-  if INPUT_COMMAND="$command" INPUT_TYPE_AWARE_REQUIRE=complete bash "$DIR/../scripts/removed-inputs.sh"; then
-    pass "$command skips type-aware-require"
+  out=$(INPUT_COMMAND="$command" INPUT_TYPE_AWARE_REQUIRE=complete bash "$DIR/../scripts/removed-inputs.sh" 2>&1)
+  if [ "$?" = 2 ]; then
+    assert_contains "$out" ".fallowrc typeAware.require" "$command rejects the removed type-aware-require input"
   else
-    fail "$command skips type-aware-require" "unexpected rejection"
+    fail "$command rejects the removed type-aware-require input" "$out"
   fi
 done
 

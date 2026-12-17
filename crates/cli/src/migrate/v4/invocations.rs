@@ -580,22 +580,29 @@ pub(super) const SUMMARY_NOTE: &str = "Check the output format. With `--summary`
 
 /// An explicit format overrides the SARIF default of `--ci`.
 fn summary_format<'a>(tokens: &[Token<'a>]) -> &'a str {
+    output_format(tokens.iter().map(|token| token.text))
+}
+
+fn output_format<'a>(words: impl Iterator<Item = &'a str>) -> &'a str {
+    let mut words = words.peekable();
     let mut format = None;
-    for (index, token) in tokens.iter().enumerate() {
-        let word = token.text;
-        if matches!(word, "--format" | "--output" | "-f") {
-            format = tokens.get(index + 1).map(|token| token.text);
+    let mut ci = false;
+    while let Some(word) = words.next() {
+        ci |= word == "--ci";
+        let short = word.strip_prefix('-').map(|s| s.trim_start_matches('q'));
+        if matches!(word, "--format" | "--output") || short == Some("f") {
+            format = words.peek().copied();
         } else if let Some(value) = word
             .strip_prefix("--format=")
             .or_else(|| word.strip_prefix("--output="))
-            .or_else(|| word.strip_prefix("-f"))
+            .or_else(|| short.and_then(|s| s.strip_prefix('f')))
         {
             format = Some(value.trim_start_matches('='));
         }
     }
     if let Some(value) = format {
         value.trim_matches(['\'', '"'])
-    } else if tokens.iter().any(|token| token.text == "--ci") {
+    } else if ci {
         "sarif"
     } else {
         "human"
@@ -1050,7 +1057,7 @@ fn check_invocation(
 }
 
 #[path = "unread_args.rs"]
-mod unread_args;
+pub mod unread_args;
 
 fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();

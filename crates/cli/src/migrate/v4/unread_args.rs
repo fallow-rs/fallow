@@ -48,17 +48,67 @@ pub(super) fn check(
     let Some(target) = target(tokens) else {
         return Ok(Vec::new());
     };
-    if target == Target::ImpactClosure
-        && tokens
-            .iter()
-            .any(|&t| name(t) == "--fail-on-baseline-growth")
-    {
+    let words = tokens.iter().copied().map(word).collect::<Vec<_>>();
+    let mut notices = Vec::new();
+    for removal in removals(target, &words)? {
+        let start = tokens[removal.first].start;
+        let start = if removal.keep.is_empty() {
+            line[..start].trim_end().len()
+        } else {
+            start
+        };
+        let end = tokens[removal.last].end;
+        changes.retain(|(from, to, _)| *to <= start || *from >= end);
+        changes.push((start, end, removal.keep.to_owned()));
+        let note = match (removal.option, removal.keep) {
+            ("--ci", "") => {
+                "Removed --ci. The trace already requests quiet output and version 4 rejects --ci."
+                    .to_owned()
+            }
+            ("--ci", _) => {
+                "Replaced --ci with --quiet to preserve quiet trace output. Version 4 rejects --ci."
+                    .to_owned()
+            }
+            (option, _) => {
+                format!("Removed {option}: it had no effect in version 3 and version 4 rejects it.")
+            }
+        };
+        notices.push(note);
+    }
+    Ok(notices)
+}
+
+/// Inclusive argument indices. A short option can share its word with
+/// preceding quiet flags, which stay in the command.
+pub struct Removal<'a> {
+    pub first: usize,
+    pub last: usize,
+    pub keep: &'a str,
+    pub option: &'a str,
+}
+
+fn quiet_trace(words: &[&str]) -> Result<&'static str, String> {
+    if !matches!(
+        super::output_format(words.iter().copied()),
+        "human" | "json"
+    ) {
+        return Err("Check --ci with --impact-closure and FALLOW_FORMAT by hand. Specify --format human or --format json and use --quiet instead of --ci.".into());
+    }
+    let quiet = words
+        .iter()
+        .any(|arg| *arg == "--quiet" || arg.starts_with("-q"));
+    Ok(if quiet { "" } else { "--quiet" })
+}
+
+/// Use the same argument boundaries for shell scripts and CLI replacement hints.
+pub fn removals<'a>(target: Target, words: &[&'a str]) -> Result<Vec<Removal<'a>>, String> {
+    if target == Target::ImpactClosure && words.contains(&"--fail-on-baseline-growth") {
         return Err("Split the command into the trace and a separate `fallow dead-code` gate run. Version 4 rejects --fail-on-baseline-growth with --impact-closure.".into());
     }
-    let mut notices = Vec::new();
-    let mut args = tokens.iter().copied().peekable();
-    while let Some(token) = args.next() {
-        let flag = name(token);
+    let mut result = Vec::new();
+    let mut args = words.iter().copied().enumerate().peekable();
+    while let Some((first, word)) = args.next() {
+        let flag = word.split('=').next().unwrap_or_default();
         let short = flag.strip_prefix('-').map(|s| s.trim_start_matches('q'));
         let workspace = short.is_some_and(|s| s.starts_with('w'));
         let option = if workspace {
@@ -69,33 +119,31 @@ pub(super) fn check(
         if !target.rejects(option) {
             continue;
         }
-        let mut end = token.end;
-        if takes_value(word(token)) {
-            if let Some(value) =
-                args.next_if(|next| !next.text.starts_with('-') || next.text == "-")
+        let mut last = first;
+        if takes_value(word) {
+            if let Some((index, _)) =
+                args.next_if(|(_, next)| !next.starts_with('-') || *next == "-")
             {
-                end = value.end;
+                last = index;
             } else if option != "--save-regression-baseline" {
                 return Err(format!("Check the value of {flag} by hand."));
             }
         }
-        // A short option can share its word with preceding quiet flags.
-        let (start, replacement) = if workspace && flag.starts_with("-q") {
-            (
-                token.start,
-                flag.split('w').next().unwrap_or_default().to_owned(),
-            )
+        let keep = if option == "--ci" {
+            quiet_trace(words)?
+        } else if workspace && flag.starts_with("-q") {
+            flag.split('w').next().unwrap_or_default()
         } else {
-            (line[..token.start].trim_end().len(), String::new())
+            ""
         };
-        changes.retain(|(from, to, _)| *to <= start || *from >= end);
-        changes.push((start, end, replacement));
-        let removed = if workspace { "--workspace" } else { flag };
-        notices.push(format!(
-            "Removed {removed}: it had no effect in version 3 and version 4 rejects it."
-        ));
+        result.push(Removal {
+            first,
+            last,
+            keep,
+            option: if workspace { "--workspace" } else { flag },
+        });
     }
-    Ok(notices)
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -148,6 +196,23 @@ mod tests {
             assert_eq!(result.notices.len(), count, "{old}");
             assert_eq!(rewrite_command(&format!("fallow {new}")).text, None);
         }
+    }
+
+    #[test]
+    fn closure_keeps_quiet_output_only_with_a_known_format() {
+        for (old, new) in [
+            ("--ci --format human", "--quiet --format human"),
+            ("--format=json --ci", "--format=json --quiet"),
+            ("--quiet --ci -fjson", "--quiet -fjson"),
+            ("-q --ci -f human", "-q -f human"),
+        ] {
+            let cmd = "fallow dead-code --impact-closure a.ts";
+            let result = rewrite_command(&format!("{cmd} {old}"));
+            assert_eq!(result.text, Some(format!("{cmd} {new}")));
+            assert!(result.notices[0].contains("quiet"));
+        }
+        let result = rewrite_command("fallow check --impact-closure a.ts --ci");
+        assert!(result.text.is_none() && result.skipped[0].contains("FALLOW_FORMAT"));
     }
 
     #[test]

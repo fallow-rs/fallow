@@ -94,6 +94,9 @@ pub(super) fn rejection(command: &str, leaf: &ArgMatches, option: &str) -> Optio
         let id = name.trim_start_matches("--").replace('-', "_");
         leaf.value_source(&id) == Some(clap::parser::ValueSource::CommandLine)
     };
+    if command == PROJECT && option == "--changed-workspaces" && present("--affected-tests") {
+        return Some("`fallow project info --affected-tests` does not accept --changed-workspaces. Select a package with --workspace <NAME>.".into());
+    }
     let name = match option {
         "--changed-since" => "--changed-since (--base)",
         "--report-path-prefix" => "--report-path-prefix (--annotations-path-prefix)",

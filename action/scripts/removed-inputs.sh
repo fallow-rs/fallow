@@ -4,9 +4,6 @@ set -euo pipefail
 removed_inputs() {
   local name replacement variable failed=false
   while read -r name replacement; do
-    case "${INPUT_COMMAND:-}:$name" in
-      security:type-aware-require|duplication:type-aware-require) continue ;;
-    esac
     variable="INPUT_${name//-/_}"
     variable=$(printf '%s' "$variable" | tr '[:lower:]' '[:upper:]')
     if [ -n "${!variable:-}" ]; then

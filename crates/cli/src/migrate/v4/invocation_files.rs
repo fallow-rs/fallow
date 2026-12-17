@@ -398,7 +398,7 @@ fn manual_note(reason: &str, command: &str) -> String {
     if replacement.is_empty() {
         reason.to_owned()
     } else {
-        format!("{reason}. {replacement}")
+        format!("{}. {replacement}", reason.trim_end_matches('.'))
             .trim_end_matches('.')
             .to_owned()
     }
