@@ -1,55 +1,156 @@
-//! Direct streaming serializers for v4 wire JSON reports.
+//! Row-by-row streaming serializers for v4 wire JSON reports.
 //!
-//! Writes `dead-code`, `architecture`, `duplication`, and `combined` reports
-//! directly to any `io::Write` without materializing intermediate
-//! `serde_json::Value` DOM trees or cloning analysis results.
+//! Avoids materializing whole-report `serde_json::Value` DOM trees or cloning
+//! `AnalysisResults`, `DuplicationReport`, and `HealthReport` while delegating
+//! every finding projection rule (`location`, `rule`, `severity`, `finding_id`)
+//! to `crate::wire` and every exit-code rule to
+//! `crate::exit_code::apply_ci_gates_and_exit_code`.
 
-use std::collections::BTreeMap;
-use std::io::{BufWriter, Write};
+use std::io::{self, BufWriter, Write};
 
+use fallow_types::duplication::DuplicationReport;
 use fallow_types::envelope::{ElapsedMs, Meta, ToolVersion};
 use fallow_types::finding_meta::result_finding_metas;
-use fallow_types::output::FindingAction;
 use fallow_types::results::AnalysisResults;
-use fallow_types::rules::Rule;
-use rustc_hash::FxHashMap;
+use fallow_types::workspace::WorkspaceDiagnosticKind;
 use serde::Serialize;
+use serde_json::ser::{CompactFormatter, Formatter};
 use serde_json::{Map, Value, json};
 
 use crate::check::{HarmonizedComments, check_envelope, compute_harmonized_comments};
 use crate::combined_output::CombinedJsonOutputInput;
-use crate::duplication_output::{CloneMetadata, DuplicationReportPayload};
-use crate::exit_code::EXIT_OK;
-use crate::json_output::{CheckJsonOutputInput, DuplicationJsonOutputInput};
+use crate::duplication_output::{CloneGroupFinding, CloneMetadata, DuplicationReportPayload};
+use crate::exit_code::apply_ci_gates_and_exit_code;
+use crate::json_output::CheckJsonOutputInput;
 use crate::json_paths::{RootPrefix, strip_root_prefix_str};
 use crate::json_paths_stream::relative;
 use crate::lean_pass::{TypeTally, remove_shared_text, shared_action_text, tally_action};
-use crate::wire::REPORT_PROTOCOL_VERSION;
-use crate::wire_row::{RowScratch, write_json_at_depth, write_wire_row};
-use crate::{
-    ARCHITECTURE_RESULT_KEYS, BaselineStaleness, CheckEnvelope, CheckOutputInput,
-    ExceededThreshold, GateOutcomes, HealthReport, architecture_meta, check_meta, duplication_meta,
-    health_meta, retain_reported_rules,
+use crate::wire::{
+    Counts, REPORT_PROTOCOL_VERSION, complexity_rule_code, project_finding, styling_rule_code,
 };
-use fallow_types::output_health::{HealthFindingAction, HealthFindingActionType};
-
-type Counts = BTreeMap<&'static str, usize>;
+use crate::{
+    ARCHITECTURE_RESULT_KEYS, BaselineStaleness, CheckEnvelope, CheckOutputInput, HealthReport,
+    architecture_meta, check_meta, duplication_meta, health_meta, retain_reported_rules,
+};
 
 // ---------------------------------------------------------------------------
-// Compact / pretty JSON object & array stream helpers
+// Pretty formatter and streaming JSON object/array writers
 // ---------------------------------------------------------------------------
 
-fn write_indent<W: Write>(writer: &mut W, depth: usize) -> Result<(), serde_json::Error> {
+struct BasePrettyFormatter {
+    current_indent: usize,
+    has_value: bool,
+}
+
+impl BasePrettyFormatter {
+    const fn new(base_depth: usize) -> Self {
+        Self {
+            current_indent: base_depth,
+            has_value: false,
+        }
+    }
+}
+
+fn write_indent<W: Write + ?Sized>(writer: &mut W, n: usize) -> io::Result<()> {
     const SPACES: &[u8] = b"                                ";
-    let mut rem = depth * 2;
+    let mut rem = n * 2;
     while rem > 0 {
         let chunk = rem.min(SPACES.len());
-        writer
-            .write_all(&SPACES[..chunk])
-            .map_err(serde_json::Error::io)?;
+        writer.write_all(&SPACES[..chunk])?;
         rem -= chunk;
     }
     Ok(())
+}
+
+impl Formatter for BasePrettyFormatter {
+    #[inline]
+    fn begin_array<W: Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.current_indent += 1;
+        self.has_value = false;
+        writer.write_all(b"[")
+    }
+
+    #[inline]
+    fn end_array<W: Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.current_indent -= 1;
+        if self.has_value {
+            writer.write_all(b"\n")?;
+            write_indent(writer, self.current_indent)?;
+        }
+        writer.write_all(b"]")
+    }
+
+    #[inline]
+    fn begin_array_value<W: Write + ?Sized>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> io::Result<()> {
+        writer.write_all(if first { b"\n" } else { b",\n" })?;
+        write_indent(writer, self.current_indent)
+    }
+
+    #[inline]
+    fn end_array_value<W: Write + ?Sized>(&mut self, _writer: &mut W) -> io::Result<()> {
+        self.has_value = true;
+        Ok(())
+    }
+
+    #[inline]
+    fn begin_object<W: Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.current_indent += 1;
+        self.has_value = false;
+        writer.write_all(b"{")
+    }
+
+    #[inline]
+    fn end_object<W: Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.current_indent -= 1;
+        if self.has_value {
+            writer.write_all(b"\n")?;
+            write_indent(writer, self.current_indent)?;
+        }
+        writer.write_all(b"}")
+    }
+
+    #[inline]
+    fn begin_object_key<W: Write + ?Sized>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> io::Result<()> {
+        writer.write_all(if first { b"\n" } else { b",\n" })?;
+        write_indent(writer, self.current_indent)
+    }
+
+    #[inline]
+    fn begin_object_value<W: Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
+        writer.write_all(b": ")
+    }
+
+    #[inline]
+    fn end_object_value<W: Write + ?Sized>(&mut self, _writer: &mut W) -> io::Result<()> {
+        self.has_value = true;
+        Ok(())
+    }
+}
+
+fn write_json_at_depth<W: Write, T: Serialize + ?Sized>(
+    writer: &mut W,
+    value: &T,
+    pretty_depth: Option<usize>,
+) -> Result<(), serde_json::Error> {
+    match pretty_depth {
+        Some(depth) => {
+            let mut ser =
+                serde_json::Serializer::with_formatter(writer, BasePrettyFormatter::new(depth));
+            value.serialize(&mut ser)
+        }
+        None => {
+            let mut ser = serde_json::Serializer::with_formatter(writer, CompactFormatter);
+            value.serialize(&mut ser)
+        }
+    }
 }
 
 struct ObjWriter<'a, W> {
@@ -73,7 +174,7 @@ impl<'a, W: Write> ObjWriter<'a, W> {
             self.writer
                 .write_all(if self.first { b"\n" } else { b",\n" })
                 .map_err(serde_json::Error::io)?;
-            write_indent(self.writer, d + 1)?;
+            write_indent(self.writer, d + 1).map_err(serde_json::Error::io)?;
             serde_json::to_writer(&mut *self.writer, name)?;
             self.writer
                 .write_all(b": ")
@@ -109,7 +210,7 @@ impl<'a, W: Write> ObjWriter<'a, W> {
             self.writer
                 .write_all(b"\n")
                 .map_err(serde_json::Error::io)?;
-            write_indent(self.writer, d)?;
+            write_indent(self.writer, d).map_err(serde_json::Error::io)?;
         }
         self.writer.write_all(b"}").map_err(serde_json::Error::io)
     }
@@ -119,6 +220,7 @@ struct ArrWriter<'a, W> {
     writer: &'a mut W,
     depth: Option<usize>,
     first: bool,
+    scratch: Option<crate::wire_capture::RowScratch>,
 }
 
 impl<'a, W: Write> ArrWriter<'a, W> {
@@ -128,20 +230,34 @@ impl<'a, W: Write> ArrWriter<'a, W> {
             writer,
             depth,
             first: true,
+            scratch: None,
         })
     }
 
-    fn before_item(&mut self) -> Result<Option<usize>, serde_json::Error> {
+    fn item<V: Serialize + ?Sized>(&mut self, value: &V) -> Result<(), serde_json::Error> {
         if let Some(d) = self.depth {
             self.writer
                 .write_all(if self.first { b"\n" } else { b",\n" })
                 .map_err(serde_json::Error::io)?;
-            write_indent(self.writer, d + 1)?;
+            write_indent(self.writer, d + 1).map_err(serde_json::Error::io)?;
         } else if !self.first {
             self.writer.write_all(b",").map_err(serde_json::Error::io)?;
         }
         self.first = false;
-        Ok(self.depth.map(|d| d + 1))
+        write_json_at_depth(self.writer, value, self.depth.map(|d| d + 1))
+    }
+
+    fn before_compact_item(
+        &mut self,
+    ) -> Result<(&mut W, &mut crate::wire_capture::RowScratch), serde_json::Error> {
+        if !self.first {
+            self.writer.write_all(b",").map_err(serde_json::Error::io)?;
+        }
+        self.first = false;
+        let scratch = self
+            .scratch
+            .get_or_insert_with(crate::wire_capture::RowScratch::new);
+        Ok((self.writer, scratch))
     }
 
     fn close(self) -> Result<(), serde_json::Error> {
@@ -151,233 +267,125 @@ impl<'a, W: Write> ArrWriter<'a, W> {
             self.writer
                 .write_all(b"\n")
                 .map_err(serde_json::Error::io)?;
-            write_indent(self.writer, d)?;
+            write_indent(self.writer, d).map_err(serde_json::Error::io)?;
         }
         self.writer.write_all(b"]").map_err(serde_json::Error::io)
     }
 }
 
 // ---------------------------------------------------------------------------
-// Helpers shared across check / duplication / health / combined
+// Single-row projection helpers (delegate 100% to crate::wire::project_finding)
 // ---------------------------------------------------------------------------
 
-fn exit_code_from_gates(gates: Option<&GateOutcomes>) -> u8 {
-    let Some(gates) = gates else {
-        return EXIT_OK;
-    };
-    crate::GateName::ALL
-        .into_iter()
-        .filter(|name| {
-            gates
-                .get(name)
-                .is_some_and(|gate| gate.enforced && gate.status == crate::GateStatus::Fail)
-        })
-        .map(crate::GateName::failure_code)
-        .max()
-        .unwrap_or(EXIT_OK)
-}
-
-#[derive(Serialize)]
-struct TypeAwareStatus<'a> {
-    enabled: bool,
-    version: Option<&'a str>,
-}
-
-fn type_aware_status(meta: Option<&fallow_types::envelope::TypeAwareMeta>) -> TypeAwareStatus<'_> {
-    TypeAwareStatus {
-        enabled: meta.is_some(),
-        version: meta.and_then(|m| {
-            m.backend_version
-                .as_deref()
-                .or(m.sidecar_version.as_deref())
-        }),
-    }
-}
-
-#[derive(Serialize)]
-struct WireSummary<'a> {
-    by_rule: &'a Counts,
-    total_findings: usize,
-}
-
-fn add_count(counts: &mut Counts, rule: &'static str, n: usize) {
-    if n > 0 {
-        *counts.entry(rule).or_default() += n;
-    }
-}
-
-fn merge_counts(totals: &mut Counts, section: &Counts) {
-    for (&rule, &n) in section {
-        add_count(totals, rule, n);
-    }
-}
-
-/// Action override helper for dead-code rows (handles `config_fixable`,
-/// harmonized suppress-line comments, and `--lean` shared action text).
-struct CheckActionContext<'a> {
-    prefix: &'a RootPrefix<'a>,
-    comments: &'a FxHashMap<(&'static str, usize), String>,
-    config_fixable: bool,
-    lean: bool,
-    shared: Map<String, Value>,
-}
-
-impl<'a> CheckActionContext<'a> {
-    fn new(
-        results: &AnalysisResults,
-        prefix: &'a RootPrefix<'a>,
-        comments: &'a FxHashMap<(&'static str, usize), String>,
-        config_fixable: bool,
-        lean: bool,
-    ) -> Result<Self, serde_json::Error> {
-        let mut ctx = Self {
-            prefix,
-            comments,
-            config_fixable,
-            lean,
-            shared: Map::new(),
-        };
-        if lean {
-            let mut tallies = Vec::new();
-            for meta in result_finding_metas() {
-                ctx.tally_family(results, meta.result_key, &mut tallies)?;
-            }
-            ctx.shared = shared_action_text(&tallies);
-        }
-        Ok(ctx)
-    }
-
-    fn override_for(
-        &self,
-        actions: &[FindingAction],
-        family: &'static str,
-        index: usize,
-    ) -> Result<Option<Value>, serde_json::Error> {
-        let fixable = self.config_fixable
-            && family == "duplicate_exports"
-            && matches!(actions.first(), Some(FindingAction::AddToConfig(_)));
-        let comment = self.comments.get(&(family, index));
-        if !self.lean && !fixable && comment.is_none() {
-            return Ok(None);
-        }
-        let mut values = serde_json::to_value(relative(actions, self.prefix))?;
-        if fixable {
-            values[0]["auto_fixable"] = Value::Bool(true);
-        }
-        if let Value::Array(items) = &mut values {
-            for (value, action) in items.iter_mut().zip(actions) {
-                if let Some(comment) = comment
-                    && matches!(action, FindingAction::SuppressLine(_))
-                {
-                    value["comment"] = serde_json::to_value(relative(comment, self.prefix))?;
-                }
-                if !self.shared.is_empty()
-                    && let Value::Object(fields) = value
-                {
-                    remove_shared_text(fields, &self.shared);
-                }
+fn patch_suppress_comment(row: &mut Value, comment: &str) {
+    if let Some(actions) = row.get_mut("actions").and_then(Value::as_array_mut) {
+        for action in actions {
+            if action.get("type").and_then(Value::as_str) == Some("suppress-line") {
+                action["comment"] = Value::String(comment.to_owned());
             }
         }
-        Ok(Some(values))
     }
+}
 
-    fn tally_family(
-        &self,
-        results: &AnalysisResults,
-        result_key: &'static str,
-        tallies: &mut Vec<TypeTally>,
-    ) -> Result<(), serde_json::Error> {
-        macro_rules! tally_match {
-            ($($field:ident),+ $(,)?) => {
-                match result_key {
-                    $(
-                        stringify!($field) => {
-                            for (index, row) in results.$field.iter().enumerate() {
-                                if let Some(Value::Array(actions)) =
-                                    self.override_for(&row.actions, result_key, index)?
-                                {
-                                    for action in actions.iter().filter_map(Value::as_object) {
-                                        tally_action(tallies, action);
-                                    }
-                                }
-                            }
-                        }
-                    )+
-                    _ => {}
-                }
-            };
+fn patch_duplicate_export_fixable(row: &mut Value) {
+    if let Some(actions) = row.get_mut("actions").and_then(Value::as_array_mut) {
+        for action in actions {
+            if action.get("type").and_then(Value::as_str) == Some("add-to-config") {
+                action["auto_fixable"] = Value::Bool(true);
+            }
         }
-        all_check_fields!(tally_match);
-        Ok(())
     }
 }
 
-macro_rules! all_check_fields {
-    ($mac:ident) => {
-        $mac!(
-            unused_files,
-            unused_exports,
-            unused_types,
-            private_type_leaks,
-            deprecated_exports_in_use,
-            unused_dependencies,
-            unused_dev_dependencies,
-            unused_optional_dependencies,
-            unused_enum_members,
-            unused_class_members,
-            unused_namespace_members,
-            unused_protected_class_members,
-            namespace_escapes,
-            test_only_exports,
-            low_signal_tests,
-            unused_store_members,
-            unresolved_imports,
-            unlisted_dependencies,
-            unlisted_binaries,
-            duplicate_exports,
-            duplicate_export_aliases,
-            type_only_dependencies,
-            test_only_dependencies,
-            dev_dependencies_in_production,
-            circular_dependencies,
-            re_export_cycles,
-            package_cycles,
-            boundary_violations,
-            boundary_coverage_violations,
-            boundary_call_violations,
-            policy_violations,
-            stale_suppressions,
-            unused_catalog_entries,
-            empty_catalog_groups,
-            unresolved_catalog_references,
-            unused_dependency_overrides,
-            misconfigured_dependency_overrides,
-            invalid_client_exports,
-            mixed_client_server_barrels,
-            misplaced_directives,
-            unprovided_injects,
-            unrendered_components,
-            route_collisions,
-            dynamic_segment_name_conflicts,
-            unused_component_props,
-            absent_component_props,
-            constant_parameters,
-            unused_component_emits,
-            unused_component_inputs,
-            unused_component_outputs,
-            unused_svelte_events,
-            unused_effect_layers,
-            unused_tagged_errors,
-            unproduced_catch_tags,
-            unused_server_actions,
-            unused_load_data_keys,
-            prop_drilling_chains,
-            thin_wrappers,
-            duplicate_prop_shapes,
-        )
-    };
+fn strip_lean_actions(row: &mut Value, shared: &Map<String, Value>) {
+    if shared.is_empty() {
+        return;
+    }
+    if let Some(actions) = row.get_mut("actions").and_then(Value::as_array_mut) {
+        for action in actions {
+            if let Some(map) = action.as_object_mut() {
+                remove_shared_text(map, shared);
+            }
+        }
+    }
 }
-use all_check_fields;
+
+fn patch_actions_value(
+    actions: &mut Value,
+    harmonized_comment: Option<&str>,
+    config_fixable_dup: bool,
+    lean_shared: Option<&Map<String, Value>>,
+) {
+    let Some(items) = actions.as_array_mut() else {
+        return;
+    };
+    for action in items {
+        if let Some(comment) = harmonized_comment
+            && action.get("type").and_then(Value::as_str) == Some("suppress-line")
+        {
+            action["comment"] = Value::String(comment.to_owned());
+        }
+        if config_fixable_dup && action.get("type").and_then(Value::as_str) == Some("add-to-config")
+        {
+            action["auto_fixable"] = Value::Bool(true);
+        }
+        if let Some(shared) = lean_shared
+            && !shared.is_empty()
+            && let Some(map) = action.as_object_mut()
+        {
+            remove_shared_text(map, shared);
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "single-row projection threads kind, rule key, prefix, and optional overlays directly"
+)]
+fn emit_projected_item<W: Write, T: Serialize>(
+    arr: &mut ArrWriter<'_, W>,
+    kind: &str,
+    key: &str,
+    default_rule: &str,
+    item: &T,
+    prefix: &RootPrefix<'_>,
+    harmonized_comment: Option<&str>,
+    config_fixable_dup: bool,
+    lean_shared: Option<&Map<String, Value>>,
+    counts: &mut Counts,
+) -> Result<(), serde_json::Error> {
+    if arr.depth.is_none() {
+        let (writer, scratch) = arr.before_compact_item()?;
+        return crate::wire_capture::write_compact_wire_row(
+            writer,
+            scratch,
+            kind,
+            key,
+            default_rule,
+            &relative(item, prefix),
+            harmonized_comment,
+            config_fixable_dup,
+            lean_shared,
+            patch_actions_value,
+        );
+    }
+    let mut row = serde_json::to_value(relative(item, prefix))?;
+    if let Some(comment) = harmonized_comment {
+        patch_suppress_comment(&mut row, comment);
+    }
+    if config_fixable_dup {
+        patch_duplicate_export_fixable(&mut row);
+    }
+    if let Some(shared) = lean_shared {
+        strip_lean_actions(&mut row, shared);
+    }
+    let projected = project_finding(kind, key, default_rule, row, counts);
+    arr.item(&projected)
+}
+
+// ---------------------------------------------------------------------------
+// Pre-counts for summary.by_rule (placed before findings in wire JSON)
+// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CheckSlice {
@@ -387,108 +395,355 @@ enum CheckSlice {
 }
 
 impl CheckSlice {
-    fn includes_key(self, key: &str) -> bool {
+    fn includes(self, key: &str) -> bool {
+        let is_arch = ARCHITECTURE_RESULT_KEYS.contains(&key);
         match self {
             Self::All => true,
-            Self::DeadCodeOnly => !ARCHITECTURE_RESULT_KEYS.contains(&key),
-            Self::ArchitectureOnly => ARCHITECTURE_RESULT_KEYS.contains(&key),
+            Self::DeadCodeOnly => !is_arch,
+            Self::ArchitectureOnly => is_arch,
         }
     }
+}
+
+macro_rules! for_each_check_family {
+    ($results:expr, $slice:expr, $on_slice:ident) => {{
+        for meta in result_finding_metas() {
+            if !$slice.includes(meta.result_key) {
+                continue;
+            }
+            match meta.result_key {
+                "unused_files" => $on_slice!(meta, &$results.unused_files),
+                "unused_exports" => $on_slice!(meta, &$results.unused_exports),
+                "unused_types" => $on_slice!(meta, &$results.unused_types),
+                "private_type_leaks" => $on_slice!(meta, &$results.private_type_leaks),
+                "deprecated_exports_in_use" => {
+                    $on_slice!(meta, &$results.deprecated_exports_in_use)
+                }
+                "unused_dependencies" => $on_slice!(meta, &$results.unused_dependencies),
+                "unused_dev_dependencies" => $on_slice!(meta, &$results.unused_dev_dependencies),
+                "unused_optional_dependencies" => {
+                    $on_slice!(meta, &$results.unused_optional_dependencies)
+                }
+                "unused_enum_members" => $on_slice!(meta, &$results.unused_enum_members),
+                "unused_class_members" => $on_slice!(meta, &$results.unused_class_members),
+                "unused_protected_class_members" => {
+                    $on_slice!(meta, &$results.unused_protected_class_members)
+                }
+                "namespace_escapes" => $on_slice!(meta, &$results.namespace_escapes),
+                "unused_namespace_members" => {
+                    $on_slice!(meta, &$results.unused_namespace_members)
+                }
+                "unused_store_members" => $on_slice!(meta, &$results.unused_store_members),
+                "unprovided_injects" => $on_slice!(meta, &$results.unprovided_injects),
+                "unrendered_components" => $on_slice!(meta, &$results.unrendered_components),
+                "unused_component_props" => $on_slice!(meta, &$results.unused_component_props),
+                "absent_component_props" => $on_slice!(meta, &$results.absent_component_props),
+                "constant_parameters" => $on_slice!(meta, &$results.constant_parameters),
+                "unused_component_emits" => $on_slice!(meta, &$results.unused_component_emits),
+                "unused_component_inputs" => $on_slice!(meta, &$results.unused_component_inputs),
+                "unused_component_outputs" => {
+                    $on_slice!(meta, &$results.unused_component_outputs)
+                }
+                "unused_svelte_events" => $on_slice!(meta, &$results.unused_svelte_events),
+                "unused_effect_layers" => $on_slice!(meta, &$results.unused_effect_layers),
+                "unused_tagged_errors" => $on_slice!(meta, &$results.unused_tagged_errors),
+                "unproduced_catch_tags" => $on_slice!(meta, &$results.unproduced_catch_tags),
+                "unused_server_actions" => $on_slice!(meta, &$results.unused_server_actions),
+                "unused_load_data_keys" => $on_slice!(meta, &$results.unused_load_data_keys),
+                "unresolved_imports" => $on_slice!(meta, &$results.unresolved_imports),
+                "unlisted_dependencies" => $on_slice!(meta, &$results.unlisted_dependencies),
+                "unlisted_binaries" => $on_slice!(meta, &$results.unlisted_binaries),
+                "duplicate_exports" => $on_slice!(meta, &$results.duplicate_exports),
+                "duplicate_export_aliases" => {
+                    $on_slice!(meta, &$results.duplicate_export_aliases)
+                }
+                "type_only_dependencies" => $on_slice!(meta, &$results.type_only_dependencies),
+                "test_only_dependencies" => $on_slice!(meta, &$results.test_only_dependencies),
+                "dev_dependencies_in_production" => {
+                    $on_slice!(meta, &$results.dev_dependencies_in_production)
+                }
+                "test_only_exports" => $on_slice!(meta, &$results.test_only_exports),
+                "low_signal_tests" => $on_slice!(meta, &$results.low_signal_tests),
+                "circular_dependencies" => $on_slice!(meta, &$results.circular_dependencies),
+                "re_export_cycles" => $on_slice!(meta, &$results.re_export_cycles),
+                "package_cycles" => $on_slice!(meta, &$results.package_cycles),
+                "boundary_violations" => $on_slice!(meta, &$results.boundary_violations),
+                "boundary_coverage_violations" => {
+                    $on_slice!(meta, &$results.boundary_coverage_violations)
+                }
+                "boundary_call_violations" => {
+                    $on_slice!(meta, &$results.boundary_call_violations)
+                }
+                "policy_violations" => $on_slice!(meta, &$results.policy_violations),
+                "stale_suppressions" => $on_slice!(meta, &$results.stale_suppressions),
+                "unused_catalog_entries" => $on_slice!(meta, &$results.unused_catalog_entries),
+                "empty_catalog_groups" => $on_slice!(meta, &$results.empty_catalog_groups),
+                "unresolved_catalog_references" => {
+                    $on_slice!(meta, &$results.unresolved_catalog_references)
+                }
+                "unused_dependency_overrides" => {
+                    $on_slice!(meta, &$results.unused_dependency_overrides)
+                }
+                "misconfigured_dependency_overrides" => {
+                    $on_slice!(meta, &$results.misconfigured_dependency_overrides)
+                }
+                "invalid_client_exports" => $on_slice!(meta, &$results.invalid_client_exports),
+                "mixed_client_server_barrels" => {
+                    $on_slice!(meta, &$results.mixed_client_server_barrels)
+                }
+                "misplaced_directives" => $on_slice!(meta, &$results.misplaced_directives),
+                "route_collisions" => $on_slice!(meta, &$results.route_collisions),
+                "dynamic_segment_name_conflicts" => {
+                    $on_slice!(meta, &$results.dynamic_segment_name_conflicts)
+                }
+                "thin_wrappers" => $on_slice!(meta, &$results.thin_wrappers),
+                "duplicate_prop_shapes" => $on_slice!(meta, &$results.duplicate_prop_shapes),
+                _ => {}
+            }
+        }
+    }};
 }
 
 fn count_check_rules(results: &AnalysisResults, slice: CheckSlice) -> Counts {
     let mut counts = Counts::new();
-    for meta in result_finding_metas() {
-        if !slice.includes_key(meta.result_key) {
-            continue;
-        }
-        if meta.result_key == "stale_suppressions" {
-            let mut missing = 0;
-            let mut stale = 0;
-            for row in &results.stale_suppressions {
-                if row.missing_reason {
-                    missing += 1;
+    macro_rules! count_slice {
+        ($meta:expr, $items:expr) => {{
+            let len = $items.len();
+            if len > 0 {
+                if $meta.result_key == "stale_suppressions" {
+                    let missing = results
+                        .stale_suppressions
+                        .iter()
+                        .filter(|s| s.missing_reason)
+                        .count();
+                    let stale = len - missing;
+                    if stale > 0 {
+                        *counts.entry($meta.code.to_owned()).or_default() += stale;
+                    }
+                    if missing > 0 {
+                        *counts
+                            .entry("missing-suppression-reason".to_owned())
+                            .or_default() += missing;
+                    }
                 } else {
-                    stale += 1;
+                    *counts.entry($meta.code.to_owned()).or_default() += len;
                 }
             }
-            add_count(&mut counts, "missing-suppression-reason", missing);
-            add_count(&mut counts, meta.code, stale);
-            continue;
+        }};
+    }
+    for_each_check_family!(results, slice, count_slice);
+    counts
+}
+
+fn count_duplication_rules(report: &DuplicationReport) -> Counts {
+    let mut counts = Counts::new();
+    if !report.clone_groups.is_empty() {
+        counts.insert("code-duplication".to_owned(), report.clone_groups.len());
+    }
+    if !report.range_marker_problems.is_empty() {
+        counts.insert(
+            "invalid-suppression-marker".to_owned(),
+            report.range_marker_problems.len(),
+        );
+    }
+    if !report.stale_suppressions.is_empty() {
+        let missing = report
+            .stale_suppressions
+            .iter()
+            .filter(|s| s.missing_reason)
+            .count();
+        let stale = report.stale_suppressions.len() - missing;
+        if stale > 0 {
+            counts.insert("stale-suppression".to_owned(), stale);
         }
-        let len = check_field_len(results, meta.result_key);
-        add_count(&mut counts, meta.code, len);
+        if missing > 0 {
+            counts.insert("missing-suppression-reason".to_owned(), missing);
+        }
     }
     counts
 }
 
-fn check_field_len(results: &AnalysisResults, result_key: &str) -> usize {
-    macro_rules! len_match {
-        ($($field:ident),+ $(,)?) => {
-            match result_key {
-                $(stringify!($field) => results.$field.len(),)+
-                _ => 0,
-            }
-        };
+fn count_duplication_payload_rules<M: CloneMetadata>(
+    payload: &DuplicationReportPayload<M>,
+) -> Counts {
+    let mut counts = Counts::new();
+    if !payload.clone_groups.is_empty() {
+        counts.insert("code-duplication".to_owned(), payload.clone_groups.len());
     }
-    all_check_fields!(len_match)
+    if !payload.range_marker_problems.is_empty() {
+        counts.insert(
+            "invalid-suppression-marker".to_owned(),
+            payload.range_marker_problems.len(),
+        );
+    }
+    if !payload.stale_suppressions.is_empty() {
+        let missing = payload
+            .stale_suppressions
+            .iter()
+            .filter(|s| s.missing_reason)
+            .count();
+        let stale = payload.stale_suppressions.len() - missing;
+        if stale > 0 {
+            counts.insert("stale-suppression".to_owned(), stale);
+        }
+        if missing > 0 {
+            counts.insert("missing-suppression-reason".to_owned(), missing);
+        }
+    }
+    counts
 }
 
+fn count_health_rules(report: &HealthReport) -> Counts {
+    let mut counts = Counts::new();
+    for row in &report.findings {
+        let exceeded = serde_json::to_value(row.violation.exceeded)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned));
+        let rule = exceeded
+            .as_deref()
+            .and_then(complexity_rule_code)
+            .unwrap_or("complexity");
+        *counts.entry(rule.to_owned()).or_default() += 1;
+    }
+    if !report.threshold_findings.is_empty() {
+        *counts
+            .entry("invalid-threshold-override".to_owned())
+            .or_default() += report.threshold_findings.len();
+    }
+    for row in &report.styling_findings {
+        let rule = styling_rule_code(&row.code).unwrap_or("styling");
+        *counts.entry(rule.to_owned()).or_default() += 1;
+    }
+    if !report.prop_drilling_chains.is_empty() {
+        *counts.entry("prop-drilling".to_owned()).or_default() += report.prop_drilling_chains.len();
+    }
+    if let Some(gaps) = &report.coverage_gaps {
+        if !gaps.files.is_empty() {
+            *counts.entry("untested-file".to_owned()).or_default() += gaps.files.len();
+        }
+        if !gaps.exports.is_empty() {
+            *counts.entry("untested-export".to_owned()).or_default() += gaps.exports.len();
+        }
+    }
+    counts
+}
+
+fn merge_counts(total: &mut Counts, section: &Counts) {
+    for (rule, count) in section {
+        *total.entry(rule.clone()).or_default() += *count;
+    }
+}
+
+fn collect_lean_shared_actions(
+    results: &AnalysisResults,
+    prefix: &RootPrefix<'_>,
+    harmonized: &rustc_hash::FxHashMap<(&'static str, usize), String>,
+    config_fixable: bool,
+) -> Result<Map<String, Value>, serde_json::Error> {
+    let mut tallies: Vec<TypeTally> = Vec::new();
+    macro_rules! tally_slice {
+        ($meta:expr, $items:expr) => {{
+            let fix_dup = config_fixable && $meta.result_key == "duplicate_exports";
+            for (idx, item) in $items.iter().enumerate() {
+                let mut row = serde_json::to_value(relative(item, prefix))?;
+                if let Some(comment) = harmonized.get(&($meta.result_key, idx)) {
+                    patch_suppress_comment(&mut row, comment);
+                }
+                if fix_dup {
+                    patch_duplicate_export_fixable(&mut row);
+                }
+                if let Some(actions) = row.get("actions").and_then(Value::as_array) {
+                    for action in actions {
+                        if let Some(map) = action.as_object() {
+                            tally_action(&mut tallies, map);
+                        }
+                    }
+                }
+            }
+        }};
+    }
+    for_each_check_family!(results, CheckSlice::All, tally_slice);
+    Ok(shared_action_text(&tallies))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "check finding stream threads slice selector, prefix, and overlays"
+)]
 fn write_check_findings<W: Write>(
     arr: &mut ArrWriter<'_, W>,
-    scratch: &mut RowScratch,
     kind: &str,
     results: &AnalysisResults,
     slice: CheckSlice,
-    actions_ctx: &CheckActionContext<'_>,
+    prefix: &RootPrefix<'_>,
+    harmonized: &rustc_hash::FxHashMap<(&'static str, usize), String>,
+    config_fixable: bool,
+    lean_shared: Option<&Map<String, Value>>,
 ) -> Result<(), serde_json::Error> {
-    for meta in result_finding_metas() {
-        let key = meta.result_key;
-        if !slice.includes_key(key) {
-            continue;
-        }
-        macro_rules! emit_match {
-            ($($field:ident),+ $(,)?) => {
-                match key {
-                    $(
-                        stringify!($field) => {
-                            for (index, row) in results.$field.iter().enumerate() {
-                                let item_depth = arr.before_item()?;
-                                let override_val =
-                                    actions_ctx.override_for(&row.actions, key, index)?;
-                                write_wire_row(
-                                    arr.writer,
-                                    scratch,
-                                    kind,
-                                    key,
-                                    meta.code,
-                                    row,
-                                    actions_ctx.prefix,
-                                    override_val.as_ref(),
-                                    item_depth,
-                                )?;
-                            }
-                        }
-                    )+
-                    _ => {}
-                }
-            };
-        }
-        all_check_fields!(emit_match);
+    let mut counts = Counts::new();
+    macro_rules! emit_slice {
+        ($meta:expr, $items:expr) => {{
+            let fix_dup = config_fixable && $meta.result_key == "duplicate_exports";
+            for (idx, item) in $items.iter().enumerate() {
+                emit_projected_item(
+                    arr,
+                    kind,
+                    $meta.result_key,
+                    $meta.code,
+                    item,
+                    prefix,
+                    harmonized.get(&($meta.result_key, idx)).map(String::as_str),
+                    fix_dup,
+                    lean_shared,
+                    &mut counts,
+                )?;
+            }
+        }};
     }
+    for_each_check_family!(results, slice, emit_slice);
     Ok(())
 }
 
+fn type_aware_status(meta: Option<&fallow_types::envelope::TypeAwareMeta>) -> Value {
+    let version = meta
+        .and_then(|m| {
+            serde_json::to_value(m).ok().and_then(|v| {
+                v.get("backend_version")
+                    .or_else(|| v.get("sidecar_version"))
+                    .cloned()
+            })
+        })
+        .unwrap_or(Value::Null);
+    json!({
+        "enabled": meta.is_some(),
+        "version": version,
+    })
+}
+
+fn has_no_source_files_diagnostic(
+    diagnostics: &[fallow_types::workspace::WorkspaceDiagnostic],
+) -> bool {
+    diagnostics.iter().any(|d| {
+        matches!(
+            d.kind,
+            WorkspaceDiagnosticKind::NoSourceFilesAnalyzed { .. }
+        )
+    })
+}
+
 // ---------------------------------------------------------------------------
-// 1. Standalone dead-code / architecture streaming writer
+// Standalone `dead-code` and `architecture` streaming JSON
 // ---------------------------------------------------------------------------
 
-/// Stream a complete v4 `dead-code` or `architecture` JSON report directly to
-/// `writer` without building an intermediate `serde_json::Value` DOM.
+/// Stream a `dead-code` or `architecture` JSON report directly to `writer`.
 ///
 /// # Errors
 ///
-/// Returns a `serde_json::Error` if serialization or writing to `writer` fails.
+/// Returns a `serde_json::Error` if serialization or writing fails.
+#[expect(
+    clippy::too_many_lines,
+    reason = "sequential envelope emission preserves exact wire JSON key order"
+)]
 pub fn write_check_wire_json<W: Write>(
     writer: W,
     input: CheckJsonOutputInput<'_>,
@@ -512,7 +767,14 @@ pub fn write_check_wire_json<W: Write>(
         workspace_diagnostics: input.workspace_diagnostics,
         next_steps: input.next_steps,
     });
-    input.extras.apply_to(&mut output);
+    output.package_baselines = input.extras.package_baselines;
+    output.baseline_deltas = input.extras.baseline_deltas;
+    output.baseline = input.extras.baseline;
+    output.baseline_staleness = input.extras.baseline_staleness;
+    output.finding_id_query = input.extras.finding_id_query;
+    output.regression = input.extras.regression;
+    output.gate_outcomes = input.extras.gate_outcomes;
+    output.request_outcomes = input.extras.request_outcomes;
     if let Some(telemetry) = output
         .meta
         .as_mut()
@@ -523,21 +785,27 @@ pub fn write_check_wire_json<W: Write>(
     }
 
     let harmonized = compute_harmonized_comments(Some(output.results), None);
-    let actions_ctx = CheckActionContext::new(
-        output.results,
-        &prefix,
-        &harmonized.dead_code,
-        input.config_fixable,
-        lean,
-    )?;
+    let lean_shared = if lean {
+        collect_lean_shared_actions(
+            output.results,
+            &prefix,
+            &harmonized.dead_code,
+            input.config_fixable,
+        )?
+    } else {
+        Map::new()
+    };
 
     let counts = count_check_rules(output.results, CheckSlice::All);
     let total_projected: usize = counts.values().sum();
-    let exit_code = exit_code_from_gates(output.gate_outcomes.as_ref());
+    let exit_code = apply_ci_gates_and_exit_code(
+        kind,
+        has_no_source_files_diagnostic(&output.workspace_diagnostics),
+        &mut output.gate_outcomes,
+    );
     let type_aware = type_aware_status(output.meta.as_ref().and_then(|m| m.type_aware.as_ref()));
     let abstain = output.results.unused_load_data_keys_global_abstain;
 
-    // Build summary map matching wire::write_counts + lean zero-filtering.
     let mut summary = serde_json::to_value(&output.summary)?;
     if let Value::Object(map) = &mut summary {
         if lean {
@@ -569,11 +837,12 @@ pub fn write_check_wire_json<W: Write>(
         crate::shared_state::normalize_paths(&mut inventory, &root_str);
         obj.field("shared_state", &inventory)?;
     }
+
     write_check_envelope_tail(
         &mut obj,
         &output,
-        &actions_ctx,
         run_id,
+        &lean_shared,
         abstain,
         exit_code,
         lean,
@@ -581,16 +850,16 @@ pub fn write_check_wire_json<W: Write>(
     )?;
 
     obj.key("findings")?;
-    let mut scratch = RowScratch::new();
-    let findings_depth = obj.child_depth();
-    let mut arr = ArrWriter::open(obj.writer, findings_depth)?;
+    let mut arr = ArrWriter::open(obj.writer, obj.child_depth())?;
     write_check_findings(
         &mut arr,
-        &mut scratch,
         kind,
         output.results,
         CheckSlice::All,
-        &actions_ctx,
+        &prefix,
+        &harmonized.dead_code,
+        input.config_fixable,
+        lean.then_some(&lean_shared),
     )?;
     arr.close()?;
 
@@ -601,22 +870,19 @@ pub fn write_check_wire_json<W: Write>(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "sequential envelope tail helper preserves exact JSON key order"
+    reason = "envelope tail keeps exact wire key order for abstain, meta, and exit_code"
 )]
 fn write_check_envelope_tail<W: Write>(
     obj: &mut ObjWriter<'_, W>,
     output: &crate::CheckOutput<&AnalysisResults>,
-    actions_ctx: &CheckActionContext<'_>,
     run_id: Option<&str>,
+    shared_actions: &Map<String, Value>,
     abstain: bool,
     exit_code: u8,
     lean: bool,
     prefix: &RootPrefix<'_>,
 ) -> Result<(), serde_json::Error> {
     if abstain {
-        // `wire::move_abstention` removes `unused_load_data_keys_global_abstain`
-        // via `Map::remove` (`IndexMap::swap_remove`), moving `exit_code` (the
-        // last key at that moment) into this slot.
         obj.field("exit_code", &exit_code)?;
     }
     if let Some(hidden) = output.results.misplaced_dependencies_hidden {
@@ -625,7 +891,6 @@ fn write_check_envelope_tail<W: Write>(
     if output.results.cascade_hidden != 0 {
         obj.field("cascade_hidden", &output.results.cascade_hidden)?;
     }
-
     macro_rules! opt_rel {
         ($($field:ident),+) => {
             $(if let Some(value) = &output.$field {
@@ -653,7 +918,7 @@ fn write_check_envelope_tail<W: Write>(
 
     let meta_before_diags = output.meta.is_some();
     let meta_after_next_steps =
-        !meta_before_diags && (run_id.is_some() || !actions_ctx.shared.is_empty());
+        !meta_before_diags && (run_id.is_some() || !shared_actions.is_empty());
     let meta_after_exit = !meta_before_diags && !meta_after_next_steps && abstain;
 
     if meta_before_diags {
@@ -661,7 +926,7 @@ fn write_check_envelope_tail<W: Write>(
             obj,
             output.meta.as_ref(),
             run_id,
-            &actions_ctx.shared,
+            shared_actions,
             abstain,
             prefix,
         )?;
@@ -684,7 +949,7 @@ fn write_check_envelope_tail<W: Write>(
         obj.field("next_steps", &relative(&output.next_steps, prefix))?;
     }
     if meta_after_next_steps {
-        write_check_meta_field(obj, None, run_id, &actions_ctx.shared, abstain, prefix)?;
+        write_check_meta_field(obj, None, run_id, shared_actions, abstain, prefix)?;
     }
     if !abstain {
         obj.field("exit_code", &exit_code)?;
@@ -733,162 +998,90 @@ fn write_check_meta_field<W: Write>(
 }
 
 // ---------------------------------------------------------------------------
-// 2. Duplication section / standalone streaming helpers
+// Combined (`bare`) streaming JSON
 // ---------------------------------------------------------------------------
 
-fn count_duplication_rules<M: CloneMetadata>(payload: &DuplicationReportPayload<M>) -> Counts {
-    let mut counts = Counts::new();
-    add_count(&mut counts, "code-duplication", payload.clone_groups.len());
-    add_count(
-        &mut counts,
-        "invalid-suppression-marker",
-        payload.range_marker_problems.len(),
-    );
-    let mut missing = 0;
-    let mut stale = 0;
-    for row in &payload.stale_suppressions {
-        if row.missing_reason {
-            missing += 1;
-        } else {
-            stale += 1;
-        }
-    }
-    add_count(&mut counts, "missing-suppression-reason", missing);
-    add_count(&mut counts, "stale-suppression", stale);
-    counts
-}
-
-fn write_duplication_findings<M: CloneMetadata, W: Write>(
-    arr: &mut ArrWriter<'_, W>,
-    scratch: &mut RowScratch,
-    payload: &DuplicationReportPayload<M>,
-    prefix: &RootPrefix<'_>,
-) -> Result<(), serde_json::Error> {
-    for group in &payload.clone_groups {
-        let d = arr.before_item()?;
-        write_wire_row(
-            arr.writer,
-            scratch,
-            "duplication",
-            "clone_groups",
-            "code-duplication",
-            group,
-            prefix,
-            None,
-            d,
-        )?;
-    }
-    for problem in &payload.range_marker_problems {
-        let d = arr.before_item()?;
-        write_wire_row(
-            arr.writer,
-            scratch,
-            "duplication",
-            "range_marker_problems",
-            "invalid-suppression-marker",
-            problem,
-            prefix,
-            None,
-            d,
-        )?;
-    }
-    for stale in &payload.stale_suppressions {
-        let d = arr.before_item()?;
-        write_wire_row(
-            arr.writer,
-            scratch,
-            "duplication",
-            "stale_suppressions",
-            "stale-suppression",
-            stale,
-            prefix,
-            None,
-            d,
-        )?;
-    }
-    Ok(())
-}
-
-/// Stream a standalone v4 `duplication` JSON report directly to `writer`.
+/// Stream a bare `fallow --format json` combined report directly to `writer`.
 ///
 /// # Errors
 ///
-/// Returns a `serde_json::Error` if serialization or writing to `writer` fails.
+/// Returns a `serde_json::Error` if serialization or writing fails.
 #[expect(
     clippy::too_many_lines,
-    reason = "sequential envelope field emission preserves exact JSON key order"
+    reason = "sequential combined envelope emission preserves exact wire JSON key order"
 )]
-pub fn write_duplication_wire_json<M: CloneMetadata, W: Write>(
+pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
     writer: W,
-    input: DuplicationJsonOutputInput<'_>,
-    mut payload: DuplicationReportPayload<M>,
+    mut input: CombinedJsonOutputInput<'_, M>,
+    duplication_report: Option<&DuplicationReport>,
+    duplication_baseline: Option<&BaselineStaleness>,
     pretty: bool,
 ) -> Result<(), serde_json::Error> {
-    if !input.include_fragments {
-        payload.strip_fragments();
-    }
     let root_str = format!("{}/", input.root.display());
     let prefix = RootPrefix::new(&root_str);
-    let counts = count_duplication_rules(&payload);
-    let total_projected: usize = counts.values().sum();
-    let exit_code = exit_code_from_gates(input.gate_outcomes.as_ref());
 
-    let mut meta = input.meta;
-    let mut run_id = input.telemetry_analysis_run_id;
-    if let Some(telemetry) = meta.as_mut().and_then(|m| m.telemetry.as_mut())
-        && let Some(id) = run_id.take()
+    let harmonized =
+        compute_harmonized_comments(input.check.as_ref().map(|c| c.results), input.health);
+
+    let mut total_counts = Counts::new();
+    let check_counts = input
+        .check
+        .as_ref()
+        .map(|c| count_check_rules(c.results, CheckSlice::DeadCodeOnly));
+    let arch_counts = input
+        .check
+        .as_ref()
+        .map(|c| count_check_rules(c.results, CheckSlice::ArchitectureOnly));
+    let dup_counts = duplication_report
+        .map(count_duplication_rules)
+        .or_else(|| input.duplication.map(count_duplication_payload_rules));
+    let health_counts = input.health.map(count_health_rules);
+
+    for section in [
+        check_counts.as_ref(),
+        arch_counts.as_ref(),
+        dup_counts.as_ref(),
+        health_counts.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
     {
-        telemetry.analysis_run_id = Some(id.to_owned());
+        merge_counts(&mut total_counts, section);
     }
-    let type_aware = type_aware_status(meta.as_ref().and_then(|m| m.type_aware.as_ref()));
 
+    let exit_code = apply_ci_gates_and_exit_code(
+        "combined",
+        has_no_source_files_diagnostic(&input.workspace_diagnostics),
+        &mut input.gate_outcomes,
+    );
+    let type_aware = type_aware_status(
+        input
+            .type_aware
+            .as_ref()
+            .or(input.health_type_aware.as_ref()),
+    );
+
+    let combined_meta = build_combined_wire_meta(&input, duplication_report.is_some());
     let root_depth = pretty.then_some(0);
     let mut buffered = BufWriter::with_capacity(64 * 1024, writer);
     let mut obj = ObjWriter::open(&mut buffered, root_depth)?;
-    obj.field("kind", "duplication")?;
+
+    obj.field("kind", "combined")?;
     obj.field("protocol_version", &REPORT_PROTOCOL_VERSION)?;
     obj.field("schema_version", &1_u32)?;
     obj.field(
         "version",
-        &relative(&ToolVersion(env!("CARGO_PKG_VERSION").to_owned()), &prefix),
+        &ToolVersion(env!("CARGO_PKG_VERSION").to_owned()),
     )?;
     obj.field(
         "elapsed_ms",
         &ElapsedMs(u64::try_from(input.elapsed.as_millis()).unwrap_or(u64::MAX)),
     )?;
-    obj.field(
-        "near_clone_groups",
-        &relative(&payload.near_clone_groups, &prefix),
-    )?;
-    obj.field(
-        "clone_families",
-        &relative(&payload.clone_families, &prefix),
-    )?;
-    if !payload.mirrored_directories.is_empty() {
-        obj.field(
-            "mirrored_directories",
-            &relative(&payload.mirrored_directories, &prefix),
-        )?;
+    if let Some(v) = &input.gate_outcomes {
+        obj.field("gate_outcomes", &relative(v, &prefix))?;
     }
-    obj.field("stats", &relative(&payload.stats, &prefix))?;
-    if !payload.clone_regions.is_empty() {
-        obj.field("clone_regions", &relative(&payload.clone_regions, &prefix))?;
-    }
-    obj.field("clone_groups_shown", &input.report.clone_groups_shown())?;
-    obj.field("clone_groups_omitted", &input.report.clone_groups_omitted())?;
-    obj.field("clone_families_shown", &input.report.clone_families_shown())?;
-    obj.field(
-        "clone_families_omitted",
-        &input.report.clone_families_omitted(),
-    )?;
-    if let Some(staleness) = &input.baseline_staleness {
-        obj.field("baseline_staleness", &relative(staleness, &prefix))?;
-    }
-    if let Some(gates) = &input.gate_outcomes {
-        obj.field("gate_outcomes", &relative(gates, &prefix))?;
-    }
-    if let Some(requests) = &input.request_outcomes {
-        obj.field("request_outcomes", requests)?;
+    if let Some(v) = &input.request_outcomes {
+        obj.field("request_outcomes", v)?;
     }
     if !input.package_baselines.is_empty() {
         obj.field(
@@ -896,8 +1089,33 @@ pub fn write_duplication_wire_json<M: CloneMetadata, W: Write>(
             &relative(&input.package_baselines, &prefix),
         )?;
     }
-    if meta.is_some() {
-        write_check_meta_field(&mut obj, meta.as_ref(), run_id, &Map::new(), false, &prefix)?;
+    if let Some(meta) = &combined_meta.before_sections {
+        obj.field("_meta", meta)?;
+    }
+
+    if let Some(report) = duplication_report {
+        write_combined_duplication_from_report::<M, _>(
+            &mut obj,
+            report,
+            &prefix,
+            dup_counts.as_ref().unwrap_or(&Counts::new()),
+        )?;
+    } else if let Some(payload) = input.duplication {
+        write_combined_duplication_from_payload(
+            &mut obj,
+            payload,
+            &prefix,
+            dup_counts.as_ref().unwrap_or(&Counts::new()),
+        )?;
+    }
+    if let Some(health) = input.health {
+        write_combined_health_section(
+            &mut obj,
+            health,
+            &prefix,
+            &harmonized,
+            health_counts.as_ref().unwrap_or(&Counts::new()),
+        )?;
     }
     if !input.workspace_diagnostics.is_empty() {
         obj.field(
@@ -908,163 +1126,510 @@ pub fn write_duplication_wire_json<M: CloneMetadata, W: Write>(
     if !input.next_steps.is_empty() {
         obj.field("next_steps", &relative(&input.next_steps, &prefix))?;
     }
-    if meta.is_none() && run_id.is_some() {
-        write_check_meta_field(&mut obj, None, run_id, &Map::new(), false, &prefix)?;
+    if !input.skipped.is_empty() {
+        obj.field("skipped", &relative(&input.skipped, &prefix))?;
+    }
+    if let Some(meta) = &combined_meta.after_skipped {
+        obj.field("_meta", meta)?;
     }
     obj.field("exit_code", &exit_code)?;
-    obj.key("findings")?;
-    let mut scratch = RowScratch::new();
-    let findings_depth = obj.child_depth();
-    let mut arr = ArrWriter::open(obj.writer, findings_depth)?;
-    write_duplication_findings(&mut arr, &mut scratch, &payload, &prefix)?;
-    arr.close()?;
+
+    let check_baseline = input
+        .check
+        .as_ref()
+        .and_then(|c| c.extras.baseline_staleness.as_ref());
+    if let Some(section) = &input.check {
+        write_combined_check_section(
+            &mut obj,
+            section,
+            &prefix,
+            &harmonized,
+            check_counts.as_ref().unwrap_or(&Counts::new()),
+            &root_str,
+        )?;
+        write_combined_architecture_section(
+            &mut obj,
+            section,
+            &prefix,
+            &harmonized,
+            arch_counts.as_ref().unwrap_or(&Counts::new()),
+        )?;
+    }
+
+    let health_baseline = input
+        .health
+        .and_then(|h| h.summary.baseline_staleness.as_ref());
+    if check_baseline.is_some() || duplication_baseline.is_some() || health_baseline.is_some() {
+        obj.key("baseline_staleness")?;
+        let mut bs = ObjWriter::open(obj.writer, obj.child_depth())?;
+        if let Some(b) = check_baseline {
+            bs.field("dead_code", &relative(b, &prefix))?;
+        }
+        if let Some(b) = duplication_baseline {
+            bs.field("duplication", &relative(b, &prefix))?;
+        }
+        if let Some(b) = health_baseline {
+            bs.field("health", &relative(b, &prefix))?;
+        }
+        bs.close()?;
+    }
+
+    let total_findings: usize = total_counts.values().sum();
     obj.field(
         "summary",
-        &WireSummary {
-            by_rule: &counts,
-            total_findings: total_projected,
-        },
+        &json!({ "by_rule": total_counts, "total_findings": total_findings }),
     )?;
     obj.field("type_aware", &type_aware)?;
     obj.close()?;
     buffered.flush().map_err(serde_json::Error::io)
 }
 
-// ---------------------------------------------------------------------------
-// 3. Health section streaming helpers (used by combined)
-// ---------------------------------------------------------------------------
-
-fn health_exceeded_rule(exceeded: ExceededThreshold) -> &'static str {
-    match exceeded {
-        ExceededThreshold::Cyclomatic | ExceededThreshold::Both => "high-cyclomatic-complexity",
-        ExceededThreshold::Cognitive => "high-cognitive-complexity",
-        ExceededThreshold::Crap
-        | ExceededThreshold::CyclomaticCrap
-        | ExceededThreshold::CognitiveCrap
-        | ExceededThreshold::All => "high-crap-score",
-        ExceededThreshold::FileLines => "long-file",
-    }
-}
-
-fn count_health_rules(report: &HealthReport) -> Counts {
-    let mut counts = Counts::new();
-    for finding in &report.findings {
-        add_count(
-            &mut counts,
-            health_exceeded_rule(finding.violation.exceeded),
-            1,
-        );
-    }
-    add_count(
-        &mut counts,
-        "invalid-threshold-override",
-        report.threshold_findings.len(),
-    );
-    for finding in &report.styling_findings {
-        let code = finding.code.as_str();
-        let rule = if code.starts_with("css-")
-            && let Some(r) = Rule::from_code(code)
-        {
-            r.descriptor().code
-        } else {
-            "styling"
-        };
-        add_count(&mut counts, rule, 1);
-    }
-    add_count(
-        &mut counts,
-        "prop-drilling",
-        report.prop_drilling_chains.len(),
-    );
-    if let Some(gaps) = &report.coverage_gaps {
-        add_count(&mut counts, "untested-file", gaps.files.len());
-        add_count(&mut counts, "untested-export", gaps.exports.len());
-    }
-    counts
-}
-
-fn health_actions_override(
-    actions: &[HealthFindingAction],
-    comment: Option<&String>,
+fn write_combined_check_section<W: Write>(
+    obj: &mut ObjWriter<'_, W>,
+    section: &crate::combined_output::CombinedCheckJsonSection<'_>,
     prefix: &RootPrefix<'_>,
-) -> Result<Option<Value>, serde_json::Error> {
-    let Some(comment) = comment else {
-        return Ok(None);
-    };
-    let mut values = serde_json::to_value(relative(actions, prefix))?;
-    if let Value::Array(items) = &mut values {
-        for (value, action) in items.iter_mut().zip(actions) {
-            if matches!(action.kind, HealthFindingActionType::SuppressLine) {
-                value["comment"] = serde_json::to_value(relative(comment, prefix))?;
-            }
-        }
-    }
-    Ok(Some(values))
-}
-
-fn finding_actions_override(
-    actions: &[FindingAction],
-    comment: Option<&String>,
-    prefix: &RootPrefix<'_>,
-) -> Result<Option<Value>, serde_json::Error> {
-    let Some(comment) = comment else {
-        return Ok(None);
-    };
-    let mut values = serde_json::to_value(relative(actions, prefix))?;
-    if let Value::Array(items) = &mut values {
-        for (value, action) in items.iter_mut().zip(actions) {
-            if matches!(action, FindingAction::SuppressLine(_)) {
-                value["comment"] = serde_json::to_value(relative(comment, prefix))?;
-            }
-        }
-    }
-    Ok(Some(values))
-}
-
-struct HealthSectionCtx<'a> {
-    report: &'a HealthReport,
-    harmonized: &'a HarmonizedComments,
-    prefix: &'a RootPrefix<'a>,
-    counts: &'a Counts,
-    section_depth: Option<usize>,
-}
-
-fn write_health_section<W: Write>(
-    writer: &mut W,
-    scratch: &mut RowScratch,
-    ctx: &HealthSectionCtx<'_>,
+    harmonized: &HarmonizedComments,
+    counts: &Counts,
+    root_str: &str,
 ) -> Result<(), serde_json::Error> {
-    let report = ctx.report;
-    let prefix = ctx.prefix;
-    let total_projected: usize = ctx.counts.values().sum();
-    let mut summary = serde_json::to_value(relative(&report.summary, prefix))?;
+    let arch_total: usize = count_check_rules(section.results, CheckSlice::ArchitectureOnly)
+        .values()
+        .sum();
+    let check_total = section.results.total_findings().saturating_sub(arch_total);
+    let output = check_envelope(CheckOutputInput {
+        schema_version: CheckEnvelope::DeadCode.schema_version(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        results: section.results,
+        elapsed: section.elapsed,
+        config_fixable: section.config_fixable,
+        meta: None,
+        workspace_diagnostics: Vec::new(),
+        next_steps: Vec::new(),
+    });
+    let mut summary = serde_json::to_value(&output.summary)?;
     if let Value::Object(map) = &mut summary {
-        // baseline_staleness is hoisted to root by wire::project_sections.
-        map.remove("baseline_staleness");
-        map.insert("by_rule".into(), serde_json::to_value(ctx.counts)?);
-        map.insert("total_findings".into(), json!(total_projected));
+        for &key in ARCHITECTURE_RESULT_KEYS {
+            map.shift_remove(key);
+        }
+        map.insert("total_findings".into(), json!(check_total));
+        map.insert("by_rule".into(), serde_json::to_value(counts)?);
     }
 
-    let mut sec = ObjWriter::open(writer, ctx.section_depth)?;
+    obj.key("dead_code")?;
+    let mut sec = ObjWriter::open(obj.writer, obj.child_depth())?;
     sec.field("schema_version", &1_u32)?;
+    sec.field("version", &relative(&output.version, prefix))?;
+    sec.field("elapsed_ms", &output.elapsed_ms)?;
+    sec.field("total_findings", &check_total)?;
+    if let Some(entries) = &output.entry_points {
+        sec.field("entry_points", entries)?;
+    }
     sec.field("summary", &summary)?;
-    write_health_metadata_fields(&mut sec, report, prefix)?;
-
+    if let Some(shared) = &section.results.shared_state {
+        let mut inventory = serde_json::to_value(shared)?;
+        crate::shared_state::normalize_paths(&mut inventory, root_str);
+        sec.field("shared_state", &inventory)?;
+    }
+    if let Some(hidden) = section.results.misplaced_dependencies_hidden {
+        sec.field("misplaced_dependencies_hidden", &hidden)?;
+    }
+    if section.results.cascade_hidden > 0 {
+        sec.field("cascade_hidden", &section.results.cascade_hidden)?;
+    }
+    if let Some(v) = &section.extras.baseline_deltas {
+        sec.field("baseline_deltas", &relative(v, prefix))?;
+    }
+    if let Some(v) = &section.extras.baseline {
+        sec.field("baseline", &relative(v, prefix))?;
+    }
+    if let Some(v) = &section.extras.finding_id_query {
+        sec.field("finding_id_query", &relative(v, prefix))?;
+    }
+    if let Some(v) = &section.extras.regression {
+        sec.field("regression", &relative(v, prefix))?;
+    }
+    if let Some(v) = &section.extras.gate_outcomes {
+        sec.field("gate_outcomes", &relative(v, prefix))?;
+    }
+    if let Some(v) = &section.extras.request_outcomes {
+        sec.field("request_outcomes", v)?;
+    }
+    if !section.extras.package_baselines.is_empty() {
+        sec.field(
+            "package_baselines",
+            &relative(&section.extras.package_baselines, prefix),
+        )?;
+    }
+    if section.results.unused_load_data_keys_global_abstain {
+        sec.field(
+            "_meta",
+            &json!({"unused_load_data_keys_global_abstain": true}),
+        )?;
+    }
     sec.key("findings")?;
-    let findings_depth = sec.child_depth();
-    let mut arr = ArrWriter::open(sec.writer, findings_depth)?;
-    write_health_findings(&mut arr, scratch, report, ctx.harmonized, prefix)?;
+    let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    write_check_findings(
+        &mut arr,
+        "dead-code",
+        section.results,
+        CheckSlice::DeadCodeOnly,
+        prefix,
+        &harmonized.dead_code,
+        section.config_fixable,
+        None,
+    )?;
     arr.close()?;
     sec.close()
 }
 
-fn write_health_metadata_fields<W: Write>(
-    sec: &mut ObjWriter<'_, W>,
+fn write_combined_architecture_section<W: Write>(
+    obj: &mut ObjWriter<'_, W>,
+    section: &crate::combined_output::CombinedCheckJsonSection<'_>,
+    prefix: &RootPrefix<'_>,
+    harmonized: &HarmonizedComments,
+    counts: &Counts,
+) -> Result<(), serde_json::Error> {
+    let arch_total: usize = counts.values().sum();
+    let output = check_envelope(CheckOutputInput {
+        schema_version: CheckEnvelope::Architecture.schema_version(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        results: section.results,
+        elapsed: section.elapsed,
+        config_fixable: section.config_fixable,
+        meta: None,
+        workspace_diagnostics: Vec::new(),
+        next_steps: Vec::new(),
+    });
+    let full_summary = serde_json::to_value(&output.summary)?;
+    let mut summary = Map::new();
+    if let Value::Object(map) = full_summary {
+        for &key in ARCHITECTURE_RESULT_KEYS {
+            if let Some(v) = map.get(key) {
+                summary.insert(key.to_owned(), v.clone());
+            }
+        }
+    }
+    summary.insert("total_findings".into(), json!(arch_total));
+    summary.insert("by_rule".into(), serde_json::to_value(counts)?);
+
+    obj.key("architecture")?;
+    let mut sec = ObjWriter::open(obj.writer, obj.child_depth())?;
+    sec.field("schema_version", &1_u32)?;
+    sec.field("total_findings", &arch_total)?;
+    sec.field("summary", &Value::Object(summary))?;
+    sec.key("findings")?;
+    let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    write_check_findings(
+        &mut arr,
+        "architecture",
+        section.results,
+        CheckSlice::ArchitectureOnly,
+        prefix,
+        &harmonized.dead_code,
+        section.config_fixable,
+        None,
+    )?;
+    arr.close()?;
+    sec.close()
+}
+
+fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
+    obj: &mut ObjWriter<'_, W>,
+    report: &DuplicationReport,
+    prefix: &RootPrefix<'_>,
+    counts: &Counts,
+) -> Result<(), serde_json::Error> {
+    let (fp_set, ordered) = M::fingerprints(&report.clone_groups);
+    let (_, near_ordered) = M::fingerprints(&report.near_clone_groups);
+    let group_index = crate::duplication_output::index_clone_groups(&report.clone_groups);
+    let total_findings: usize = counts.values().sum();
+
+    obj.key("duplication")?;
+    let mut sec = ObjWriter::open(obj.writer, obj.child_depth())?;
+    sec.field("schema_version", &1_u32)?;
+
+    sec.key("near_clone_groups")?;
+    let mut near_arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    for (group, fp) in report.near_clone_groups.iter().zip(near_ordered) {
+        let finding = CloneGroupFinding::<M>::with_fingerprint(group.clone(), fp);
+        near_arr.item(&relative(&finding, prefix))?;
+    }
+    near_arr.close()?;
+
+    sec.key("clone_families")?;
+    let mut fam_arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    for family in &report.clone_families {
+        let finding = crate::duplication_output::build_clone_family_finding_for_stream::<M>(
+            family,
+            &report.clone_groups,
+            &ordered,
+            &group_index,
+            &fp_set,
+        );
+        fam_arr.item(&relative(&finding, prefix))?;
+    }
+    fam_arr.close()?;
+
+    if !report.mirrored_directories.is_empty() {
+        sec.field(
+            "mirrored_directories",
+            &relative(&report.mirrored_directories, prefix),
+        )?;
+    }
+    sec.field("stats", &relative(&report.stats, prefix))?;
+
+    sec.key("findings")?;
+    let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    let mut dummy_counts = Counts::new();
+    for (group, fp) in report.clone_groups.iter().zip(ordered) {
+        let finding = CloneGroupFinding::<M>::with_fingerprint(group.clone(), fp);
+        emit_projected_item(
+            &mut arr,
+            "duplication",
+            "clone_groups",
+            "code-duplication",
+            &finding,
+            prefix,
+            None,
+            false,
+            None,
+            &mut dummy_counts,
+        )?;
+    }
+    for problem in &report.range_marker_problems {
+        emit_projected_item(
+            &mut arr,
+            "duplication",
+            "range_marker_problems",
+            "invalid-suppression-marker",
+            problem,
+            prefix,
+            None,
+            false,
+            None,
+            &mut dummy_counts,
+        )?;
+    }
+    for supp in &report.stale_suppressions {
+        emit_projected_item(
+            &mut arr,
+            "duplication",
+            "stale_suppressions",
+            "stale-suppression",
+            supp,
+            prefix,
+            None,
+            false,
+            None,
+            &mut dummy_counts,
+        )?;
+    }
+    arr.close()?;
+    sec.field(
+        "summary",
+        &json!({ "by_rule": counts, "total_findings": total_findings }),
+    )?;
+    sec.close()
+}
+
+fn write_combined_duplication_from_payload<M: CloneMetadata, W: Write>(
+    obj: &mut ObjWriter<'_, W>,
+    payload: &DuplicationReportPayload<M>,
+    prefix: &RootPrefix<'_>,
+    counts: &Counts,
+) -> Result<(), serde_json::Error> {
+    let total_findings: usize = counts.values().sum();
+    obj.key("duplication")?;
+    let mut sec = ObjWriter::open(obj.writer, obj.child_depth())?;
+    sec.field("schema_version", &1_u32)?;
+    sec.field(
+        "near_clone_groups",
+        &relative(&payload.near_clone_groups, prefix),
+    )?;
+    sec.field("clone_families", &relative(&payload.clone_families, prefix))?;
+    if !payload.mirrored_directories.is_empty() {
+        sec.field(
+            "mirrored_directories",
+            &relative(&payload.mirrored_directories, prefix),
+        )?;
+    }
+    sec.field("stats", &relative(&payload.stats, prefix))?;
+    if !payload.clone_regions.is_empty() {
+        sec.field("clone_regions", &relative(&payload.clone_regions, prefix))?;
+    }
+    sec.key("findings")?;
+    let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    let mut dummy_counts = Counts::new();
+    for group in &payload.clone_groups {
+        emit_projected_item(
+            &mut arr,
+            "duplication",
+            "clone_groups",
+            "code-duplication",
+            group,
+            prefix,
+            None,
+            false,
+            None,
+            &mut dummy_counts,
+        )?;
+    }
+    for problem in &payload.range_marker_problems {
+        emit_projected_item(
+            &mut arr,
+            "duplication",
+            "range_marker_problems",
+            "invalid-suppression-marker",
+            problem,
+            prefix,
+            None,
+            false,
+            None,
+            &mut dummy_counts,
+        )?;
+    }
+    for supp in &payload.stale_suppressions {
+        emit_projected_item(
+            &mut arr,
+            "duplication",
+            "stale_suppressions",
+            "stale-suppression",
+            supp,
+            prefix,
+            None,
+            false,
+            None,
+            &mut dummy_counts,
+        )?;
+    }
+    arr.close()?;
+    sec.field(
+        "summary",
+        &json!({ "by_rule": counts, "total_findings": total_findings }),
+    )?;
+    sec.close()
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "sequential health section emission preserves exact wire JSON key order"
+)]
+fn write_combined_health_section<W: Write>(
+    obj: &mut ObjWriter<'_, W>,
     report: &HealthReport,
     prefix: &RootPrefix<'_>,
+    harmonized: &HarmonizedComments,
+    counts: &Counts,
 ) -> Result<(), serde_json::Error> {
-    write_health_score_and_gap_fields(sec, report, prefix)?;
-    write_health_runtime_and_style_fields(sec, report, prefix)
+    let mut summary = serde_json::to_value(relative(&report.summary, prefix))?;
+    let total_findings: usize = counts.values().sum();
+    if let Value::Object(map) = &mut summary {
+        map.remove("baseline_staleness");
+        map.insert("by_rule".into(), serde_json::to_value(counts)?);
+        map.insert("total_findings".into(), json!(total_findings));
+    }
+
+    obj.key("health")?;
+    let mut sec = ObjWriter::open(obj.writer, obj.child_depth())?;
+    sec.field("schema_version", &1_u32)?;
+    sec.field("summary", &summary)?;
+    write_health_score_and_gap_fields(&mut sec, report, prefix)?;
+    write_health_runtime_and_style_fields(&mut sec, report, prefix)?;
+
+    sec.key("findings")?;
+    let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    let mut dummy_counts = Counts::new();
+    for (idx, item) in report.findings.iter().enumerate() {
+        emit_projected_item(
+            &mut arr,
+            "health",
+            "findings",
+            "complexity",
+            item,
+            prefix,
+            harmonized.health_findings.get(&idx).map(String::as_str),
+            false,
+            None,
+            &mut dummy_counts,
+        )?;
+    }
+    for item in &report.threshold_findings {
+        emit_projected_item(
+            &mut arr,
+            "health",
+            "threshold_findings",
+            "invalid-threshold-override",
+            item,
+            prefix,
+            None,
+            false,
+            None,
+            &mut dummy_counts,
+        )?;
+    }
+    for item in &report.styling_findings {
+        emit_projected_item(
+            &mut arr,
+            "health",
+            "styling_findings",
+            "styling",
+            item,
+            prefix,
+            None,
+            false,
+            None,
+            &mut dummy_counts,
+        )?;
+    }
+    for (idx, item) in report.prop_drilling_chains.iter().enumerate() {
+        emit_projected_item(
+            &mut arr,
+            "health",
+            "prop_drilling_chains",
+            "prop-drilling",
+            item,
+            prefix,
+            harmonized
+                .health_prop_drilling
+                .get(&idx)
+                .map(String::as_str),
+            false,
+            None,
+            &mut dummy_counts,
+        )?;
+    }
+    if let Some(gaps) = &report.coverage_gaps {
+        for item in &gaps.files {
+            emit_projected_item(
+                &mut arr,
+                "health",
+                "files",
+                "untested-file",
+                item,
+                prefix,
+                None,
+                false,
+                None,
+                &mut dummy_counts,
+            )?;
+        }
+        for item in &gaps.exports {
+            emit_projected_item(
+                &mut arr,
+                "health",
+                "exports",
+                "untested-export",
+                item,
+                prefix,
+                None,
+                false,
+                None,
+                &mut dummy_counts,
+            )?;
+        }
+    }
+    arr.close()?;
+    sec.close()
 }
 
 fn write_health_score_and_gap_fields<W: Write>(
@@ -1169,503 +1734,6 @@ fn write_health_runtime_and_style_fields<W: Write>(
     Ok(())
 }
 
-fn write_health_findings<W: Write>(
-    arr: &mut ArrWriter<'_, W>,
-    scratch: &mut RowScratch,
-    report: &HealthReport,
-    harmonized: &HarmonizedComments,
-    prefix: &RootPrefix<'_>,
-) -> Result<(), serde_json::Error> {
-    for (index, finding) in report.findings.iter().enumerate() {
-        let d = arr.before_item()?;
-        let ov = health_actions_override(
-            &finding.actions,
-            harmonized.health_findings.get(&index),
-            prefix,
-        )?;
-        write_wire_row(
-            arr.writer,
-            scratch,
-            "health",
-            "findings",
-            "complexity",
-            finding,
-            prefix,
-            ov.as_ref(),
-            d,
-        )?;
-    }
-    for finding in &report.threshold_findings {
-        let d = arr.before_item()?;
-        write_wire_row(
-            arr.writer,
-            scratch,
-            "health",
-            "threshold_findings",
-            "invalid-threshold-override",
-            finding,
-            prefix,
-            None,
-            d,
-        )?;
-    }
-    for finding in &report.styling_findings {
-        let d = arr.before_item()?;
-        write_wire_row(
-            arr.writer,
-            scratch,
-            "health",
-            "styling_findings",
-            "styling",
-            finding,
-            prefix,
-            None,
-            d,
-        )?;
-    }
-    for (index, finding) in report.prop_drilling_chains.iter().enumerate() {
-        let d = arr.before_item()?;
-        let ov = finding_actions_override(
-            &finding.actions,
-            harmonized.health_prop_drilling.get(&index),
-            prefix,
-        )?;
-        write_wire_row(
-            arr.writer,
-            scratch,
-            "health",
-            "prop_drilling_chains",
-            "prop-drilling",
-            finding,
-            prefix,
-            ov.as_ref(),
-            d,
-        )?;
-    }
-    if let Some(gaps) = &report.coverage_gaps {
-        for file in &gaps.files {
-            let d = arr.before_item()?;
-            write_wire_row(
-                arr.writer,
-                scratch,
-                "health",
-                "files",
-                "untested-file",
-                file,
-                prefix,
-                None,
-                d,
-            )?;
-        }
-        for export in &gaps.exports {
-            let d = arr.before_item()?;
-            write_wire_row(
-                arr.writer,
-                scratch,
-                "health",
-                "exports",
-                "untested-export",
-                export,
-                prefix,
-                None,
-                d,
-            )?;
-        }
-    }
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// 4. Combined (bare `fallow`) streaming writer
-// ---------------------------------------------------------------------------
-
-/// Stream a complete v4 `combined` (bare `fallow`) JSON report directly to
-/// `writer` without cloning `AnalysisResults` / `HealthReport` or building
-/// intermediate `serde_json::Value` DOM trees.
-///
-/// # Errors
-///
-/// Returns a `serde_json::Error` if serialization or writing to `writer` fails.
-#[expect(
-    clippy::too_many_lines,
-    reason = "sequential combined envelope emission preserves exact JSON key order"
-)]
-pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
-    writer: W,
-    input: CombinedJsonOutputInput<'_, M>,
-    duplication_baseline_staleness: Option<&BaselineStaleness>,
-    pretty: bool,
-) -> Result<(), serde_json::Error> {
-    let root_str = format!("{}/", input.root.display());
-    let root_prefix = RootPrefix::new(&root_str);
-
-    // Compute harmonized suppress-line comments on borrowed slices (no clone!).
-    let harmonized =
-        compute_harmonized_comments(input.check.as_ref().map(|c| c.results), input.health);
-
-    // Precompute rule counts for each section and combined totals.
-    let mut totals = Counts::new();
-    let dead_code_counts = input.check.as_ref().map(|c| {
-        let counts = count_check_rules(c.results, CheckSlice::DeadCodeOnly);
-        merge_counts(&mut totals, &counts);
-        counts
-    });
-    let arch_counts = input.check.as_ref().map(|c| {
-        let counts = count_check_rules(c.results, CheckSlice::ArchitectureOnly);
-        merge_counts(&mut totals, &counts);
-        counts
-    });
-    let dup_counts = input.duplication.map(|d| {
-        let counts = count_duplication_rules(d);
-        merge_counts(&mut totals, &counts);
-        counts
-    });
-    let health_counts = input.health.map(|h| {
-        let counts = count_health_rules(h);
-        merge_counts(&mut totals, &counts);
-        counts
-    });
-
-    // Build combined `_meta` (small metadata struct, never holds findings).
-    let combined_meta = build_combined_wire_meta(&input);
-    let semantic_meta = input
-        .type_aware
-        .as_ref()
-        .or(input.health_type_aware.as_ref());
-    let type_aware = type_aware_status(semantic_meta);
-    let exit_code = exit_code_from_gates(input.gate_outcomes.as_ref());
-
-    let root_depth = pretty.then_some(0);
-    let mut buffered = BufWriter::with_capacity(64 * 1024, writer);
-    let mut obj = ObjWriter::open(&mut buffered, root_depth)?;
-    let mut scratch = RowScratch::new();
-
-    obj.field("kind", "combined")?;
-    obj.field("protocol_version", &REPORT_PROTOCOL_VERSION)?;
-    obj.field("schema_version", &1_u32)?;
-    obj.field("version", env!("CARGO_PKG_VERSION"))?;
-    obj.field(
-        "elapsed_ms",
-        &ElapsedMs(u64::try_from(input.elapsed.as_millis()).unwrap_or(u64::MAX)),
-    )?;
-    if let Some(gates) = &input.gate_outcomes {
-        obj.field("gate_outcomes", gates)?;
-    }
-    if let Some(requests) = &input.request_outcomes {
-        obj.field("request_outcomes", requests)?;
-    }
-    if !input.package_baselines.is_empty() {
-        obj.field("package_baselines", &input.package_baselines)?;
-    }
-    if let Some(meta) = &combined_meta.before_sections {
-        obj.field("_meta", meta)?;
-    }
-
-    // Duplication section (stays in its CombinedOutput position before health).
-    if let (Some(payload), Some(counts)) = (input.duplication, dup_counts.as_ref()) {
-        obj.key("duplication")?;
-        let sec_depth = obj.child_depth();
-        write_combined_duplication_section(
-            obj.writer,
-            &mut scratch,
-            payload,
-            &root_prefix,
-            counts,
-            sec_depth,
-        )?;
-    }
-
-    // Health section (stays in its CombinedOutput position before workspace_diagnostics).
-    if let (Some(report), Some(counts)) = (input.health, health_counts.as_ref()) {
-        obj.key("health")?;
-        let sec_depth = obj.child_depth();
-        write_health_section(
-            obj.writer,
-            &mut scratch,
-            &HealthSectionCtx {
-                report,
-                harmonized: &harmonized,
-                prefix: &root_prefix,
-                counts,
-                section_depth: sec_depth,
-            },
-        )?;
-    }
-
-    if !input.workspace_diagnostics.is_empty() {
-        obj.field(
-            "workspace_diagnostics",
-            &relative(&input.workspace_diagnostics, &root_prefix),
-        )?;
-    }
-    if !input.next_steps.is_empty() {
-        obj.field("next_steps", &input.next_steps)?;
-    }
-    if !input.skipped.is_empty() {
-        obj.field("skipped", &input.skipped)?;
-    }
-    if let Some(meta) = &combined_meta.after_skipped {
-        obj.field("_meta", meta)?;
-    }
-
-    obj.field("exit_code", &exit_code)?;
-
-    // `dead_code` (renamed from `check` by wire::project_sections -> moves after exit_code).
-    let mut check_baseline_staleness = None;
-    if let (Some(check), Some(dc_counts), Some(ar_counts)) =
-        (input.check, dead_code_counts.as_ref(), arch_counts.as_ref())
-    {
-        check_baseline_staleness = check.extras.baseline_staleness;
-        write_combined_check_and_arch_sections(
-            &mut obj,
-            &mut scratch,
-            check,
-            dc_counts,
-            ar_counts,
-            &harmonized,
-        )?;
-    }
-
-    write_combined_baseline_staleness(
-        &mut obj,
-        check_baseline_staleness,
-        duplication_baseline_staleness.copied(),
-        input
-            .health
-            .and_then(|h| h.summary.baseline_staleness.as_ref()),
-        &root_prefix,
-    )?;
-
-    let grand_total: usize = totals.values().sum();
-    obj.field(
-        "summary",
-        &WireSummary {
-            by_rule: &totals,
-            total_findings: grand_total,
-        },
-    )?;
-    obj.field("type_aware", &type_aware)?;
-    obj.close()?;
-    buffered.flush().map_err(serde_json::Error::io)
-}
-
-fn write_combined_baseline_staleness<W: Write>(
-    obj: &mut ObjWriter<'_, W>,
-    check_staleness: Option<BaselineStaleness>,
-    duplication_staleness: Option<BaselineStaleness>,
-    health_staleness: Option<&BaselineStaleness>,
-    root_prefix: &RootPrefix<'_>,
-) -> Result<(), serde_json::Error> {
-    if check_staleness.is_none() && duplication_staleness.is_none() && health_staleness.is_none() {
-        return Ok(());
-    }
-    let mut hoisted = Map::new();
-    if let Some(s) = check_staleness {
-        hoisted.insert(
-            "dead_code".into(),
-            serde_json::to_value(relative(&s, root_prefix))?,
-        );
-    }
-    if let Some(s) = duplication_staleness {
-        hoisted.insert("duplication".into(), serde_json::to_value(s)?);
-    }
-    if let Some(s) = health_staleness {
-        hoisted.insert(
-            "health".into(),
-            serde_json::to_value(relative(s, root_prefix))?,
-        );
-    }
-    obj.field("baseline_staleness", &Value::Object(hoisted))
-}
-
-fn write_combined_check_and_arch_sections<W: Write>(
-    obj: &mut ObjWriter<'_, W>,
-    scratch: &mut RowScratch,
-    check: crate::combined_output::CombinedCheckJsonSection<'_>,
-    dc_counts: &Counts,
-    ar_counts: &Counts,
-    harmonized: &HarmonizedComments,
-) -> Result<(), serde_json::Error> {
-    let check_root_str = format!("{}/", check.root.display());
-    let check_prefix = RootPrefix::new(&check_root_str);
-    let actions_ctx = CheckActionContext::new(
-        check.results,
-        &check_prefix,
-        &harmonized.dead_code,
-        check.config_fixable,
-        false,
-    )?;
-
-    let mut output = check_envelope(CheckOutputInput {
-        schema_version: crate::CHECK_SCHEMA_VERSION,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        results: check.results,
-        elapsed: check.elapsed,
-        config_fixable: check.config_fixable,
-        meta: None,
-        workspace_diagnostics: Vec::new(),
-        next_steps: Vec::new(),
-    });
-    check.extras.apply_to(&mut output);
-
-    let arch_total: usize = ar_counts.values().sum();
-    let dc_total: usize = dc_counts.values().sum();
-    let mut dc_summary = serde_json::to_value(&output.summary)?;
-    let mut arch_summary = Map::new();
-    if let Value::Object(map) = &mut dc_summary {
-        for &key in ARCHITECTURE_RESULT_KEYS {
-            if let Some(count) = map.shift_remove(key) {
-                arch_summary.insert(key.into(), count);
-            }
-        }
-        map.insert("total_findings".into(), json!(dc_total));
-        map.insert("by_rule".into(), serde_json::to_value(dc_counts)?);
-    }
-    arch_summary.insert("total_findings".into(), json!(arch_total));
-    arch_summary.insert("by_rule".into(), serde_json::to_value(ar_counts)?);
-
-    // Emit `dead_code` section.
-    obj.key("dead_code")?;
-    let sec_depth = obj.child_depth();
-    let mut sec = ObjWriter::open(obj.writer, sec_depth)?;
-    sec.field("schema_version", &1_u32)?;
-    sec.field("version", &relative(&output.version, &check_prefix))?;
-    sec.field("elapsed_ms", &output.elapsed_ms)?;
-    sec.field(
-        "total_findings",
-        &output.total_findings.saturating_sub(arch_total),
-    )?;
-    if let Some(entries) = &output.entry_points {
-        sec.field("entry_points", entries)?;
-    }
-    sec.field("summary", &dc_summary)?;
-    write_combined_check_optional_fields(&mut sec, &output, &check_root_str, &check_prefix)?;
-    sec.key("findings")?;
-    let f_depth = sec.child_depth();
-    let mut arr = ArrWriter::open(sec.writer, f_depth)?;
-    write_check_findings(
-        &mut arr,
-        scratch,
-        "dead-code",
-        output.results,
-        CheckSlice::DeadCodeOnly,
-        &actions_ctx,
-    )?;
-    arr.close()?;
-    sec.close()?;
-
-    // Emit `architecture` section.
-    obj.key("architecture")?;
-    let arch_depth = obj.child_depth();
-    let mut arch_sec = ObjWriter::open(obj.writer, arch_depth)?;
-    arch_sec.field("schema_version", &1_u32)?;
-    arch_sec.field("total_findings", &arch_total)?;
-    arch_sec.field("summary", &Value::Object(arch_summary))?;
-    arch_sec.key("findings")?;
-    let af_depth = arch_sec.child_depth();
-    let mut arr = ArrWriter::open(arch_sec.writer, af_depth)?;
-    write_check_findings(
-        &mut arr,
-        scratch,
-        "architecture",
-        output.results,
-        CheckSlice::ArchitectureOnly,
-        &actions_ctx,
-    )?;
-    arr.close()?;
-    arch_sec.close()
-}
-
-fn write_combined_check_optional_fields<W: Write>(
-    sec: &mut ObjWriter<'_, W>,
-    output: &crate::CheckOutput<&AnalysisResults>,
-    check_root_str: &str,
-    check_prefix: &RootPrefix<'_>,
-) -> Result<(), serde_json::Error> {
-    if let Some(shared) = &output.results.shared_state {
-        let mut inventory = serde_json::to_value(shared)?;
-        crate::shared_state::normalize_paths(&mut inventory, check_root_str);
-        sec.field("shared_state", &inventory)?;
-    }
-    if let Some(hidden) = output.results.misplaced_dependencies_hidden {
-        sec.field("misplaced_dependencies_hidden", &hidden)?;
-    }
-    if output.results.cascade_hidden != 0 {
-        sec.field("cascade_hidden", &output.results.cascade_hidden)?;
-    }
-    macro_rules! opt_dc {
-        ($($field:ident),+) => {
-            $(if let Some(value) = &output.$field {
-                sec.field(stringify!($field), &relative(value, check_prefix))?;
-            })+
-        };
-    }
-    opt_dc!(
-        baseline_deltas,
-        baseline,
-        finding_id_query,
-        regression,
-        gate_outcomes
-    );
-    if let Some(requests) = &output.request_outcomes {
-        sec.field("request_outcomes", requests)?;
-    }
-    if !output.package_baselines.is_empty() {
-        sec.field(
-            "package_baselines",
-            &relative(&output.package_baselines, check_prefix),
-        )?;
-    }
-    if output.results.unused_load_data_keys_global_abstain {
-        sec.field(
-            "_meta",
-            &json!({ "unused_load_data_keys_global_abstain": true }),
-        )?;
-    }
-    Ok(())
-}
-
-fn write_combined_duplication_section<M: CloneMetadata, W: Write>(
-    writer: &mut W,
-    scratch: &mut RowScratch,
-    payload: &DuplicationReportPayload<M>,
-    prefix: &RootPrefix<'_>,
-    counts: &Counts,
-    section_depth: Option<usize>,
-) -> Result<(), serde_json::Error> {
-    let total_projected: usize = counts.values().sum();
-    let mut sec = ObjWriter::open(writer, section_depth)?;
-    sec.field("schema_version", &1_u32)?;
-    sec.field(
-        "near_clone_groups",
-        &relative(&payload.near_clone_groups, prefix),
-    )?;
-    sec.field("clone_families", &relative(&payload.clone_families, prefix))?;
-    if !payload.mirrored_directories.is_empty() {
-        sec.field(
-            "mirrored_directories",
-            &relative(&payload.mirrored_directories, prefix),
-        )?;
-    }
-    sec.field("stats", &relative(&payload.stats, prefix))?;
-    if !payload.clone_regions.is_empty() {
-        sec.field("clone_regions", &relative(&payload.clone_regions, prefix))?;
-    }
-    sec.key("findings")?;
-    let f_depth = sec.child_depth();
-    let mut arr = ArrWriter::open(sec.writer, f_depth)?;
-    write_duplication_findings(&mut arr, scratch, payload, prefix)?;
-    arr.close()?;
-    sec.field(
-        "summary",
-        &WireSummary {
-            by_rule: counts,
-            total_findings: total_projected,
-        },
-    )?;
-    sec.close()
-}
-
 struct CombinedWireMeta {
     before_sections: Option<Value>,
     after_skipped: Option<Value>,
@@ -1673,10 +1741,11 @@ struct CombinedWireMeta {
 
 fn build_combined_wire_meta<M: CloneMetadata>(
     input: &CombinedJsonOutputInput<'_, M>,
+    has_duplication_report: bool,
 ) -> CombinedWireMeta {
     let mut meta = input.explain.then(|| crate::CombinedMeta {
         check: input.check.is_some().then(check_meta),
-        duplication: input.duplication.is_some().then(duplication_meta),
+        duplication: (input.duplication.is_some() || has_duplication_report).then(duplication_meta),
         health: input.health.is_some().then(health_meta),
         telemetry: None,
     });

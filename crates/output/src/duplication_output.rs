@@ -643,7 +643,7 @@ impl<M: CloneMetadata> DuplicationReportPayload<M> {
     }
 }
 
-type CloneGroupIndexKey<'a> = (Option<(&'a OsStr, usize, usize)>, usize, usize, usize);
+pub(crate) type CloneGroupIndexKey<'a> = (Option<(&'a OsStr, usize, usize)>, usize, usize, usize);
 
 fn clone_group_index_key(group: &CloneGroup) -> CloneGroupIndexKey<'_> {
     let first = group
@@ -658,7 +658,9 @@ fn clone_group_index_key(group: &CloneGroup) -> CloneGroupIndexKey<'_> {
     )
 }
 
-fn index_clone_groups(groups: &[CloneGroup]) -> FxHashMap<CloneGroupIndexKey<'_>, Vec<usize>> {
+pub(crate) fn index_clone_groups(
+    groups: &[CloneGroup],
+) -> FxHashMap<CloneGroupIndexKey<'_>, Vec<usize>> {
     let mut index: FxHashMap<CloneGroupIndexKey<'_>, Vec<usize>> =
         FxHashMap::with_capacity_and_hasher(groups.len(), rustc_hash::FxBuildHasher);
     for (idx, group) in groups.iter().enumerate() {
@@ -784,6 +786,49 @@ fn build_clone_family_finding<M: CloneMetadata>(
             }
             let fingerprint = M::fingerprint_for_group(fingerprints, group);
             build_clone_group_finding(group, fingerprint, include_fragments)
+        })
+        .collect();
+    CloneFamilyFinding {
+        files: family.files.clone(),
+        groups,
+        total_duplicated_lines: family.total_duplicated_lines,
+        total_duplicated_tokens: family.total_duplicated_tokens,
+        suggestions: family.suggestions.clone(),
+        actions,
+    }
+}
+
+/// Build a single [`CloneFamilyFinding`] directly from borrowed report slices
+/// without materializing `Vec<CloneGroupFinding<M>>` in memory.
+pub(crate) fn build_clone_family_finding_for_stream<M: CloneMetadata>(
+    family: &CloneFamily,
+    raw_groups: &[CloneGroup],
+    ordered_fingerprints: &[String],
+    group_index: &FxHashMap<CloneGroupIndexKey<'_>, Vec<usize>>,
+    fingerprints: &M::Fingerprints,
+) -> CloneFamilyFinding<M> {
+    let actions = build_clone_family_actions(
+        &family.groups,
+        family.total_duplicated_lines,
+        &family.suggestions,
+    );
+    let groups = family
+        .groups
+        .iter()
+        .map(|group| {
+            if let Some(candidates) = group_index.get(&clone_group_index_key(group))
+                && let Some(&idx) = candidates
+                    .iter()
+                    .find(|&&idx| clone_groups_equal(&raw_groups[idx], group))
+            {
+                return build_clone_group_finding(
+                    &raw_groups[idx],
+                    ordered_fingerprints[idx].clone(),
+                    true,
+                );
+            }
+            let fingerprint = M::fingerprint_for_group(fingerprints, group);
+            build_clone_group_finding(group, fingerprint, true)
         })
         .collect();
     CloneFamilyFinding {

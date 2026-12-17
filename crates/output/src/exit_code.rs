@@ -129,6 +129,60 @@ pub fn ci_exit() -> Option<ExitCode> {
     CI_EXIT.get().copied().map(ExitCode::from)
 }
 
+/// Compute the report exit code from typed `GateOutcomes` using the same rule
+/// as `wire::report_exit_code`.
+pub(crate) fn report_exit_code_from_gates(gates: Option<&crate::GateOutcomes>) -> u8 {
+    let Some(gates) = gates else {
+        return EXIT_OK;
+    };
+    GateName::ALL
+        .into_iter()
+        .filter(|name| {
+            gates
+                .get(name)
+                .is_some_and(|gate| gate.enforced && gate.status == GateStatus::Fail)
+        })
+        .map(GateName::failure_code)
+        .max()
+        .unwrap_or(EXIT_OK)
+}
+
+/// Apply bundled CI gate policy and incomplete-comparison override directly to
+/// typed `gate_outcomes`, returning the final report `exit_code`.
+pub(crate) fn apply_ci_gates_and_exit_code(
+    kind: &str,
+    has_no_source_files_diag: bool,
+    gate_outcomes: &mut Option<crate::GateOutcomes>,
+) -> u8 {
+    let mut status = report_exit_code_from_gates(gate_outcomes.as_ref());
+    if let Some(policy) = CI_GATES.get()
+        && matches!(
+            kind,
+            "dead-code"
+                | "architecture"
+                | "duplication"
+                | "health"
+                | "security"
+                | "combined"
+                | "audit"
+        )
+    {
+        if policy.empty_analysis && has_no_source_files_diag {
+            let gate =
+                crate::GateOutcome::counted(GateStatus::Fail, !report_only(), 0.0, "source files");
+            gate_outcomes
+                .get_or_insert_with(crate::GateOutcomes::default)
+                .insert(GateName::EmptyAnalysis, gate);
+        }
+        status = report_exit_code_from_gates(gate_outcomes.as_ref());
+        let _ = CI_EXIT.set(status);
+    }
+    if comparison_failed() {
+        status = EXIT_INVALID_INPUT;
+    }
+    status
+}
+
 pub(crate) fn apply_ci_gates(document: &mut serde_json::Value) {
     let Some(policy) = CI_GATES.get() else { return };
     if !matches!(

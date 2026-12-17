@@ -43,14 +43,18 @@ fn with_check_doc<T>(
     f: impl FnOnce(CheckJsonOutputInput<'_>) -> T,
 ) -> T {
     let run_id = crate::output_runtime::telemetry_analysis_run_id();
-    let base = check_json_extras_with_verdicts(
-        input.regression,
-        None,
-        input.baseline_matched,
-        input.baseline_staleness,
-        input.gate_outcomes.clone(),
-        crate::requests::request_outcomes(),
-    );
+    let extras = CheckJsonExtraOutputs {
+        package_baselines: input.package_baselines.to_vec(),
+        finding_id_query: input.finding_id_query.clone(),
+        ..check_json_extras_with_verdicts(
+            input.regression,
+            None,
+            input.baseline_matched,
+            input.baseline_staleness,
+            input.gate_outcomes.clone(),
+            crate::requests::request_outcomes(),
+        )
+    };
     f(CheckJsonOutputInput {
         envelope: input.envelope,
         results: input.results,
@@ -58,11 +62,7 @@ fn with_check_doc<T>(
         elapsed: input.elapsed,
         config_fixable: input.config_fixable,
         meta: check_output_meta(input.explain, input.type_aware, input.envelope),
-        extras: CheckJsonExtraOutputs {
-            package_baselines: input.package_baselines.to_vec(),
-            finding_id_query: input.finding_id_query.clone(),
-            ..base
-        },
+        extras,
         workspace_diagnostics: input.workspace_diagnostics.to_vec(),
         next_steps: check_steps(input.results, input.root, input.envelope),
         telemetry_analysis_run_id: run_id.as_deref(),

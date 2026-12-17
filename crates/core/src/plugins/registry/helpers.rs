@@ -811,7 +811,7 @@ fn match_compiled_pattern_in_index(
 /// against `index` instead of the filesystem. Mirrors that function's structure
 /// arm-for-arm (plain path, `**/` strip, parent/glob split) so the two produce
 /// identical hits for any file the index contains.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by unit tests"))]
+#[cfg(test)]
 fn match_pattern_in_index(
     root: &Path,
     pattern: &str,

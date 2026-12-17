@@ -960,8 +960,6 @@ opt-level = "z"
 strip = "symbols"
 [profile.release-debug.package.fallow-cli]
 strip = "none"
-[profile.release.package.fallow-output]
-opt-level = "z"
 [profile.release.package.notify]
 opt-level = "z"
 [profile.release.package.similar]

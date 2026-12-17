@@ -115,7 +115,8 @@ pub fn shared_parse_tokens(
     }
 }
 
-/// Count all errors before the display limit removes any groups.
+/// Retain a copy of the unfiltered clone groups for combined health when
+/// display or scope filters will narrow `report`.
 pub(super) fn unfiltered_for_health(
     report: &super::DuplicationReport,
     opts: &DuplicationOptions<'_>,
@@ -152,6 +153,7 @@ pub(super) fn unfiltered_for_health(
     })
 }
 
+/// Count all errors before the display limit removes any groups.
 pub(super) fn measure_clones(
     report: &mut super::DuplicationReport,
     opts: &DuplicationOptions<'_>,

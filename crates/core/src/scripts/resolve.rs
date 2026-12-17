@@ -96,10 +96,17 @@ fn installed_package(
     bin_map.get(binary).cloned()
 }
 
+#[derive(Clone)]
 enum PackageBinField {
     Single,
     Map(Vec<String>),
     Other,
+}
+
+fn deserialize_present_bin<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<PackageBinField>, D::Error> {
+    <PackageBinField as serde::Deserialize>::deserialize(deserializer).map(Some)
 }
 
 impl<'de> serde::Deserialize<'de> for PackageBinField {
@@ -152,6 +159,7 @@ impl<'de> serde::Deserialize<'de> for PackageBinField {
 
 #[derive(serde::Deserialize)]
 struct PackageJsonBin {
+    #[serde(default, deserialize_with = "deserialize_present_bin")]
     bin: Option<PackageBinField>,
 }
 
@@ -184,31 +192,33 @@ pub fn build_bin_to_package_map(
         return FxHashMap::default();
     }
 
-    let mut seen = FxHashSet::default();
+    let mut cache: FxHashMap<&str, Option<PackageBinField>> = FxHashMap::default();
     let mut map = FxHashMap::default();
 
     for dep_name in dep_names
         .iter()
-        .filter(|name| is_package_directory_name(name) && seen.insert(name.as_str()))
+        .filter(|name| is_package_directory_name(name))
     {
-        let top_segment = std::ffi::OsStr::new(dep_name.split('/').next().unwrap_or(dep_name));
-        let bin = existing_nm_dirs.iter().find_map(|(nm_dir, entries)| {
-            if !entries.contains(top_segment) {
-                return None;
-            }
-            let pkg_path = nm_dir.join(dep_name).join("package.json");
-            let content = fallow_io::read_guard::read_to_string_bounded(
-                &pkg_path,
-                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
-            )
-            .ok()?;
-            if !content.contains("\"bin\"") {
-                return None;
-            }
-            let pkg = serde_json::from_str::<PackageJsonBin>(&content).ok()?;
-            pkg.bin
+        let bin = cache.entry(dep_name.as_str()).or_insert_with(|| {
+            let top_segment = std::ffi::OsStr::new(dep_name.split('/').next().unwrap_or(dep_name));
+            existing_nm_dirs.iter().find_map(|(nm_dir, entries)| {
+                if !entries.contains(top_segment) {
+                    return None;
+                }
+                let pkg_path = nm_dir.join(dep_name).join("package.json");
+                let content = fallow_io::read_guard::read_to_string_bounded(
+                    &pkg_path,
+                    fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+                )
+                .ok()?;
+                if !content.contains("\"bin\"") {
+                    return None;
+                }
+                let pkg = serde_json::from_str::<PackageJsonBin>(&content).ok()?;
+                pkg.bin
+            })
         });
-        let Some(bin) = bin else {
+        let Some(bin) = bin.as_ref() else {
             continue;
         };
 
@@ -219,7 +229,7 @@ pub fn build_bin_to_package_map(
             }
             PackageBinField::Map(keys) => {
                 for bin_name in keys {
-                    map.insert(bin_name, dep_name.clone());
+                    map.insert(bin_name.clone(), dep_name.clone());
                 }
             }
             PackageBinField::Other => {}
@@ -1132,5 +1142,49 @@ mod tests {
             map.get("my-tool").map(String::as_str),
             Some("installed-tool")
         );
+    }
+
+    #[test]
+    fn build_bin_map_null_bin_stops_root_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        std::fs::create_dir_all(first.join("node_modules/pkg")).unwrap();
+        std::fs::create_dir_all(second.join("node_modules/pkg")).unwrap();
+        std::fs::write(
+            first.join("node_modules/pkg/package.json"),
+            r#"{"name": "pkg", "bin": null}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            second.join("node_modules/pkg/package.json"),
+            r#"{"name": "pkg", "bin": {"tool": "./cli.js"}}"#,
+        )
+        .unwrap();
+
+        let map = build_bin_to_package_map(&[first.as_path(), second.as_path()], &["pkg".into()]);
+        assert!(!map.contains_key("tool"));
+    }
+
+    #[test]
+    fn build_bin_map_repeated_dep_keeps_last_winner() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("node_modules/pkg-a")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules/pkg-b")).unwrap();
+        std::fs::write(
+            root.join("node_modules/pkg-a/package.json"),
+            r#"{"name": "pkg-a", "bin": {"shared": "./a.js"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("node_modules/pkg-b/package.json"),
+            r#"{"name": "pkg-b", "bin": {"shared": "./b.js"}}"#,
+        )
+        .unwrap();
+
+        let map =
+            build_bin_to_package_map(&[root], &["pkg-a".into(), "pkg-b".into(), "pkg-a".into()]);
+        assert_eq!(map.get("shared").map(String::as_str), Some("pkg-a"));
     }
 }
