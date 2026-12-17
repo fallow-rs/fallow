@@ -5,6 +5,10 @@
     "@strapi/strapi": "5.0.0",
     "@strapi/plugin-users-permissions": "5.0.0",
     "@strapi/plugin-cloud": "5.0.0",
+    "@strapi/plugin-seo": "2.0.0",
+    "@strapi/provider-upload-aws-s3": "5.0.0",
+    "react-router-dom": "6.0.0",
+    "styled-components": "6.0.0",
     "better-sqlite3": "11.0.0",
     "mysql2": "3.0.0",
     "pg": "8.0.0"
