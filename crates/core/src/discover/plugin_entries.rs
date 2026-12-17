@@ -172,18 +172,19 @@ fn build_plugin_glob_meta<'a>(
     let mut globs: Vec<IndexGlob> = Vec::new();
     let mut glob_meta: Vec<CompiledEntryRule<'a>> = Vec::new();
     let mut excludes = crate::plugins::ExcludeCache::default();
-    // A monorepo gives thousands of rules, so their include globs parse in
-    // parallel. The rules still compile in order, so the warnings and the
-    // shared exclude cache see the same sequence.
+    // A monorepo gives thousands of rules, so their include globs validate in
+    // parallel and drop immediately on each worker instead of holding all
+    // parsed Glob trees in memory at once. The rules still compile in order, so
+    // the warnings and the shared exclude cache see the same sequence.
     let entry_rules: Vec<&(crate::plugins::PathRule, String)> =
         plugin_result.unique_entry_patterns().collect();
-    let includes: Vec<Result<globset::Glob, globset::Error>> = entry_rules
+    let entry_valid: Vec<Result<(), String>> = entry_rules
         .par_iter()
-        .map(|(rule, _)| crate::plugins::entry_rule_glob(&rule.pattern))
+        .map(|(rule, _)| validate_entry_rule_glob(&rule.pattern))
         .collect();
-    for ((rule, pname), include) in entry_rules.into_iter().zip(includes) {
+    for ((rule, pname), valid) in entry_rules.into_iter().zip(entry_valid) {
         if let Some(mut compiled) =
-            compile_entry_rule(rule, include, pname, plugin_result, &mut excludes)
+            compile_entry_rule(rule, valid, pname, plugin_result, &mut excludes)
         {
             compiled.production_excluded = compiled.role == EntryPointRole::Support
                 && production_skip.is_some_and(|names| names.contains(pname.as_str()));
@@ -205,48 +206,37 @@ fn build_plugin_glob_meta<'a>(
         .iter()
         .map(|(pattern, pname, name)| (pattern, pname, name.as_deref(), ExportCheck::Fixture));
     let support_rules: Vec<_> = support_patterns.chain(fixture_patterns).collect();
-    let support_globs: Vec<_> = support_rules
+    let support_globs: Vec<SupportGlobValidation> = support_rules
         .par_iter()
-        .map(|(pattern, _, _, _)| {
-            (
-                fallow_config::compile_path_glob(pattern),
-                crate::plugins::entry_rule_glob(pattern),
-            )
-        })
+        .map(|(pattern, _, _, _)| validate_support_glob(pattern))
         .collect();
-    for ((pattern, pname, default_name, export_check), (path_glob, entry_glob)) in
+    for ((pattern, pname, default_name, export_check), validation) in
         support_rules.into_iter().zip(support_globs)
     {
-        let Ok(glob) = path_glob else {
-            continue;
-        };
-        let rule = crate::plugins::PathRule::new(pattern.clone());
-        let entry_glob = match entry_glob {
-            Ok(entry_glob) => entry_glob,
-            Err(err) => {
-                tracing::warn!("invalid support entry pattern '{}': {err}", rule.pattern);
+        let path = match validation {
+            SupportGlobValidation::Skip => continue,
+            SupportGlobValidation::InvalidEntry(err) => {
+                tracing::warn!("invalid support entry pattern '{pattern}': {err}");
                 continue;
             }
-        };
-        // The rule compiles the pattern as an entry glob, and the index as a
-        // path glob. Only when both give the same regex does an index hit
-        // prove that the include of the rule matches.
-        let same_regex = entry_glob.regex() == glob.regex();
-        let Some(compiled) = crate::plugins::CompiledPathRule::for_entry_glob_cached(
-            &rule,
-            entry_glob,
-            "support entry pattern",
-            &mut excludes,
-        ) else {
-            continue;
-        };
-        let path = if same_regex {
-            EntryRuleMatch::Excludes(compiled.into_excludes())
-        } else {
-            EntryRuleMatch::Whole(compiled)
+            SupportGlobValidation::IndexOnly => {
+                EntryRuleMatch::Excludes(excludes.empty_rule_excludes())
+            }
+            SupportGlobValidation::Whole(entry_glob) => {
+                let rule = crate::plugins::PathRule::new(pattern.clone());
+                let Some(compiled) = crate::plugins::CompiledPathRule::for_entry_glob_cached(
+                    &rule,
+                    entry_glob,
+                    "support entry pattern",
+                    &mut excludes,
+                ) else {
+                    continue;
+                };
+                EntryRuleMatch::Whole(compiled)
+            }
         };
         globs.push(IndexGlob {
-            text: glob.glob().to_string(),
+            text: pattern.clone(),
             empty_alternates: false,
         });
         glob_meta.push(CompiledEntryRule {
@@ -258,6 +248,7 @@ fn build_plugin_glob_meta<'a>(
             export_check,
         });
     }
+    drop(excludes);
     (
         PrefixGlobIndex::build(globs, "plugin entry pattern"),
         glob_meta,
@@ -498,33 +489,62 @@ impl CompiledEntryRule<'_> {
     }
 }
 
+enum SupportGlobValidation {
+    Skip,
+    InvalidEntry(String),
+    IndexOnly,
+    Whole(globset::Glob),
+}
+
+fn validate_entry_rule_glob(pattern: &str) -> Result<(), String> {
+    let glob = crate::plugins::entry_rule_glob(pattern).map_err(|err| err.to_string())?;
+    if !fallow_config::always_compiles(&glob) {
+        fallow_config::try_compile_matcher(&glob).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+fn validate_support_glob(pattern: &str) -> SupportGlobValidation {
+    let Ok(path_glob) = fallow_config::compile_path_glob(pattern) else {
+        return SupportGlobValidation::Skip;
+    };
+    let entry_glob = match crate::plugins::entry_rule_glob(pattern) {
+        Ok(glob) => glob,
+        Err(err) => return SupportGlobValidation::InvalidEntry(err.to_string()),
+    };
+    // The rule compiles the pattern as an entry glob, and the index as a
+    // path glob. Only when both give the same regex does an index hit
+    // prove that the include of the rule matches.
+    if entry_glob.regex() == path_glob.regex() {
+        if !fallow_config::always_compiles(&entry_glob)
+            && let Err(err) = fallow_config::try_compile_matcher(&entry_glob)
+        {
+            return SupportGlobValidation::InvalidEntry(err.to_string());
+        }
+        SupportGlobValidation::IndexOnly
+    } else {
+        SupportGlobValidation::Whole(entry_glob)
+    }
+}
+
 fn compile_entry_rule<'a>(
     rule: &'a crate::plugins::PathRule,
-    include: Result<globset::Glob, globset::Error>,
+    valid: Result<(), String>,
     plugin_name: &'a str,
     plugin_result: &'a crate::plugins::AggregatedPluginResult,
     excludes: &mut crate::plugins::ExcludeCache,
 ) -> Option<CompiledEntryRule<'a>> {
-    let include = match include {
-        Ok(glob) => glob,
-        Err(err) => {
-            tracing::warn!("invalid entry pattern '{}': {err}", rule.pattern);
-            return None;
-        }
-    };
+    if let Err(err) = valid {
+        tracing::warn!("invalid entry pattern '{}': {err}", rule.pattern);
+        return None;
+    }
     let role = plugin_result
         .entry_point_roles
         .get(plugin_name)
         .copied()
         .unwrap_or(EntryPointRole::Support);
-    let path = crate::plugins::CompiledPathRule::for_entry_glob_cached(
-        rule,
-        include,
-        "entry pattern",
-        excludes,
-    )?;
     Some(CompiledEntryRule {
-        path: EntryRuleMatch::Excludes(path.into_excludes()),
+        path: EntryRuleMatch::Excludes(excludes.rule_excludes_of(rule, "entry pattern")),
         plugin_name,
         role,
         production_excluded: false,

@@ -50,6 +50,22 @@ impl ExcludeCache {
         self.compiled.insert(key, Arc::clone(&compiled));
         compiled
     }
+
+    pub(crate) fn rule_excludes_of(&mut self, rule: &PathRule, rule_kind: &str) -> RuleExcludes {
+        RuleExcludes(self.excludes_of(rule, rule_kind))
+    }
+
+    pub(crate) fn empty_rule_excludes(&mut self) -> RuleExcludes {
+        let key: ExcludeKey = (Vec::new(), Vec::new(), Vec::new());
+        let compiled = self.compiled.entry(key).or_insert_with(|| {
+            Arc::new(CompiledExcludes {
+                globs: Vec::new(),
+                regexes: Vec::new(),
+                segment_regexes: Vec::new(),
+            })
+        });
+        RuleExcludes(Arc::clone(compiled))
+    }
 }
 
 /// A compiled path rule matcher shared by entry-point and used-export matching.
