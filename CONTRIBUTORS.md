@@ -229,6 +229,7 @@ This list includes commit contributors and authors of open and closed issues and
 - [Suneeth12](https://github.com/Suneeth12)
 - [swalha1999](https://github.com/swalha1999)
 - [tahodev](https://github.com/tahodev)
+- [tannn86](https://github.com/tannn86)
 - [TeoVezza95](https://github.com/TeoVezza95)
 - [ThatOneCalculator](https://github.com/ThatOneCalculator)
 - [thehashrocket](https://github.com/thehashrocket)
