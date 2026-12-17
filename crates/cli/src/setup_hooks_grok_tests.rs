@@ -144,3 +144,22 @@ fn grok_hooks_and_claude_agree_in_one_project() {
         assert_eq!(reply["permission"], if fail { "deny" } else { "allow" });
     }
 }
+
+#[test]
+fn grok_hooks_replace_invalid_json_only_on_forced_install() {
+    use crate::setup_hooks::{
+        HookAgentArg, Mode, SetupHooksFlags, execute_agent_hooks, tests::opts,
+    };
+    let root = tempdir().unwrap();
+    let mut options = opts(root.path());
+    options.agent = Some(HookAgentArg::Grok);
+    let path = root.path().join(".cursor/hooks.json");
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "{").unwrap();
+    assert!(execute_agent_hooks(&options, Mode::Install).is_err());
+    options.flags = options.flags.with(SetupHooksFlags::FORCE);
+    assert!(execute_agent_hooks(&options, Mode::Uninstall).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
+    execute_agent_hooks(&options, Mode::Install).unwrap();
+    assert!(crate::setup_hooks::grok_status(root.path(), false).installed);
+}

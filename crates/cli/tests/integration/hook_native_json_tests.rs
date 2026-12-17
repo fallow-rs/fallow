@@ -98,8 +98,13 @@ fn gate_runtime_keeps_the_installed_protocol_silent() {
         ("probe", "", "fallow-gate-json-v1\n"),
         ("input", "{}", "\0\0"),
         (
+            "input",
+            r#"{"command":{},"tool_input":{"command":"git push"},"cwd":"/app"}"#,
+            "git push\0/app\0",
+        ),
+        (
             "shell-input",
-            r#"{"command":"git push","cwd":"/app","sandbox":true}"#,
+            r#"{"command":"git push","cwd":"/app","tool_input":{"command":42}}"#,
             "git push\0/app\0",
         ),
         (

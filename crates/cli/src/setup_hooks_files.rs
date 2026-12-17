@@ -63,7 +63,7 @@ impl GateTargets {
         }
         let path = &self.settings_path;
         let settings_outcome = match (self.agent, mode) {
-            (HookAgentArg::Grok, _) => grok::update(path, user, mode, dry_run)?,
+            (HookAgentArg::Grok, _) => grok::update(path, user, mode, dry_run, force)?,
             (HookAgentArg::Claude, Mode::Install) => merge_hook_settings(
                 path,
                 &desired_claude_settings(user)?,

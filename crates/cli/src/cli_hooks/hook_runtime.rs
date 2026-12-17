@@ -27,8 +27,13 @@ struct ToolInput {
 }
 
 #[derive(Deserialize)]
-struct Payload {
+struct ShellPayload {
     command: Option<String>,
+    cwd: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Payload {
     cwd: Option<String>,
     tool_input: Option<ToolInput>,
 }
@@ -63,17 +68,17 @@ fn process(
     };
     let bytes = bounded_input(input, limit)?;
     if matches!(operation, Operation::Input | Operation::ShellInput) {
-        let payload: Payload = serde_json::from_slice(&bytes)
-            .map_err(|error| format!("invalid hook payload: {error}"))?;
-        let command = if matches!(operation, Operation::ShellInput) {
-            payload.command
+        let invalid = |error| format!("invalid hook payload: {error}");
+        let (command, cwd) = if matches!(operation, Operation::ShellInput) {
+            let payload: ShellPayload = serde_json::from_slice(&bytes).map_err(invalid)?;
+            (payload.command, payload.cwd)
         } else {
-            payload.tool_input.unwrap_or_default().command
-        }
-        .unwrap_or_default();
+            let payload: Payload = serde_json::from_slice(&bytes).map_err(invalid)?;
+            (payload.tool_input.unwrap_or_default().command, payload.cwd)
+        };
         return write_fields(
             output,
-            &[&command, payload.cwd.as_deref().unwrap_or_default()],
+            &[&command.unwrap_or_default(), &cwd.unwrap_or_default()],
         );
     }
     let report: Value =

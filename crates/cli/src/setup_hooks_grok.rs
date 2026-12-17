@@ -30,6 +30,7 @@ pub(super) fn update(
     user: bool,
     mode: Mode,
     dry_run: bool,
+    force: bool,
 ) -> Result<SettingsOutcome, String> {
     let raw =
         read_optional_text(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
@@ -37,8 +38,7 @@ pub(super) fn update(
     if existing.is_none() && mode == Mode::Uninstall {
         return Ok(SettingsOutcome::NotPresent);
     }
-    let mut config: Value = serde_json::from_str(existing.unwrap_or("{}"))
-        .map_err(|e| format!("Invalid JSON in {}: {e}", path.display()))?;
+    let mut config = parse_config(path, existing.unwrap_or("{}"), mode, force)?;
     let invalid = || {
         format!(
             "Expected a Grok Build version 1 hooks object with a {EVENT} array in {}",
@@ -90,14 +90,7 @@ pub(super) fn update(
         }
     }
     if !dry_run {
-        let empty = config == json!({"version": 1}) || config == json!({});
-        if mode == Mode::Uninstall && empty {
-            std::fs::remove_file(path)
-                .map_err(|e| format!("Failed to remove {}: {e}", path.display()))?;
-        } else {
-            std::fs::write(path, serialize_settings(&config)?)
-                .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
-        }
+        write_config(path, &config, mode)?;
     }
     Ok(if existing.is_none() {
         SettingsOutcome::Created
@@ -108,4 +101,34 @@ pub(super) fn update(
             handlers_preserved: preserved,
         }
     })
+}
+
+fn parse_config(path: &Path, raw: &str, mode: Mode, force: bool) -> Result<Value, String> {
+    match serde_json::from_str(raw) {
+        Ok(value) => Ok(value),
+        Err(_) if mode == Mode::Install && force => Ok(json!({})),
+        Err(error) => {
+            let hint = if mode == Mode::Install {
+                " Re-run with --force to overwrite."
+            } else {
+                ""
+            };
+            Err(format!(
+                "Invalid JSON in {}: {error}.{hint}",
+                path.display()
+            ))
+        }
+    }
+}
+
+fn write_config(path: &Path, config: &Value, mode: Mode) -> Result<(), String> {
+    let empty = *config == json!({"version": 1}) || *config == json!({});
+    if mode == Mode::Uninstall && empty {
+        std::fs::remove_file(path)
+            .map_err(|e| format!("Failed to remove {}: {e}", path.display()))?;
+    } else {
+        std::fs::write(path, serialize_settings(config)?)
+            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    }
+    Ok(())
 }
