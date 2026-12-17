@@ -30,3 +30,9 @@
   a section error and exit 0. Incomplete evidence under `complete` fails
   the `type-aware-require` gate unless `--report-only` is set.
   [#6896](https://github.com/fallow-rs/fallow/issues/6896)
+
+### Fixed
+
+- An audit can name a tsconfig added by the change. The base comparison
+  skips projects that did not exist yet. The completeness gate checks the
+  head evidence. [#6896](https://github.com/fallow-rs/fallow/issues/6896)

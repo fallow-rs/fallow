@@ -917,6 +917,11 @@ fn execute_audit_for_host(
     }
     let changed_files_count = changed_files.len();
 
+    let staged = (host_root != opts.root)
+        .then(|| runs::staged_run(head, opts.root, opts))
+        .transpose()?;
+    let active_head = staged.as_ref().unwrap_or(head);
+    validate_audit_type_aware_options(opts, type_aware, active_head)?;
     if changed_files.is_empty() {
         validate_empty_audit_baselines(opts)?;
         return Ok(empty_audit_result(
@@ -926,11 +931,6 @@ fn execute_audit_for_host(
             start.elapsed(),
         ));
     }
-    let staged = (host_root != opts.root)
-        .then(|| runs::staged_run(head, opts.root, opts))
-        .transpose()?;
-    let active_head = staged.as_ref().unwrap_or(head);
-    validate_audit_type_aware_options(opts, type_aware, active_head)?;
     let rule_packs = weakening::rule_pack_config(active_head);
     let host = AuditArtifacts {
         opts,

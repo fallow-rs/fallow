@@ -119,9 +119,8 @@ impl ConfigSources {
     /// A named tsconfig can disappear while the session is cached.
     pub fn validate_projects(&self) -> Result<(), String> {
         if let Some(run) = &self.run {
-            run.type_aware()
-                .map_err(|error| error.message())?
-                .validate_projects(run.root().value(), fallow_config::Surface::Lsp)?;
+            let settings = run.type_aware().map_err(|error| error.message())?;
+            run.validate_type_aware_projects(settings)?;
         }
         Ok(())
     }

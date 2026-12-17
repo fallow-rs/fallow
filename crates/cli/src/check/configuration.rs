@@ -148,7 +148,11 @@ pub fn type_aware_values(
         command_settings = command_type_aware_settings(run, request, section)?;
         &command_settings
     };
-    settings.validate_projects(root, fallow_config::Surface::Cli)?;
+    if let Some(run) = run {
+        run.validate_type_aware_projects(settings)?;
+    } else {
+        settings.validate_projects(root, fallow_config::Surface::Cli)?;
+    }
     Ok(TypeAwareValues {
         enabled: *settings.enabled.value(),
         projects: settings.projects.value().clone(),

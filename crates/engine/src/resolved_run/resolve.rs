@@ -466,6 +466,7 @@ fn resolve_with(
         Err(err) => return Err(err),
     };
     let Loaded {
+        snapshot,
         file,
         config_file,
         config_snapshot,
@@ -493,6 +494,7 @@ fn resolve_with(
     }
     Ok(ResolvedRun {
         walk_origin: std::sync::Arc::new(()),
+        snapshot,
         surface,
         command: inputs.command,
         root,
@@ -605,6 +607,7 @@ struct Context<'a> {
 
 /// The result of the steps after the root and the config path.
 struct Loaded {
+    snapshot: AnalysisSnapshot,
     file: FallowConfig,
     config_file: Sourced<Option<PathBuf>>,
     config_snapshot: ConfigChainSnapshot,
@@ -685,6 +688,7 @@ impl Context<'_> {
             (_, None) => Sourced::new(None, Source::Default { rule: "no-config" }, Scope::Global),
         };
         Ok(Loaded {
+            snapshot,
             config_snapshot: chain,
             ..self.decide(config, config_file, false)?
         })
@@ -780,6 +784,7 @@ impl Context<'_> {
         Ok(Loaded {
             file,
             config_file,
+            snapshot: AnalysisSnapshot::Current,
             config_snapshot: ConfigChainSnapshot::default(),
             decisions,
             settings,

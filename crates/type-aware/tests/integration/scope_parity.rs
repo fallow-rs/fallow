@@ -80,3 +80,51 @@ fn type_aware_leaks_follow_the_package_scope() {
         "a leak in an unchanged package must stay out of the report"
     );
 }
+
+/// The base of an audit can lack projects added by the change. Keeping
+/// those names in the request must never select an unrelated tsconfig.
+#[test]
+fn symbol_inspection_uses_only_existing_named_projects() {
+    use fallow_types::semantic::{SemanticNamespace, SemanticSymbol};
+    if std::env::var_os("FALLOW_TYPE_AWARE_BIN").is_none() {
+        rerun_with_type_aware_sidecar(
+            "scope_parity::symbol_inspection_uses_only_existing_named_projects",
+        );
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "tsconfig.json", "{}");
+    write(root, "existing.json", r#"{"files":["index.ts"]}"#);
+    write(
+        root,
+        "index.ts",
+        "export function compute() { return 1; }\n",
+    );
+    let symbol = SemanticSymbol {
+        path: "index.ts".into(),
+        namespace: SemanticNamespace::Value,
+        declaration_kind: "export".into(),
+        exported_name: "compute".into(),
+        local_name: "compute".into(),
+        owner: None,
+        line: 1,
+        col: 16,
+    };
+    for (projects, expected) in [
+        (vec!["new.json".into()], vec![]),
+        (
+            vec!["existing.json".into(), "new.json".into()],
+            vec!["existing.json"],
+        ),
+    ] {
+        let report = fallow_type_aware::inspect_type_aware_symbol(
+            root,
+            &projects,
+            symbol.clone(),
+            &[root.join("index.ts")],
+        )
+        .unwrap();
+        assert_eq!(report.type_aware.meta.selected_tsconfigs, expected);
+    }
+}

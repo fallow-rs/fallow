@@ -114,3 +114,122 @@ fn disabled_and_shadowed_lists_do_not_require_files() {
         every_reader(&run, &explicit, &vars, success);
     }
 }
+
+fn audit_with_project(source: &str, path: Option<&str>, remove: bool) -> Vec<Value> {
+    let mut config = json!({"enabled":true, "require":"complete"});
+    let mut vars = env().to_vec();
+    let mut args = vec!["audit", "--base", "HEAD", "--no-findings-gate"];
+    let mut settings = json!({});
+    if let Some(path) = path {
+        match source {
+            "config" => config["projects"] = json!([path]),
+            "env" => vars.push((PROJECTS, path)),
+            "explicit" => {
+                settings["projects"] = json!([path]);
+                args.extend(["--type-aware-project", path]);
+            }
+            _ => unreachable!(),
+        }
+    }
+    let run = project(&config);
+    // HEAD contains tsconfig.json. The working tree adds alt.json and
+    // partial.json, and a new export outside partial.json.
+    std::fs::write(run.root.join("src/b.ts"), "export const added = 1;\n").unwrap();
+    if remove {
+        std::fs::remove_file(run.root.join("tsconfig.json")).unwrap();
+    }
+    let mut reports = bindings(
+        &run.root,
+        "audit",
+        json!({"kind":"report","base":"HEAD","findings_gate":false}),
+        &settings,
+        &vars,
+    );
+    reports.push(cli(&run.root, &args, &vars));
+    reports
+}
+
+#[test]
+fn audit_checks_paths_and_completeness_on_the_head() {
+    let control = audit_with_project("config", None, false);
+    for report in &control {
+        assert_eq!(report["exit_code"], 0, "{}", report["message"]);
+    }
+    for source in ["explicit", "env", "config"] {
+        for (report, reference) in audit_with_project(source, Some("alt.json"), false)
+            .iter()
+            .zip(&control)
+        {
+            assert_eq!(
+                report["exit_code"], reference["exit_code"],
+                "{source}: {}",
+                report["message"]
+            );
+            assert_eq!(
+                report["gate_outcomes"]["type-aware-require"]["status"],
+                "pass"
+            );
+            assert_eq!(
+                report["_meta"]["type_aware"]["selected_tsconfigs"],
+                json!(["alt.json"])
+            );
+        }
+        for report in audit_with_project(source, Some("partial.json"), false) {
+            assert_eq!(report["exit_code"], 1, "{source}: {}", report["message"]);
+            assert_eq!(
+                report["gate_outcomes"]["type-aware-require"]["status"],
+                "fail"
+            );
+        }
+        for report in audit_with_project(source, Some("tsconfig.json"), true) {
+            assert_eq!(report["exit_code"], 2, "{source}: {}", report["message"]);
+            assert!(
+                report["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("tsconfig.json")
+            );
+            assert!(report.get("gate_outcomes").is_none());
+        }
+    }
+}
+
+#[test]
+fn empty_audit_checks_the_head_but_duplication_does_not_read_projects() {
+    let run = project(&json!({"enabled":true, "projects":["missing.json"]}));
+    let mut reports = bindings(
+        &run.root,
+        "audit",
+        json!({"kind":"report","base":"HEAD"}),
+        &json!({}),
+        env(),
+    );
+    reports.push(cli(&run.root, &["audit", "--base", "HEAD"], env()));
+    for report in reports {
+        input_error(&report);
+    }
+    for (tool, params, args) in [
+        (
+            "audit",
+            json!({"kind":"report","base":run.base,"only_analyses":["duplication"]}),
+            vec![
+                "audit",
+                "--base",
+                run.base.as_str(),
+                "--only-analyses",
+                "duplication",
+            ],
+        ),
+        (
+            "analyze",
+            json!({"kind":"combined","only_analyses":["duplication"]}),
+            vec!["--only-analyses", "duplication"],
+        ),
+    ] {
+        let mut reports = bindings(&run.root, tool, params, &json!({}), env());
+        reports.push(cli(&run.root, &args, env()));
+        for report in reports {
+            assert_ne!(report["exit_code"], 2, "{tool}: {}", report["message"]);
+        }
+    }
+}
