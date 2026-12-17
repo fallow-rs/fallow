@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { CompanionError } from "../protocol.mjs";
@@ -228,6 +229,67 @@ const readLines = (path) =>
         .map((line) => JSON.parse(line))
     : [];
 
+/** Keep the JUnit suite boundaries even when a name contains " > ". */
+const restoreNulParts = (parts, title) => {
+  let offset = 0;
+  const restored = [];
+  for (const part of parts) {
+    const start = offset;
+    for (let i = 0; i < part.length; i++) {
+      while (title[offset] === "\0") offset++;
+      if (title[offset++] !== part[i]) return parts;
+    }
+    while (title[offset] === "\0") offset++;
+    restored.push(title.slice(start, offset));
+    if (restored.length < parts.length) {
+      if (!title.startsWith(" > ", offset)) return parts;
+      offset += 3;
+    }
+  }
+  return /^(?: \[[\d.]+ms\])?\r?(?:\n|$)/u.test(title.slice(offset)) ? restored : parts;
+};
+
+/**
+ * Bun drops NUL from JUnit XML but keeps it in the console report (#6865).
+ * Keep only result lines with NUL, by execution order. The stderr tail can
+ * lose early results in a large file.
+ */
+const trackNulNames = (stream) => {
+  const names = new Map();
+  let count = 0;
+  let pending = "";
+  let current = null;
+  const finish = () => {
+    if (current?.includes("\0")) names.set(count - 1, current);
+  };
+  stream.on("data", (chunk) => {
+    const lines = (pending + chunk).split("\n");
+    pending = lines.pop().slice(-MAX_BATCH_ARG_CHARS);
+    for (const line of lines) {
+      const plain = line.includes("\x1b") ? stripVTControlCharacters(line) : line;
+      const match = /^(?:\(pass\)|\(fail\)|✓|✗) (.*)$/su.exec(plain);
+      if (match) {
+        finish();
+        count++;
+        current = match[1];
+      } else if (current !== null && current.length < MAX_BATCH_ARG_CHARS) {
+        // A test title can span several lines.
+        current += "\n" + plain.slice(0, MAX_BATCH_ARG_CHARS);
+      }
+    }
+  });
+  return (cases) => {
+    finish();
+    if (names.size === 0) return;
+    const ran = cases.filter((entry) => hasRun(entry.status));
+    if (ran.length !== count) return;
+    for (const [index, title] of names) {
+      const entry = ran[index];
+      entry.parts = restoreNulParts(entry.parts, title);
+    }
+  };
+};
+
 /** Starts one `bun test` process and waits for it. */
 const spawnBun = (args, { cwd, env }) =>
   new Promise((resolveExit, rejectExit) => {
@@ -236,8 +298,11 @@ const spawnBun = (args, { cwd, env }) =>
       env,
       tailBytes: STDERR_TAIL_BYTES,
     });
+    const restoreNames = trackNulNames(child.stderr);
     child.on("error", rejectExit);
-    child.on("close", (code, signal) => resolveExit({ code, signal, stderr: stderr() }));
+    child.on("close", (code, signal) =>
+      resolveExit({ code, signal, stderr: stderr(), restoreNames }),
+    );
   });
 
 const hasFailedCase = (cases) => cases.some((testCase) => testCase.status === "fail");
@@ -702,7 +767,9 @@ export const createAdapter = async (init) => {
       const durationMs = performance.now() - started;
       const incomplete = readFileSync(errorsPath, "utf8").trim();
       if (incomplete.length > 0) throw new CompanionError("overlay-incomplete", incomplete);
-      return { exit, junit: readJunit(junitPath), durationMs };
+      const junit = readJunit(junitPath);
+      exit.restoreNames(junit.cases);
+      return { exit, junit, durationMs };
     } finally {
       rmSync(junitPath, { force: true });
     }
