@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -34,7 +34,16 @@ import {
   jsonRpcIdKey,
   mcpBlockedReason,
 } from "./skill-eval/mcp-proxy.mjs";
-import { buildClaudeArgs, buildCodexArgs } from "./skill-eval/runners.mjs";
+import {
+  buildClaudeArgs,
+  buildCodexArgs,
+  buildGeminiArgs,
+  buildOpencodeArgs,
+  extractGeminiResult,
+  extractOpencodeResult,
+  prepareGeminiEvalHome,
+  prepareOpencodeEvalHome,
+} from "./skill-eval/runners.mjs";
 import { createBlockingFallowShim, createFallowShim, readTrace } from "./skill-eval/shim.mjs";
 
 const maybeFallowBin = () => {
@@ -74,11 +83,118 @@ test("skill-eval CLI starts with --help and --list", () => {
 test("parseEvalArgs validates runner, mode, format, and compare combinations", () => {
   assert.equal(parseEvalArgs(["--verify-cases"]).runner, "verify");
   assert.equal(parseEvalArgs(["--runner", "codex", "--compare"]).compare, true);
+  assert.equal(parseEvalArgs(["--runner", "opencode"]).runner, "opencode");
+  assert.equal(parseEvalArgs(["--runner", "gemini"]).runner, "gemini");
   assert.throws(() => parseEvalArgs(["--runner", "unknown"]), /unknown runner/u);
   assert.throws(() => parseEvalArgs(["--mode", "invalid"]), /unknown mode/u);
   assert.throws(() => parseEvalArgs(["--format", "xml"]), /unknown format/u);
   assert.throws(() => parseEvalArgs(["--runner", "command"]), /requires --runner-cmd/u);
   assert.throws(() => parseEvalArgs(["--compare"]), /requires a live runner/u);
+});
+
+test("opencode and gemini eval runners stage config outside workspace and parse outputs", () => {
+  const sandbox = makeTempDir("skill-eval-runners-");
+  const metaDir = join(sandbox, "meta");
+  const skillDir = join(sandbox, "skills", "fallow");
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(skillDir, "SKILL.md"), "---\nname: fallow\n---\n# Test\n");
+  const mcpServer = {
+    command: "node",
+    args: ["/tmp/proxy.mjs"],
+    env: { FALLOW_TRACE: "/tmp/trace.jsonl" },
+  };
+
+  assert.deepEqual(buildOpencodeArgs({ model: "opencode-go/deepseek-v4.1-flash" }), [
+    "run",
+    "--format",
+    "json",
+    "--archived",
+    "--standalone",
+    "--auto",
+    "-m",
+    "opencode-go/deepseek-v4.1-flash",
+  ]);
+  assert.deepEqual(buildGeminiArgs({ surface: "cli", model: "gemini-3-pro" }), [
+    "-p",
+    "",
+    "--output-format",
+    "json",
+    "--approval-mode",
+    "yolo",
+    "-m",
+    "gemini-3-pro",
+  ]);
+  assert.deepEqual(buildGeminiArgs({ surface: "mcp", model: "gemini-3-pro" }), [
+    "-p",
+    "",
+    "--output-format",
+    "json",
+    "-m",
+    "gemini-3-pro",
+  ]);
+
+  const ocMcp = prepareOpencodeEvalHome({
+    metaDir: join(metaDir, "oc-mcp"),
+    mode: "treatment",
+    surface: "mcp",
+    skillDir,
+    skillName: "fallow",
+    mcpServer,
+  });
+  assert.ok(existsSync(join(ocMcp.configDir, "skills", "fallow", "SKILL.md")));
+  const ocConfig = JSON.parse(readFileSync(join(ocMcp.configDir, "opencode.json"), "utf8"));
+  assert.equal(ocConfig.permission.bash, "deny");
+  assert.deepEqual(ocConfig.mcp.servers.fallow, {
+    type: "local",
+    command: ["node", "/tmp/proxy.mjs"],
+    environment: { FALLOW_TRACE: "/tmp/trace.jsonl" },
+  });
+
+  const gmBaseline = prepareGeminiEvalHome({
+    metaDir: join(metaDir, "gm-base"),
+    mode: "baseline",
+    surface: "cli",
+  });
+  assert.equal(existsSync(join(gmBaseline.geminiDir, "skills", "fallow")), false);
+  const gmBaseSettings = JSON.parse(
+    readFileSync(join(gmBaseline.geminiDir, "settings.json"), "utf8"),
+  );
+  assert.deepEqual(gmBaseSettings.mcpServers, {});
+
+  const gmMcp = prepareGeminiEvalHome({
+    metaDir: join(metaDir, "gm-mcp"),
+    mode: "treatment",
+    surface: "mcp",
+    skillDir,
+    skillName: "fallow",
+    mcpServer,
+  });
+  assert.ok(existsSync(join(gmMcp.geminiDir, "skills", "fallow", "SKILL.md")));
+  const gmMcpSettings = JSON.parse(readFileSync(join(gmMcp.geminiDir, "settings.json"), "utf8"));
+  assert.deepEqual(gmMcpSettings.mcpServers.fallow, { ...mcpServer, trust: true });
+  assert.ok(gmMcpSettings.tools.exclude.includes("run_shell_command"));
+
+  const ocOut = extractOpencodeResult(
+    [
+      JSON.stringify({ type: "text", part: { text: "All clean." } }),
+      JSON.stringify({ type: "step_finish", part: { cost: 0.01, tokens: { output: 12 } } }),
+    ].join("\n"),
+  );
+  assert.equal(ocOut.responseText, "All clean.");
+  assert.equal(ocOut.costUsd, 0.01);
+  assert.equal(ocOut.turns, 1);
+  assert.equal(ocOut.error, null);
+
+  const ocErr = extractOpencodeResult(
+    JSON.stringify({ type: "error", error: { message: "boom" } }),
+  );
+  assert.equal(ocErr.error, "boom");
+
+  const gmOut = extractGeminiResult(
+    JSON.stringify({ response: "Done.", stats: { models: { "gemini-3": {} } } }),
+  );
+  assert.equal(gmOut.responseText, "Done.");
+  assert.equal(gmOut.error, null);
 });
 
 test("selectCases filters by skill and case id", () => {

@@ -19,11 +19,17 @@ import {
 } from "./skill-eval/grader.mjs";
 import { createMcpSessionRunner } from "./skill-eval/mcp-client.mjs";
 import { createMcpProxyConfig } from "./skill-eval/mcp-proxy.mjs";
-import { runWithClaude, runWithCodex, runWithCustomCommand } from "./skill-eval/runners.mjs";
+import {
+  runWithClaude,
+  runWithCodex,
+  runWithCustomCommand,
+  runWithGemini,
+  runWithOpencode,
+} from "./skill-eval/runners.mjs";
 import { createBlockingFallowShim, createFallowShim, readTrace } from "./skill-eval/shim.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const VALID_RUNNERS = new Set(["verify", "codex", "claude", "command"]);
+const VALID_RUNNERS = new Set(["verify", "codex", "claude", "opencode", "gemini", "command"]);
 const VALID_MODES = new Set(["treatment", "baseline"]);
 const VALID_SURFACES = new Set(["cli", "mcp"]);
 const VALID_FORMATS = new Set(["human", "json", "markdown"]);
@@ -37,7 +43,7 @@ Options:
   --verify-cases         Verify every case's reference sequence and negative controls
                          against the real fallow / fallow-mcp binary (offline, no LLM calls)
   --surface <name>       Evaluation surface: cli or mcp (default: cli)
-  --runner <name>        Runner backend: verify, codex, claude, or command (default: verify)
+  --runner <name>        Runner backend: verify, codex, claude, opencode, gemini, or command (default: verify)
   --runner-cmd <cmd>     External command when --runner command is selected
   --mode <mode>          Run mode: treatment (with skill) or baseline (no skill)
   --compare              Run both baseline and treatment (or arm A vs arm B MCP binaries)
@@ -48,7 +54,7 @@ Options:
   --mcp-bin <path>       Path to the fallow-mcp binary (default: target/debug/fallow-mcp or PATH)
   --arm-a-mcp-bin <path> Arm A fallow-mcp binary for paired A/B comparison
   --arm-b-mcp-bin <path> Arm B fallow-mcp binary for paired A/B comparison
-  --model <model>        Optional model name forwarded to codex or claude
+  --model <model>        Optional model name forwarded to codex, claude, opencode, or gemini
   --format <fmt>         Output format: human, json, or markdown (default: human)
   --report-out <path>    Write the full JSON report to this file
   --timeout-ms <ms>      Per-case timeout in milliseconds for live runners (default: 180000)
@@ -344,7 +350,7 @@ export const executeLiveRun = ({
         mcpServer,
         runRealFallow,
       }) => {
-        const liveEnv = surface === "mcp" ? { ...process.env, DO_NOT_TRACK: "1" } : shim.env;
+        const liveEnv = shim.env;
         const execution =
           runner === "codex"
             ? runWithCodex({
@@ -376,18 +382,46 @@ export const executeLiveRun = ({
                   model,
                   timeoutMs,
                 })
-              : runWithCustomCommand({
-                  runnerCmd,
-                  prompt: evalCase.prompt,
-                  workspaceDir,
-                  skillPath,
-                  mode,
-                  surface,
-                  mcpServer,
-                  tracePath,
-                  env: liveEnv,
-                  timeoutMs,
-                });
+              : runner === "opencode"
+                ? runWithOpencode({
+                    prompt: evalCase.prompt,
+                    workspaceDir,
+                    metaDir,
+                    env: liveEnv,
+                    mode,
+                    surface,
+                    mcpServer,
+                    skillDir,
+                    skillName: evalCase.skill,
+                    model,
+                    timeoutMs,
+                  })
+                : runner === "gemini"
+                  ? runWithGemini({
+                      prompt: evalCase.prompt,
+                      workspaceDir,
+                      metaDir,
+                      env: liveEnv,
+                      mode,
+                      surface,
+                      mcpServer,
+                      skillDir,
+                      skillName: evalCase.skill,
+                      model,
+                      timeoutMs,
+                    })
+                  : runWithCustomCommand({
+                      runnerCmd,
+                      prompt: evalCase.prompt,
+                      workspaceDir,
+                      skillPath,
+                      mode,
+                      surface,
+                      mcpServer,
+                      tracePath,
+                      env: liveEnv,
+                      timeoutMs,
+                    });
 
         const trace = readTrace(tracePath);
         const graded = gradeCase(evalCase, {

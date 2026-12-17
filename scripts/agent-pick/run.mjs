@@ -149,9 +149,9 @@ const shellQuote = (value) =>
 /** Build the full prompt that the agent receives on standard input. */
 const buildPrompt = (promptSet, prompt) => `${prompt.text}\n\n${promptSet.instruction}`;
 
-const runCommand = (binary, args, { cwd, input, timeoutMs }) =>
+const runCommand = (binary, args, { cwd, env, input, timeoutMs }) =>
   new Promise((done) => {
-    const child = spawn(binary, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(binary, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -181,12 +181,13 @@ const callAgent = async ({ agentId, prompt, promptSet, run, timeoutMs, version }
   const fixture = createFixture();
   const started = Date.now();
   try {
+    const env = agent.prepare ? agent.prepare(fixture.runDir, process.env) : undefined;
     const result = await runCommand(agent.binary, agent.args(fixture.runDir), {
       cwd: fixture.fixtureDir,
+      env,
       input: buildPrompt(promptSet, prompt),
       timeoutMs,
     });
-    const parsed = agent.parse(result, fixture.runDir);
     const base = {
       timestamp: new Date(started).toISOString(),
       agent: agentId,
@@ -196,10 +197,30 @@ const callAgent = async ({ agentId, prompt, promptSet, run, timeoutMs, version }
       run,
       durationMs: Date.now() - started,
     };
+    // Reject timeouts and non-zero exits before parsing so partial output
+    // cannot be recorded as a successful recommendation.
+    if (result.timedOut) {
+      return {
+        ...base,
+        status: "error",
+        error: `timed out after ${timeoutMs / 1000}s`,
+        model: null,
+        firstPick: null,
+        picks: [],
+      };
+    }
+    if (result.status !== 0) {
+      const detail = result.stderr.trim().split("\n").at(-1);
+      const error = [`${agentId} exited with status ${result.status ?? "null"}`, detail]
+        .filter(Boolean)
+        .join("; ");
+      return { ...base, status: "error", error, model: null, firstPick: null, picks: [] };
+    }
+    const parsed = agent.parse(result, fixture.runDir);
     if (!parsed.ok) {
-      const reason = result.timedOut
-        ? `timed out after ${timeoutMs / 1000}s`
-        : [parsed.error, result.stderr.trim().split("\n").at(-1)].filter(Boolean).join("; ");
+      const reason = [parsed.error, result.stderr.trim().split("\n").at(-1)]
+        .filter(Boolean)
+        .join("; ");
       return { ...base, status: "error", error: reason, model: null, firstPick: null, picks: [] };
     }
     return {
