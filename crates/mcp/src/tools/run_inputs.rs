@@ -29,6 +29,8 @@ pub(super) enum TypedTool {
     Audit,
     DecisionSurface,
     ProjectInfo,
+    Security,
+    ImpactClosure,
     ListBoundaries,
     FeatureFlags,
     TraceExport,
@@ -45,7 +47,7 @@ pub(super) enum TypedTool {
 impl TypedTool {
     /// Every typed tool.
     #[cfg(test)]
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 19] = [
         Self::Analyze,
         Self::CheckArchitecture,
         Self::FindDuplication,
@@ -53,6 +55,8 @@ impl TypedTool {
         Self::Audit,
         Self::DecisionSurface,
         Self::ProjectInfo,
+        Self::Security,
+        Self::ImpactClosure,
         Self::ListBoundaries,
         Self::FeatureFlags,
         Self::TraceExport,
@@ -75,6 +79,8 @@ impl TypedTool {
             Self::Audit => ("audit", "report"),
             Self::DecisionSurface => ("audit", "decision-surface"),
             Self::ProjectInfo => ("project", "info"),
+            Self::Security => ("security", ""),
+            Self::ImpactClosure => ("inspect", "impact-closure"),
             Self::ListBoundaries => ("project", "boundaries"),
             Self::FeatureFlags => ("analyze", "flags"),
             Self::TraceExport => ("inspect", "export"),
@@ -114,7 +120,10 @@ impl TypedTool {
     #[cfg(test)]
     pub(super) fn entry(self, production: ToolProduction) -> ProgrammaticEntry {
         match self {
-            Self::Analyze | Self::CheckArchitecture => ProgrammaticEntry::DeadCode,
+            Self::Analyze | Self::CheckArchitecture | Self::ImpactClosure => {
+                ProgrammaticEntry::DeadCode
+            }
+            Self::Security => ProgrammaticEntry::Security,
             Self::FindDuplication | Self::TraceClone => ProgrammaticEntry::Duplication,
             Self::CheckHealth => ProgrammaticEntry::Health,
             Self::DecisionSurface => ProgrammaticEntry::DecisionSurface,
@@ -172,9 +181,8 @@ impl TypedTool {
             | Self::TraceError
             | Self::TraceDependency
             | Self::TraceClone => EnvScope::HardRef,
-            // The plan scope comes from the own `changed_since`, `paths` and
-            // `all` parameters of the tool.
-            Self::MutationPlan => EnvScope::Own,
+            // These tools take scope only from their own parameters.
+            Self::MutationPlan | Self::Security | Self::ImpactClosure => EnvScope::Own,
         }
     }
 }

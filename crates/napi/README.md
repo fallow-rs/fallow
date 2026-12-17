@@ -36,7 +36,10 @@ The ES module entry also has a default export with all functions.
 - `audit(options?)` compares changes with a Git base.
   Set `view: "brief"` for a review brief.
 - `guard({ files: ["src/new.ts"] })` lists the architecture rules for a path, even if the file does not exist.
+- `impactClosure({ file: "src/index.ts" })` lists the files that depend on the specified file, directly or indirectly.
 - `inspect({ target: { type: "file", file: "src/index.ts" } })` collects evidence for one file. Use `type: "symbol"` with `exportName` for one export.
+- `project(options?)` lists files, entry points, plugins, and workspaces. To select sections, pass `sections` with one or more of `"files"`, `"entry_points"`, `"plugins"`, and `"boundaries"`.
+- `security(options?)` returns findings and gate outcomes. Use `files` to limit the report to specific files. Set `summary: true` to get counts and gate outcomes without individual findings.
 - `similarCode(options?)` finds candidates for review.
 
 For all `analyze` kinds and both `audit` views, set `summary: true` to
@@ -71,7 +74,13 @@ use `skipRules: ["stale-suppression"]` or `skipRules: ["invalid-suppression-mark
 Use one list per call. An empty `onlyRules` list selects no findings.
 An empty `skipRules` list excludes none.
 
-Shared options mirror analysis-affecting CLI globals, including `root`, `configPath`, `noCache`, `threads`, `diffFile`, `production`, `changedSince`, `workspace`, `changedWorkspaces`, and `explain`. Object-shaped JSON roots have a top-level `kind` discriminator. Branch on `kind` when reading a report. `diffFile` accepts a path to a unified diff file. Reading diffs from stdin is CLI-only.
+The shared options for `security`, `project`, and `impactClosure` are `root`, `configPath`, `allowRemoteExtends`, `noCache`, and `threads`.
+
+- `security` also accepts `diffFile`, `changedSince`, `workspace`, `changedWorkspaces`, and `explain`. Set production mode in the project config.
+- `project` also accepts `production`. The default project report has no `kind` field.
+- `impactClosure` also accepts `production` and `workspace`.
+
+See the declarations for the options of each analysis. Where supported, `diffFile` accepts a path to a unified diff file. Only the CLI reads diffs from stdin.
 
 The public declarations live in `types/index.d.ts`. The package-level
 `index.d.ts` is a generated entry point that re-exports that canonical source.

@@ -127,21 +127,30 @@ exec "$REPORT_CLI" "$@"
     report
 }
 
+fn node_export<'a>(tool: &'a str, params: &Value) -> Option<&'a str> {
+    match tool {
+        "analyze" | "audit" | "guard" | "security" => Some(tool),
+        "inspect" if params["kind"] == "target" => Some("inspect"),
+        "inspect" if params["kind"] == "impact-closure" => Some("impactClosure"),
+        "project" if params["kind"] == "info" => Some("project"),
+        _ => None,
+    }
+}
+
 fn compare(checkout: &Checkout, args: &[&str], tool: &str, params: Value) -> Value {
     let root = &checkout.root;
     let reference = cli(root, args);
-    // Security, project info and inspect impact-closure have no Node export
-    // (#6806). These rows still compare the CLI and MCP reports.
-    let has_export = matches!(tool, "analyze" | "audit" | "guard")
-        || (tool == "inspect" && params["kind"] == "target");
-    if has_export && let Some(addon) = surfaces::node_addon() {
-        let mut options = json!({"root":root,"explain":args.contains(&"--explain")});
+    if let (Some(export), Some(addon)) = (node_export(tool, &params), surfaces::node_addon()) {
+        let mut options = json!({"root":root});
+        if args.contains(&"--explain") {
+            options["explain"] = json!(true);
+        }
         for (field, value) in params.as_object().unwrap() {
             match field.as_str() {
                 "type_aware" => options["typeAware"] = json!({"enabled":value}),
                 "kind" if tool == "audit" => options["view"] = value.clone(),
                 "include_fragments" => (),
-                "kind" if tool == "inspect" => (),
+                "kind" if matches!(tool, "inspect" | "project") => (),
                 "target" if tool == "inspect" && value["type"] == "symbol" => {
                     options["target"] = json!({"type":"symbol","file":value["file"],"exportName":value["export_name"]});
                 }
@@ -156,8 +165,8 @@ fn compare(checkout: &Checkout, args: &[&str], tool: &str, params: Value) -> Val
                 }
             }
         }
-        let actual = surfaces::node(&addon, tool, &options, root, env());
-        normalize::equal_js(tool, &reference, &normalize::report(actual));
+        let actual = surfaces::node(&addon, export, &options, root, env());
+        normalize::equal_js(export, &reference, &normalize::report(actual));
     }
     let actual = mcp(root, tool, params);
     assert_eq!(reference, normalize::report(actual), "{tool} {args:?}");

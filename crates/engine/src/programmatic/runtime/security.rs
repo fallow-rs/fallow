@@ -310,10 +310,9 @@ impl SecurityRequest for &SecurityOptions<'_> {
             context.ensure_not_cancelled("security config load")?;
             let mut inputs = run::run_inputs(
                 &self.analysis,
-                &run::ProgrammaticEntry::DeadCode,
+                &run::ProgrammaticEntry::Security,
                 run::RouteSettings::default(),
             );
-            inputs.command = fallow_config::CommandKind::Security;
             inputs.max_file_size_mb =
                 self.max_file_size_mb
                     .map(|value| fallow_types::sourced::Given {

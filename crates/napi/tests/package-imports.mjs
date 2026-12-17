@@ -26,7 +26,10 @@ assert.deepEqual(bindingFunctions.toSorted(), [
   "analyze",
   "audit",
   "guard",
+  "impactClosure",
   "inspect",
+  "project",
+  "security",
   "similarCode",
 ]);
 assert.deepEqual(Object.getOwnPropertyNames(required).toSorted(), bindingFunctions.toSorted());

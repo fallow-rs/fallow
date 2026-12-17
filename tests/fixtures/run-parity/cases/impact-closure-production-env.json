@@ -1,0 +1,68 @@
+{
+  "name": "impact-closure-production-env",
+  "files": {
+    "package.json": "{}"
+  },
+  "env": {
+    "FALLOW_PRODUCTION": "1"
+  },
+  "inputs": {
+    "mcp": {
+      "tool": "inspect",
+      "params": {
+        "kind": "impact-closure",
+        "file": "src/a.ts"
+      }
+    },
+    "cli": {
+      "argv": [
+        "fallow",
+        "dead-code",
+        "--impact-closure",
+        "src/a.ts"
+      ]
+    },
+    "api": {
+      "entry": "dead-code"
+    },
+    "node": {
+      "function": "impactClosure",
+      "options": {
+        "file": "src/a.ts"
+      }
+    },
+    "lsp": {
+      "not_expressible": "The language server has no trace command"
+    },
+    "vscode": {
+      "not_expressible": "The editor has no trace input for the language server"
+    }
+  },
+  "expected": {
+    "surface": "<row>",
+    "analyses.dead_code.production": {
+      "value": true,
+      "source": "environment:FALLOW_PRODUCTION"
+    }
+  },
+  "deviations": {
+    "api": {
+      "reason": "The Rust API and the Node bindings read no FALLOW_PRODUCTION* variable",
+      "expected": {
+        "analyses.dead_code.production": {
+          "value": false,
+          "source": "default:production-off"
+        }
+      }
+    },
+    "node": {
+      "reason": "The Rust API and the Node bindings read no FALLOW_PRODUCTION* variable",
+      "expected": {
+        "analyses.dead_code.production": {
+          "value": false,
+          "source": "default:production-off"
+        }
+      }
+    }
+  }
+}

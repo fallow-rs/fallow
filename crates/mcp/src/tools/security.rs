@@ -25,16 +25,7 @@ pub(super) fn run_security_candidates_report(
     validate_security_candidates(params).map_err(invalid)?;
     use api::SecurityFlags;
     use api::security::SecurityGateMode;
-    let mut analysis = analysis(
-        super::api_runtime::shared_params!(params),
-        None,
-        params.workspace.as_deref(),
-        token,
-    );
-    analysis.changed_since.clone_from(&params.changed_since);
-    analysis
-        .changed_workspaces
-        .clone_from(&params.changed_workspaces);
+    let analysis = analysis_from_params(params, token, api::run::EnvSnapshot::capture());
     let opts = api::SecurityOptions {
         selection: super::analyze::selection(
             params.only_rules.as_deref(),
@@ -66,6 +57,29 @@ pub(super) fn run_security_candidates_report(
             .map_err(serialization);
     }
     api::serialize_security_programmatic_json(run, None)
+}
+
+pub(super) fn analysis_from_params(
+    params: &SecurityCandidatesParams,
+    token: super::embedded::Token,
+    env: fallow_engine::programmatic::run::EnvSnapshot,
+) -> fallow_engine::programmatic::AnalysisOptions {
+    use super::run_inputs::{ToolProduction, TypedTool, typed_call};
+    let mut analysis = typed_call(
+        TypedTool::Security,
+        super::api_runtime::shared_params!(params),
+        ToolProduction::default(),
+        env,
+        token,
+    )
+    .analysis;
+    analysis.workspace =
+        super::api_runtime::workspace_patterns_from_param(params.workspace.as_deref());
+    analysis.changed_since.clone_from(&params.changed_since);
+    analysis
+        .changed_workspaces
+        .clone_from(&params.changed_workspaces);
+    analysis
 }
 
 fn validate_security_candidates(params: &SecurityCandidatesParams) -> Result<(), String> {
