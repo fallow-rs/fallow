@@ -193,3 +193,41 @@ fn migration_recognizes_every_v3_suppression_token() {
     assert_eq!(unknown.len(), 1, "{unknown:?}");
     assert!(unknown[0].contains("unknown-probe"), "{unknown:?}");
 }
+
+#[test]
+fn disabling_the_dead_code_gate_preserves_the_error_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"example","main":"index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("index.ts"), "export const entry = 1;").unwrap();
+    fs::write(root.join("orphan.ts"), "export const unused = 1;").unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-files":"error"}}"#,
+    )
+    .unwrap();
+    for enforced in [true, false] {
+        let mut args = vec![
+            "dead-code",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ];
+        if !enforced {
+            args.push("--no-findings-gate");
+        }
+        let output = crate::common::run_fallow_raw(&args);
+        assert_eq!(output.code, i32::from(enforced), "{}", output.stderr);
+        let json = crate::common::parse_json(&output);
+        let gate = &json["gate_outcomes"]["error-severity-findings"];
+        assert_eq!(gate["status"], "fail");
+        assert_eq!(gate["enforced"], enforced);
+        assert_eq!(gate["observed"], 1.0);
+    }
+}

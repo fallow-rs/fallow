@@ -987,11 +987,12 @@ static NO_FINDINGS_GATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 pub fn set_no_findings_gate(disabled: bool) {
     let _ = NO_FINDINGS_GATE.set(disabled);
 }
-const DEFAULT_FINDINGS: [GateName; 4] = [
+const DEFAULT_FINDINGS: [GateName; 5] = [
     GateName::ErrorSeverityFindings,
     GateName::HealthFindings,
     GateName::DuplicationFindings,
     GateName::AuditVerdict,
+    GateName::SecurityAdvisory,
 ];
 pub fn disabled(gate: GateName) -> bool {
     NO_FINDINGS_GATE.get() == Some(&true) && DEFAULT_FINDINGS.contains(&gate)

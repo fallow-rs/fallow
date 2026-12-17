@@ -50,7 +50,7 @@ inputs:
     description: 'Enable default findings gates. Disabling them requires Fallow 3.59 or later. When set, this replaces fail-on-issues.'
     required: false
   fail-on-findings:
-    description: 'Pass --fail-on-findings with Fallow 3.59 or later. Audit fails on counted warnings even when fail-on-issues is false.'
+    description: 'Pass --fail-on-findings with Fallow 3.59 or later. Enable the findings gate even when fail-on-issues is false. Audit fails on counted warnings. This input does not apply to fix.'
     required: false
   changed-since:
     description: 'Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files that changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. A shallow checkout works: the action fetches the base commit when it needs it.'

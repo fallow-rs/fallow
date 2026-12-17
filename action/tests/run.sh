@@ -6249,6 +6249,10 @@ run_gate_analyze "$(gate_envelope '{"error-severity-findings":{"status":"fail","
   INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="true"
 assert_contains "$GATE_STDOUT" "::error::Fallow found 2 unused code issues." \
   "severity count: a fail entry without observed gates on the full count"
+run_gate_analyze "$(gate_envelope '{"error-severity-findings":{"status":"fail","enforced":true}}' | jq -c '.total_issues = 2 | .summary.total_issues = 2')" \
+  INPUT_COMMAND="dead-code" INPUT_FAIL_ON_ISSUES="false" INPUT_FAIL_ON_FINDINGS="true"
+assert_contains "$GATE_STDOUT" "::error::Fallow found 2 unused code issues." \
+  "severity count: fail-on-findings enables the dead-code gate"
 # A fallow older than 3.29.0 publishes no gate_outcomes. The count gate then
 # falls back to the full count.
 run_gate_analyze "$(gate_envelope '' | jq -c '.total_issues = 2 | .summary.total_issues = 2')" \

@@ -106,7 +106,7 @@ if [ "${INPUT_FINDINGS_GATE:-}" = "false" ] && [ "${INPUT_FAIL_ON_FINDINGS:-}" =
 fi
 if [ -n "${INPUT_FINDINGS_GATE:-}" ]; then
   INPUT_FAIL_ON_ISSUES="$INPUT_FINDINGS_GATE"
-elif [ "${INPUT_COMMAND:-}" = "audit" ] && [ "${INPUT_FAIL_ON_FINDINGS:-}" = "true" ]; then
+elif [ "${INPUT_COMMAND:-}" != "fix" ] && [ "${INPUT_FAIL_ON_FINDINGS:-}" = "true" ]; then
   INPUT_FAIL_ON_ISSUES="true"
 fi
 

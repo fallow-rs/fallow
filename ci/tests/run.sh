@@ -3062,6 +3062,11 @@ OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/s
   FALLOW_COMMAND=dead-code FALLOW_FAIL_ON_ISSUES=true 2>&1) || SEVERITY_EXIT=$?
 [ "$SEVERITY_EXIT" -eq 1 ] && pass "severity count: a fail entry without observed gates on the full count" \
   || fail "severity count: a fail entry without observed gates on the full count" "exit $SEVERITY_EXIT: $OUT"
+SEVERITY_EXIT=0
+OUT=$(run_generated_gitlab_fixture "$GATE_WORK" MOCK_GATE_ENVELOPE="$GATE_WORK/severity-fail-no-observed.json" \
+  FALLOW_COMMAND=dead-code FALLOW_FAIL_ON_ISSUES=false FALLOW_FAIL_ON_FINDINGS=true 2>&1) || SEVERITY_EXIT=$?
+[ "$SEVERITY_EXIT" -eq 1 ] && pass "severity count: FALLOW_FAIL_ON_FINDINGS enables the dead-code gate" \
+  || fail "severity count: FALLOW_FAIL_ON_FINDINGS enables the dead-code gate" "exit $SEVERITY_EXIT: $OUT"
 # A fallow older than 3.29.0 publishes no gate_outcomes: the full count gates.
 jq '.total_issues = 2 | .summary.total_issues = 2' "$(gitlab_gate_envelope '')" > "$GATE_WORK/severity-old.json"
 SEVERITY_EXIT=0
