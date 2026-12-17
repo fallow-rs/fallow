@@ -1076,6 +1076,42 @@ fn migrate_v4_does_not_follow_external_baseline_links() {
 }
 
 #[test]
+#[cfg(unix)]
+fn migrate_v4_reads_absolute_paths_below_a_linked_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    fs::create_dir(&real).unwrap();
+    let root = dir.path().join("linked");
+    std::os::unix::fs::symlink(&real, &root).unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-exports":"warn"}}"#,
+    )
+    .unwrap();
+    let counts = r#"{"schema_version":2,"fallow_version":"3.58.0","timestamp":"t","check":{"total_issues":1}}"#;
+    fs::write(root.join("counts.json"), counts).unwrap();
+    let config = root.join(".fallowrc.json");
+    let baseline = root.join("counts.json");
+    for (flag, path) in [("--config", &config), ("--regression-baseline", &baseline)] {
+        let output = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--root",
+            root.to_str().unwrap(),
+            flag,
+            path.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(output.code, 0, "{flag}: {}", output.stdout);
+        let changes = parse_json(&output)["changes"].to_string();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(changes.contains(name), "{flag}: {changes}");
+    }
+}
+
+#[test]
 fn migrate_v4_recovers_one_full_fingerprint_from_each_v3_key() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
