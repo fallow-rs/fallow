@@ -20,6 +20,8 @@ mod fixture_file_exports;
 mod ag_ui_agent_hooks;
 #[path = "integration_test/alchemy_plugin.rs"]
 mod alchemy_plugin;
+#[path = "integration_test/analog.rs"]
+mod analog;
 #[path = "integration_test/angular_ng_package.rs"]
 mod angular_ng_package;
 #[path = "integration_test/angular_unrendered_component.rs"]

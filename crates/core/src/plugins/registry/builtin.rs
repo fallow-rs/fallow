@@ -3,7 +3,7 @@
 //! Contains the canonical list of all built-in plugins, categorized by domain.
 
 use super::super::{
-    Plugin, adonis::AdonisPlugin, ag_ui::AgUiPlugin, alchemy::AlchemyPlugin,
+    Plugin, adonis::AdonisPlugin, ag_ui::AgUiPlugin, alchemy::AlchemyPlugin, analog::AnalogPlugin,
     angular::AngularPlugin, astro::AstroPlugin, ava::AvaPlugin, babel::BabelPlugin,
     biome::BiomePlugin, browser_extension::BrowserExtensionPlugin,
     browserslist::BrowserslistPlugin, bun::BunPlugin, c8::C8Plugin, capacitor::CapacitorPlugin,
@@ -87,6 +87,7 @@ fn add_framework_plugins(plugins: &mut Vec<Box<dyn Plugin>>) {
         BrowserExtensionPlugin,
         GithubActionPlugin,
         WxtPlugin,
+        AnalogPlugin,
         AngularPlugin,
         ReactRouterPlugin,
         RedwoodSdkPlugin,
