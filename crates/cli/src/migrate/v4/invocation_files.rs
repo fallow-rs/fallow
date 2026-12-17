@@ -1600,12 +1600,13 @@ mod tests {
 
     #[test]
     fn audit_migration_reports_shared_arguments_and_format_overrides() {
-        let root = tempfile::tempdir().unwrap();
-        let file = root.path().join(".gitlab-ci.yml");
+        let dir = tempfile::tempdir().unwrap();
+        // The CLI root is canonical. A temporary directory can be below a link.
+        let root = dunce::canonicalize(dir.path()).unwrap();
         let source = "variables:\n  FALLOW_COMMAND: audit\n  FALLOW_ARGS: --ci\n  FALLOW_FORMAT: json\ntest:\n  script:\n    - fallow $FALLOW_COMMAND $FALLOW_ARGS\n    - fallow audit --ci\n";
-        std::fs::write(&file, source).unwrap();
+        std::fs::write(root.join(".gitlab-ci.yml"), source).unwrap();
         for preserve in [false, true] {
-            let mut plan = Plan::new(root.path());
+            let mut plan = Plan::new(&root);
             add(
                 &mut plan,
                 &[],

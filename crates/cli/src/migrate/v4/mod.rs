@@ -165,10 +165,13 @@ fn effective_config(
         plan.notes.push(format!("Inherited rules.coverage-gaps is off in {parent}. In v4 this also disables --coverage-gaps. Remove the setting in the extended config to keep the v3 flag behavior."));
     }
     for package in packages {
-        let shown = package.strip_prefix(&plan.root).unwrap_or(&package);
+        let shown = package
+            .strip_prefix(&plan.root)
+            .unwrap_or(&package)
+            .to_string_lossy()
+            .replace('\\', "/");
         plan.notes.push(format!(
-            "The extended package config {} uses v3 names. V4 refuses it until the package publishes a v4 config.",
-            shown.display()
+            "The extended package config {shown} uses v3 names. V4 refuses it until the package publishes a v4 config."
         ));
     }
     Ok((merged, coverage_parent))
@@ -263,6 +266,20 @@ fn plan_below_config(
     Ok(plan)
 }
 
+/// The path of a command-line file below the canonical root. An absolute
+/// path can reach the root through a directory link, so the function
+/// resolves its directory. The path guard still checks the file name.
+fn below_root(root: &Path, path: &Path) -> PathBuf {
+    let path = root.join(path);
+    if path.starts_with(root) {
+        return path;
+    }
+    path.parent()
+        .zip(path.file_name())
+        .and_then(|(dir, name)| dunce::canonicalize(dir).ok().map(|dir| dir.join(name)))
+        .unwrap_or(path)
+}
+
 fn plan(
     root: &Path,
     explicit: Option<&Path>,
@@ -272,7 +289,7 @@ fn plan(
     let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
     let mut plan = Plan::new(&root);
     let Some(path) = explicit
-        .map(|path| root.join(path))
+        .map(|path| below_root(&root, path))
         .or_else(|| support::find_config_file(&root))
     else {
         return plan_without_config(plan, regression, preserve);
@@ -383,7 +400,7 @@ fn add_regressions(plan: &mut Plan, named: Option<&Path>) -> Result<(), String> 
         add_regression(plan, &default)?;
     }
     if let Some(path) = named {
-        let path = plan.root.join(path);
+        let path = below_root(&plan.root, path);
         add_regression(plan, &path)?;
     }
     Ok(())
