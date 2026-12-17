@@ -94,6 +94,7 @@ impl TypeAwareValues {
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect(),
             require: self.require,
+            require_explicit: section.require_explicit,
             api_entry_points: section.api_entry_points.clone(),
         }
     }
@@ -154,6 +155,22 @@ pub fn type_aware_values(
         projects: settings.projects.value().clone(),
         require: *settings.require.value(),
     })
+}
+
+/// Check the type-aware decisions shown by `config show --resolved` against
+/// the same inputs as the selected analyses.
+pub fn validate_resolved_type_aware_inputs(run: &ResolvedRun) -> Result<(), String> {
+    use fallow_config::PlannedAnalysis;
+    use fallow_engine::resolved_run::AnalysisSlot;
+    let runs = |kind| matches!(run.analysis(kind), AnalysisSlot::Runs(_));
+    if run.validate_type_aware_selection(
+        runs(PlannedAnalysis::DeadCode),
+        runs(PlannedAnalysis::Health),
+    )? {
+        let settings = run.type_aware().map_err(|error| error.message())?;
+        validate_settings(Some(run), settings, run.root().value())?;
+    }
+    Ok(())
 }
 
 fn validate_settings(

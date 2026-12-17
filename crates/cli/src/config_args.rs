@@ -15,10 +15,10 @@ pub struct ConfigArgs {
     #[arg(long, help_heading = "Output")]
     pub path: bool,
 
-    /// Print each decision of a run and its cause as JSON: for each analysis
-    /// whether it runs and its production mode, and the run settings, each
-    /// with the flag, environment variable, config key or default that gave
-    /// it. Environment variables show by name only.
+    /// Print each decision of a run and its source as JSON, including the
+    /// selected analyses, production modes, `settings.type_aware_require`
+    /// and `settings.type_aware_projects`. Environment variables show by name only.
+    /// Invalid type-aware settings that the run reads cause exit code 2.
     #[arg(long, conflicts_with = "path", help_heading = "Output")]
     pub resolved: bool,
 

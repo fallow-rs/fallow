@@ -507,8 +507,8 @@ fn api_type_aware_inputs_override_the_environment_and_config_independently() {
 }
 
 /// The run resolves with a type-aware value that it cannot use, and returns
-/// the error only to a reader of the type-aware settings. The language server
-/// reads no type-aware variable.
+/// the error only to a reader of the type-aware settings. Duplication and the
+/// language server read no type-aware variable.
 #[test]
 fn an_unknown_type_aware_value_fails_only_the_type_aware_reader() {
     let (_dir, root) = project(Some(r#"{ "typeAware": { "enabled": true } }"#));
@@ -516,8 +516,8 @@ fn an_unknown_type_aware_value_fails_only_the_type_aware_reader() {
     let inputs = RunInputs::new(
         Surface::Cli,
         env.clone(),
-        CommandKind::Duplication,
-        SelectionInput::Single(PlannedAnalysis::Duplication),
+        CommandKind::DeadCode,
+        SelectionInput::Single(PlannedAnalysis::DeadCode),
     );
     let run = resolve(&inputs);
     assert!(matches!(
@@ -528,21 +528,45 @@ fn an_unknown_type_aware_value_fails_only_the_type_aware_reader() {
             ..
         })
     ));
-    let lsp = RunInputs::new(
-        Surface::Lsp,
-        env,
-        CommandKind::Editor,
-        SelectionInput::Single(PlannedAnalysis::DeadCode),
-    );
-    let settings = resolve(&lsp).type_aware().cloned().expect("settings");
-    assert!(settings.enabled.value());
-    assert!(matches!(
-        settings.enabled.source(),
-        Source::ConfigFile {
-            key: "typeAware.enabled",
-            ..
-        }
-    ));
+    for (surface, command, analysis) in [
+        (Surface::Lsp, CommandKind::Editor, PlannedAnalysis::DeadCode),
+        (
+            Surface::Cli,
+            CommandKind::Duplication,
+            PlannedAnalysis::Duplication,
+        ),
+        (
+            Surface::Mcp,
+            CommandKind::Duplication,
+            PlannedAnalysis::Duplication,
+        ),
+        (
+            Surface::Node,
+            CommandKind::Duplication,
+            PlannedAnalysis::Duplication,
+        ),
+    ] {
+        let inputs = RunInputs::new(
+            surface,
+            env.clone(),
+            command,
+            SelectionInput::Single(analysis),
+        );
+        let run = resolve(&inputs);
+        let settings = run.type_aware().expect("settings");
+        assert!(
+            run.env_ignored()
+                .contains(&fallow_config::EnvVar::TypeAware)
+        );
+        assert!(settings.enabled.value());
+        assert!(matches!(
+            settings.enabled.source(),
+            Source::ConfigFile {
+                key: "typeAware.enabled",
+                ..
+            }
+        ));
+    }
 }
 
 /// Whether `files` lists the source file `name` under `src/`.

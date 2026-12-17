@@ -371,13 +371,14 @@ const NO_CONFIG_COMMANDS: &[CommandSupport] = &[
     rejected("setup type-aware", NOT_READ_MESSAGE),
 ];
 
-/// The commands that pass `--type-aware-project` to the type-aware run.
-const TYPE_AWARE_PROJECT_COMMANDS: &[CommandSupport] = &[
+/// Commands that read the type-aware settings.
+const TYPE_AWARE_COMMANDS: &[CommandSupport] = &[
     supported(BARE_RUN),
     supported("dead-code"),
     supported("architecture"),
     supported("health"),
     supported("audit"),
+    supported("config show"),
     supported("config baselines"),
     supported("fix"),
     supported("inspect"),
@@ -385,12 +386,7 @@ const TYPE_AWARE_PROJECT_COMMANDS: &[CommandSupport] = &[
     supported("watch"),
 ];
 
-const SEMANTIC_COMMANDS: &[&[CommandSupport]] = &[
-    TYPE_AWARE_PROJECT_COMMANDS,
-    &[supported("config show")],
-    DOCTOR,
-    SIMILAR_CODE,
-];
+const SEMANTIC_COMMANDS: &[&[CommandSupport]] = &[TYPE_AWARE_COMMANDS, DOCTOR, SIMILAR_CODE];
 
 const fn not_read_row(
     option: &'static str,
@@ -928,10 +924,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     ),
     not_read_row("--type-aware", SEMANTIC_COMMANDS),
     not_read_row("--no-type-aware", SEMANTIC_COMMANDS),
-    not_read_row(
-        "--type-aware-project",
-        &[TYPE_AWARE_PROJECT_COMMANDS, DOCTOR, SIMILAR_CODE],
-    ),
+    not_read_row("--type-aware-project", SEMANTIC_COMMANDS),
     not_read_row("--type-aware-require", SEMANTIC_COMMANDS),
     row(
         "--no-cache",

@@ -187,6 +187,9 @@ pub fn run_resolved_view(
             );
         }
     };
+    if let Err(message) = crate::check::validate_resolved_type_aware_inputs(&run) {
+        return emit_input_error(&message, output);
+    }
     crate::runtime_support::warn_ignored_plugins(run.notices());
     let mut view = match serde_json::to_value(run.view()) {
         Ok(view) => view,
