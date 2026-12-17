@@ -24,7 +24,7 @@
 
 
 /**
- * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
+ * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
  */
 export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput)
 /**
@@ -64,6 +64,8 @@ kind: "review-reconcile"
 kind: "coverage-setup"
 }) | (CoverageAnalyzeOutput & {
 kind: "coverage-analyze"
+}) | (ProjectInfoOutput & {
+kind: "project-info"
 }) | (ListBoundariesOutput & {
 kind: "list-boundaries"
 }) | (WorkspacesOutput & {
@@ -3258,6 +3260,26 @@ export type CoverageSetupCiProvider = "github_actions"
 export type CoverageSetupWaitOutcome = ("complete" | "timeout" | "error")
 export type CoverageAnalyzeSchemaVersion = 1
 /**
+ * Unit of every byte count in [`EntryWeightListing`].
+ */
+export type EntryWeightUnit = "source_bytes"
+/**
+ * How one selector matched the two revisions.
+ */
+export type CriticalEntryStatus = ("measured" | "added_entry" | "removed_entry" | "unresolved" | "unreachable" | "ambiguous" | "not_measured")
+/**
+ * Why the run did not compare an entry.
+ */
+export type CriticalEntryNotMeasuredReason = ("no_analysis" | "no_base")
+/**
+ * Why a changed file sets [`AffectedTestsListing::full_run_required`].
+ */
+export type FullRunReason = ("lockfile" | "package-manifest" | "runner-config" | "setup-file" | "env-file" | "deleted-source" | "unresolved-import")
+/**
+ * Why no selected test covers a changed file.
+ */
+export type UntestedChangeReason = ("no-test-reaches" | "not-in-graph")
+/**
  * Discovery outcome for a [`LogicalGroup`].
  */
 export type LogicalGroupStatus = ("ok" | "empty" | "invalid_path")
@@ -3572,14 +3594,6 @@ export type TestReachClass = ("mocked-only" | "none" | "none-file" | "transitive
  * Whether the export existed before the change.
  */
 export type ExportChange = ("modified" | "new")
-/**
- * How one selector matched the two revisions.
- */
-export type CriticalEntryStatus = ("measured" | "added_entry" | "removed_entry" | "unresolved" | "unreachable" | "ambiguous" | "not_measured")
-/**
- * Why the run did not compare an entry.
- */
-export type CriticalEntryNotMeasuredReason = ("no_analysis" | "no_base")
 export type DecisionSurfaceSchemaVersion = 1
 /**
  * The discriminated action kinds a decision can carry.
@@ -3870,6 +3884,11 @@ export type CodeClimateSeverity = ("info" | "minor" | "major" | "critical" | "bl
  * same shape. The wire form is a bare JSON array, not an object.
  */
 export type CodeClimateOutput = CodeClimateFinding[]
+export type ProjectReport = ((ProjectInfoOutput & {
+kind: "project-info"
+}) | (ListBoundariesOutput & {
+kind: "list-boundaries"
+}))
 
 /**
  * JSON root emitted by `fallow fix --format json`.
@@ -17939,6 +17958,549 @@ version: (string | null)
 exit_code: number
 }
 /**
+ * Sections selected by `fallow project info --format json`.
+ */
+export interface ProjectInfoOutput {
+/**
+ * Active plugins; present for `--plugins`.
+ */
+plugins?: ListPluginOutput[]
+/**
+ * Number of analyzable files; present for `--files`.
+ */
+file_count?: number
+/**
+ * Analyzable file paths relative to the root; present for `--files`.
+ */
+files?: string[]
+/**
+ * Number of entry points; present for `--entry-points`.
+ */
+entry_point_count?: number
+/**
+ * Detected entry points; present for `--entry-points`.
+ */
+entry_points?: ListEntryPointOutput[]
+entry_weight?: EntryWeightListing
+affected_tests?: AffectedTestsListing
+/**
+ * Number of workspace packages in the default report.
+ */
+workspace_count?: number
+/**
+ * Workspace packages in the default report.
+ */
+workspaces?: WorkspaceInfo[]
+/**
+ * Workspace discovery diagnostics in the default report. Also
+ * carries the plugin stage's `plugin-config-unreadable` and
+ * `plugin-effect-not-modeled` entries when that stage ran (for
+ * `--plugins` or `--entry-points`) and recorded one, so it is present on
+ * such a listing even without the workspace section.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Output discriminator. The root envelope always has the value `project-info`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "project-info"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One active plugin in `fallow project info --plugins --format json`.
+ */
+export interface ListPluginOutput {
+/**
+ * Plugin name, e.g. `nextjs`.
+ */
+name: string
+}
+/**
+ * One entry point in `fallow project info --entry-points --format json`.
+ */
+export interface ListEntryPointOutput {
+/**
+ * File path relative to the analysed root.
+ */
+path: string
+/**
+ * What declared the entry point, e.g. a plugin or config pattern.
+ */
+source: string
+/**
+ * The package.json script key that runs the file, e.g. `build`, when
+ * `source` is `package.json script`. Absent for every other source.
+ */
+script?: string
+}
+/**
+ * `entry_weight` block of `fallow project info --entry-weight --format json`.
+ */
+export interface EntryWeightListing {
+unit: EntryWeightUnit
+/**
+ * Number of entries in `entries`.
+ */
+entry_count: number
+/**
+ * One row per runtime entry point, heaviest `eager_bytes` first. A
+ * declaration file (`.d.ts`) is not a row, because nothing loads it.
+ */
+entries: EntryWeightOutput[]
+/**
+ * Comparison with a saved regression baseline; present when a baseline
+ * with entry weights was loaded.
+ */
+regression?: (EntryWeightRegression | null)
+/**
+ * Comparison of the eager closure of each entry with a base revision;
+ * present when the run has `--base <REF>`.
+ */
+base_comparison?: (EntryWeightBaseComparison | null)
+}
+/**
+ * Startup import weight of one runtime entry point.
+ */
+export interface EntryWeightOutput {
+/**
+ * Entry file, relative to the analysed root.
+ */
+path: string
+/**
+ * What declared the entry point, e.g. a plugin or `package.json main`.
+ */
+source: string
+/**
+ * Project modules that load before the entry runs, the entry included.
+ * A static import counts unless it uses the `type` keyword. An import
+ * of only types without `import type` still counts, although TypeScript
+ * removes it.
+ */
+eager_modules: number
+/**
+ * Source bytes of `eager_modules`.
+ */
+eager_bytes: number
+/**
+ * The part of `eager_bytes` that stylesheets (CSS, Sass, Less)
+ * contribute.
+ */
+eager_css_bytes: number
+/**
+ * Project modules that load only on demand through `import()` or a lazy
+ * glob or template pattern.
+ */
+deferred_modules: number
+/**
+ * Source bytes of `deferred_modules`.
+ */
+deferred_bytes: number
+/**
+ * Project modules that only a `new URL(..., import.meta.url)` reference
+ * (for example a worker URL), a webpack worker loader request (for
+ * example `worker-loader!./work.js`), `child_process.fork`, a pino
+ * transport or a `module.register` hook reaches. They do not load on the thread of
+ * the entry.
+ */
+out_of_thread_modules: number
+/**
+ * Source bytes of `out_of_thread_modules`.
+ */
+out_of_thread_bytes: number
+/**
+ * Number of packages in `eager_packages`.
+ */
+eager_package_count: number
+/**
+ * Packages that eager modules import statically, sorted by name.
+ * Platform built-ins such as `node:fs` are not listed. Package bytes are
+ * not measured.
+ */
+eager_packages: EagerPackageOutput[]
+/**
+ * Single imports that each keep a part of the eager modules eager,
+ * heaviest first. This is evidence for a review, not a fix: a lazy load of
+ * code that the first screen needs can make startup slower.
+ */
+dominating_imports: DominatingImportOutput[]
+}
+/**
+ * One package on the eager path of an entry.
+ */
+export interface EagerPackageOutput {
+/**
+ * Package name, e.g. `lodash` or `@scope/pkg`.
+ */
+name: string
+/**
+ * Specifiers as written, e.g. `lodash/debounce`, sorted.
+ */
+specifiers: string[]
+}
+/**
+ * One import that alone keeps a subtree of the eager modules eager.
+ */
+export interface DominatingImportOutput {
+/**
+ * File that contains the import, relative to the analysed root.
+ */
+importer: string
+/**
+ * 1-based line of the import binding; absent when the edge has no
+ * binding span, such as an `export ... from` re-export or an eager glob
+ * match.
+ */
+line?: (number | null)
+/**
+ * Imported file, relative to the analysed root.
+ */
+target: string
+/**
+ * Source bytes that leave the eager modules if this import becomes an
+ * `import()`.
+ */
+exclusive_bytes: number
+/**
+ * Modules that leave the eager modules if this import becomes an
+ * `import()`.
+ */
+exclusive_modules: number
+}
+/**
+ * Comparison of the current entry weights with a regression baseline.
+ */
+export interface EntryWeightRegression {
+/**
+ * Allowed growth of `eager_bytes` per entry, as spelled: `"5%"` or a
+ * byte count such as `"1024"`.
+ */
+tolerance: string
+/**
+ * Whether `--fail-on-regression` makes an exceeded entry fail the run.
+ * Without it the comparison is report-only.
+ */
+enforced: boolean
+/**
+ * Whether at least one entry grew more than the tolerance allows.
+ */
+exceeded: boolean
+/**
+ * One row per entry in the baseline or in the current run, sorted by path.
+ */
+entries: EntryWeightDelta[]
+}
+/**
+ * Change of one entry against the regression baseline.
+ */
+export interface EntryWeightDelta {
+/**
+ * Entry file, relative to the analysed root.
+ */
+path: string
+/**
+ * Baseline `eager_bytes`; absent for an entry that is new in this run.
+ */
+baseline_eager_bytes?: (number | null)
+/**
+ * Current `eager_bytes`; absent for an entry that is gone in this run.
+ */
+current_eager_bytes?: (number | null)
+/**
+ * Baseline `eager_modules`; absent for an entry that is new in this run.
+ */
+baseline_eager_modules?: (number | null)
+/**
+ * Current `eager_modules`; absent for an entry that is gone in this run.
+ */
+current_eager_modules?: (number | null)
+/**
+ * Packages on the eager path now that the baseline did not have.
+ */
+new_eager_packages?: string[]
+/**
+ * Whether the growth of `eager_bytes` is larger than the tolerance.
+ */
+exceeded: boolean
+}
+/**
+ * `entry_weight.base_comparison` of `fallow project info --entry-weight --base <REF>`.
+ *
+ * Each row compares the eager closure of one runtime entry on the base
+ * revision with the eager closure on the working tree, by root-relative
+ * path. The rows cover the runtime entries of both revisions. The
+ * comparison reports static reachability of project modules only and never
+ * changes the exit code.
+ */
+export interface EntryWeightBaseComparison {
+/**
+ * The git ref of the base revision, as the command line gave it.
+ */
+base_ref: string
+/**
+ * One row for each runtime entry, sorted by `selector`. `selector` is
+ * the root-relative path of the entry on the working tree, or on the
+ * base revision for an entry that only the base has.
+ */
+entries: CriticalEntry[]
+}
+/**
+ * The result of one selector.
+ */
+export interface CriticalEntry {
+/**
+ * The selector as the run normalized it: a path relative to the project
+ * root, with forward slashes.
+ */
+selector: string
+status: CriticalEntryStatus
+/**
+ * Why the run did not compare the entry. Present only when `status` is
+ * `not_measured`.
+ */
+reason?: (CriticalEntryNotMeasuredReason | null)
+/**
+ * The module that the selector matched on the base revision, after the
+ * rename map of the change.
+ */
+base_path?: (string | null)
+/**
+ * The module that the selector matched on the head revision.
+ */
+head_path?: (string | null)
+/**
+ * Modules in the eager closure on the base revision, the entry included.
+ */
+base_eager_modules?: (number | null)
+/**
+ * Modules in the eager closure on the head revision, the entry included.
+ */
+head_eager_modules?: (number | null)
+/**
+ * The modules that match the selector without an extension. Present
+ * only when `status` is `ambiguous`. Sorted.
+ */
+candidates?: string[]
+/**
+ * Number of modules that are eager on head and not eager on base.
+ * Present only when `status` is `measured`.
+ */
+added_eager_count?: (number | null)
+/**
+ * The first `CRITICAL_ENTRY_LIST_CAP` added modules, sorted by path.
+ */
+added_eager?: (AddedEagerModule[] | null)
+/**
+ * Number of modules that are eager on base and not eager on head.
+ * Present only when `status` is `measured`.
+ */
+removed_eager_count?: (number | null)
+/**
+ * The first `CRITICAL_ENTRY_LIST_CAP` removed modules, sorted by path.
+ */
+removed_eager?: (EagerModule[] | null)
+/**
+ * Number of changed files that are eager on both revisions. Present
+ * only when `status` is `measured`.
+ */
+changed_eager_count?: (number | null)
+/**
+ * The first `CRITICAL_ENTRY_LIST_CAP` changed eager modules, sorted by
+ * path.
+ */
+changed_eager?: (EagerModule[] | null)
+}
+/**
+ * A module that is eager on head and was not eager on base.
+ */
+export interface AddedEagerModule {
+/**
+ * Root-relative path.
+ */
+path: string
+/**
+ * One shortest eager import chain on head, from the entry to the module.
+ * Each item is a root-relative path. The first item is the entry.
+ */
+witness: string[]
+/**
+ * The import after the last module on the witness that a base loads
+ * eagerly. Its importer was eager on base and its target was not, so
+ * this import brought the target into the closure.
+ */
+new_edge?: (NewEagerEdge | null)
+}
+/**
+ * One import that brought a module into the eager closure.
+ */
+export interface NewEagerEdge {
+/**
+ * Root-relative path of the importing module.
+ */
+importer: string
+/**
+ * 1-based line of the import in `importer`. Absent for an import without
+ * a binding span, such as `export * from`.
+ */
+line?: (number | null)
+/**
+ * Root-relative path of the imported module.
+ */
+target: string
+}
+/**
+ * A module that is eager on one revision.
+ */
+export interface EagerModule {
+/**
+ * Root-relative path.
+ */
+path: string
+}
+/**
+ * `affected_tests` block of `fallow project info --affected-tests --base <REF> --format json`.
+ */
+export interface AffectedTestsListing {
+/**
+ * The git ref of `--base`. The changed files are the files that differ
+ * between the merge base of this ref and the working tree, untracked
+ * files included. With `--committed-only`, the changed files are the
+ * files that the commits from the merge base to `HEAD` change.
+ */
+base: string
+/**
+ * The `--workspace` package. `null` without the flag. With a package,
+ * `tests` holds only the test files of that package, and the paths stay
+ * relative to the project root.
+ */
+workspace?: (AffectedTestsWorkspace | null)
+/**
+ * True when the diff touches a file that can change the result of any
+ * test: a lockfile, a `package.json`, a test runner config, a test setup
+ * file, a module that a runner config or a setup file imports, a `.env`
+ * file, a deleted source file, or a source file with an import that the
+ * graph cannot follow. Run the full suite when this is true.
+ */
+full_run_required: boolean
+/**
+ * One row for each changed file that sets `full_run_required`.
+ */
+full_run_reasons: FullRunReasonOutput[]
+/**
+ * Number of rows in `tests`.
+ */
+test_count: number
+/**
+ * The test files that a test runner runs and that reach a changed file
+ * through imports, sorted by path. With `--workspace`, only the test
+ * files of that workspace package.
+ */
+tests: AffectedTestOutput[]
+/**
+ * Changed files that no test of the project reaches, sorted by path.
+ * The `--workspace` filter does not change this list.
+ */
+untested_changes: UntestedChangeOutput[]
+/**
+ * Number of end-to-end spec files in the project: tests of a Playwright,
+ * Cypress, or WebdriverIO plugin that import that framework or sit below
+ * an `e2e`, `cypress`, or `playwright` directory. These specs test the
+ * app through a browser or a server, not through imports, so the
+ * selection never includes them.
+ */
+e2e_spec_count: number
+}
+/**
+ * The package of [`AffectedTestsListing::workspace`].
+ */
+export interface AffectedTestsWorkspace {
+/**
+ * The package name, the value that `--workspace` accepts.
+ */
+name: string
+/**
+ * Root-relative path of the package directory, with `/` separators.
+ * Strip this prefix and a `/` from a test path to get the path that a
+ * runner in the package directory reads.
+ */
+path: string
+}
+/**
+ * One row of [`AffectedTestsListing::full_run_reasons`].
+ */
+export interface FullRunReasonOutput {
+/**
+ * Root-relative path of the changed file.
+ */
+path: string
+reason: FullRunReason
+}
+/**
+ * One test file of [`AffectedTestsListing::tests`].
+ */
+export interface AffectedTestOutput {
+/**
+ * Root-relative path of the test file.
+ */
+path: string
+/**
+ * Name of the workspace package that holds the test file, the value
+ * that `--workspace` accepts. `null` when no workspace package holds
+ * the file, for example in a project without workspaces.
+ */
+workspace?: (string | null)
+/**
+ * The source that declared the test entry point, as
+ * `fallow project info --entry-points` reports it, for example `vitest`
+ * or `test file`.
+ */
+source: string
+/**
+ * Every changed file that this test reaches, sorted by path.
+ */
+changed_files: string[]
+/**
+ * The shortest import chain from the test file to one of
+ * `changed_files`, both ends included. A changed test file has a chain
+ * of one element.
+ */
+chain: string[]
+}
+/**
+ * One row of [`AffectedTestsListing::untested_changes`].
+ */
+export interface UntestedChangeOutput {
+/**
+ * Root-relative path of the changed file.
+ */
+path: string
+reason: UntestedChangeReason
+}
+/**
+ * One workspace package emitted by `fallow project workspaces --format json`.
+ */
+export interface WorkspaceInfo {
+/**
+ * Package name from the workspace package.json. This is the value accepted
+ * by `--workspace <name>`.
+ */
+name: string
+/**
+ * Project-root-relative path to the workspace directory, normalized to
+ * forward slashes for cross-platform JSON consumers.
+ */
+path: string
+/**
+ * Whether another workspace of the project lists this package as a
+ * dependency.
+ */
+is_internal_dependency: boolean
+}
+/**
  * Envelope emitted by `fallow project boundaries --format json`. Surfaces
  * the architecture boundary zones, rules, and the user's pre-expansion
  * `autoDiscover` logical groups so consumers can render grouping intent that
@@ -17950,6 +18512,44 @@ boundaries: BoundariesListing
  * Output discriminator. The root envelope always has the value `list-boundaries`. An envelope nested in another envelope has no `kind`.
  */
 kind?: "list-boundaries"
+/**
+ * Active plugins; present for `--plugins`.
+ */
+plugins?: ListPluginOutput[]
+/**
+ * Number of analyzable files; present for `--files`.
+ */
+file_count?: number
+/**
+ * Analyzable file paths relative to the root; present for `--files`.
+ */
+files?: string[]
+/**
+ * Number of entry points; present for `--entry-points`.
+ */
+entry_point_count?: number
+/**
+ * Detected entry points; present for `--entry-points`.
+ */
+entry_points?: ListEntryPointOutput[]
+entry_weight?: EntryWeightListing
+affected_tests?: AffectedTestsListing
+/**
+ * Number of workspace packages in the default report.
+ */
+workspace_count?: number
+/**
+ * Workspace packages in the default report.
+ */
+workspaces?: WorkspaceInfo[]
+/**
+ * Workspace discovery diagnostics in the default report. Also
+ * carries the plugin stage's `plugin-config-unreadable` and
+ * `plugin-effect-not-modeled` entries when that stage ran (for
+ * `--plugins` or `--entry-points`) and recorded one, so it is present on
+ * such a listing even without the workspace section.
+ */
+workspace_diagnostics?: WorkspaceDiagnostic[]
 schema_version: 1
 protocol_version: 1
 type_aware: {
@@ -18131,26 +18731,6 @@ enabled: boolean
 version: (string | null)
 }
 exit_code: number
-}
-/**
- * One workspace package emitted by `fallow project workspaces --format json`.
- */
-export interface WorkspaceInfo {
-/**
- * Package name from the workspace package.json. This is the value accepted
- * by `--workspace <name>`.
- */
-name: string
-/**
- * Project-root-relative path to the workspace directory, normalized to
- * forward slashes for cross-platform JSON consumers.
- */
-path: string
-/**
- * Whether another workspace of the project lists this package as a
- * dependency.
- */
-is_internal_dependency: boolean
 }
 /**
  * Envelope emitted by `fallow health --format json` (plus the `health` block
@@ -24009,119 +24589,6 @@ export interface CriticalEntriesReport {
  * One row for each selector, in the order of the flags.
  */
 entries: CriticalEntry[]
-}
-/**
- * The result of one selector.
- */
-export interface CriticalEntry {
-/**
- * The selector as the run normalized it: a path relative to the project
- * root, with forward slashes.
- */
-selector: string
-status: CriticalEntryStatus
-/**
- * Why the run did not compare the entry. Present only when `status` is
- * `not_measured`.
- */
-reason?: (CriticalEntryNotMeasuredReason | null)
-/**
- * The module that the selector matched on the base revision, after the
- * rename map of the change.
- */
-base_path?: (string | null)
-/**
- * The module that the selector matched on the head revision.
- */
-head_path?: (string | null)
-/**
- * Modules in the eager closure on the base revision, the entry included.
- */
-base_eager_modules?: (number | null)
-/**
- * Modules in the eager closure on the head revision, the entry included.
- */
-head_eager_modules?: (number | null)
-/**
- * The modules that match the selector without an extension. Present
- * only when `status` is `ambiguous`. Sorted.
- */
-candidates?: string[]
-/**
- * Number of modules that are eager on head and not eager on base.
- * Present only when `status` is `measured`.
- */
-added_eager_count?: (number | null)
-/**
- * The first `CRITICAL_ENTRY_LIST_CAP` added modules, sorted by path.
- */
-added_eager?: (AddedEagerModule[] | null)
-/**
- * Number of modules that are eager on base and not eager on head.
- * Present only when `status` is `measured`.
- */
-removed_eager_count?: (number | null)
-/**
- * The first `CRITICAL_ENTRY_LIST_CAP` removed modules, sorted by path.
- */
-removed_eager?: (EagerModule[] | null)
-/**
- * Number of changed files that are eager on both revisions. Present
- * only when `status` is `measured`.
- */
-changed_eager_count?: (number | null)
-/**
- * The first `CRITICAL_ENTRY_LIST_CAP` changed eager modules, sorted by
- * path.
- */
-changed_eager?: (EagerModule[] | null)
-}
-/**
- * A module that is eager on head and was not eager on base.
- */
-export interface AddedEagerModule {
-/**
- * Root-relative path.
- */
-path: string
-/**
- * One shortest eager import chain on head, from the entry to the module.
- * Each item is a root-relative path. The first item is the entry.
- */
-witness: string[]
-/**
- * The import after the last module on the witness that a base loads
- * eagerly. Its importer was eager on base and its target was not, so
- * this import brought the target into the closure.
- */
-new_edge?: (NewEagerEdge | null)
-}
-/**
- * One import that brought a module into the eager closure.
- */
-export interface NewEagerEdge {
-/**
- * Root-relative path of the importing module.
- */
-importer: string
-/**
- * 1-based line of the import in `importer`. Absent for an import without
- * a binding span, such as `export * from`.
- */
-line?: (number | null)
-/**
- * Root-relative path of the imported module.
- */
-target: string
-}
-/**
- * A module that is eager on one revision.
- */
-export interface EagerModule {
-/**
- * Root-relative path.
- */
-path: string
 }
 /**
  * Result of complexity analysis for reporting.

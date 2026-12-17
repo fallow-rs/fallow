@@ -152,6 +152,7 @@ pub type FallowOutput<'a, M> = crate::FallowOutput<
     crate::ReviewReconcileOutput,
     crate::CoverageSetupOutput,
     crate::CoverageAnalyzeOutput,
+    ListOutput,
     ListBoundariesOutput,
     WorkspacesOutput,
     crate::HealthOutput<crate::HealthReport, crate::HealthGroup>,

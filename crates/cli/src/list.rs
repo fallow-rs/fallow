@@ -612,7 +612,7 @@ fn render_list_json(input: &ListJsonInput<'_>) -> Result<String, String> {
     } else if workspace_only {
         ListJsonEnvelope::Workspaces
     } else {
-        ListJsonEnvelope::Plain
+        ListJsonEnvelope::ProjectInfo
     };
 
     let mut output =

@@ -437,6 +437,7 @@ pub enum FallowOutput<
     ReviewReconcile,
     CoverageSetup,
     CoverageAnalyze,
+    ProjectInfo,
     ListBoundaries,
     Workspaces,
     Health,
@@ -503,6 +504,9 @@ pub enum FallowOutput<
     /// `fallow coverage analyze --format json`.
     #[serde(rename = "coverage-analyze")]
     CoverageAnalyze(CoverageAnalyze),
+    /// `fallow project info --format json`.
+    #[serde(rename = "project-info")]
+    ProjectInfo(ProjectInfo),
     /// `fallow project boundaries --format json`.
     #[serde(rename = "list-boundaries")]
     ListBoundaries(ListBoundaries),

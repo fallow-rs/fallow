@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Fallow JSON Output Schemas",
-  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
+  "description": "Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.",
   "oneOf": [
     {
       "$ref": "#/definitions/FallowOutput"
@@ -9742,6 +9742,61 @@
           "const": "list-boundaries",
           "description": "Output discriminator. The root envelope always has the value `list-boundaries`. An envelope nested in another envelope has no `kind`."
         },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ListPluginOutput"
+          },
+          "description": "Active plugins; present for `--plugins`."
+        },
+        "file_count": {
+          "type": "integer",
+          "description": "Number of analyzable files; present for `--files`."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Analyzable file paths relative to the root; present for `--files`."
+        },
+        "entry_point_count": {
+          "type": "integer",
+          "description": "Number of entry points; present for `--entry-points`."
+        },
+        "entry_points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ListEntryPointOutput"
+          },
+          "description": "Detected entry points; present for `--entry-points`."
+        },
+        "entry_weight": {
+          "description": "Startup import weight per runtime entry point; present for\n`--entry-weight`.",
+          "$ref": "#/definitions/EntryWeightListing"
+        },
+        "affected_tests": {
+          "description": "Advisory test selection for a diff; present for `--affected-tests`.",
+          "$ref": "#/definitions/AffectedTestsListing"
+        },
+        "workspace_count": {
+          "type": "integer",
+          "description": "Number of workspace packages in the default report."
+        },
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceInfo"
+          },
+          "description": "Workspace packages in the default report."
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "Workspace discovery diagnostics in the default report. Also\ncarries the plugin stage's `plugin-config-unreadable` and\n`plugin-effect-not-modeled` entries when that stage ran (for\n`--plugins` or `--entry-points`) and recorded one, so it is present on\nsuch a listing even without the workspace section."
+        },
         "schema_version": {
           "type": "integer",
           "const": 1
@@ -10137,6 +10192,26 @@
                 "kind": {
                   "type": "string",
                   "const": "coverage-analyze"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          ]
+        },
+        {
+          "description": "`fallow project info --format json`. Includes the selected project sections.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ProjectInfoOutput"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "project-info"
                 }
               },
               "required": [
@@ -48228,6 +48303,650 @@
       ],
       "description": "Source of the values used to check growth."
     },
+    "ProjectInfoOutput": {
+      "type": "object",
+      "properties": {
+        "plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ListPluginOutput"
+          },
+          "description": "Active plugins; present for `--plugins`."
+        },
+        "file_count": {
+          "type": "integer",
+          "description": "Number of analyzable files; present for `--files`."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Analyzable file paths relative to the root; present for `--files`."
+        },
+        "entry_point_count": {
+          "type": "integer",
+          "description": "Number of entry points; present for `--entry-points`."
+        },
+        "entry_points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ListEntryPointOutput"
+          },
+          "description": "Detected entry points; present for `--entry-points`."
+        },
+        "entry_weight": {
+          "description": "Startup import weight per runtime entry point; present for\n`--entry-weight`.",
+          "$ref": "#/definitions/EntryWeightListing"
+        },
+        "affected_tests": {
+          "description": "Advisory test selection for a diff; present for `--affected-tests`.",
+          "$ref": "#/definitions/AffectedTestsListing"
+        },
+        "workspace_count": {
+          "type": "integer",
+          "description": "Number of workspace packages in the default report."
+        },
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceInfo"
+          },
+          "description": "Workspace packages in the default report."
+        },
+        "workspace_diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkspaceDiagnostic"
+          },
+          "description": "Workspace discovery diagnostics in the default report. Also\ncarries the plugin stage's `plugin-config-unreadable` and\n`plugin-effect-not-modeled` entries when that stage ran (for\n`--plugins` or `--entry-points`) and recorded one, so it is present on\nsuch a listing even without the workspace section."
+        },
+        "kind": {
+          "type": "string",
+          "const": "project-info",
+          "description": "Output discriminator. The root envelope always has the value `project-info`. An envelope nested in another envelope has no `kind`."
+        },
+        "schema_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "description": "Sections selected by `fallow project info --format json`.",
+      "required": [
+        "schema_version",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ]
+    },
+    "ListPluginOutput": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Plugin name, e.g. `nextjs`."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "One active plugin in `fallow project info --plugins --format json`."
+    },
+    "ListEntryPointOutput": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File path relative to the analysed root."
+        },
+        "source": {
+          "type": "string",
+          "description": "What declared the entry point, e.g. a plugin or config pattern."
+        },
+        "script": {
+          "type": "string",
+          "description": "The package.json script key that runs the file, e.g. `build`, when\n`source` is `package.json script`. Absent for every other source."
+        }
+      },
+      "required": [
+        "path",
+        "source"
+      ],
+      "description": "One entry point in `fallow project info --entry-points --format json`."
+    },
+    "EntryWeightListing": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "description": "Unit of every byte count in this block.",
+          "$ref": "#/definitions/EntryWeightUnit"
+        },
+        "entry_count": {
+          "type": "integer",
+          "description": "Number of entries in `entries`."
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EntryWeightOutput"
+          },
+          "description": "One row per runtime entry point, heaviest `eager_bytes` first. A\ndeclaration file (`.d.ts`) is not a row, because nothing loads it."
+        },
+        "regression": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EntryWeightRegression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Comparison with a saved regression baseline; present when a baseline\nwith entry weights was loaded."
+        },
+        "base_comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EntryWeightBaseComparison"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Comparison of the eager closure of each entry with a base revision;\npresent when the run has `--base <REF>`."
+        }
+      },
+      "required": [
+        "unit",
+        "entry_count",
+        "entries"
+      ],
+      "description": "`entry_weight` block of `fallow project info --entry-weight --format json`."
+    },
+    "EntryWeightUnit": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "source_bytes",
+          "description": "On-disk bytes of project source files, before any build step."
+        }
+      ],
+      "description": "Unit of every byte count in [`EntryWeightListing`]."
+    },
+    "EntryWeightOutput": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Entry file, relative to the analysed root."
+        },
+        "source": {
+          "type": "string",
+          "description": "What declared the entry point, e.g. a plugin or `package.json main`."
+        },
+        "eager_modules": {
+          "type": "integer",
+          "description": "Project modules that load before the entry runs, the entry included.\nA static import counts unless it uses the `type` keyword. An import\nof only types without `import type` still counts, although TypeScript\nremoves it."
+        },
+        "eager_bytes": {
+          "type": "integer",
+          "description": "Source bytes of `eager_modules`."
+        },
+        "eager_css_bytes": {
+          "type": "integer",
+          "description": "The part of `eager_bytes` that stylesheets (CSS, Sass, Less)\ncontribute."
+        },
+        "deferred_modules": {
+          "type": "integer",
+          "description": "Project modules that load only on demand through `import()` or a lazy\nglob or template pattern."
+        },
+        "deferred_bytes": {
+          "type": "integer",
+          "description": "Source bytes of `deferred_modules`."
+        },
+        "out_of_thread_modules": {
+          "type": "integer",
+          "description": "Project modules that only a `new URL(..., import.meta.url)` reference\n(for example a worker URL), a webpack worker loader request (for\nexample `worker-loader!./work.js`), `child_process.fork`, a pino\ntransport or a `module.register` hook reaches. They do not load on the thread of\nthe entry."
+        },
+        "out_of_thread_bytes": {
+          "type": "integer",
+          "description": "Source bytes of `out_of_thread_modules`."
+        },
+        "eager_package_count": {
+          "type": "integer",
+          "description": "Number of packages in `eager_packages`."
+        },
+        "eager_packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EagerPackageOutput"
+          },
+          "description": "Packages that eager modules import statically, sorted by name.\nPlatform built-ins such as `node:fs` are not listed. Package bytes are\nnot measured."
+        },
+        "dominating_imports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DominatingImportOutput"
+          },
+          "description": "Single imports that each keep a part of the eager modules eager,\nheaviest first. This is evidence for a review, not a fix: a lazy load of\ncode that the first screen needs can make startup slower."
+        }
+      },
+      "required": [
+        "path",
+        "source",
+        "eager_modules",
+        "eager_bytes",
+        "eager_css_bytes",
+        "deferred_modules",
+        "deferred_bytes",
+        "out_of_thread_modules",
+        "out_of_thread_bytes",
+        "eager_package_count",
+        "eager_packages",
+        "dominating_imports"
+      ],
+      "description": "Startup import weight of one runtime entry point."
+    },
+    "EagerPackageOutput": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Package name, e.g. `lodash` or `@scope/pkg`."
+        },
+        "specifiers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Specifiers as written, e.g. `lodash/debounce`, sorted."
+        }
+      },
+      "required": [
+        "name",
+        "specifiers"
+      ],
+      "description": "One package on the eager path of an entry."
+    },
+    "DominatingImportOutput": {
+      "type": "object",
+      "properties": {
+        "importer": {
+          "type": "string",
+          "description": "File that contains the import, relative to the analysed root."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based line of the import binding; absent when the edge has no\nbinding span, such as an `export ... from` re-export or an eager glob\nmatch."
+        },
+        "target": {
+          "type": "string",
+          "description": "Imported file, relative to the analysed root."
+        },
+        "exclusive_bytes": {
+          "type": "integer",
+          "description": "Source bytes that leave the eager modules if this import becomes an\n`import()`."
+        },
+        "exclusive_modules": {
+          "type": "integer",
+          "description": "Modules that leave the eager modules if this import becomes an\n`import()`."
+        }
+      },
+      "required": [
+        "importer",
+        "target",
+        "exclusive_bytes",
+        "exclusive_modules"
+      ],
+      "description": "One import that alone keeps a subtree of the eager modules eager."
+    },
+    "EntryWeightRegression": {
+      "type": "object",
+      "properties": {
+        "tolerance": {
+          "type": "string",
+          "description": "Allowed growth of `eager_bytes` per entry, as spelled: `\"5%\"` or a\nbyte count such as `\"1024\"`."
+        },
+        "enforced": {
+          "type": "boolean",
+          "description": "Whether `--fail-on-regression` makes an exceeded entry fail the run.\nWithout it the comparison is report-only."
+        },
+        "exceeded": {
+          "type": "boolean",
+          "description": "Whether at least one entry grew more than the tolerance allows."
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EntryWeightDelta"
+          },
+          "description": "One row per entry in the baseline or in the current run, sorted by path."
+        }
+      },
+      "required": [
+        "tolerance",
+        "enforced",
+        "exceeded",
+        "entries"
+      ],
+      "description": "Comparison of the current entry weights with a regression baseline."
+    },
+    "EntryWeightDelta": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Entry file, relative to the analysed root."
+        },
+        "baseline_eager_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Baseline `eager_bytes`; absent for an entry that is new in this run."
+        },
+        "current_eager_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Current `eager_bytes`; absent for an entry that is gone in this run."
+        },
+        "baseline_eager_modules": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Baseline `eager_modules`; absent for an entry that is new in this run."
+        },
+        "current_eager_modules": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Current `eager_modules`; absent for an entry that is gone in this run."
+        },
+        "new_eager_packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Packages on the eager path now that the baseline did not have."
+        },
+        "exceeded": {
+          "type": "boolean",
+          "description": "Whether the growth of `eager_bytes` is larger than the tolerance."
+        }
+      },
+      "required": [
+        "path",
+        "exceeded"
+      ],
+      "description": "Change of one entry against the regression baseline."
+    },
+    "EntryWeightBaseComparison": {
+      "type": "object",
+      "properties": {
+        "base_ref": {
+          "type": "string",
+          "description": "The git ref of the base revision, as the command line gave it."
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CriticalEntry"
+          },
+          "description": "One row for each runtime entry, sorted by `selector`. `selector` is\nthe root-relative path of the entry on the working tree, or on the\nbase revision for an entry that only the base has."
+        }
+      },
+      "required": [
+        "base_ref",
+        "entries"
+      ],
+      "description": "`entry_weight.base_comparison` of `fallow project info --entry-weight --base <REF>`.\n\nEach row compares the eager closure of one runtime entry on the base\nrevision with the eager closure on the working tree, by root-relative\npath. The rows cover the runtime entries of both revisions. The\ncomparison reports static reachability of project modules only and never\nchanges the exit code."
+    },
+    "AffectedTestsListing": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string",
+          "description": "The git ref of `--base`. The changed files are the files that differ\nbetween the merge base of this ref and the working tree, untracked\nfiles included. With `--committed-only`, the changed files are the\nfiles that the commits from the merge base to `HEAD` change."
+        },
+        "workspace": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AffectedTestsWorkspace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `--workspace` package. `null` without the flag. With a package,\n`tests` holds only the test files of that package, and the paths stay\nrelative to the project root."
+        },
+        "full_run_required": {
+          "type": "boolean",
+          "description": "True when the diff touches a file that can change the result of any\ntest: a lockfile, a `package.json`, a test runner config, a test setup\nfile, a module that a runner config or a setup file imports, a `.env`\nfile, a deleted source file, or a source file with an import that the\ngraph cannot follow. Run the full suite when this is true."
+        },
+        "full_run_reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FullRunReasonOutput"
+          },
+          "description": "One row for each changed file that sets `full_run_required`."
+        },
+        "test_count": {
+          "type": "integer",
+          "description": "Number of rows in `tests`."
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AffectedTestOutput"
+          },
+          "description": "The test files that a test runner runs and that reach a changed file\nthrough imports, sorted by path. With `--workspace`, only the test\nfiles of that workspace package."
+        },
+        "untested_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UntestedChangeOutput"
+          },
+          "description": "Changed files that no test of the project reaches, sorted by path.\nThe `--workspace` filter does not change this list."
+        },
+        "e2e_spec_count": {
+          "type": "integer",
+          "description": "Number of end-to-end spec files in the project: tests of a Playwright,\nCypress, or WebdriverIO plugin that import that framework or sit below\nan `e2e`, `cypress`, or `playwright` directory. These specs test the\napp through a browser or a server, not through imports, so the\nselection never includes them."
+        }
+      },
+      "required": [
+        "base",
+        "full_run_required",
+        "full_run_reasons",
+        "test_count",
+        "tests",
+        "untested_changes",
+        "e2e_spec_count"
+      ],
+      "description": "`affected_tests` block of `fallow project info --affected-tests --base <REF> --format json`."
+    },
+    "AffectedTestsWorkspace": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The package name, the value that `--workspace` accepts."
+        },
+        "path": {
+          "type": "string",
+          "description": "Root-relative path of the package directory, with `/` separators.\nStrip this prefix and a `/` from a test path to get the path that a\nrunner in the package directory reads."
+        }
+      },
+      "required": [
+        "name",
+        "path"
+      ],
+      "description": "The package of [`AffectedTestsListing::workspace`]."
+    },
+    "FullRunReasonOutput": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Root-relative path of the changed file."
+        },
+        "reason": {
+          "description": "Why this file requires the full suite.",
+          "$ref": "#/definitions/FullRunReason"
+        }
+      },
+      "required": [
+        "path",
+        "reason"
+      ],
+      "description": "One row of [`AffectedTestsListing::full_run_reasons`]."
+    },
+    "FullRunReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "lockfile",
+          "description": "A package manager lockfile changed, so installed dependencies can differ."
+        },
+        {
+          "type": "string",
+          "const": "package-manifest",
+          "description": "A `package.json` changed: dependencies, scripts, or `exports`."
+        },
+        {
+          "type": "string",
+          "const": "runner-config",
+          "description": "A test runner, bundler, or TypeScript config changed, or a module\nthat a runner config imports."
+        },
+        {
+          "type": "string",
+          "const": "setup-file",
+          "description": "A setup or preload file of the test runner changed, or a module that\none imports. Each test loads it."
+        },
+        {
+          "type": "string",
+          "const": "env-file",
+          "description": "A `.env` file changed. Tests can read it at run time."
+        },
+        {
+          "type": "string",
+          "const": "deleted-source",
+          "description": "A source file was deleted. A test that imported it now fails to load."
+        },
+        {
+          "type": "string",
+          "const": "unresolved-import",
+          "description": "A changed source file has an import that does not resolve, or an\n`import()` or `require()` with a computed specifier, so the graph\ncannot tell which tests reach its target."
+        }
+      ],
+      "description": "Why a changed file sets [`AffectedTestsListing::full_run_required`]."
+    },
+    "AffectedTestOutput": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Root-relative path of the test file."
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name of the workspace package that holds the test file, the value\nthat `--workspace` accepts. `null` when no workspace package holds\nthe file, for example in a project without workspaces."
+        },
+        "source": {
+          "type": "string",
+          "description": "The source that declared the test entry point, as\n`fallow project info --entry-points` reports it, for example `vitest`\nor `test file`."
+        },
+        "changed_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Every changed file that this test reaches, sorted by path."
+        },
+        "chain": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The shortest import chain from the test file to one of\n`changed_files`, both ends included. A changed test file has a chain\nof one element."
+        }
+      },
+      "required": [
+        "path",
+        "source",
+        "changed_files",
+        "chain"
+      ],
+      "description": "One test file of [`AffectedTestsListing::tests`]."
+    },
+    "UntestedChangeOutput": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Root-relative path of the changed file."
+        },
+        "reason": {
+          "description": "Why no selected test covers the file.",
+          "$ref": "#/definitions/UntestedChangeReason"
+        }
+      },
+      "required": [
+        "path",
+        "reason"
+      ],
+      "description": "One row of [`AffectedTestsListing::untested_changes`]."
+    },
+    "UntestedChangeReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "no-test-reaches",
+          "description": "The file is in the module graph, but no test file imports it,\ndirectly or through other modules."
+        },
+        {
+          "type": "string",
+          "const": "not-in-graph",
+          "description": "The file is not a module of the graph, for example a JSON fixture, a\nstylesheet, or a file that the config ignores."
+        }
+      ],
+      "description": "Why no selected test covers a changed file."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -56357,6 +57076,50 @@
         "confidence"
       ],
       "description": "Exact-symbol impact and targeted-test recommendation."
+    },
+    "ProjectReport": {
+      "oneOf": [
+        {
+          "description": "`fallow project info --format json`. Includes the selected project sections.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ProjectInfoOutput"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "project-info"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          ]
+        },
+        {
+          "description": "`fallow project boundaries --format json`. Required `boundaries`\nsub-object.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ListBoundariesOutput"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "list-boundaries"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          ]
+        }
+      ]
     },
     "VitalSignCounts": {
       "type": "object",

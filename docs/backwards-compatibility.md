@@ -1130,16 +1130,19 @@ These interfaces are covered by semver. Breaking changes require a major version
   `kind` to identify the report. The schema in `docs/output-schema.json`
   defines the supported values. A test compares this list with the schema.
   <!-- fallow-output-kind-list:start -->
-  `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`
+  `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`
   <!-- fallow-output-kind-list:end -->
   A saved baseline file also carries a top-level `kind`, and it is NOT one of these root kinds: a baseline is not a report, its token set is the three commands that save one, and its contract is the separate bullet under **CLI interface** below.
   The `fix` report covers a preview and the result of an approved plan.
   `CodeClimateOutput` has a separate root branch because GitLab Code Quality
   requires an array. Check the root type to identify it.
 
-  The `FallowOutput` contract excludes `fallow config show`, `fallow project info` modes
-  other than boundaries, SARIF, CodeClimate, telemetry, baseline files and
-  config files. The maintenance reports for `audit-cache remove`,
+  The default `fallow project info` report has `kind: "project-info"`. A
+  selection that includes boundaries has `kind: "list-boundaries"`, even
+  when it also includes files, entry points or plugins.
+
+  The `FallowOutput` contract excludes `fallow config show`, SARIF,
+  CodeClimate, telemetry, baseline files and config files. The maintenance reports for `audit-cache remove`,
   `audit-cache prune` and `baselines-prune` have their own `kind` and
   `schema_version`. The same rules for additive changes apply to them.
 - **Security rule severities in `config.rules` are top-level values**: in the `security` envelope, `config.rules.security_client_server_leak` and `config.rules.security_sink` report the `configured` and `effective` severity of the top-level `rules` only. A matching `overrides[].rules` entry can set another severity for a path. An `off` override drops the candidates in that path. An `error` override makes the run exit 1 when a candidate in that path stays, also when `effective` is `warn`. The fields keep their shape and meaning, so `schema_version` does not change.
