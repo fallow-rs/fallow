@@ -698,7 +698,9 @@ fn typed_production_matches_the_resolver() {
 fn required_params(tool: TypedTool) -> Value {
     match tool {
         TypedTool::TraceExport => serde_json::json!({ "file": "src/a.ts", "export_name": "a" }),
-        TypedTool::TraceFile | TypedTool::ImpactClosure => serde_json::json!({ "file": "src/a.ts" }),
+        TypedTool::TraceFile | TypedTool::ImpactClosure => {
+            serde_json::json!({ "file": "src/a.ts" })
+        }
         TypedTool::TraceImportPath => serde_json::json!({ "from": "src/a.ts", "to": "src/b.ts" }),
         TypedTool::TraceError => serde_json::json!({ "trace": "Error: x" }),
         TypedTool::TraceDependency => serde_json::json!({ "package_name": "react" }),
