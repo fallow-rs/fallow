@@ -148,7 +148,6 @@ fn compare(checkout: &Checkout, args: &[&str], tool: &str, params: Value) -> Val
         for (field, value) in params.as_object().unwrap() {
             match field.as_str() {
                 "type_aware" => options["typeAware"] = json!({"enabled":value}),
-                "kind" if tool == "audit" => options["view"] = value.clone(),
                 "include_fragments" => (),
                 "kind" if matches!(tool, "inspect" | "project") => (),
                 "target" if tool == "inspect" && value["type"] == "symbol" => {
