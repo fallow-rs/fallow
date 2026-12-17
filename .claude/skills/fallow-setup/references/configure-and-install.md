@@ -38,7 +38,7 @@ A dev dependency pins one Fallow version for every developer, every agent, and C
 
 ## Agent wiring
 
-`fallow agent install` wires Fallow into Claude Code, Codex, and Grok Build (formerly Cursor) in one pass. It detects the harnesses from the project, the home directory, and the session environment. `--harness` selects them explicitly.
+`fallow agent install` wires Fallow into Claude Code, Codex, Grok Build (formerly Cursor), OpenCode, Gemini CLI, and GitHub Copilot in one pass. It detects the harnesses from the project, the home directory, and the session environment. `--harness` selects them explicitly.
 
 1. Run `fallow agent install --dry-run --format json --quiet`. Each entry in `steps[]` has a `step`, a `status`, and a `path`. Show the plan to the user.
 2. Run `fallow agent install`. Add `--without <step>` to skip a step. The steps are `guide`, `skill`, `mcp`, and `hooks`.
@@ -48,7 +48,7 @@ The steps write these items:
 
 | Step | Result |
 |---|---|
-| `guide` | The `AGENTS.md` guide (the gate and a pointer to the `fallow` skill), and an `@AGENTS.md` import in `CLAUDE.md` for Claude Code |
+| `guide` | The `AGENTS.md` guide (the gate and a pointer to the `fallow` skill), plus an `@AGENTS.md` import in `CLAUDE.md` for Claude Code and in `GEMINI.md` for Gemini CLI |
 | `skill` | The Fallow skills under `.claude/skills/` and `.agents/skills/` |
 | `mcp` | The MCP server registration for each harness |
 | `hooks` | The commit and push gate: a PreToolUse hook for Claude Code (`.claude/settings.json`) and for Codex (`.codex/hooks.json`), plus a routing block in `AGENTS.md` |

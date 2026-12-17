@@ -1,5 +1,6 @@
-//! Guide step: `AGENTS.md` (every harness) and the `CLAUDE.md` import
-//! (Claude Code only, which does not read `AGENTS.md` on its own).
+//! Guide step: `AGENTS.md` (every harness) plus the `@AGENTS.md` import files
+//! for harnesses that do not read `AGENTS.md` directly (`CLAUDE.md` for Claude
+//! Code and `GEMINI.md` for Gemini CLI).
 //!
 //! Files fallow creates whole carry an `authored` marker with a hash of the
 //! content minus managed blocks. Uninstall deletes such a file only while the
@@ -20,18 +21,43 @@ use crate::state_file::read_optional_text;
 
 const AGENTS_FILE: &str = "AGENTS.md";
 const CLAUDE_FILE: &str = "CLAUDE.md";
+const GEMINI_FILE: &str = "GEMINI.md";
 const IMPORT_LINE: &str = "@AGENTS.md";
+
+#[derive(Clone, Copy)]
+struct ImportSpec {
+    harness: Harness,
+    file: &'static str,
+    block_key: &'static str,
+    harness_name: &'static str,
+}
+
+const CLAUDE_IMPORT: ImportSpec = ImportSpec {
+    harness: Harness::Claude,
+    file: CLAUDE_FILE,
+    block_key: "claude-import",
+    harness_name: "Claude Code",
+};
+
+const GEMINI_IMPORT: ImportSpec = ImportSpec {
+    harness: Harness::Gemini,
+    file: GEMINI_FILE,
+    block_key: "gemini-import",
+    harness_name: "Gemini CLI",
+};
+
+const ALL_IMPORTS: [ImportSpec; 2] = [CLAUDE_IMPORT, GEMINI_IMPORT];
 
 fn authored_marker_prefix() -> String {
     format!("<!-- {MARKER_PREFIX} {MARKER_VERSION} authored sha256=")
 }
 
-fn claude_import_start() -> String {
-    format!("<!-- {MARKER_PREFIX} {MARKER_VERSION} claude-import:start -->")
+fn import_start(block_key: &str) -> String {
+    format!("<!-- {MARKER_PREFIX} {MARKER_VERSION} {block_key}:start -->")
 }
 
-fn claude_import_end() -> String {
-    format!("<!-- {MARKER_PREFIX} {MARKER_VERSION} claude-import:end -->")
+fn import_end(block_key: &str) -> String {
+    format!("<!-- {MARKER_PREFIX} {MARKER_VERSION} {block_key}:end -->")
 }
 
 pub fn install(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
@@ -40,26 +66,59 @@ pub fn install(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
         steps.push(
             StepReport::new(None, Step::Guide, StepStatus::Skipped, Scope::Local)
                 .reason(Reason::UserScopeUnsupported)
-                .detail("AGENTS.md and CLAUDE.md are project files; rerun without --user"),
+                .detail(
+                    "AGENTS.md, CLAUDE.md, and GEMINI.md are project files; rerun without --user",
+                ),
         );
         return steps;
     }
     steps.push(install_agents_guide(ctx, harnesses));
-    if harnesses.contains(&Harness::Claude) {
-        steps.push(install_claude_import(ctx));
+    for spec in ALL_IMPORTS {
+        if harnesses.contains(&spec.harness) {
+            steps.push(install_import(ctx, spec));
+        }
     }
     steps
 }
 
+#[cfg(test)]
 pub fn uninstall(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
+    uninstall_with_remaining(ctx, harnesses, &[])
+}
+
+/// Remove managed guides for `harnesses`. When `remaining_harnesses` is
+/// non-empty (a selective `--harness` uninstall while another project harness
+/// still uses `AGENTS.md`), leave `AGENTS.md` untouched and name the remaining
+/// harnesses in `detail`.
+pub fn uninstall_with_remaining(
+    ctx: &Ctx,
+    harnesses: &[Harness],
+    remaining_harnesses: &[Harness],
+) -> Vec<StepReport> {
     let mut steps: Vec<StepReport> = Vec::new();
     if ctx.user {
         return steps;
     }
-    if harnesses.contains(&Harness::Claude) {
-        steps.push(uninstall_claude_import(ctx));
+    for spec in ALL_IMPORTS {
+        if harnesses.contains(&spec.harness) {
+            steps.push(uninstall_import(ctx, spec));
+        }
     }
-    steps.push(uninstall_agents_guide(ctx));
+    if remaining_harnesses.is_empty() {
+        steps.push(uninstall_agents_guide(ctx));
+    } else {
+        let names = remaining_harnesses
+            .iter()
+            .map(|h| h.display_name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let path = ctx.root.join(AGENTS_FILE);
+        steps.push(
+            StepReport::new(None, Step::Guide, StepStatus::Unchanged, Scope::Shared)
+                .path(ctx, &path)
+                .detail(format!("kept because {names} still uses AGENTS.md")),
+        );
+    }
     steps
 }
 
@@ -70,7 +129,7 @@ fn gate_dirs(harnesses: &[Harness]) -> Vec<&'static str> {
         .filter_map(|harness| match harness {
             Harness::Claude => Some(CLAUDE_GATE_DIR),
             Harness::Codex => Some(CODEX_GATE_DIR),
-            Harness::Cursor => None,
+            Harness::Cursor | Harness::Opencode | Harness::Gemini | Harness::Copilot => None,
         })
         .collect()
 }
@@ -125,10 +184,10 @@ fn install_agents_guide(ctx: &Ctx, harnesses: &[Harness]) -> StepReport {
     }
 }
 
-fn install_claude_import(ctx: &Ctx) -> StepReport {
-    let path = ctx.root.join(CLAUDE_FILE);
+fn install_import(ctx: &Ctx, spec: ImportSpec) -> StepReport {
+    let path = ctx.root.join(spec.file);
     let base = StepReport::new(
-        Some(Harness::Claude),
+        Some(spec.harness),
         Step::Guide,
         StepStatus::Written,
         Scope::Shared,
@@ -137,44 +196,44 @@ fn install_claude_import(ctx: &Ctx) -> StepReport {
     if let Some(link) = ctx.symlink_on([path.as_path()]) {
         return base.symlinked(ctx, &link);
     }
-    if claude_file_is_agents_file(ctx) {
+    if file_links_to_agents(&ctx.root, spec.file) {
         return base
             .with_status(StepStatus::Unchanged)
-            .detail(CLAUDE_LINKS_TO_AGENTS);
+            .detail(links_to_agents_detail(spec));
     }
     let existing = match read_optional_text(&path) {
         Ok(existing) => existing,
-        Err(error) => return failed(ctx, &path, error),
+        Err(error) => return failed_for(ctx, Some(spec.harness), &path, error),
     };
 
     let Some(existing) = existing else {
         if ctx.dry_run {
             return base.detail("create with an @AGENTS.md import");
         }
-        let body = import_block();
+        let body = import_block(spec.block_key);
         let content = format!(
-            "{}
-{body}",
+            "{}\n{body}",
             authored_marker_prefix_line(&normalized_for_hash(&body))
         );
         return match std::fs::write(&path, content) {
             Ok(()) => base.detail("created with an @AGENTS.md import"),
-            Err(error) => failed(ctx, &path, error),
+            Err(error) => failed_for(ctx, Some(spec.harness), &path, error),
         };
     };
 
     if has_import_line(&existing) {
         return base.with_status(StepStatus::Unchanged);
     }
-    let start = claude_import_start();
-    let end = claude_import_end();
+    let start = import_start(spec.block_key);
+    let end = import_end(spec.block_key);
     if existing.contains(&start) || existing.contains(&end) {
         return base
             .with_status(StepStatus::Refused)
             .reason(Reason::ManagedBlockMalformed)
-            .detail(
-                "fallow import markers exist without the import line; repair CLAUDE.md by hand",
-            );
+            .detail(format!(
+                "fallow import markers exist without the import line; repair {} by hand",
+                spec.file
+            ));
     }
     if ctx.dry_run {
         return base.detail("append an @AGENTS.md import block");
@@ -184,10 +243,10 @@ fn install_claude_import(ctx: &Ctx) -> StepReport {
         next.push('\n');
     }
     next.push('\n');
-    next.push_str(&import_block());
+    next.push_str(&import_block(spec.block_key));
     match std::fs::write(&path, next) {
         Ok(()) => base.detail("appended an @AGENTS.md import block"),
-        Err(error) => failed(ctx, &path, error),
+        Err(error) => failed_for(ctx, Some(spec.harness), &path, error),
     }
 }
 
@@ -227,10 +286,10 @@ fn uninstall_agents_guide(ctx: &Ctx) -> StepReport {
     }
 }
 
-fn uninstall_claude_import(ctx: &Ctx) -> StepReport {
-    let path = ctx.root.join(CLAUDE_FILE);
+fn uninstall_import(ctx: &Ctx, spec: ImportSpec) -> StepReport {
+    let path = ctx.root.join(spec.file);
     let base = StepReport::new(
-        Some(Harness::Claude),
+        Some(spec.harness),
         Step::Guide,
         StepStatus::Removed,
         Scope::Shared,
@@ -239,10 +298,10 @@ fn uninstall_claude_import(ctx: &Ctx) -> StepReport {
     if let Some(link) = ctx.symlink_on([path.as_path()]) {
         return base.symlinked(ctx, &link);
     }
-    if claude_file_is_agents_file(ctx) {
+    if file_links_to_agents(&ctx.root, spec.file) {
         return base
             .with_status(StepStatus::Unchanged)
-            .detail(CLAUDE_LINKS_TO_AGENTS);
+            .detail(links_to_agents_detail(spec));
     }
     let existing = match read_optional_text(&path) {
         Ok(Some(existing)) => existing,
@@ -251,7 +310,7 @@ fn uninstall_claude_import(ctx: &Ctx) -> StepReport {
                 .with_status(StepStatus::Unchanged)
                 .detail("not present");
         }
-        Err(error) => return failed(ctx, &path, error),
+        Err(error) => return failed_for(ctx, Some(spec.harness), &path, error),
     };
     if authored_unmodified(&existing) {
         if ctx.dry_run {
@@ -259,10 +318,10 @@ fn uninstall_claude_import(ctx: &Ctx) -> StepReport {
         }
         return match std::fs::remove_file(&path) {
             Ok(()) => base.detail("deleted the file fallow authored"),
-            Err(error) => failed(ctx, &path, error),
+            Err(error) => failed_for(ctx, Some(spec.harness), &path, error),
         };
     }
-    let Some((start, end)) = import_block_bounds(&existing) else {
+    let Some((start, end)) = import_block_bounds(&existing, spec.block_key) else {
         return base.with_status(StepStatus::Unchanged);
     };
     if ctx.dry_run {
@@ -278,32 +337,45 @@ fn uninstall_claude_import(ctx: &Ctx) -> StepReport {
     next.push_str(tail);
     match std::fs::write(&path, next) {
         Ok(()) => base.detail("@AGENTS.md import block removed; file kept"),
-        Err(error) => failed(ctx, &path, error),
+        Err(error) => failed_for(ctx, Some(spec.harness), &path, error),
     }
 }
 
-const CLAUDE_LINKS_TO_AGENTS: &str =
-    "CLAUDE.md links to AGENTS.md; Claude Code reads the guide through the link";
-
-/// Whether `CLAUDE.md` and `AGENTS.md` resolve to one file. An import block
-/// would then land in `AGENTS.md` and make it import itself.
-fn claude_file_is_agents_file(ctx: &Ctx) -> bool {
-    let resolve = |name: &str| dunce::canonicalize(ctx.root.join(name)).ok();
-    resolve(CLAUDE_FILE).is_some_and(|claude| resolve(AGENTS_FILE) == Some(claude))
-}
-
-fn import_block() -> String {
+fn links_to_agents_detail(spec: ImportSpec) -> String {
     format!(
-        "{}\n{IMPORT_LINE}\n{}\n",
-        claude_import_start(),
-        claude_import_end()
+        "{} links to AGENTS.md; {} reads the guide through the link",
+        spec.file, spec.harness_name
     )
 }
 
-/// Byte range of the Claude import block including its trailing newline.
-fn import_block_bounds(text: &str) -> Option<(usize, usize)> {
-    let start_marker = claude_import_start();
-    let end_marker = claude_import_end();
+/// Whether `file` (for example `CLAUDE.md` or `GEMINI.md`) and `AGENTS.md`
+/// resolve to one file. An import block would then land in `AGENTS.md` and
+/// make it import itself.
+pub(super) fn file_links_to_agents(root: &Path, file: &str) -> bool {
+    let resolve = |name: &str| dunce::canonicalize(root.join(name)).ok();
+    resolve(file).is_some_and(|target| resolve(AGENTS_FILE) == Some(target))
+}
+
+/// True when `text` contains a standalone `@AGENTS.md` import line.
+pub(super) fn has_import_line(text: &str) -> bool {
+    text.lines().any(|line| {
+        let trimmed = line.trim();
+        trimmed == IMPORT_LINE || trimmed.starts_with("@AGENTS.md ")
+    })
+}
+
+fn import_block(block_key: &str) -> String {
+    format!(
+        "{}\n{IMPORT_LINE}\n{}\n",
+        import_start(block_key),
+        import_end(block_key)
+    )
+}
+
+/// Byte range of the named import block including its trailing newline.
+fn import_block_bounds(text: &str, block_key: &str) -> Option<(usize, usize)> {
+    let start_marker = import_start(block_key);
+    let end_marker = import_end(block_key);
     let start = text.find(&start_marker)?;
     let end = start + text[start..].find(&end_marker)? + end_marker.len();
     let end = text[end..]
@@ -312,15 +384,8 @@ fn import_block_bounds(text: &str) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
-fn has_import_line(text: &str) -> bool {
-    text.lines().any(|line| {
-        let trimmed = line.trim();
-        trimmed == IMPORT_LINE || trimmed.starts_with("@AGENTS.md ")
-    })
-}
-
 /// Content that participates in the authored hash: everything except the
-/// marker line, the hooks managed block, and the Claude import block.
+/// marker line, the hooks managed block, and any fallow import block.
 fn normalized_for_hash(text: &str) -> String {
     let mut body = text.to_string();
     if body.starts_with(&authored_marker_prefix()) {
@@ -331,8 +396,10 @@ fn normalized_for_hash(text: &str) -> String {
     if let Some(stripped) = strip_managed_block(&body) {
         body = stripped;
     }
-    if let Some((start, end)) = import_block_bounds(&body) {
-        body.replace_range(start..end, "");
+    for spec in ALL_IMPORTS {
+        if let Some((start, end)) = import_block_bounds(&body, spec.block_key) {
+            body.replace_range(start..end, "");
+        }
     }
     debug_assert!(!body.contains(AGENTS_BLOCK_START));
     body
@@ -389,5 +456,14 @@ impl StepReport {
 }
 
 fn failed(ctx: &Ctx, path: &Path, error: impl std::fmt::Display) -> StepReport {
-    StepReport::failed(None, Step::Guide, Scope::Shared, error.to_string()).path(ctx, path)
+    failed_for(ctx, None, path, error)
+}
+
+fn failed_for(
+    ctx: &Ctx,
+    harness: Option<Harness>,
+    path: &Path,
+    error: impl std::fmt::Display,
+) -> StepReport {
+    StepReport::failed(harness, Step::Guide, Scope::Shared, error.to_string()).path(ctx, path)
 }

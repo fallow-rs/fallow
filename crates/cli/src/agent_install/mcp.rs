@@ -31,11 +31,21 @@ use super::{Ctx, Harness, Mode, Reason, Scope, Step, StepReport, StepStatus};
 use crate::state_file::{Existing, load_existing, read_optional_text};
 use fallow_types::mcp_manifest::{MCP_SKILLS_ENV, MCP_SKILLS_OFF};
 
+#[path = "mcp_opencode.rs"]
+mod opencode;
+
+#[cfg(test)]
+pub use opencode::merge_opencode_server;
+
 const SERVER_KEY: &str = "fallow";
 const CLAUDE_PROJECT_FILE: &str = ".mcp.json";
 const CLAUDE_LOCAL_SETTINGS: &str = ".claude/settings.local.json";
 const CURSOR_FILE: &str = ".cursor/mcp.json";
 const CODEX_FILE: &str = ".codex/config.toml";
+const OPENCODE_FILE: &str = "opencode.json";
+const OPENCODE_JSONC_FILE: &str = "opencode.jsonc";
+const GEMINI_FILE: &str = ".gemini/settings.json";
+const COPILOT_USER_FILE: &str = "mcp-config.json";
 const BACKUP_SUFFIX: &str = ".fallow-bak";
 const SELF_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The first word of the `--version` line of the MCP server entry.
@@ -306,19 +316,72 @@ fn shared_safe(command: &McpCommand) -> Result<McpCommand, StepReport> {
 
 /// Register the server with each harness.
 ///
-/// With `skills_on_disk`, the same run also installs the released skills on
-/// disk. The entry then sets [`MCP_SKILLS_ENV`] to [`MCP_SKILLS_OFF`], so a
-/// client that loads skills from MCP servers does not show each skill twice.
+/// With `skills_on_disk`, the same run also installed the released skills on
+/// disk for that harness. The entry then sets [`MCP_SKILLS_ENV`] to
+/// [`MCP_SKILLS_OFF`], so a client that loads skills from MCP servers does not
+/// show each skill twice.
+#[cfg(test)]
 pub fn install(
     ctx: &Ctx,
     harnesses: &[Harness],
     command: Option<&McpCommand>,
     skills_on_disk: bool,
 ) -> Vec<StepReport> {
+    install_with_skills(ctx, harnesses, command, |_| skills_on_disk)
+}
+
+/// Register the server with each harness using per-harness skill readiness.
+pub fn install_with_skills(
+    ctx: &Ctx,
+    harnesses: &[Harness],
+    command: Option<&McpCommand>,
+    skills_ready: impl Fn(Harness) -> bool,
+) -> Vec<StepReport> {
     harnesses
         .iter()
-        .flat_map(|harness| install_for(ctx, *harness, command, skills_on_disk))
+        .flat_map(|harness| {
+            let ready = shared_mcp_skills_ready(ctx, harnesses, *harness, &skills_ready);
+            install_for(ctx, harnesses, *harness, command, ready)
+        })
         .collect()
+}
+
+/// For shared project `.mcp.json` (Claude Code and GitHub Copilot), turn MCP
+/// server skills off only when every active owner of `.mcp.json` has its disk
+/// skills installed.
+fn shared_mcp_skills_ready(
+    ctx: &Ctx,
+    harnesses: &[Harness],
+    harness: Harness,
+    skills_ready: &impl Fn(Harness) -> bool,
+) -> bool {
+    if !skills_ready(harness) {
+        return false;
+    }
+    if ctx.user {
+        return true;
+    }
+    match harness {
+        Harness::Claude => {
+            if harnesses.contains(&Harness::Copilot) {
+                skills_ready(Harness::Copilot)
+            } else if super::hosts::has_copilot_project_marker(&ctx.root) {
+                super::skill::all_installed_on_disk(&ctx.root, Harness::Copilot)
+            } else {
+                true
+            }
+        }
+        Harness::Copilot => {
+            if harnesses.contains(&Harness::Claude) {
+                skills_ready(Harness::Claude)
+            } else if super::hosts::has_claude_project_marker(&ctx.root) {
+                super::skill::all_installed_on_disk(&ctx.root, Harness::Claude)
+            } else {
+                true
+            }
+        }
+        _ => true,
+    }
 }
 
 /// The `env` object of a JSON entry that turns the server skills off.
@@ -326,10 +389,30 @@ fn skills_off_env() -> serde_json::Value {
     serde_json::json!({ MCP_SKILLS_ENV: MCP_SKILLS_OFF })
 }
 
+#[cfg(all(test, unix))]
 pub fn uninstall(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
+    uninstall_with_remaining(ctx, harnesses, false, false)
+}
+
+/// Remove MCP registrations for `harnesses`, keeping shared `.mcp.json` when a
+/// sibling harness (`Claude` or `Copilot`) remains active in the project.
+pub fn uninstall_with_remaining(
+    ctx: &Ctx,
+    harnesses: &[Harness],
+    keep_shared_mcp_for_claude: bool,
+    keep_shared_mcp_for_copilot: bool,
+) -> Vec<StepReport> {
     harnesses
         .iter()
-        .flat_map(|harness| uninstall_for(ctx, *harness))
+        .flat_map(|harness| {
+            uninstall_for(
+                ctx,
+                harnesses,
+                *harness,
+                keep_shared_mcp_for_claude,
+                keep_shared_mcp_for_copilot,
+            )
+        })
         .collect()
 }
 
@@ -338,18 +421,92 @@ fn target_file(ctx: &Ctx, harness: Harness) -> Result<PathBuf, String> {
         Harness::Claude => Ok(ctx.root.join(CLAUDE_PROJECT_FILE)),
         Harness::Cursor => Ok(ctx.scope_base()?.join(CURSOR_FILE)),
         Harness::Codex => {
-            if ctx.user
-                && let Some(codex_home) = std::env::var_os("CODEX_HOME")
-            {
-                return Ok(PathBuf::from(codex_home).join("config.toml"));
+            if ctx.user {
+                let (dir, _) = super::hosts::codex_user_dir(ctx.home.as_deref(), |key| {
+                    std::env::var_os(key)
+                })
+                .ok_or_else(|| {
+                    "Cannot resolve the user home directory; unset --user or set $HOME (or %USERPROFILE% on Windows).".to_string()
+                })?;
+                return Ok(dir.join("config.toml"));
             }
-            Ok(ctx.scope_base()?.join(CODEX_FILE))
+            Ok(ctx.root.join(CODEX_FILE))
+        }
+        Harness::Opencode => {
+            if ctx.user {
+                let (dir, _) = super::hosts::opencode_user_dir(ctx.home.as_deref(), |key| {
+                    std::env::var_os(key)
+                })
+                .ok_or_else(|| {
+                    "Cannot resolve the user home directory; unset --user or set $HOME (or %USERPROFILE% on Windows).".to_string()
+                })?;
+                return Ok(dir.join(OPENCODE_FILE));
+            }
+            Ok(ctx.root.join(OPENCODE_FILE))
+        }
+        Harness::Gemini => Ok(ctx.scope_base()?.join(GEMINI_FILE)),
+        Harness::Copilot => {
+            if ctx.user {
+                let (dir, _) = super::hosts::copilot_user_dir(ctx.home.as_deref(), |key| {
+                    std::env::var_os(key)
+                })
+                .ok_or_else(|| {
+                    "Cannot resolve the user home directory; unset --user or set $HOME (or %USERPROFILE% on Windows).".to_string()
+                })?;
+                return Ok(dir.join(COPILOT_USER_FILE));
+            }
+            Ok(ctx.root.join(CLAUDE_PROJECT_FILE))
         }
     }
 }
 
+/// Sibling `opencode.jsonc` path when `opencode.json` does not exist on disk.
+fn opencode_jsonc_only(ctx: &Ctx, json_path: &Path) -> Option<PathBuf> {
+    if json_path.is_file() {
+        return None;
+    }
+    let jsonc = json_path.with_file_name(OPENCODE_JSONC_FILE);
+    if !ctx.user && crate::state_file::resolves_outside_root(&ctx.root, &jsonc) {
+        return None;
+    }
+    jsonc.is_file().then_some(jsonc)
+}
+
+fn manual_opencode_jsonc_step(
+    ctx: &Ctx,
+    jsonc_path: &Path,
+    command: Option<&McpCommand>,
+    skills_on_disk: bool,
+) -> StepReport {
+    let detail = match command {
+        Some(command) => {
+            let global = if ctx.user { "--global " } else { "" };
+            let env = if skills_on_disk {
+                format!("--env {MCP_SKILLS_ENV}={MCP_SKILLS_OFF} ")
+            } else {
+                String::new()
+            };
+            format!(
+                "fallow does not edit opencode.jsonc to preserve comments; run: opencode mcp add {global}{env}{SERVER_KEY} -- {}",
+                command.shell_words()
+            )
+        }
+        None => "fallow does not edit opencode.jsonc to preserve comments; remove the fallow server from opencode.jsonc by hand".to_string(),
+    };
+    StepReport::new(
+        Some(Harness::Opencode),
+        Step::Mcp,
+        StepStatus::Skipped,
+        ctx.scope(),
+    )
+    .path(ctx, jsonc_path)
+    .reason(Reason::ManualCommand)
+    .detail(detail)
+}
+
 fn install_for(
     ctx: &Ctx,
+    harnesses: &[Harness],
     harness: Harness,
     command: Option<&McpCommand>,
     skills_on_disk: bool,
@@ -365,6 +522,21 @@ fn install_for(
             )];
         }
     };
+    // Claude Code and GitHub Copilot share project `.mcp.json`. When both are
+    // installed in one pass, Claude writes `.mcp.json` once so dry-run and
+    // apply do not emit duplicate mutations for the same file.
+    if harness == Harness::Copilot && !ctx.user && harnesses.contains(&Harness::Claude) {
+        return vec![
+            StepReport::new(
+                Some(Harness::Copilot),
+                Step::Mcp,
+                StepStatus::Unchanged,
+                Scope::Shared,
+            )
+            .path(ctx, &path)
+            .detail("shared with Claude Code in .mcp.json"),
+        ];
+    }
     let Some(command) = command else {
         return vec![
             StepReport::new(Some(harness), Step::Mcp, StepStatus::Skipped, ctx.scope())
@@ -400,21 +572,35 @@ fn install_for(
     } else {
         command.clone()
     };
+    install_harness_entry(ctx, harness, &path, &command, skills_on_disk)
+}
+
+fn install_harness_entry(
+    ctx: &Ctx,
+    harness: Harness,
+    path: &Path,
+    command: &McpCommand,
+    skills_on_disk: bool,
+) -> Vec<StepReport> {
     match harness {
         Harness::Claude => {
-            let mut entry = serde_json::json!({
-                "type": "stdio",
-                "command": command.command,
-                "args": command.args,
-            });
-            if skills_on_disk {
-                entry["env"] = skills_off_env();
-            }
-            let json = json_step(ctx, harness, &path, Scope::Shared, Some(&entry));
+            let entry = stdio_json_entry(command, skills_on_disk);
+            let json = json_step(ctx, harness, path, Scope::Shared, true, Some(&entry));
             let approval = approval_after(ctx, &json);
             vec![json, approval]
         }
-        Harness::Cursor => {
+        Harness::Copilot => {
+            let entry = stdio_json_entry(command, skills_on_disk);
+            vec![json_step(
+                ctx,
+                harness,
+                path,
+                ctx.scope(),
+                true,
+                Some(&entry),
+            )]
+        }
+        Harness::Cursor | Harness::Gemini => {
             let mut entry = serde_json::json!({
                 "command": command.command,
                 "args": command.args,
@@ -422,13 +608,64 @@ fn install_for(
             if skills_on_disk {
                 entry["env"] = skills_off_env();
             }
-            vec![json_step(ctx, harness, &path, ctx.scope(), Some(&entry))]
+            vec![json_step(
+                ctx,
+                harness,
+                path,
+                ctx.scope(),
+                false,
+                Some(&entry),
+            )]
         }
-        Harness::Codex => vec![codex_step(ctx, &path, Some(&command), skills_on_disk)],
+        Harness::Opencode => {
+            if let Some(jsonc) = opencode_jsonc_only(ctx, path) {
+                if let Existing::Loaded(Some(existing)) =
+                    registered_command(&jsonc, Harness::Opencode)
+                    && registered_is_managed(&existing)
+                {
+                    return vec![
+                        StepReport::new(
+                            Some(Harness::Opencode),
+                            Step::Mcp,
+                            StepStatus::Unchanged,
+                            ctx.scope(),
+                        )
+                        .path(ctx, &jsonc)
+                        .detail("fallow entry already present in opencode.jsonc"),
+                    ];
+                }
+                return vec![manual_opencode_jsonc_step(
+                    ctx,
+                    &jsonc,
+                    Some(command),
+                    skills_on_disk,
+                )];
+            }
+            vec![opencode_step(ctx, path, Some(command), skills_on_disk)]
+        }
+        Harness::Codex => vec![codex_step(ctx, path, Some(command), skills_on_disk)],
     }
 }
 
-fn uninstall_for(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
+fn stdio_json_entry(command: &McpCommand, skills_on_disk: bool) -> serde_json::Value {
+    let mut entry = serde_json::json!({
+        "type": "stdio",
+        "command": command.command,
+        "args": command.args,
+    });
+    if skills_on_disk {
+        entry["env"] = skills_off_env();
+    }
+    entry
+}
+
+fn uninstall_for(
+    ctx: &Ctx,
+    harnesses: &[Harness],
+    harness: Harness,
+    keep_shared_mcp_for_claude: bool,
+    keep_shared_mcp_for_copilot: bool,
+) -> Vec<StepReport> {
     let path = match target_file(ctx, harness) {
         Ok(path) => path,
         Err(message) => {
@@ -445,12 +682,56 @@ fn uninstall_for(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
             if ctx.user {
                 return vec![manual_claude_user_step(ctx, Mode::Uninstall)];
             }
-            vec![
-                json_step(ctx, harness, &path, Scope::Shared, None),
-                approval_step(ctx, Mode::Uninstall),
-            ]
+            let mcp_step = if keep_shared_mcp_for_copilot {
+                StepReport::new(
+                    Some(Harness::Claude),
+                    Step::Mcp,
+                    StepStatus::Unchanged,
+                    Scope::Shared,
+                )
+                .path(ctx, &path)
+                .detail("kept because GitHub Copilot still uses .mcp.json")
+            } else {
+                json_step(ctx, harness, &path, Scope::Shared, true, None)
+            };
+            vec![mcp_step, approval_step(ctx, Mode::Uninstall)]
         }
-        Harness::Cursor => vec![json_step(ctx, harness, &path, ctx.scope(), None)],
+        Harness::Copilot => {
+            if !ctx.user && harnesses.contains(&Harness::Claude) {
+                return vec![
+                    StepReport::new(
+                        Some(Harness::Copilot),
+                        Step::Mcp,
+                        StepStatus::Unchanged,
+                        Scope::Shared,
+                    )
+                    .path(ctx, &path)
+                    .detail("shared with Claude Code in .mcp.json"),
+                ];
+            }
+            if !ctx.user && keep_shared_mcp_for_claude {
+                return vec![
+                    StepReport::new(
+                        Some(Harness::Copilot),
+                        Step::Mcp,
+                        StepStatus::Unchanged,
+                        Scope::Shared,
+                    )
+                    .path(ctx, &path)
+                    .detail("kept because Claude Code still uses .mcp.json"),
+                ];
+            }
+            vec![json_step(ctx, harness, &path, ctx.scope(), true, None)]
+        }
+        Harness::Cursor | Harness::Gemini => {
+            vec![json_step(ctx, harness, &path, ctx.scope(), false, None)]
+        }
+        Harness::Opencode => {
+            if let Some(jsonc) = opencode_jsonc_only(ctx, &path) {
+                return vec![manual_opencode_jsonc_step(ctx, &jsonc, None, false)];
+            }
+            vec![opencode_step(ctx, &path, None, false)]
+        }
         Harness::Codex => vec![codex_step(ctx, &path, None, false)],
     }
 }
@@ -532,6 +813,7 @@ fn json_step(
     harness: Harness,
     path: &Path,
     scope: Scope,
+    allow_type: bool,
     entry: Option<&serde_json::Value>,
 ) -> StepReport {
     let status = if entry.is_some() {
@@ -543,7 +825,35 @@ fn json_step(
     if let Some(link) = ctx.symlink_on([path, backup_path(path).as_path()]) {
         return base.symlinked(ctx, &link);
     }
-    let outcome = merge_json_server(path, "mcpServers", entry, ctx.dry_run, ctx.force);
+    let outcome = merge_json_server_with_type(
+        path,
+        "mcpServers",
+        allow_type,
+        entry,
+        ctx.dry_run,
+        ctx.force,
+    );
+    outcome_report(base, outcome, ctx, path, Reason::InvalidJson)
+}
+
+fn opencode_step(
+    ctx: &Ctx,
+    path: &Path,
+    command: Option<&McpCommand>,
+    skills_on_disk: bool,
+) -> StepReport {
+    let status = if command.is_some() {
+        StepStatus::Written
+    } else {
+        StepStatus::Removed
+    };
+    let base =
+        StepReport::new(Some(Harness::Opencode), Step::Mcp, status, ctx.scope()).path(ctx, path);
+    if let Some(link) = ctx.symlink_on([path, backup_path(path).as_path()]) {
+        return base.symlinked(ctx, &link);
+    }
+    let outcome =
+        opencode::merge_opencode_server(path, command, skills_on_disk, ctx.dry_run, ctx.force);
     outcome_report(base, outcome, ctx, path, Reason::InvalidJson)
 }
 
@@ -753,6 +1063,20 @@ fn backup_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// Extract strict string arguments from a JSON `args` field.
+/// Returns `None` when `args` is present but not an array of strings.
+fn parse_json_string_args(value: Option<&serde_json::Value>) -> Option<Vec<String>> {
+    let Some(value) = value else {
+        return Some(Vec::new());
+    };
+    let items = value.as_array()?;
+    let mut args = Vec::with_capacity(items.len());
+    for item in items {
+        args.push(item.as_str()?.to_owned());
+    }
+    Some(args)
+}
+
 fn entry_is_fallow_shape(entry: &serde_json::Value, allow_type: bool) -> bool {
     let Some(object) = entry.as_object() else {
         return false;
@@ -775,17 +1099,9 @@ fn entry_is_fallow_shape(entry: &serde_json::Value, allow_type: bool) -> bool {
     let Some(command) = object.get("command").and_then(serde_json::Value::as_str) else {
         return false;
     };
-    let args: Vec<String> = object
-        .get("args")
-        .and_then(serde_json::Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let Some(args) = parse_json_string_args(object.get("args")) else {
+        return false;
+    };
     McpCommand {
         command: command.to_string(),
         args,
@@ -796,9 +1112,21 @@ fn entry_is_fallow_shape(entry: &serde_json::Value, allow_type: bool) -> bool {
 
 /// Set or remove `<section>.fallow` in a JSON object file, preserving every
 /// other key, the key order, and the file's indentation.
+#[cfg(test)]
 pub fn merge_json_server(
     path: &Path,
     section: &str,
+    entry: Option<&serde_json::Value>,
+    dry_run: bool,
+    force: bool,
+) -> Result<FileOutcome, String> {
+    merge_json_server_with_type(path, section, true, entry, dry_run, force)
+}
+
+fn merge_json_server_with_type(
+    path: &Path,
+    section: &str,
+    allow_type: bool,
     entry: Option<&serde_json::Value>,
     dry_run: bool,
     force: bool,
@@ -827,7 +1155,7 @@ pub fn merge_json_server(
         .and_then(|servers| servers.get(SERVER_KEY));
     if let Some(current) = current
         && !force
-        && !entry_is_fallow_shape(current, true)
+        && !entry_is_fallow_shape(current, allow_type)
     {
         return Ok(FileOutcome::Foreign);
     }
@@ -963,8 +1291,9 @@ fn write_json(
     std::fs::write(path, text).map_err(|e| format!("write {}: {e}", path.display()))
 }
 
-/// Delete a file that an uninstall emptied, then the `.cursor` or `.codex`
-/// directory when nothing else is left in it (both are detection evidence).
+/// Delete a file that an uninstall emptied, then the `.cursor`, `.codex`, or
+/// `.gemini` directory when nothing else is left in it (all three are
+/// detection evidence).
 fn delete_file(path: &Path, dry_run: bool) -> Result<(), String> {
     if dry_run {
         return Ok(());
@@ -973,11 +1302,23 @@ fn delete_file(path: &Path, dry_run: bool) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && parent
             .file_name()
-            .is_some_and(|name| name == ".cursor" || name == ".codex")
+            .is_some_and(|name| name == ".cursor" || name == ".codex" || name == ".gemini")
     {
         let _ = std::fs::remove_dir(parent);
     }
     Ok(())
+}
+
+fn parse_toml_string_args(item: Option<&toml_edit::Item>) -> Option<Vec<String>> {
+    let Some(item) = item else {
+        return Some(Vec::new());
+    };
+    let items = item.as_array()?;
+    let mut args = Vec::with_capacity(items.len());
+    for value in items {
+        args.push(value.as_str()?.to_owned());
+    }
+    Some(args)
 }
 
 fn codex_entry_is_fallow_shape(entry: &toml_edit::Item) -> bool {
@@ -998,17 +1339,9 @@ fn codex_entry_is_fallow_shape(entry: &toml_edit::Item) -> bool {
     let Some(command) = table.get("command").and_then(toml_edit::Item::as_str) else {
         return false;
     };
-    let args: Vec<String> = table
-        .get("args")
-        .and_then(toml_edit::Item::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(toml_edit::Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let Some(args) = parse_toml_string_args(table.get("args")) else {
+        return false;
+    };
     McpCommand {
         command: command.to_string(),
         args,
@@ -1208,9 +1541,11 @@ fn is_git_tracked(root: &Path, relative: &str) -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-/// True when a `.mcp.json` declares at least one server, so an emptied file
-/// left by an uninstall does not count as harness evidence.
-pub fn mcp_json_has_servers(path: &Path) -> bool {
+/// True when a `.mcp.json` declares at least one server that is not a
+/// fallow-managed entry. An emptied file or a `.mcp.json` containing only the
+/// fallow server (for example written by `--harness copilot`) does not count
+/// as Claude Code detection evidence.
+pub fn mcp_json_has_non_fallow_servers(path: &Path) -> bool {
     read_optional_text(path)
         .ok()
         .flatten()
@@ -1219,7 +1554,11 @@ pub fn mcp_json_has_servers(path: &Path) -> bool {
             value
                 .get("mcpServers")
                 .and_then(serde_json::Value::as_object)
-                .map(|servers| !servers.is_empty())
+                .map(|servers| {
+                    servers.iter().any(|(name, entry)| {
+                        name != SERVER_KEY || !entry_is_fallow_shape(entry, true)
+                    })
+                })
         })
         .unwrap_or(false)
 }
@@ -1227,10 +1566,23 @@ pub fn mcp_json_has_servers(path: &Path) -> bool {
 /// Read the registered command for a harness, for `agent status`.
 /// `Loaded(None)` is a file that parses and has no fallow entry.
 pub fn registered_command(path: &Path, harness: Harness) -> Existing<Option<McpCommand>> {
+    let is_jsonc = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonc"));
     load_existing(path, |text| match harness {
-        Harness::Claude | Harness::Cursor => {
+        Harness::Claude | Harness::Cursor | Harness::Gemini | Harness::Copilot => {
             let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
             Ok(json_entry_command(&value, harness))
+        }
+        Harness::Opencode => {
+            let normalized = if is_jsonc {
+                std::borrow::Cow::Owned(opencode::strip_jsonc(text))
+            } else {
+                std::borrow::Cow::Borrowed(text)
+            };
+            let value: serde_json::Value =
+                serde_json::from_str(&normalized).map_err(|e| e.to_string())?;
+            Ok(opencode::opencode_entry_command(&value))
         }
         Harness::Codex => {
             let doc = text
@@ -1261,19 +1613,15 @@ fn toml_error_position(err: &toml_edit::TomlError, text: &str) -> String {
 
 fn json_entry_command(value: &serde_json::Value, harness: Harness) -> Option<McpCommand> {
     let entry = value.get("mcpServers")?.get(SERVER_KEY)?;
-    let command = entry.get("command")?.as_str()?.to_string();
-    let args = entry
-        .get("args")
-        .and_then(serde_json::Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    let source = if entry_is_fallow_shape(entry, harness == Harness::Claude) {
+    let allow_type = matches!(harness, Harness::Claude | Harness::Copilot);
+    let managed = entry_is_fallow_shape(entry, allow_type);
+    let command = entry
+        .get("command")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("<non-command entry>")
+        .to_string();
+    let args = parse_json_string_args(entry.get("args")).unwrap_or_default();
+    let source = if managed {
         McpSource::Registered
     } else {
         McpSource::Path
@@ -1287,19 +1635,14 @@ fn json_entry_command(value: &serde_json::Value, harness: Harness) -> Option<Mcp
 
 fn toml_entry_command(doc: &toml_edit::DocumentMut) -> Option<McpCommand> {
     let entry = doc.get("mcp_servers")?.get(SERVER_KEY)?;
-    let command = entry.get("command")?.as_str()?.to_string();
-    let args = entry
-        .get("args")
-        .and_then(toml_edit::Item::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(toml_edit::Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    let source = if codex_entry_is_fallow_shape(entry) {
+    let managed = codex_entry_is_fallow_shape(entry);
+    let command = entry
+        .get("command")
+        .and_then(toml_edit::Item::as_str)
+        .unwrap_or("<non-command entry>")
+        .to_string();
+    let args = parse_toml_string_args(entry.get("args")).unwrap_or_default();
+    let source = if managed {
         McpSource::Registered
     } else {
         McpSource::Path
@@ -1327,6 +1670,22 @@ pub const fn cursor_file() -> &'static str {
 
 pub const fn codex_file() -> &'static str {
     CODEX_FILE
+}
+
+pub const fn opencode_file() -> &'static str {
+    OPENCODE_FILE
+}
+
+pub const fn opencode_jsonc_file() -> &'static str {
+    OPENCODE_JSONC_FILE
+}
+
+pub const fn gemini_file() -> &'static str {
+    GEMINI_FILE
+}
+
+pub const fn copilot_user_file() -> &'static str {
+    COPILOT_USER_FILE
 }
 
 #[cfg(all(test, unix))]

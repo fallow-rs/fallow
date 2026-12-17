@@ -99,7 +99,7 @@ Run `fallow schema` for the machine-readable list of commands, flags, output for
 - **Finishes in seconds on large monorepos.** Scans the 20,558-file Next.js monorepo in 2.95s. Measured on fallow 2.100.0; see [BENCHMARKS.md](BENCHMARKS.md) and [CodSpeed](https://app.codspeed.io/fallow-rs/fallow). Needs no `tsc` pass and no Node.js runtime for static checks.
 - **Zero config for real stacks.** Over 150 built-in [framework plugins](https://fallow.tools/docs/frameworks/built-in/) understand Next.js, Vite, Nuxt, Astro, SvelteKit, Angular, Vitest, and workspaces in npm, yarn, and pnpm out of the box (`--workspace <name>` scopes one package).
 - **Safe to add to legacy codebases on day one.** `fallow audit` fails only on problems introduced by the current branch. Full runs accept baseline files so older debt does not block merges.
-- **Made for both humans and coding agents.** Deterministic findings, stable fingerprints, typed JSON (`--format json`), documented exit codes, a published [output schema](docs/output-schema.json), and one-command setup (`fallow agent install`) for Claude Code, Codex, and Grok Build (formerly Cursor).
+- **Made for both humans and coding agents.** Deterministic findings, stable fingerprints, typed JSON (`--format json`), documented exit codes, a published [output schema](docs/output-schema.json), and one-command setup (`fallow agent install`) for Claude Code, Codex, Grok Build (formerly Cursor), OpenCode, Gemini CLI, and GitHub Copilot.
 - **Runs locally.** Nothing leaves your machine or CI runner. Static checks use no AI (only the opt-in `similar-code` command downloads a pinned local model). Telemetry is opt-in ([what fallow collects](docs/telemetry.md)).
 
 ## In your terminal
@@ -227,7 +227,7 @@ npx fallow agent install --dry-run   # show the plan
 npx fallow agent install             # apply it
 ```
 
-`fallow agent install` sets up the agents that it detects (Claude Code, Codex, and Grok Build) in one pass. It writes an `AGENTS.md` guide, installs the `fallow` and `fallow-setup` skills, registers the MCP server, and adds a gate on `git commit` and `git push`. Run `npx fallow agent status` to see these changes. Run `npx fallow agent uninstall` to remove them.
+`fallow agent install` sets up the agents that it detects (Claude Code, Codex, Grok Build, OpenCode, Gemini CLI, and GitHub Copilot) in one pass. It writes an `AGENTS.md` guide (plus `CLAUDE.md` and `GEMINI.md` imports when applicable), installs the `fallow` and `fallow-setup` skills, registers the MCP server, and adds a gate on `git commit` and `git push` where supported. Run `npx fallow agent status` to see these changes. Run `npx fallow agent uninstall` to remove them.
 
 To register only the [MCP server](https://fallow.tools/docs/integrations/mcp/):
 
