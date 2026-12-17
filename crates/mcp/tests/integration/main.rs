@@ -16,6 +16,7 @@ mod signed_extensions;
 // The surface differential builds `file://` URIs from Unix paths.
 #[cfg(unix)]
 mod surface_differential;
+mod trace_scope;
 mod typed_route_audit_base;
 mod typed_route_env_coverage;
 mod typed_route_env_production;

@@ -254,6 +254,10 @@ impl Group {
         field: &str,
         suggestion: Option<&ParamSuggestion>,
     ) -> String {
+        if self.name == "trace" && field == "workspace" {
+            return "No trace kind accepts 'workspace'. Remove 'workspace' to trace across the project."
+                .to_string();
+        }
         match suggestion {
             Some(s) if s.required_variants.is_empty() => format!(
                 "Unknown parameter '{field}' for {}. Did you mean '{}'?",

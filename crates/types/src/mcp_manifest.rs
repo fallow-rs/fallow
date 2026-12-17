@@ -281,7 +281,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
     McpToolInfo {
         name: "inspect",
         kind: "trace",
-        description: "Inspect a file or exported symbol and its consumers. Impact closure follows consumers across the project.",
+        description: "Inspect a file or exported symbol. Consumer traces and impact closure follow references across the project.",
         cli_command: Some("fallow inspect --format json --quiet"),
         cli_commands: &[
             ("target", "fallow inspect --format json --quiet"),

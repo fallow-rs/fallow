@@ -810,7 +810,7 @@
       "section": "mcp-tools",
       "row": "inspect",
       "column": "Description",
-      "seed": "Inspect a file or exported symbol and its consumers. Impact closure follows consumers across the project."
+      "seed": "Inspect a file or exported symbol. Consumer traces and impact closure follow references across the project."
     },
     {
       "section": "mcp-tools",

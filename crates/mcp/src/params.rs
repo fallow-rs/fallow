@@ -851,9 +851,6 @@ pub struct TraceExportParams {
     /// scripts, and report type-only dependencies.
     pub production: Option<bool>,
 
-    /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
-    pub workspace: Option<String>,
-
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
@@ -1050,9 +1047,6 @@ pub struct TraceFileParams {
     /// scripts, and report type-only dependencies.
     pub production: Option<bool>,
 
-    /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
-    pub workspace: Option<String>,
-
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
@@ -1084,9 +1078,6 @@ pub struct TraceImportPathParams {
     /// scripts, and report type-only dependencies.
     pub production: Option<bool>,
 
-    /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
-    pub workspace: Option<String>,
-
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
@@ -1116,9 +1107,6 @@ pub struct TraceErrorParams {
     /// Production mode: exclude test, story, and dev files, only start/build
     /// scripts, and report type-only dependencies.
     pub production: Option<bool>,
-
-    /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
-    pub workspace: Option<String>,
 
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
@@ -1178,9 +1166,6 @@ pub struct TraceDependencyParams {
     /// scripts, and report type-only dependencies.
     pub production: Option<bool>,
 
-    /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
-    pub workspace: Option<String>,
-
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
@@ -1234,9 +1219,6 @@ pub struct TraceCloneParams {
     /// Allow trusted HTTPS config `extends` for this request. Defaults to false
     /// and never grants process-global trust.
     pub allow_remote_extends: Option<bool>,
-
-    /// Workspace packages to analyze: name or repo-relative path, comma-separated list, globs, `!` negation.
-    pub workspace: Option<String>,
 
     /// Detection mode. Use "exact" (default), "structural" or "loose".
     /// The v3 names "strict", "mild", "weak" and "semantic" are deprecated.

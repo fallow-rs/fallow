@@ -164,7 +164,7 @@ For `project` with `kind: "info"`, `"boundaries"` or `"suppressions"`, set `prod
 | Find export consumers | `{"kind":"export","file":"src/lib.ts","export_name":"parse"}` |
 | Trace transitive impact | `{"kind":"impact-closure","file":"src/lib.ts"}` |
 
-For `inspect`, only `target`, `file` and `export` accept `workspace`. Impact closure follows consumers across the project.
+For `inspect`, only `kind: "target"` accepts `workspace`. It scopes analysis evidence such as complexity. Consumer traces and impact closure follow references across the project. All `trace` kinds run across the project.
 
 MCP subprocesses default to 120 seconds, except similar-code discovery and inspection which default to 15 minutes for cold local inference. A request that declares the MCP tasks extension (`io.modelcontextprotocol/tasks`) in its `_meta` client capabilities gets a task handle from `audit`, `mutation` with `kind = plan`, `similar_code` with `kind = find`, and `analyze` with type-aware analysis (from a parameter, `FALLOW_TYPE_AWARE` or `typeAware.enabled`). Poll `tasks/get` for the result and stop the run with `tasks/cancel`. A task run defaults to 30 minutes. `FALLOW_TIMEOUT_SECS` overrides each default. A tool response over 1,000,000 bytes is refused with `isError: true` and `code: FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`; call again with the parameters in its `narrow` list. `FALLOW_MCP_MAX_OUTPUT_BYTES` sets that cap for the server, up to 16 MiB. Code Mode does not expose similar-code because its 30-second cap cannot satisfy that contract.
 

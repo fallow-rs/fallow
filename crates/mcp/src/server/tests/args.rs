@@ -742,7 +742,6 @@ fn trace_export_args_minimal() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
     })
@@ -768,7 +767,6 @@ fn trace_file_args_with_scope() {
         config: Some("fallow.toml".to_string()),
         allow_remote_extends: None,
         production: Some(true),
-        workspace: Some("packages/web".to_string()),
         no_cache: Some(true),
         threads: Some(3),
     })
@@ -788,8 +786,6 @@ fn trace_file_args_with_scope() {
             "--threads",
             "3",
             "--production",
-            "--workspace",
-            "packages/web",
             "--trace-file",
             "src/utils.ts",
         ]
@@ -835,7 +831,6 @@ fn trace_dependency_args_without_usage_fields_keep_the_dead_code_trace() {
     let args = build_trace_dependency_args(&TraceDependencyParams {
         package_name: "react".to_string(),
         production: Some(true),
-        workspace: Some("app".to_string()),
         usage: Some(false),
         sites: Some(false),
         ..Default::default()
@@ -849,8 +844,6 @@ fn trace_dependency_args_without_usage_fields_keep_the_dead_code_trace() {
             "json",
             "--quiet",
             "--production",
-            "--workspace",
-            "app",
             "--trace-dependency",
             "react",
         ]
@@ -862,7 +855,6 @@ fn trace_dependency_args_with_usage_fields_use_the_trace_command() {
     let args = build_trace_dependency_args(&TraceDependencyParams {
         package_name: "react-redux".to_string(),
         production: Some(true),
-        workspace: Some("app".to_string()),
         specifiers: Some(vec!["useSelector".to_string(), "connect".to_string()]),
         limit: Some(5),
         cursor: Some("v1.00".to_string()),
@@ -878,8 +870,6 @@ fn trace_dependency_args_with_usage_fields_use_the_trace_command() {
             "json",
             "--quiet",
             "--production",
-            "--workspace",
-            "app",
             "--dependency",
             "react-redux",
             "--specifier",
@@ -948,7 +938,6 @@ fn trace_clone_args_with_all_options() {
         root: Some("/repo".to_string()),
         config: Some("fallow.toml".to_string()),
         allow_remote_extends: None,
-        workspace: Some("packages/ui".to_string()),
         mode: Some("semantic".to_string()),
         near: None,
         min_tokens: Some(80),
@@ -977,8 +966,6 @@ fn trace_clone_args_with_all_options() {
             "--no-cache",
             "--threads",
             "6",
-            "--workspace",
-            "packages/ui",
             "--mode",
             "semantic",
             "--min-tokens",
@@ -1077,7 +1064,6 @@ fn trace_clone_args_invalid_mode_returns_error() {
         root: None,
         config: None,
         allow_remote_extends: None,
-        workspace: None,
         mode: Some("bogus".to_string()),
         near: None,
         min_tokens: None,
@@ -1104,7 +1090,6 @@ fn trace_args_reject_blank_required_values() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
     })
@@ -1121,7 +1106,6 @@ fn trace_args_reject_blank_required_values() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
     })
@@ -1137,7 +1121,6 @@ fn trace_args_reject_blank_required_values() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
     })
@@ -1169,7 +1152,6 @@ fn trace_args_reject_blank_required_values() {
         config: None,
         allow_remote_extends: None,
         production: None,
-        workspace: None,
         no_cache: None,
         threads: None,
         ..Default::default()
@@ -1190,7 +1172,6 @@ fn trace_clone_args_reject_zero_line() {
         root: None,
         config: None,
         allow_remote_extends: None,
-        workspace: None,
         mode: None,
         near: None,
         min_tokens: None,
@@ -1220,7 +1201,6 @@ fn trace_clone_args_min_occurrences_forwards_flag() {
         root: None,
         config: None,
         allow_remote_extends: None,
-        workspace: None,
         mode: None,
         near: None,
         min_tokens: None,
@@ -1250,7 +1230,6 @@ fn trace_clone_args_min_occurrences_rejects_one() {
         root: None,
         config: None,
         allow_remote_extends: None,
-        workspace: None,
         mode: None,
         near: None,
         min_tokens: None,
@@ -1279,7 +1258,6 @@ fn validation_errors_use_structured_json_body() {
             root: None,
             config: None,
             allow_remote_extends: None,
-            workspace: None,
             mode: None,
             near: None,
             min_tokens: None,
@@ -1301,7 +1279,6 @@ fn validation_errors_use_structured_json_body() {
             config: None,
             allow_remote_extends: None,
             production: None,
-            workspace: None,
             no_cache: None,
             threads: None,
         })
