@@ -62,6 +62,7 @@ pub(super) fn run_symbol_trace_report(
         None,
         token,
     );
+    opts.type_aware_require_explicit = params.type_aware_require.is_some();
     opts.type_aware = super::api_runtime::typed_type_aware(
         Some(true),
         params.type_aware_projects.as_deref(),
@@ -95,6 +96,7 @@ pub(super) fn run_symbol_impact_report(
         None,
         token,
     );
+    opts.type_aware_require_explicit = params.type_aware_require.is_some();
     opts.type_aware = super::api_runtime::typed_type_aware(
         Some(true),
         params.type_aware_projects.as_deref(),

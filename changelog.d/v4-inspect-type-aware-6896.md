@@ -15,6 +15,13 @@
   to `true` in Node. The MCP parameter references describe this rule,
   and combined analysis accepts all three settings. A project list or
   policy from the environment or config leaves disabled analysis off.
+- **Every selected tsconfig must exist.** MCP and Node analyze, audit and
+  inspect now reject an explicitly named tsconfig that they previously
+  skipped. With analysis on, the CLI, MCP and Node also reject missing
+  entries in the selected environment or config list. A single missing
+  entry changes exit 0 under `best-effort` and exit 1 under `complete`
+  to input error 2. A valid entry alongside it can no longer hide the
+  missing project. Correct the path or remove the entry.
 - **Inspection follows the dead-code completeness policy.** With a missing
   companion, a symbol inspection under `best-effort` now returns syntactic
   findings and a warning instead of exiting 2 as in 3.59. Use

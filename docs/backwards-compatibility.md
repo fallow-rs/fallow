@@ -2,6 +2,17 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Missing TypeScript projects in v4 (2026-12-17)
+
+| Input with type-aware analysis enabled | Previous result | v4 result |
+| --- | --- | --- |
+| A missing tsconfig in the selected project list ([#6896](https://github.com/fallow-rs/fallow/issues/6896)) | A single missing project gave exit 0 under `best-effort` or exit 1 under `complete`. A partial list could pass either policy. | Input error 2 under either policy, including with `--report-only`. Correct the path or remove the entry. |
+
+The explicit list wins over `FALLOW_TYPE_AWARE_PROJECTS`, then
+`typeAware.projects` in the config. Only the winning list is checked.
+Paths are literal and resolve from the project root unless absolute.
+The language server shows the message and stays available.
+
 ## Invalid comments in v4 audits (2026-12-16)
 
 `fallow audit` now counts `invalid-suppression-marker` in duplication and

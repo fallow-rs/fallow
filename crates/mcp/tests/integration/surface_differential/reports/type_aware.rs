@@ -3,8 +3,11 @@ use super::{Checkout, Mcp, env, fixture, surfaces};
 use serde_json::{Value, json};
 use std::path::Path;
 
+mod projects;
+
 fn project(config: &Value) -> Checkout {
-    let run = fixture();
+    use super::super::project::git;
+    let mut run = fixture();
     for (name, value) in [
         (".fallowrc.json", json!({"typeAware":config})),
         ("alt.json", json!({"include":["src"]})),
@@ -12,6 +15,21 @@ fn project(config: &Value) -> Checkout {
     ] {
         std::fs::write(run.root.join(name), value.to_string()).unwrap();
     }
+    // Audit compares two trees. Both must contain the selected tsconfigs.
+    git(&run.root, &["add", "alt.json", "partial.json"]);
+    git(
+        &run.root,
+        &[
+            "commit",
+            "-q",
+            "--no-gpg-sign",
+            "-s",
+            "-m",
+            "test: project files",
+        ],
+    );
+    run.base = git(&run.root, &["rev-parse", "HEAD"]);
+    std::fs::write(run.root.join("src/tiny.ts"), "export const tiny = 2;\n").unwrap();
     run
 }
 

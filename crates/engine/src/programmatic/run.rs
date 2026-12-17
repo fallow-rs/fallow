@@ -403,7 +403,7 @@ pub fn run_inputs(
             origin: origin(OptionName {
                 api: "analysis.type_aware.projects",
                 node: "typeAware.projects",
-                mcp: "type_aware_project",
+                mcp: "type_aware_projects",
             }),
         });
     }

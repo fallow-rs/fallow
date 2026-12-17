@@ -27,7 +27,9 @@ pub use resolve::{
     BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, PolicySource, ResolveError,
     resolve_base_run, resolve_base_run_with_head_decisions, resolve_run,
 };
-pub use type_aware::{TypeAwareConfigInput, TypeAwareSettings, decide_type_aware};
+pub use type_aware::{
+    TypeAwareConfigInput, TypeAwareSettings, decide_type_aware, validate_project_paths,
+};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

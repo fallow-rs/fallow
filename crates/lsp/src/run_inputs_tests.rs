@@ -504,6 +504,24 @@ fn private_type_leak_project(config: Option<&str>) -> (tempfile::TempDir, std::p
     (dir, root)
 }
 
+#[test]
+fn missing_project_reports_the_config_and_recovers_after_a_correction() {
+    let (_dir, root) = private_type_leak_project(Some(
+        r#"{"typeAware":{"enabled":true,"projects":["missing.json"]}}"#,
+    ));
+    let error = analyze(&root, &json!({})).result.unwrap_err();
+    for detail in [
+        "typeAware.projects",
+        ".fallowrc.json",
+        "missing.json",
+        "remove the entry",
+    ] {
+        assert!(error.contains(detail), "{error}");
+    }
+    std::fs::write(root.join("missing.json"), "{}").unwrap();
+    assert_eq!(analyze(&root, &json!({})).result, Ok(()));
+}
+
 fn private_type_leaks(root: &Path, options: &Value) -> usize {
     let outcome = analyze(root, options);
     assert_eq!(outcome.result, Ok(()));

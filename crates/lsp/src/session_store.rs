@@ -116,6 +116,16 @@ impl ConfigSources {
         self.run.as_ref().is_some_and(|run| run.sources_changed())
     }
 
+    /// A named tsconfig can disappear while the session is cached.
+    pub fn validate_projects(&self) -> Result<(), String> {
+        if let Some(run) = &self.run {
+            run.type_aware()
+                .map_err(|error| error.message())?
+                .validate_projects(run.root().value(), fallow_config::Surface::Lsp)?;
+        }
+        Ok(())
+    }
+
     /// The notices of the run of the session. A run that reuses the kept
     /// session logs them again, as it logs the `loaded config` line.
     #[must_use]

@@ -57,6 +57,27 @@ pub enum FocusedTrace<'a> {
     SymbolImpact(&'a str),
 }
 
+fn inspect_session(
+    run: &ResolvedRun,
+    type_aware: &programmatic::TypeAwareOptions,
+) -> ProgrammaticResult<programmatic::AnalysisSession> {
+    let slot = run::runnable(run, fallow_config::PlannedAnalysis::DeadCode)?;
+    let mut section = slot.config().type_aware.clone();
+    section.enabled = type_aware.requested();
+    section.require = type_aware.require;
+    section.projects = type_aware
+        .projects
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let session = slot.open_session_adjusted(crate::resolved_run::SessionAdjustments {
+        type_aware: Some(section),
+        flags: crate::resolved_run::SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS,
+        ..Default::default()
+    });
+    Ok(session)
+}
+
 /// Run one trace without collecting the other sections of an inspection.
 pub fn run_focused_trace(
     analysis: &AnalysisOptions,
@@ -68,11 +89,17 @@ pub fn run_focused_trace(
     context.install(|| {
         context.ensure_not_cancelled("trace")?;
         let run = resolve(analysis, &ProgrammaticEntry::DeadCode, None)?;
-        let session = dead_code::load_dead_code_session(
-            &dead_code::default_dead_code_options(analysis),
-            &context,
-            &run,
-        )?;
+        let session = match query {
+            FocusedTrace::Closure => dead_code::load_dead_code_session(
+                &dead_code::default_dead_code_options(analysis),
+                &context,
+                &run,
+            )?,
+            FocusedTrace::Export(_) | FocusedTrace::SymbolImpact(_) => {
+                let options = super::super::type_aware_config::resolved_options(&run)?;
+                dead_code::attach_cancellation(inspect_session(&run, &options)?, &context)
+            }
+        };
         programmatic::analysis_context::validate_workspace_selection(&context, &session)?;
         let artifacts = programmatic::run_dead_code(SessionDeadCode {
             session: &session,
@@ -89,19 +116,7 @@ pub fn run_focused_trace(
         let graph = artifacts.graph.as_ref().ok_or_else(|| missing_file(file))?;
         let config = session.config();
         let root = session.root();
-        // The session config carries the project default. The run also knows
-        // about an explicit completeness requirement from the caller.
-        let require = match query {
-            FocusedTrace::Closure => fallow_config::TypeAwareRequire::BestEffort,
-            FocusedTrace::Export(_) if !config.type_aware.enabled => {
-                fallow_config::TypeAwareRequire::BestEffort
-            }
-            _ => *run
-                .type_aware()
-                .map_err(|error| run::programmatic_error(&error))?
-                .require
-                .value(),
-        };
+        let require = config.type_aware.require;
         let render = |report: SymbolReport<'_>| {
             let gates = report.gate_outcomes(require, analysis.gates.report_only);
             report.to_json(gates.as_ref(), analysis.explain, None)
@@ -164,20 +179,7 @@ pub(super) fn trace_target(
         context.ensure_not_cancelled("inspect")?;
         let run = resolve(analysis, &ProgrammaticEntry::DeadCode, opts.max_file_size)?;
         let type_aware = super::super::type_aware_config::resolved_options(&run)?;
-        let slot = run::runnable(&run, fallow_config::PlannedAnalysis::DeadCode)?;
-        let mut section = slot.config().type_aware.clone();
-        section.enabled = type_aware.requested();
-        section.require = type_aware.require;
-        section.projects = type_aware
-            .projects
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        let session = slot.open_session_adjusted(crate::resolved_run::SessionAdjustments {
-            type_aware: Some(section),
-            flags: crate::resolved_run::SessionAdjustmentsFlags::APPLY_TYPE_AWARE_DEFAULTS,
-            ..Default::default()
-        });
+        let session = inspect_session(&run, &type_aware)?;
         let session = dead_code::attach_cancellation(session, &context);
         programmatic::analysis_context::validate_workspace_selection(&context, &session)?;
         let artifacts = programmatic::run_dead_code(SessionDeadCode {

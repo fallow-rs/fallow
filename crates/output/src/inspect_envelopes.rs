@@ -69,7 +69,7 @@ pub fn serialize_explain_json_output(
 #[cfg_attr(feature = "schema", schemars(title = "fallow inspect --format json"))]
 pub struct InspectOutput {
     /// Completeness and fallback verdicts for the inspected target.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_outcomes: Option<crate::GateOutcomes>,
     /// What was inspected: a file or a specific exported symbol.
     pub target: InspectTargetDescriptor,
