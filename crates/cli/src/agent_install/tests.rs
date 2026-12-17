@@ -101,29 +101,19 @@ fn managed_agents_block_states_the_gate_and_points_to_the_skill() {
 
 /// The managed block states the runtime-error behavior of the gates that the
 /// same install writes, and names the config file of the project (issue
-/// #6234). Grok Build gets no gate, so `--strict` does not change its block.
+/// #6234).
 #[test]
 fn managed_agents_block_follows_strict_mode_and_config_format() {
-    for (harness, gate) in [
-        (Harness::Claude, true),
-        (Harness::Codex, true),
-        (Harness::Grok, false),
-    ] {
+    for harness in Harness::ALL {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".fallowrc.json"), "{}\n").unwrap();
         let mut install = ctx(dir.path(), Mode::Install);
         install.strict = Some(true);
         guide::install(&install, &[harness]);
         let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
-        assert_eq!(
+        assert!(
             agents.contains("runs in strict mode"),
-            gate,
-            "{harness:?}: strict sentence only with a gate:\n{agents}"
-        );
-        assert_eq!(
-            agents.contains("does not block"),
-            !gate,
-            "{harness:?}:\n{agents}"
+            "{harness:?}: {agents}"
         );
         assert!(
             agents.contains("`\"audit\": { \"gate\": \"all\" }` in `.fallowrc.json`"),
@@ -142,8 +132,7 @@ fn managed_agents_block_follows_strict_mode_and_config_format() {
 }
 
 /// Without `--strict` or `--no-strict`, the block keeps the strict mode of an
-/// installed gate, as the gate script does. A Grok Build install with `--strict`
-/// keeps a non-strict gate of another harness non-strict in the block.
+/// installed gate, as the gate script does.
 #[test]
 fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
     for strict in [true, false] {
@@ -158,15 +147,6 @@ fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
         guide::install(&ctx(dir.path(), Mode::Install), &[Harness::Claude]);
         let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
         assert_eq!(agents.contains("runs in strict mode"), strict, "{agents}");
-
-        let mut grok = ctx(dir.path(), Mode::Install);
-        grok.strict = Some(true);
-        guide::install(&grok, &[Harness::Grok]);
-        let after = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
-        assert_eq!(
-            after, agents,
-            "a Grok Build install must not change the gate facts"
-        );
     }
 }
 
@@ -1062,13 +1042,92 @@ fn approval_is_skipped_when_the_project_entry_is_not_fallow_managed() {
 }
 
 #[test]
-fn grok_hooks_are_reported_unsupported() {
+fn grok_hooks_preserve_other_tools() {
     let dir = tempfile::tempdir().unwrap();
-    let ctx = ctx(dir.path(), Mode::Install);
-    let steps = hooks::install(&ctx, &[Harness::Grok]);
-    assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0].status, StepStatus::Skipped);
-    assert_eq!(steps[0].reason, Some(Reason::UnsupportedHarness));
+    let root = dir.path();
+    let path = root.join(".cursor/hooks.json");
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    let original = serde_json::json!({
+        "version": 1,
+        "extra": 42,
+        "hooks": {
+            "stop": [{"command": "stop"}],
+            "beforeShellExecution": [{"command": "other/fallow-gate.sh"}]
+        }
+    });
+    std::fs::write(&path, original.to_string()).unwrap();
+    let install = ctx(root, Mode::Install);
+    for expected in [StepStatus::Written, StepStatus::Unchanged] {
+        let steps = hooks::install(&install, &[Harness::Grok]);
+        assert_eq!(steps.len(), 2);
+        assert!(steps.iter().all(|s| s.status == expected));
+    }
+    let read =
+        || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        read()["hooks"]["beforeShellExecution"][1]["command"],
+        ".cursor/hooks/fallow-gate.sh"
+    );
+    let status = || serde_json::to_value(crate::setup_hooks::build_hooks_status(root)).unwrap();
+    assert_eq!(status()["grok"]["installed"], true);
+    hooks::uninstall(&ctx(root, Mode::Uninstall), &[Harness::Grok]);
+    assert_eq!(read(), original);
+    assert_eq!(status()["grok"]["installed"], false);
+    assert!(!root.join(".cursor/hooks/fallow-gate.sh").exists());
+}
+
+#[test]
+fn grok_hooks_run_from_the_user_config_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    // User installs follow dotfiles linked outside the home directory.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path(), home.path().join(".cursor")).unwrap();
+    let mut user = ctx(dir.path(), Mode::Install);
+    user.flags = user.flags.with(CtxFlags::USER);
+    user.home = Some(home.path().to_path_buf());
+    let steps = hooks::install(&user, &[Harness::Grok]);
+    assert_eq!(
+        step_status(&steps, "~/.cursor/hooks.json").status,
+        StepStatus::Written
+    );
+    let path = home.path().join(".cursor/hooks.json");
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(config["version"], 1);
+    assert_eq!(
+        config["hooks"]["beforeShellExecution"][0]["command"],
+        "./hooks/fallow-gate.sh"
+    );
+    assert!(crate::setup_hooks::grok_status(home.path(), true).installed);
+    assert!(!dir.path().join(".cursor").exists());
+    user.mode = Mode::Uninstall;
+    let removed = hooks::uninstall(&user, &[Harness::Grok]);
+    assert!(removed.iter().all(|row| row.status == StepStatus::Removed));
+    assert!(!crate::setup_hooks::grok_status(home.path(), true).installed);
+    assert!(!path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn grok_hooks_refuse_symlinked_targets() {
+    for target in ["hooks.json", "hooks/fallow-gate.sh"] {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        let path = dir.path().join(".cursor").join(target);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &path).unwrap();
+        for mode in [Mode::Install, Mode::Uninstall] {
+            let context = ctx(dir.path(), mode);
+            let steps = match mode {
+                Mode::Install => hooks::install(&context, &[Harness::Grok]),
+                Mode::Uninstall => hooks::uninstall(&context, &[Harness::Grok]),
+            };
+            assert_eq!(steps[0].status, StepStatus::Skipped);
+            assert_eq!(steps[0].reason, Some(Reason::SymlinkedPath));
+            assert!(path.is_symlink());
+            assert_eq!(outside.as_file().metadata().unwrap().len(), 0);
+        }
+    }
 }
 
 fn step_status<'a>(steps: &'a [StepReport], path: &str) -> &'a StepReport {

@@ -22,15 +22,7 @@ fn run(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
     let agent = match harness {
         Harness::Claude => HookAgentArg::Claude,
         Harness::Codex => HookAgentArg::Codex,
-        Harness::Grok => {
-            return vec![
-                StepReport::new(Some(harness), Step::Hooks, StepStatus::Skipped, ctx.scope())
-                    .reason(Reason::UnsupportedHarness)
-                    .detail(
-                        "Grok Build reads AGENTS.md. Fallow skips the beforeShellExecution hook.",
-                    ),
-            ];
-        }
+        Harness::Grok => HookAgentArg::Grok,
     };
     let opts = SetupHooksOptions {
         root: &ctx.root,
@@ -79,6 +71,14 @@ fn run(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
     let mut steps: Vec<StepReport> = Vec::new();
     if let Some(claude) = report.claude {
         steps.extend(gate_steps(ctx, harness, &claude, "PreToolUse gate handler"));
+    }
+    if let Some(grok) = report.grok {
+        steps.extend(gate_steps(
+            ctx,
+            harness,
+            &grok,
+            "beforeShellExecution gate handler",
+        ));
     }
     if let Some(codex) = report.codex {
         steps.extend(gate_steps(

@@ -63,11 +63,17 @@ impl Plan {
     ) -> Option<SymlinkedTarget> {
         let mut paths: Vec<&Path> = Vec::new();
         if !opts.flags.contains(SetupHooksFlags::USER) {
-            if let Some(claude) = &self.claude {
-                paths.extend([claude.settings_path.as_path(), claude.script_path.as_path()]);
+            for gate in [
+                self.claude.as_ref(),
+                self.grok.as_ref(),
+                self.codex.as_ref().map(|codex| &codex.gate),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                paths.extend([gate.settings_path.as_path(), gate.script_path.as_path()]);
             }
             if let Some(codex) = &self.codex {
-                paths.extend([codex.hooks_path.as_path(), codex.script_path.as_path()]);
                 paths.extend(codex.agents_path.as_deref());
             }
         }

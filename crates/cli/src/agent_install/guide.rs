@@ -14,8 +14,9 @@ use super::{
     Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepStatus,
 };
 use crate::setup_hooks::{
-    AGENTS_BLOCK_START, AgentsOutcome, CLAUDE_GATE_DIR, CODEX_GATE_DIR, agents_block_body,
-    agents_block_strict, remove_managed_block, strip_managed_block, upsert_managed_block,
+    AGENTS_BLOCK_START, AgentsOutcome, CLAUDE_GATE_DIR, CODEX_GATE_DIR, GROK_GATE_DIR,
+    agents_block_body, agents_block_strict, remove_managed_block, strip_managed_block,
+    upsert_managed_block,
 };
 use crate::state_file::read_optional_text;
 
@@ -68,10 +69,10 @@ pub fn uninstall(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
 fn gate_dirs(harnesses: &[Harness]) -> Vec<&'static str> {
     harnesses
         .iter()
-        .filter_map(|harness| match harness {
-            Harness::Claude => Some(CLAUDE_GATE_DIR),
-            Harness::Codex => Some(CODEX_GATE_DIR),
-            Harness::Grok => None,
+        .map(|harness| match harness {
+            Harness::Claude => CLAUDE_GATE_DIR,
+            Harness::Codex => CODEX_GATE_DIR,
+            Harness::Grok => GROK_GATE_DIR,
         })
         .collect()
 }

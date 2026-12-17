@@ -5,11 +5,11 @@ use std::path::Path;
 use super::HOOK_SCRIPT_MARKER;
 
 /// Template content of `.claude/hooks/fallow-gate.sh`. Contains the
-/// `@@FALLOW_INSTALLER_VERSION@@` placeholder; use [`rendered_gate_script`] to
+/// `@@FALLOW_INSTALLER_VERSION@@` placeholder; use [`render_event_script`] to
 /// obtain the install-ready bytes.
 pub const FALLOW_GATE_SCRIPT: &str = include_str!("setup_hooks/fallow-gate.sh");
 
-/// Marker substituted at install time by [`rendered_gate_script`]. Follows the
+/// Marker substituted at install time by [`render_event_script`]. Follows the
 /// autotools `@@NAME@@` convention: grep-friendly, bash-safe, unambiguously
 /// "already rendered" when read in an installed script.
 const INSTALLER_VERSION_PLACEHOLDER: &str = "@@FALLOW_INSTALLER_VERSION@@";
@@ -20,6 +20,7 @@ const INSTALLER_VERSION_PLACEHOLDER: &str = "@@FALLOW_INSTALLER_VERSION@@";
 /// by maintainers when a correctness-affecting filtering fix lands, and is
 /// intentionally NOT substituted here.
 #[must_use]
+#[cfg(test)]
 pub fn rendered_gate_script() -> String {
     render_gate_script(false, None, false)
 }
@@ -55,7 +56,17 @@ pub fn is_strict_gate_script(script: &str) -> bool {
 /// PATH. Neither runs a launcher from the tree that it audits. A `strict`
 /// gate blocks a git write when it cannot run the audit.
 #[must_use]
+#[cfg(test)]
 pub fn render_gate_script(user: bool, fallow_bin: Option<&str>, strict: bool) -> String {
+    render_event_script(user, fallow_bin, strict, false)
+}
+
+pub fn render_event_script(
+    user: bool,
+    fallow_bin: Option<&str>,
+    strict: bool,
+    shell_event: bool,
+) -> String {
     let bin = if user {
         fallow_bin
             .filter(|bin| is_recordable_path(bin))
@@ -68,6 +79,14 @@ pub fn render_gate_script(user: bool, fallow_bin: Option<&str>, strict: bool) ->
         .replace(
             GATE_SCOPE_PLACEHOLDER,
             if user { "user" } else { "project" },
+        )
+        .replace(
+            "@@FALLOW_GATE_EVENT@@",
+            if shell_event {
+                "beforeShellExecution"
+            } else {
+                "PreToolUse"
+            },
         )
         .replace(GATE_BIN_PLACEHOLDER, bin)
         .replace(GATE_STRICT_PLACEHOLDER, if strict { "1" } else { "" })

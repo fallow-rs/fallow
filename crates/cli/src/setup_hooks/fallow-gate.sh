@@ -6,9 +6,8 @@ set -euo pipefail
 # Requires bash and fallow. Older installations can use jq as a fallback.
 # On Windows run via git-bash or WSL.
 # Native JSON protocol: fallow-gate-json-v1
-# Blocks Claude Code and Codex git commit and git push when fallow audit
-# returns verdict fail. Both harnesses send the PreToolUse payload on stdin and
-# treat exit 2 as a block.
+# Claude Code and Codex block on exit 2. Grok Build reads a permission
+# response on stdout, including when the gate skips the audit.
 # Runtime errors fail open with a stderr notice so skips stay visible.
 # Set FALLOW_GATE_STRICT=1 to block a git commit or push (exit 2) when the
 # gate cannot run the audit. The values 0, false, no and off keep the default.
@@ -79,6 +78,43 @@ GIT_WRITE=0
 # the script, so strict mode applies to each user of the repository.
 GATE_STRICT='@@FALLOW_GATE_STRICT@@'
 
+GATE_EVENT='@@FALLOW_GATE_EVENT@@'
+# Grok Build blocks malformed responses. Cover every early exit, even
+# before the gate has found a JSON reader outside the project.
+if [ "$GATE_EVENT" = beforeShellExecution ]; then
+  GATE_MESSAGE=""
+  # shellcheck disable=SC2329 # Called by the EXIT trap.
+  gate_permission() {
+    local status=$? message
+    if [ "$status" -eq 2 ]; then
+      message="${GATE_MESSAGE:-Fallow blocked this command. Check the gate diagnostics.}"
+      message="${message//\\/\\\\}"
+      message="${message//\"/\\\"}"
+      message="${message//$'\n'/\\n}"
+      message="${message//[[:cntrl:]]/ }"
+      printf '{"permission":"deny","user_message":"Fallow blocked this Git command.","agent_message":"%s"}\n' "$message"
+    else
+      printf '%s\n' '{"permission":"allow"}'
+    fi
+    exit 0
+  }
+  trap gate_permission EXIT
+fi
+
+# The permission trap reads the reason directly for an early block. An
+# audit runs in a subshell, so its parent collects the reason from stdout.
+gate_block() {
+  printf '%s\n' "$@" >&2
+  if [ "$GATE_EVENT" = beforeShellExecution ]; then
+    if [ "$BASH_SUBSHELL" -gt 0 ]; then
+      printf '%s\n' "$@"
+    else
+      GATE_MESSAGE="$(printf '%s\n' "$@")"
+    fi
+  fi
+  exit 2
+}
+
 # Sets GATE_OUT to $1 with each match of the pattern $2 replaced by $3. Bash
 # 3.2 needs time that grows with the square of the length for one
 # `${var//pattern/text}` on a long text, so the function works on chunks of
@@ -115,12 +151,9 @@ gate_skip_audit() {
   esac
   shopt -u nocasematch
   if [ -n "$strict" ]; then
-    {
-      echo "fallow-gate: blocked: $1, so the audit cannot run ($source)."
-      echo "fallow-gate: $2"
-      echo "fallow-gate: set FALLOW_GATE_STRICT=0 to skip the audit instead."
-    } >&2
-    exit 2
+    gate_block "fallow-gate: blocked: $1, so the audit cannot run ($source)." \
+      "fallow-gate: $2" \
+      "fallow-gate: set FALLOW_GATE_STRICT=0 to skip the audit instead."
   fi
   {
     echo "fallow-gate: $1, skipping audit. $2"
@@ -533,11 +566,8 @@ gate_block_target() {
       fi
     done
   fi
-  {
-    echo "fallow-gate: blocked: the git write targets ${name:-a tree} that holds the $1 of the gate ($program)."
-    echo "fallow-gate: the gate does not run a program from a tree that it audits, so the audit cannot run."
-  } >&2
-  exit 2
+  gate_block "fallow-gate: blocked: the git write targets ${name:-a tree} that holds the $1 of the gate ($program)." \
+    "fallow-gate: the gate does not run a program from a tree that it audits, so the audit cannot run."
 }
 
 # Blocks the command when the trees of the targets hold the fallow that the
@@ -753,8 +783,8 @@ gate_json() {
 }
 
 gate_try_json_runner() {
-  local anchor="$1" probe
-  shift
+  local role="$1" anchor="$2" probe
+  shift 2
   ! gate_runner_excluded "$1" || return 1
   case "$1" in
     /* | [A-Za-z]:[\\/]*) ;;
@@ -763,6 +793,10 @@ gate_try_json_runner() {
   # A probe never gets the hook stdin, so a launcher cannot read the payload.
   probe="$(CDPATH='' cd -P "$anchor" && "$@" hooks gate-runtime probe </dev/null 2>/dev/null)" || return 1
   [ "$probe" = fallow-gate-json-v1 ] || return 1
+  # Older v1 readers can decode reports but lack the Grok Build input operation.
+  if [ "$role" = input ] && [ "$GATE_EVENT" = beforeShellExecution ]; then
+    (CDPATH='' cd -P "$anchor" && "$@" hooks gate-runtime shell-input <<<'{}' >/dev/null 2>&1) || return 1
+  fi
   GATE_JSON_DIR="$anchor"
   GATE_JSON_RUNNER=("$@")
 }
@@ -772,18 +806,18 @@ gate_try_json_runner() {
 # install root (project scope only).
 gate_find_json_runner() {
   local anchor
-  if [ -n "$GATE_LOCAL_FALLOW" ] && gate_try_json_runner "$PWD" "$GATE_LOCAL_FALLOW"; then
+  if [ -n "$GATE_LOCAL_FALLOW" ] && gate_try_json_runner report "$PWD" "$GATE_LOCAL_FALLOW"; then
     return 0
   fi
-  if [ -n "$GATE_PATH_FALLOW" ] && gate_try_json_runner "$PWD" "$GATE_PATH_FALLOW"; then
+  if [ -n "$GATE_PATH_FALLOW" ] && gate_try_json_runner report "$PWD" "$GATE_PATH_FALLOW"; then
     return 0
   fi
   anchor="$GATE_INSTALL_ROOT"
   [ -n "$anchor" ] && [ -f "$anchor/package.json" ] || return 1
-  if command -v yarn >/dev/null 2>&1 && gate_try_json_runner "$anchor" yarn exec fallow --; then
+  if command -v yarn >/dev/null 2>&1 && gate_try_json_runner report "$anchor" yarn exec fallow --; then
     return 0
   fi
-  command -v npx >/dev/null 2>&1 && gate_try_json_runner "$anchor" npx --no-install fallow
+  command -v npx >/dev/null 2>&1 && gate_try_json_runner report "$anchor" npx --no-install fallow
 }
 
 # Appends the UTF-8 bytes of the `\u` escape at the start of $1 (the text
@@ -855,7 +889,16 @@ gate_json_unescape() {
   GATE_STR+="$s"
 }
 
-# Reads `.tool_input.command` and `.cwd` from the hook input in INPUT into
+# The small reader tracks the JSON path in depth and keys.
+gate_command_key() {
+  if [ "$GATE_EVENT" = beforeShellExecution ]; then
+    [ "$depth" -eq 1 ] && [ "${keys[1]}" = command ]
+  else
+    [ "$depth" -eq 2 ] && [ "${keys[1]}" = tool_input ] && [ "${keys[2]}" = command ]
+  fi
+}
+
+# Reads the shell command and `.cwd` from the hook input in INPUT into
 # CMD and SESSION_CWD without a helper program. Returns 1 for a hook input
 # that this small reader does not decode, for example one with an unknown
 # escape. The caller then uses a JSON reader.
@@ -872,8 +915,7 @@ gate_read_input() {
     case "${rest:0:1}" in
       '{' | '[')
         # A command that is not a string goes to the JSON reader.
-        [ "$depth" -eq 2 ] && [ "${keys[1]}" = tool_input ] && [ "$top" = o ] &&
-          [ "$want_key" -eq 0 ] && [ "${keys[2]}" = command ] && return 1
+        [ "$top" = o ] && [ "$want_key" -eq 0 ] && gate_command_key && return 1
         depth=$((depth + 1))
         if [ "${rest:0:1}" = '{' ]; then
           kinds[depth]=o
@@ -913,15 +955,14 @@ gate_read_input() {
           want_key=0
         elif [ "$depth" -eq 1 ] && [ "${keys[1]}" = cwd ]; then
           SESSION_CWD="$GATE_STR"
-        elif [ "$depth" -eq 2 ] && [ "${keys[1]}" = tool_input ] && [ "$top" = o ] &&
-          [ "${keys[2]}" = command ]; then
+        elif [ "$top" = o ] && [ "$want_key" -eq 0 ] && gate_command_key; then
           CMD="$GATE_STR"
         fi
         ;;
       *)
         [[ "$rest" =~ $scalar_re ]] || return 1
         # A command that is not a string goes to the JSON reader.
-        [ "$depth" -eq 2 ] && [ "${keys[1]}" = tool_input ] && [ "${keys[2]}" = command ] && return 1
+        gate_command_key && return 1
         rest="${rest:${#BASH_REMATCH[0]}}"
         ;;
     esac
@@ -1953,7 +1994,7 @@ gate_unread_write() {
   return "$hit"
 }
 
-# The exact check below reads `tool_input.command` before the gate starts any
+# The exact check below reads the command before the gate starts any
 # fallow. The small reader above decodes a hook input up to
 # GATE_SMALL_INPUT_LIMIT characters; its work grows with the square of the
 # length. jq or the trusted
@@ -1986,20 +2027,17 @@ else
   done
   GATE_PATH_FALLOW="$(gate_find_fallow || true)"
   GATE_RAN_TOOLS+=(readlink)
-  if [ -n "$GATE_LOCAL_FALLOW" ] && gate_try_json_runner "$PWD" "$GATE_LOCAL_FALLOW"; then
+  if [ -n "$GATE_LOCAL_FALLOW" ] && gate_try_json_runner input "$PWD" "$GATE_LOCAL_FALLOW"; then
     GATE_INPUT_READER="$GATE_LOCAL_FALLOW"
   elif GATE_INPUT_READER="$(gate_which jq)"; then
     GATE_RAN_TOOLS+=(jq)
-  elif [ -n "$GATE_PATH_FALLOW" ] && gate_try_json_runner "$PWD" "$GATE_PATH_FALLOW"; then
+  elif [ -n "$GATE_PATH_FALLOW" ] && gate_try_json_runner input "$PWD" "$GATE_PATH_FALLOW"; then
     GATE_INPUT_READER="$GATE_PATH_FALLOW"
   else
     GATE_INPUT_READER=""
     if gate_input_can_write "$INPUT"; then
-      {
-        echo "fallow-gate: blocked: the hook input needs jq or a fallow outside the project to read it, and the command can be a git commit or push."
-        echo "fallow-gate: install jq, or install fallow outside the project."
-      } >&2
-      exit 2
+      gate_block "fallow-gate: blocked: the hook input needs jq or a fallow outside the project to read it, and the command can be a git commit or push." \
+        "fallow-gate: install jq, or install fallow outside the project."
     fi
     gate_skip_not_git_write
   fi
@@ -2009,7 +2047,9 @@ if [ "$GATE_SMALL_READ" -eq 1 ]; then
 elif [ "$GATE_INPUT_READER" != "${GATE_JSON_RUNNER[0]:-}" ]; then
   # Without the check, `set -e` ends the gate with the exit code of jq, which
   # a harness reads as a hook error that does not block.
-  if ! CMD="$("$GATE_INPUT_READER" -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null)"; then
+  GATE_QUERY='.tool_input.command // empty'
+  [ "$GATE_EVENT" != beforeShellExecution ] || GATE_QUERY='.command // empty'
+  if ! CMD="$("$GATE_INPUT_READER" -r "$GATE_QUERY" <<<"$INPUT" 2>/dev/null)"; then
     gate_invalid_input
   fi
   SESSION_CWD="$("$GATE_INPUT_READER" -r '.cwd // empty' <<<"$INPUT" 2>/dev/null || true)"
@@ -2021,7 +2061,9 @@ else
     fi
     gate_skip_not_git_write
   fi
-  if ! gate_json input <<<"$INPUT" >"$GATE_INPUT"; then
+  GATE_OPERATION=input
+  [ "$GATE_EVENT" != beforeShellExecution ] || GATE_OPERATION=shell-input
+  if ! gate_json "$GATE_OPERATION" <<<"$INPUT" >"$GATE_INPUT"; then
     rm -f "$GATE_INPUT"
     gate_invalid_input
   fi
@@ -2041,11 +2083,8 @@ if [ -n "$SESSION_CWD" ] && [ -d "$SESSION_CWD" ]; then
     /* | [A-Za-z]:[\\/]*)
       if gate_excluded "${GATE_INPUT_READER%/*}" ||
         { gate_resolve_dir "${GATE_INPUT_READER%/*}" && gate_excluded "$RESOLVED"; }; then
-        {
-          echo "fallow-gate: blocked: the reader of the hook input ($GATE_INPUT_READER) lies in the session tree."
-          echo "fallow-gate: install jq or fallow outside the project."
-        } >&2
-        exit 2
+        gate_block "fallow-gate: blocked: the reader of the hook input ($GATE_INPUT_READER) lies in the session tree." \
+          "fallow-gate: install jq or fallow outside the project."
       fi
       ;;
   esac
@@ -2064,11 +2103,8 @@ if [ "$GIT_WRITE" -eq 0 ]; then
   gate_skip_not_git_write
 fi
 if [ "$GATE_CD_OVERFLOW" -eq 1 ]; then
-  {
-    echo "fallow-gate: blocked: the command has more than $GATE_CD_STEP_LIMIT cd or pushd steps, so the gate cannot follow the directory of the git write."
-    echo "fallow-gate: split the command."
-  } >&2
-  exit 2
+  gate_block "fallow-gate: blocked: the command has more than $GATE_CD_STEP_LIMIT cd or pushd steps, so the gate cannot follow the directory of the git write." \
+    "fallow-gate: split the command."
 fi
 GATE_CANDIDATE_BASE="$PWD"
 GATE_CANDIDATE_TEXT_BASE="$PWD"
@@ -2147,7 +2183,7 @@ gate_relative_path() {
   [ "$(basename "$script_dir")" = hooks ] || return 0
   harness_dir="$(basename "$(dirname "$script_dir")")"
   case "$harness_dir" in
-    .claude | .codex)
+    .claude | .codex | .cursor)
       printf '%s\n' "$harness_dir/hooks/fallow-gate.sh"
       ;;
   esac
@@ -2548,8 +2584,9 @@ def warning: (.effective_severity // .severity // "") as $s | $s == "warn" or $s
 # Some finding types have no `path`, for example an unlisted dependency
 # (`imported_from`) or a boundary violation (`from_path`). The `introduced` key
 # and the location keys below make sure that the gate counts them.
+def unpack: if (.details | type) == "object" then . + .details else . end;
 def finding: type == "object" and (.actions | type) == "array"
-  and (has("introduced") or has("path") or has("from_path") or has("file")
+  and (unpack | has("introduced") or has("path") or has("from_path") or has("file")
     or has("files") or has("instances") or has("locations")
     or has("imported_from") or has("hops") or has("package_roots"));
 def lead($key): (.[$key] // [])[0] // {};
@@ -2568,7 +2605,7 @@ def clean: tostring | gsub("[\\x{0}-\\x{1f}\\x{7f}-\\x{9f}\\x{2028}\\x{2029}]+";
 def kind($keys): .code // .rule // ((.finding_id // "") | split(":") | .[1])
   // (if $keys[-1] == "findings" or $keys[-1] == "clone_groups" then $keys[0] else $keys[-1] end);
 . as $root
-| [paths(finding) as $p | {keys: [$p[] | strings], f: ($root | getpath($p))}] as $all
+| [paths(finding) as $p | {keys: [$p[] | strings], f: ($root | getpath($p) | unpack)}] as $all
 | ($all | map(select(.f.introduced == true))) as $introduced
 | (if ($introduced | map(select(.f | warning | not)) | length) > 0
      then $introduced | map(select(.f | warning | not))
@@ -2738,11 +2775,8 @@ run_audit() {
     RUNNER=(npx --no-install fallow)
     BIN_DESC="npx --no-install fallow"
   elif [ -n "$BROKEN_DESC" ]; then
-    {
-      echo "fallow-gate: blocked: $BROKEN_DESC cannot print its fallow version (${BROKEN_ERR:-no error output})."
-      echo "fallow-gate: the audit cannot run. Reinstall fallow, for example with the install command of the project package manager."
-    } >&2
-    exit 2
+    gate_block "fallow-gate: blocked: $BROKEN_DESC cannot print its fallow version (${BROKEN_ERR:-no error output})." \
+      "fallow-gate: the audit cannot run. Reinstall fallow, for example with the install command of the project package manager."
   else
     if [ "$GATE_SCOPE" = project ]; then
       gate_skip_audit "fallow binary not found (tried the node_modules/.bin of the install root, PATH, yarn and npx --no-install)" \
@@ -2763,14 +2797,11 @@ run_audit() {
   if [ -n "$MIN_VERSION" ] && [ -n "$VERSION" ]; then
     LOWER="$(printf '%s\n%s\n' "$MIN_VERSION" "$VERSION" | sort -V | head -n1)"
     if [ "$LOWER" != "$MIN_VERSION" ]; then
-      {
-        echo "fallow-gate: blocked: $BIN_DESC is fallow $VERSION, below required $MIN_VERSION."
-        echo "fallow-gate: older binaries reject the --gate-marker flag this gate passes"
-        echo "fallow-gate: (added in fallow v2.85.0), so the audit cannot run."
-        echo "fallow-gate: $BIN_FIX,"
-        echo "fallow-gate: or set FALLOW_GATE_MIN_VERSION= to disable."
-      } >&2
-      exit 2
+      gate_block "fallow-gate: blocked: $BIN_DESC is fallow $VERSION, below required $MIN_VERSION." \
+        "fallow-gate: older binaries reject the --gate-marker flag this gate passes" \
+        "fallow-gate: (added in fallow v2.85.0), so the audit cannot run." \
+        "fallow-gate: $BIN_FIX," \
+        "fallow-gate: or set FALLOW_GATE_MIN_VERSION= to disable."
     fi
   fi
 
@@ -2809,13 +2840,17 @@ run_audit() {
     } <"$GATE_RESULT"
     rm -f "$GATE_RESULT"
   else
-    VERDICT="$(jq -r '.verdict // empty' <"$TMP_JSON" 2>/dev/null || true)"
+    if ! VERDICT="$(jq -r '.verdict // empty' <"$TMP_JSON" 2>/dev/null)"; then
+      gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."
+    fi
     IS_ERROR="$(jq -r '.error // false' <"$TMP_JSON" 2>/dev/null || echo false)"
     MSG="$(jq -r '.message // empty' <"$TMP_JSON" 2>/dev/null || true)"
   fi
 
   if [ "$VERDICT" = "fail" ]; then
-    if [ "${FALLOW_GATE_OUTPUT:-}" = "json" ]; then
+    if [ "$GATE_EVENT" = beforeShellExecution ]; then
+      print_block_message 2>&1
+    elif [ "${FALLOW_GATE_OUTPUT:-}" = "json" ]; then
       echo "fallow-gate: blocked by fallow ${VERSION:-unknown} at $BIN_DESC" >&2
       cat "$TMP_JSON" >&2
     else
@@ -2847,13 +2882,13 @@ run_audit() {
 FINAL_STATUS=0
 for AUDIT_ROOT in "${AUDIT_ROOTS[@]}"; do
   set +e
-  (
+  GATE_MESSAGE="$(
     set -e
     if [ -n "$AUDIT_ROOT" ] && ! CDPATH='' cd -P "$AUDIT_ROOT" 2>/dev/null; then
       echo "fallow-gate: cannot enter $AUDIT_ROOT, auditing $(pwd) instead." >&2
     fi
     run_audit
-  )
+  )"
   AUDIT_STATUS=$?
   set -e
   if [ "$AUDIT_STATUS" -eq 2 ]; then
