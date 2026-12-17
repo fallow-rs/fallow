@@ -364,7 +364,7 @@ fn selects(tokens: &[Token<'_>]) -> bool {
 
 /// Subcommands whose `--only` and `--skip` select analyses or baseline kinds.
 /// `baselines` stands for `baselines prune`, which has no `--skip`.
-const ANALYSIS_COMMANDS: &[&str] = &["audit", "config", "baselines"];
+const ANALYSIS_COMMANDS: &[&str] = &["audit", "review", "config", "baselines"];
 
 /// The words before a bare `--`. The words after it are paths.
 fn options_part<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
@@ -657,7 +657,10 @@ fn summary_changes(line: &str, tokens: &[Token<'_>]) -> Vec<Change> {
 }
 
 /// The CI wrappers select JSON and own the command name. Only edit arguments.
-pub(super) fn wrapper_args(command: &str, args: &str) -> Result<(String, Vec<String>), String> {
+pub(super) fn wrapper_args(
+    command: &str,
+    args: &str,
+) -> Result<(String, Vec<String>, bool), String> {
     let prefix = format!("{command} --format json");
     let line = format!("{prefix} {args}");
     let parts = commands(&line);
@@ -674,8 +677,16 @@ pub(super) fn wrapper_args(command: &str, args: &str) -> Result<(String, Vec<Str
             notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
         }
     }
+    let skips_readers = matches!(
+        unread_args::target(tokens),
+        Some(super::unread::Target::WithoutReader(_))
+    );
     let text = apply_command_changes(&line, changes).unwrap_or(line);
-    Ok((text[prefix.len()..].trim_start().to_owned(), notices))
+    Ok((
+        text[prefix.len()..].trim_start().to_owned(),
+        notices,
+        skips_readers,
+    ))
 }
 
 fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change> {

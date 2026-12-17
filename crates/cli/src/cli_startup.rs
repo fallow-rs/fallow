@@ -490,10 +490,11 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
                 });
             }
         }
-        let command = if view.new == "project impact" && child.as_deref() == Some("statusline") {
-            "project impact statusline"
-        } else {
-            view.new
+        let command = match (view.new, child.as_deref()) {
+            ("project impact", Some("statusline")) => "project impact statusline",
+            ("config rule-pack", Some("test")) => "config rule-pack test",
+            ("config baselines", Some("prune")) => "config baselines prune",
+            _ => view.new,
         };
         if let Err(reason) = filter_replacement(command, &mut words) {
             let target = replacement(&format!("`fallow {}`", view.new));
@@ -1741,6 +1742,14 @@ mod tests {
                 "project info --affected-tests --base HEAD --workspace app",
             ),
             ("dupes --type-aware-require complete", "duplication"),
+            (
+                "rule-pack test pack.json --production",
+                "config rule-pack test pack.json --production",
+            ),
+            (
+                "rule-pack test --no-production",
+                "config rule-pack test --no-production",
+            ),
             (
                 "check --impact-closure a.ts --baseline b.json --quiet",
                 "dead-code --impact-closure a.ts --quiet",

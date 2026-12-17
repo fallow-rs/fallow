@@ -1204,6 +1204,12 @@ fn gitlab_document(
         mode,
     );
     let shared = referenced(source, "FALLOW_ARGS");
+    // A selector in the defaults can run with a different command in each job.
+    let shared_selection = root
+        .get("variables")
+        .map(|vars| mapping_lines(source, vars))
+        .filter(|indices| wrapper_args::has_selector(&lines, indices))
+        .and_then(|indices| indices.first().copied());
     for indices in groups.inputs {
         let usage = shared_args.and_then(|args| {
             indices
@@ -1214,7 +1220,7 @@ fn gitlab_document(
             &mut lines,
             &indices,
             ["FALLOW_COMMAND", "FALLOW_ARGS"],
-            shared || usage.is_some(),
+            shared || usage.is_some() || shared_selection.is_some_and(|i| indices.contains(&i)),
             notes,
         );
         if let Some((index, gitlab_audit::ArgumentUse::Local(note))) = usage {
@@ -1248,7 +1254,10 @@ fn gitlab_document(
 fn unresolved_selector(key: &str, value: &str, command: Option<&str>) -> bool {
     matches!(key, "FALLOW_ONLY_ANALYSES" | "FALLOW_SKIP_ANALYSES")
         && command != Some("audit")
-        && (dynamic_value(value) || command.is_some_and(dynamic_value))
+        && (dynamic_value(value)
+            || command.is_some_and(dynamic_value)
+            || (command.is_none()
+                && super::unread::architecture_change(&["--only", value]).is_some()))
 }
 
 fn rewrite_variables(

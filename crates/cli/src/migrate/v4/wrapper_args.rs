@@ -1,9 +1,6 @@
 //! Extra CLI arguments in a GitHub Action step or GitLab variables mapping.
 
-use super::super::{
-    invocations,
-    unread::{Migration, Target},
-};
+use super::super::{invocations, unread::Target};
 use super::{CommandMode, Note, dynamic_value, key_line, render};
 
 fn can_rewrite(
@@ -40,7 +37,11 @@ fn can_rewrite(
         matches!(
             word.split('=').next(),
             Some(
-                "--trace"
+                "--only"
+                    | "--skip"
+                    | "--only-analyses"
+                    | "--skip-analyses"
+                    | "--trace"
                     | "--trace-file"
                     | "--trace-dependency"
                     | "--symbol-impact"
@@ -99,6 +100,51 @@ fn selection(lines: &[String], indices: &[usize], args: &str) -> Option<String> 
     (!list.is_empty()).then_some(list)
 }
 
+pub(super) fn has_selector(lines: &[String], indices: &[usize]) -> bool {
+    indices
+        .iter()
+        .filter_map(|&i| key_line(&lines[i]))
+        .any(|key| match key.key {
+            "only"
+            | "only-analyses"
+            | "skip"
+            | "skip-analyses"
+            | "FALLOW_ONLY"
+            | "FALLOW_SKIP"
+            | "FALLOW_ONLY_ANALYSES"
+            | "FALLOW_SKIP_ANALYSES" => true,
+            "args" | "FALLOW_ARGS" => key
+                .value
+                .split_whitespace()
+                .take_while(|word| *word != "--")
+                .any(|arg| {
+                    super::super::analysis_selection::selector(
+                        arg.split('=').next().unwrap_or_default(),
+                    )
+                    .is_some()
+                }),
+            _ => false,
+        })
+}
+
+fn type_aware_input(key: &str) -> bool {
+    matches!(key, "type-aware" | "FALLOW_TYPE_AWARE")
+}
+
+fn note_shared_selection(lines: &[String], indices: &[usize], notes: &mut Vec<Note>) {
+    for &index in indices {
+        if let Some(key) = key_line(&lines[index])
+            && type_aware_input(key.key)
+            && !key.value.is_empty()
+        {
+            notes.push((
+                index + 1,
+                format!("Check {} in each job. Remove it only where the selected analyses do not use type-aware settings", key.key),
+            ));
+        }
+    }
+}
+
 impl CommandMode {
     pub(super) fn analysis_input(
         &mut self,
@@ -119,29 +165,22 @@ impl CommandMode {
         mapped
     }
 
-    fn remove_unused_type_aware(
-        &mut self,
-        lines: &mut [String],
-        indices: &[usize],
-        path: &str,
-        list: &str,
-    ) {
-        if let Some(target) = Target::from_command(path, |_| false)
-            && target
-                .with_selection(path, &[list])
-                .classify("--type-aware", false)
-                == Some(Migration::Remove)
-        {
-            for &index in indices {
-                if let Some(key) = key_line(&lines[index])
-                    && matches!(key.key, "type-aware" | "FALLOW_TYPE_AWARE")
-                    && matches!(key.value, "true" | "false")
-                {
-                    self.notices.push((
-                        index + 1,
-                        format!("Removed {} because no selected analysis uses it.", key.key),
-                    ));
+    fn remove_unused_type_aware(&mut self, lines: &mut [String], indices: &[usize]) {
+        for &index in indices {
+            if let Some(key) = key_line(&lines[index])
+                && type_aware_input(key.key)
+                && matches!(key.value, "true" | "false")
+            {
+                self.notices.push((
+                    index + 1,
+                    format!("Removed {} because no selected analysis uses it.", key.key),
+                ));
+                // An absent job variable would inherit the pipeline default.
+                if key.key == "type-aware" {
                     lines[index].clear();
+                } else {
+                    let empty = if key.quote.is_empty() { "\"\"" } else { "" };
+                    lines[index] = render(&lines[index], &key, key.key, empty);
                 }
             }
         }
@@ -160,16 +199,26 @@ impl CommandMode {
             let key = key_line(&lines[i])?;
             (key.key == command).then(|| key.value.to_owned())
         });
-        let selected = selected.as_deref();
+        // The Action defaults to a combined run. A GitLab job can inherit
+        // its command even when it supplies its own analysis list.
+        let selected = selected
+            .as_deref()
+            .or_else(|| (args == "args").then_some(""));
         let list = selection(lines, indices, args);
-        let selected = selected.or_else(|| list.as_ref().map(|_| ""));
-        let unknown = shared
-            || selected.is_some_and(dynamic_value)
-            || (selected.is_none() && args == "FALLOW_ARGS");
+        let unknown = shared || selected.is_none_or(dynamic_value);
+        if unknown && has_selector(lines, indices) {
+            note_shared_selection(lines, indices, notes);
+        }
         let mut prefix = selected.unwrap_or_default().to_owned();
+        let mut no_reader = false;
         if let Some(list) = list.filter(|_| !unknown && matches!(prefix.as_str(), "" | "audit")) {
             let path = if prefix.is_empty() { "fallow" } else { "audit" };
-            self.remove_unused_type_aware(lines, indices, path, &list);
+            no_reader = Target::from_command(path, |_| false).is_some_and(|target| {
+                matches!(
+                    target.with_selection(path, &[&list]),
+                    Target::WithoutReader(_)
+                )
+            });
             prefix.push(' ');
             prefix.push_str(&list);
         }
@@ -181,13 +230,15 @@ impl CommandMode {
             if !can_rewrite(args, key.value, selected, unknown, index + 1, notes) {
                 continue;
             }
-            let (value, removed) = match invocations::wrapper_args(&prefix, key.value) {
-                Ok(result) => result,
-                Err(note) => {
-                    notes.push((index + 1, note));
-                    continue;
-                }
-            };
+            let (value, removed, skips_readers) =
+                match invocations::wrapper_args(&prefix, key.value) {
+                    Ok(result) => result,
+                    Err(note) => {
+                        notes.push((index + 1, note));
+                        continue;
+                    }
+                };
+            no_reader |= skips_readers;
             self.notices
                 .extend(removed.into_iter().map(|note| (index + 1, note)));
             if value == key.value {
@@ -199,6 +250,9 @@ impl CommandMode {
                 &value
             };
             lines[index] = render(line, &key, args, value);
+        }
+        if no_reader {
+            self.remove_unused_type_aware(lines, indices);
         }
     }
 }

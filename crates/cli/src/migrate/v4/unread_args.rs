@@ -57,7 +57,15 @@ pub(super) fn target(tokens: &[Token<'_>]) -> Option<Target> {
         }
         _ => command,
     };
-    selected(command)
+    // A positional project path is a bare run. Resolve report names first,
+    // including commands that have no spelling change in the migration.
+    selected(command).or_else(|| {
+        if super::is_command(command) || command.contains('$') {
+            None
+        } else {
+            selected("fallow")
+        }
+    })
 }
 
 /// An argument list can supply the mode as well as options not visible in

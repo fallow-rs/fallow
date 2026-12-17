@@ -65,7 +65,7 @@ impl Target {
         };
         let kind = match command {
             "fallow" | "baselines prune" | "config baselines prune" => RunCommand::Combined,
-            "audit" | "review"
+            "audit"
                 if !args.iter().any(|arg| {
                     matches!(
                         arg.split('=').next(),
