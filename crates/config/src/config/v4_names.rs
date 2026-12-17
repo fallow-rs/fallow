@@ -247,6 +247,18 @@ pub(super) fn root_schema(schema: &mut schemars::Schema) {
 #[cfg(feature = "schema")]
 pub(super) fn audit_schema(schema: &mut schemars::Schema) {
     add_v4_properties(schema, &["audit"]);
+    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        properties.insert("worsenedTolerance".into(),serde_json::json!({
+            "description":"Version 4 margins for worsened health findings. Version 3 ignores these settings.",
+            "type":["object","null"],
+            "properties":{
+                "cyclomatic":{"type":"integer","minimum":0,"maximum":65535},
+                "cognitive":{"type":"integer","minimum":0,"maximum":65535},
+                "lines":{"type":"integer","minimum":0,"maximum":4294967295u32}
+            },
+            "additionalProperties":false
+        }));
+    }
 }
 
 #[cfg(feature = "schema")]

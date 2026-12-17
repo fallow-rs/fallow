@@ -94,7 +94,7 @@ fn accepts_v4_settings_and_reports_one_note_for_both_rule_scopes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(".fallowrc.json");
     let rules = serde_json::json!({"invalid-suppression-marker":"error","invalid-threshold-override":"off","code-duplication":"warn"});
-    let config = serde_json::json!({"audit":{"failOnFindings":true,"failOnWarnings":true,"worsenedTolerance":2},"rules":rules,"overrides":[{"files":["**"],"rules":rules}]});
+    let config = serde_json::json!({"audit":{"failOnFindings":true,"failOnWarnings":true,"worsenedTolerance":{"cyclomatic":2,"cognitive":3,"lines":5}},"rules":rules,"overrides":[{"files":["**"],"rules":rules}]});
     fs::write(&path, config.to_string()).unwrap();
     let settings = fallow_config::FallowConfig::load(&path).unwrap();
     assert_eq!(settings.audit.fail_on_warnings, Some(true));
