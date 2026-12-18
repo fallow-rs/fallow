@@ -523,6 +523,7 @@ mod tests {
         let hashed_tokens: Vec<HashedToken> = normalize_and_hash_plan(&file_tokens.tokens, plan);
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from(path),
             file_tokens,
             hashed_tokens,

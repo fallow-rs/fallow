@@ -28,14 +28,16 @@ pub(super) enum SharedParseEntry {
     /// Complete token data, hashes, source text, and suppressions.
     Full(Box<TokenCacheEntry>),
     /// Uncached exact-clone file without suppression markers: keeps hashes,
-    /// compact exact token data, invocation spans, and line count, omitting
-    /// full source text, token strings, and function spans.
+    /// compact exact token data, invocation spans, line count, and a content
+    /// digest of the first read, omitting full source text, token strings, and
+    /// function spans.
     Compact {
         hashed_tokens: Vec<HashedToken>,
         exact: super::token_stream::ExactTokens,
         atomic_invocation_spans: Vec<oxc_span::Span>,
         literal_argument_spans: Vec<oxc_span::Span>,
         line_count: usize,
+        source_digest: super::SourceDigest,
     },
     /// Non-focus file without suppression markers: keeps only hashed tokens
     /// and line count until shingle prefiltering selects the file as a clone
@@ -288,6 +290,7 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
                     atomic_invocation_spans: file_tokens.atomic_invocation_spans,
                     literal_argument_spans: file_tokens.literal_argument_spans,
                     line_count: file_tokens.line_count,
+                    source_digest: super::SourceDigest::of(program.source),
                 }
             };
             self.insert(program.path.to_path_buf(), entry);
@@ -333,6 +336,7 @@ pub(super) fn tokenized_file_from_entry(
         range_problems,
         file_suppressed,
         detail: super::TokenDetail::Full,
+        source_digest: None,
     })))
 }
 
@@ -351,6 +355,7 @@ pub(super) fn tokenized_file_from_shared(
             atomic_invocation_spans,
             literal_argument_spans,
             line_count,
+            source_digest,
         } => {
             if hashed_tokens.len() < min_tokens {
                 return None;
@@ -372,6 +377,7 @@ pub(super) fn tokenized_file_from_shared(
                 range_problems: Vec::new(),
                 file_suppressed: false,
                 detail: super::TokenDetail::Exact(exact),
+                source_digest: Some(source_digest),
             })))
         }
         SharedParseEntry::Deferred {
@@ -398,6 +404,7 @@ pub(super) fn tokenized_file_from_shared(
                 range_problems: Vec::new(),
                 file_suppressed: false,
                 detail: super::TokenDetail::Deferred,
+                source_digest: None,
             })))
         }
         SharedParseEntry::Full(entry) => {

@@ -67,6 +67,7 @@ fn make_boundary_test_file(path: &str, has_boundary: bool) -> FileData {
     };
     FileData {
         exact: None,
+        source_digest: None,
         path: PathBuf::from(path),
         hashed_tokens: vec![HashedToken { hash: 1 }],
         file_tokens: FileTokens {
@@ -395,12 +396,14 @@ fn rank_reduction_maps_correctly() {
     let files = vec![
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from("a.ts"),
             hashed_tokens: make_hashed_tokens(&[100, 200, 300]),
             file_tokens: make_file_tokens("a b c", 3),
         },
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from("b.ts"),
             hashed_tokens: make_hashed_tokens(&[200, 300, 400]),
             file_tokens: make_file_tokens("d e f", 3),
@@ -650,6 +653,7 @@ fn concat_empty_file_in_middle() {
 fn make_file_data(path: &str, source: &str, num_tokens: usize) -> FileData {
     FileData {
         exact: None,
+        source_digest: None,
         path: PathBuf::from(path),
         hashed_tokens: make_hashed_tokens(&(0..num_tokens as u64).collect::<Vec<_>>()),
         file_tokens: make_file_tokens(source, num_tokens),
@@ -787,6 +791,7 @@ fn extraction_removes_overlapping_same_file() {
     let hashed = make_hashed_tokens(&[1, 2, 1, 2, 1]);
     let file = FileData {
         exact: None,
+        source_digest: None,
         path: PathBuf::from("a.ts"),
         hashed_tokens: hashed,
         file_tokens: make_file_tokens("aa\nbb\ncc\ndd\nee", 5),
@@ -831,6 +836,7 @@ fn rank_reduce_empty_files() {
 fn rank_reduce_single_empty_file() {
     let files = vec![FileData {
         exact: None,
+        source_digest: None,
         path: PathBuf::from("a.ts"),
         hashed_tokens: vec![],
         file_tokens: make_file_tokens("", 0),
@@ -844,6 +850,7 @@ fn rank_reduce_single_empty_file() {
 fn rank_reduce_all_same_hash() {
     let files = vec![FileData {
         exact: None,
+        source_digest: None,
         path: PathBuf::from("a.ts"),
         hashed_tokens: make_hashed_tokens(&[42, 42, 42]),
         file_tokens: make_file_tokens("a b c", 3),
@@ -1060,12 +1067,14 @@ fn pipeline_rank_concat_sa_lcp_roundtrip() {
     let files = vec![
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from("a.ts"),
             hashed_tokens: make_hashed_tokens(&[10, 20, 30, 40]),
             file_tokens: make_file_tokens("a\nb\nc\nd", 4),
         },
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from("b.ts"),
             hashed_tokens: make_hashed_tokens(&[10, 20, 30, 50]),
             file_tokens: make_file_tokens("e\nf\ng\nh", 4),
@@ -1100,12 +1109,14 @@ fn pipeline_no_false_positives_with_different_files() {
     let files = vec![
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from("a.ts"),
             hashed_tokens: make_hashed_tokens(&[1, 2, 3, 4, 5]),
             file_tokens: make_file_tokens("a\nb\nc\nd\ne", 5),
         },
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from("b.ts"),
             hashed_tokens: make_hashed_tokens(&[6, 7, 8, 9, 10]),
             file_tokens: make_file_tokens("f\ng\nh\ni\nj", 5),
@@ -1557,12 +1568,14 @@ fn compact_and_wide_detection_cores_produce_identical_raw_groups() {
     let files = vec![
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from("a.ts"),
             hashed_tokens: make_hashed_tokens(&shared),
             file_tokens: make_file_tokens("a\nb\nc\nd\ne\nf\ng\nh", shared.len()),
         },
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from("b.ts"),
             hashed_tokens: make_hashed_tokens(&shared),
             file_tokens: make_file_tokens("a\nb\nc\nd\ne\nf\ng\nh", shared.len()),

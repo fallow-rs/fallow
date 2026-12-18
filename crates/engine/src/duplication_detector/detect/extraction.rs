@@ -337,6 +337,7 @@ mod tests {
             .collect();
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from("file.ts"),
             hashed_tokens: tokens
                 .iter()
