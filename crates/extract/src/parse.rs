@@ -527,8 +527,8 @@ fn has_jsx_tag_markers(source: &str) -> bool {
 }
 
 fn parse_with_jsx_retry(input: &JsxRetryInput<'_>) -> Option<JsxRetryParse> {
-    // A clean primary parse without syntax errors cannot hide JSX in JS or TS.
-    // A broken primary parse can only recover JSX if a tag marker is present.
+    // Skip retry on clean primary parses and sources without JSX tag markers.
+    // Valid JSX elements fail non-JSX parsing and contain `/>` or `</`.
     if input.total_extracted != 0
         || input.primary_error_count == 0
         || input.source_type.is_jsx()

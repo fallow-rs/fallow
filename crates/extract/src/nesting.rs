@@ -240,11 +240,12 @@ pub fn parse_file_bounded<R: Send>(
     } else {
         Dialect::Script
     };
+    let markup_host = is_markup_host(path);
     parse_bounded_as(
         source,
         dialect,
-        is_markup_host(path),
-        is_jsx_path(path),
+        markup_host,
+        is_jsx_path(path) || markup_host,
         parse,
     )
 }
@@ -281,13 +282,9 @@ pub fn parse_bounded_for_file<R: Send>(
     source: &str,
     parse: impl FnOnce() -> R + Send,
 ) -> Option<R> {
-    parse_bounded_as(
-        source,
-        Dialect::Script,
-        is_markup_host(path),
-        is_jsx_path(path),
-        parse,
-    )
+    // External callers (such as the duplication tokenizer) can retry `.js` or
+    // `.ts` files in JSX mode inside this guard, so scan the JSX view here too.
+    parse_bounded_as(source, Dialect::Script, is_markup_host(path), true, parse)
 }
 
 /// Whether `path` uses a JSX extension (`.jsx` or `.tsx`).
