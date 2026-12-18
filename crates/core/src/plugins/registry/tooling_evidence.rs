@@ -60,7 +60,7 @@ pub(super) fn record_plugin_tooling(
 /// plugin-index order.
 ///
 /// The root run probes `extra_roots` across many directories, so it evaluates
-/// plugins in parallel and preserves input order via Rayon indexed collection.
+/// plugins in parallel while `filter_map().collect()` preserves input order.
 pub(super) fn collect_plugin_tooling(
     input: &ToolingEvidenceInput<'_>,
 ) -> Vec<PluginToolingDependencies> {
@@ -70,13 +70,24 @@ pub(super) fn collect_plugin_tooling(
     let manifest = read_manifest(package_root);
     let dir_exists = DirExistsCache::with_hasher(FxBuildHasher);
     let parallel = !input.extra_roots.is_empty();
+    let trace = parallel.then(crate::trace_context::TraceContext::current);
 
-    let mut entries: Vec<PluginToolingDependencies> = if parallel && input.active.len() > 1 {
+    let mut entries: Vec<PluginToolingDependencies> = if let Some(ref trace) = trace
+        && input.active.len() > 1
+    {
         input
             .active
             .par_iter()
             .filter_map(|plugin| {
-                builtin_tooling_entry(*plugin, manifest.as_ref(), package_root, input, &dir_exists)
+                trace.run(|| {
+                    builtin_tooling_entry(
+                        *plugin,
+                        manifest.as_ref(),
+                        package_root,
+                        input,
+                        &dir_exists,
+                    )
+                })
             })
             .collect()
     } else {
@@ -89,14 +100,16 @@ pub(super) fn collect_plugin_tooling(
             .collect()
     };
 
-    let external_entries: Vec<PluginToolingDependencies> = if parallel
+    let external_entries: Vec<PluginToolingDependencies> = if let Some(ref trace) = trace
         && input.external_plugins.len() > 1
     {
         input
             .external_plugins
             .par_iter()
             .filter_map(|ext| {
-                external_tooling_entry(ext, manifest.as_ref(), package_root, input, &dir_exists)
+                trace.run(|| {
+                    external_tooling_entry(ext, manifest.as_ref(), package_root, input, &dir_exists)
+                })
             })
             .collect()
     } else {
@@ -690,13 +703,13 @@ mod tests {
 
         // The index holds the file, so the probe does not read the disk.
         let input = extra_roots_input(&roots, &extra_roots, Some(&index));
-        let mut dir_exists = FxHashMap::default();
+        let dir_exists = DirExistsCache::with_hasher(FxBuildHasher);
         assert_eq!(
-            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input, &mut dir_exists),
+            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input, &dir_exists),
             Some(indexed)
         );
         assert_eq!(
-            find_own_file(["tool.config.js"].into_iter(), &input, &mut dir_exists),
+            find_own_file(["tool.config.js"].into_iter(), &input, &dir_exists),
             None
         );
     }
@@ -712,9 +725,9 @@ mod tests {
         let extra_roots = [root, package.as_path()];
 
         let input = extra_roots_input(&roots, &extra_roots, None);
-        let mut dir_exists = FxHashMap::default();
+        let dir_exists = DirExistsCache::with_hasher(FxBuildHasher);
         assert_eq!(
-            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input, &mut dir_exists),
+            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input, &dir_exists),
             Some(package.join(".toolrc.json"))
         );
 
@@ -722,7 +735,7 @@ mod tests {
         let empty = ConfigCandidateIndex::build(std::iter::empty::<&Path>());
         let input = extra_roots_input(&roots, &extra_roots, Some(&empty));
         assert_eq!(
-            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input, &mut dir_exists),
+            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input, &dir_exists),
             None
         );
     }
@@ -741,13 +754,13 @@ mod tests {
         // `.hooks` is a hidden directory that the walk does not enter, so the
         // probe reads the disk even when an index exists.
         let input = extra_roots_input(&roots, &extra_roots, Some(&empty));
-        let mut dir_exists = FxHashMap::default();
+        let dir_exists = DirExistsCache::with_hasher(FxBuildHasher);
         assert_eq!(
-            find_own_file([".hooks/**/*"].into_iter(), &input, &mut dir_exists),
+            find_own_file([".hooks/**/*"].into_iter(), &input, &dir_exists),
             Some(package.join(".hooks/inner/pre-commit"))
         );
         assert_eq!(
-            find_own_file([".other/**/*"].into_iter(), &input, &mut dir_exists),
+            find_own_file([".other/**/*"].into_iter(), &input, &dir_exists),
             None
         );
     }

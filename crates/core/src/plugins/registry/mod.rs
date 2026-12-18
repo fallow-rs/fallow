@@ -946,6 +946,7 @@ impl PluginRegistry {
         candidate_index: Option<&ConfigCandidateIndex>,
     ) -> Result<AggregatedPluginResult, Vec<PluginRegexValidationError>> {
         let _span = tracing::info_span!("run_plugins").entered();
+        let trace = crate::trace_context::TraceContext::current();
         let PluginRunContext { all_deps, active } = self.prepare_plugin_run_context(
             pkg,
             root,
@@ -962,55 +963,52 @@ impl PluginRegistry {
             || {
                 let ((res, errs), tooling) = rayon::join(
                     || {
-                        let mut res = AggregatedPluginResult::default();
-                        let mut errs = Vec::new();
-                        self.run_plugin_preflight(&active, &all_deps, root, discovered_files);
-                        for plugin in &active {
-                            process_static_patterns(*plugin, root, &mut res);
-                        }
-                        process_package_json_metadata(&active, pkg, root, &mut res, &mut errs);
-                        process_external_plugins(
-                            &self.external_plugins,
-                            &all_deps,
-                            root,
-                            discovered_files,
-                            self.ignored_workspaces_scope(),
-                            &mut res,
-                        );
-                        (res, errs)
+                        trace.run(|| {
+                            self.run_root_base_plugins(
+                                &active,
+                                &all_deps,
+                                pkg,
+                                root,
+                                discovered_files,
+                            )
+                        })
                     },
                     || {
-                        tooling_evidence::collect_plugin_tooling(
-                            &tooling_evidence::ToolingEvidenceInput {
-                                active: &active,
-                                external_plugins: &self.external_plugins,
-                                all_deps: &all_deps,
-                                roots: &[root],
-                                // Production mode turns the unused devDependency check off, so a
-                                // workspace config file credits nothing there and the probe of
-                                // every search root is pure cost.
-                                extra_roots: if production_mode {
-                                    &[]
-                                } else {
-                                    config_search_roots
+                        trace.run(|| {
+                            tooling_evidence::collect_plugin_tooling(
+                                &tooling_evidence::ToolingEvidenceInput {
+                                    active: &active,
+                                    external_plugins: &self.external_plugins,
+                                    all_deps: &all_deps,
+                                    roots: &[root],
+                                    // Production mode turns the unused devDependency check off, so a
+                                    // workspace config file credits nothing there and the probe of
+                                    // every search root is pure cost.
+                                    extra_roots: if production_mode {
+                                        &[]
+                                    } else {
+                                        config_search_roots
+                                    },
+                                    candidate_index,
+                                    discovered_files,
                                 },
-                                candidate_index,
-                                discovered_files,
-                            },
-                        )
+                            )
+                        })
                     },
                 );
                 (res, errs, tooling)
             },
             || {
-                prepare_root_config_files(
-                    &config_matchers,
-                    &relative_files,
-                    config_search_roots,
-                    production_mode,
-                    candidate_index,
-                    root,
-                )
+                trace.run(|| {
+                    prepare_root_config_files(
+                        &config_matchers,
+                        &relative_files,
+                        config_search_roots,
+                        production_mode,
+                        candidate_index,
+                        root,
+                    )
+                })
             },
         );
         result.plugin_tooling.extend(tooling);
@@ -1351,6 +1349,32 @@ impl PluginRegistry {
         PluginRunContext { all_deps, active }
     }
 
+    fn run_root_base_plugins(
+        &self,
+        active: &[&dyn Plugin],
+        all_deps: &[String],
+        pkg: &PackageJson,
+        root: &Path,
+        discovered_files: &[PathBuf],
+    ) -> (AggregatedPluginResult, Vec<PluginRegexValidationError>) {
+        let mut res = AggregatedPluginResult::default();
+        let mut errs = Vec::new();
+        self.run_plugin_preflight(active, all_deps, root, discovered_files);
+        for plugin in active {
+            process_static_patterns(*plugin, root, &mut res);
+        }
+        process_package_json_metadata(active, pkg, root, &mut res, &mut errs);
+        process_external_plugins(
+            &self.external_plugins,
+            all_deps,
+            root,
+            discovered_files,
+            self.ignored_workspaces_scope(),
+            &mut res,
+        );
+        (res, errs)
+    }
+
     fn run_plugin_preflight(
         &self,
         active: &[&dyn Plugin],
@@ -1369,16 +1393,19 @@ impl PluginRegistry {
         &'a self,
         activation: &PluginActivationInput<'_>,
     ) -> Vec<&'a dyn Plugin> {
+        let trace = crate::trace_context::TraceContext::current();
         self.plugins
             .par_iter()
             .filter(|p| {
-                p.is_enabled_with_files(
-                    activation.all_deps,
-                    activation.root,
-                    activation.discovered_files,
-                    activation.candidate_index,
-                ) || p.is_enabled_with_scripts(activation.script_packages, activation.root)
-                    || p.is_enabled_with_package_json(activation.pkg, activation.root)
+                trace.run(|| {
+                    p.is_enabled_with_files(
+                        activation.all_deps,
+                        activation.root,
+                        activation.discovered_files,
+                        activation.candidate_index,
+                    ) || p.is_enabled_with_scripts(activation.script_packages, activation.root)
+                        || p.is_enabled_with_package_json(activation.pkg, activation.root)
+                })
             })
             .map(AsRef::as_ref)
             .collect()
