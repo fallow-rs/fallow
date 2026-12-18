@@ -184,7 +184,13 @@ gate_input_can_write() {
   case "$1" in
     *'\u'*) return 0 ;;
   esac
-  gate_replace "$1" "[\\'\"\\\\]" ""
+  GATE_OUT="$1"
+  # The shell joins two lines at a backslash and a new line, so a word can
+  # span both. In JSON, that is two backslashes and `\n`.
+  case "$1" in
+    *'\\\n'*) gate_replace "$1" '\\\\\\n' "" ;;
+  esac
+  gate_replace "$GATE_OUT" "[\\'\"\\\\]" ""
   shopt -s nocasematch
   case "$GATE_OUT" in
     *commit* | *push* | *git*[\$\{\`\?\*\[]*) hit=0 ;;
@@ -230,7 +236,13 @@ if [ -z "$INPUT" ]; then
   exit 0
 fi
 if [ "${#INPUT}" -le "$GATE_SMALL_INPUT_LIMIT" ] && ! gate_input_can_write "$INPUT"; then
-  gate_skip_not_git_write
+  # An input without the end of its object is not complete, so the missing
+  # part can hold a git write.
+  case "${INPUT%"${INPUT##*[![:space:]]}"}" in
+    *\}) gate_skip_not_git_write ;;
+  esac
+  echo "fallow-gate: the hook input is not complete, skipping audit." >&2
+  exit 0
 fi
 
 # PATH rules. The gate looks up every program, also cat, git and jq, only in
@@ -982,12 +994,14 @@ GATE_REST_SEP=$'\n'
 # go. An expansion or a pattern stays as text. A word over
 # GATE_CD_WORD_LIMIT characters, or one past GATE_CD_READ_BUDGET characters of
 # the command (`cd_read` of is_git_write_command), loses only one pair of
-# outer quotes, as before the reader.
+# outer quotes, as before the reader. Sets CD_WORD_COUNT to the number of
+# words that the directory word spans, or to 1 when its end is missing.
 gate_cd_word() {
   local LC_ALL=C
-  local s="$1" out="" quote="" chunk c more
-  CD_WORD="$1"
-  case "$1" in
+  local s="${1:-}" out="" quote="" chunk c more count=1
+  CD_WORD="$s"
+  CD_WORD_COUNT=1
+  case "$s" in
     *[\"\'\\]*) ;;
     *) return 0 ;;
   esac
@@ -1031,12 +1045,31 @@ gate_cd_word() {
       fi
     done
     [ -n "$quote" ] || [ "$more" -eq 1 ] || break
-    [ "$#" -gt 0 ] || break
+    if [ "$#" -eq 0 ]; then
+      count=1
+      break
+    fi
     out+=" "
     s="$1"
+    count=$((count + 1))
     shift
   done
   CD_WORD="$out"
+  CD_WORD_COUNT="$count"
+}
+
+# Sets PATH_WORD to the path that starts at $1 and PATH_WORDS to the number
+# of words that it spans. A path with a quoted or escaped blank spans more than
+# one word. Any other path loses only one pair of outer quotes.
+gate_path_word() {
+  gate_cd_word "$@"
+  PATH_WORDS="$CD_WORD_COUNT"
+  PATH_WORD="$CD_WORD"
+  [ "$PATH_WORDS" -eq 1 ] || return 0
+  PATH_WORD="${1:-}"
+  case "$PATH_WORD" in
+    \'*\' | \"*\") PATH_WORD="${PATH_WORD:1:${#PATH_WORD}-2}" ;;
+  esac
 }
 
 # Adds the `cd`, `pushd` or `popd` command in "$@" to `cd_dir` and
@@ -1287,11 +1320,12 @@ is_git_write_command() {
         # A git location prefix names a candidate too.
         case "$1" in
           GIT_WORK_TREE=?*)
-            GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_unquote "${1#*=}")")
+            gate_path_word "${1#*=}" "${@:2}"
+            GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$PATH_WORD")
             ;;
           GIT_DIR=?*)
-            value="$(gate_unquote "${1#*=}")"
-            value="${value%/}"
+            gate_path_word "${1#*=}" "${@:2}"
+            value="${PATH_WORD%/}"
             if [ "${value##*/}" = .git ]; then
               GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_parent "$value")")
             fi
@@ -1311,11 +1345,14 @@ is_git_write_command() {
             break
             ;;
           -C | --work-tree | --git-dir)
-            value="$(gate_unquote "$value")"
+            gate_path_word "${@:2}"
+            value="$PATH_WORD"
+            [ "$#" -lt 2 ] || set -- "$1" "$value" "${@:PATH_WORDS+2}"
             ;;
           --work-tree=* | --git-dir=*)
-            value="$(gate_unquote "${1#*=}")"
-            set -- "${1%%=*}" "$value" "${@:2}"
+            gate_path_word "${1#*=}" "${@:2}"
+            value="$PATH_WORD"
+            set -- "${1%%=*}" "$value" "${@:PATH_WORDS+1}"
             ;;
           -c | --namespace | --config-env | --super-prefix | --exec-path | --list-cmds | --attr-source)
             # Global option whose value arrives as the next word.
@@ -2040,7 +2077,9 @@ elif [ "$GATE_INPUT_READER" != "${GATE_JSON_RUNNER[0]:-}" ]; then
   if ! CMD="$("$GATE_INPUT_READER" -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null)"; then
     gate_invalid_input
   fi
-  SESSION_CWD="$("$GATE_INPUT_READER" -r '.cwd // empty' <<<"$INPUT" 2>/dev/null || true)"
+  if ! SESSION_CWD="$("$GATE_INPUT_READER" -r '.cwd // empty' <<<"$INPUT" 2>/dev/null)"; then
+    gate_invalid_input
+  fi
 else
   GATE_RAN_TOOLS+=(mktemp rm)
   if ! GATE_INPUT="$(mktemp)"; then
@@ -2053,10 +2092,15 @@ else
     rm -f "$GATE_INPUT"
     gate_invalid_input
   fi
-  {
-    IFS= read -r -d '' CMD
-    IFS= read -r -d '' SESSION_CWD
-  } <"$GATE_INPUT"
+  # A read without its NUL byte fails, and `set -e` would end the gate with
+  # an exit code that a harness does not treat as a block.
+  if ! {
+    IFS= read -r -d '' CMD &&
+      IFS= read -r -d '' SESSION_CWD
+  } <"$GATE_INPUT"; then
+    rm -f "$GATE_INPUT"
+    gate_invalid_input
+  fi
   rm -f "$GATE_INPUT"
 fi
 # The session tree is known now. A reader of the hook input above that lies
@@ -2830,11 +2874,14 @@ run_audit() {
       rm -f "$GATE_RESULT"
       gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."
     fi
-    {
-      IFS= read -r -d '' VERDICT
-      IFS= read -r -d '' IS_ERROR
-      IFS= read -r -d '' MSG
-    } <"$GATE_RESULT"
+    if ! {
+      IFS= read -r -d '' VERDICT &&
+        IFS= read -r -d '' IS_ERROR &&
+        IFS= read -r -d '' MSG
+    } <"$GATE_RESULT"; then
+      rm -f "$GATE_RESULT"
+      gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."
+    fi
     rm -f "$GATE_RESULT"
   else
     VERDICT="$(jq -r '.verdict // empty' <"$TMP_JSON" 2>/dev/null || true)"
@@ -2867,10 +2914,12 @@ run_audit() {
     gate_skip_audit "fallow audit exited $STATUS" "run fallow audit to see the error and fix it."
   fi
 
-  # Every audit report has a verdict, so an empty one is a failed read.
-  if [ -z "$VERDICT" ]; then
-    gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."
-  fi
+  # A report has one of three verdicts, and `fail` blocks above. Any other text
+  # is a failed read, or more than one report.
+  case "$VERDICT" in
+    pass | warn) ;;
+    *) gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error." ;;
+  esac
 }
 
 # Each audit runs in a subshell, so its `cd`, `exit` and cleanup trap stay
