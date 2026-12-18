@@ -210,6 +210,8 @@ jobs:
         with:
           node-version: '26'
 
+      # `ci.yml` pins Bun, so that a new Bun release cannot fail a pull request.
+      # This job takes the newest release, so that a break shows here first.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.x'
@@ -217,6 +219,11 @@ jobs:
 
       - name: Install mutation runner dependencies
         run: npm ci --prefix tools/mutation-runner --no-audit --no-fund --ignore-scripts
+
+      - name: Test the bun-test adapter with the newest Bun
+        env:
+          FALLOW_REQUIRE_BUN: '1'
+        run: node --test tools/mutation-runner/test/bun*.test.mjs
 
       - name: Build the mutation result cache model tests
         run: cargo test --locked -p fallow-mutation-runner --lib --no-run
