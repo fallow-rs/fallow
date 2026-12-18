@@ -77,7 +77,13 @@ fn contract_case(tool: &str, workspace: &Workspace, server: &mut McpServer) -> C
         ),
         "similar_code" => (
             json!({"root": root, "kind": "find", "files": ["src/utils.ts"]}),
-            ReportOrMissingComponent("/kind", &["FALLOW_SIMILAR_CODE_PROVIDER_FAILED"]),
+            ReportOrMissingComponent(
+                "/kind",
+                &[
+                    "FALLOW_SIMILAR_CODE_NOT_READY",
+                    "FALLOW_SIMILAR_CODE_PROVIDER_FAILED",
+                ],
+            ),
         ),
         "coverage" => (
             json!({"root": root, "coverage": workspace.v8_coverage()}),
@@ -278,7 +284,7 @@ fn toolsets_flag_and_env_scope_tools_instructions_and_code_execute() {
         }),
     );
     assert_eq!(
-        direct_after_refusals["result"], "unused-export",
+        direct_after_refusals["result"], "fallow/unused-export",
         "{direct_after_refusals}"
     );
     let batch_after_refusals = server.tool_json(
@@ -289,7 +295,7 @@ fn toolsets_flag_and_env_scope_tools_instructions_and_code_execute() {
         }),
     );
     assert_eq!(
-        batch_after_refusals["result"], "unused-export",
+        batch_after_refusals["result"], "fallow/unused-export",
         "{batch_after_refusals}"
     );
 
