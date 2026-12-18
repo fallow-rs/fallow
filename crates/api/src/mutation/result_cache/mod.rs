@@ -14,7 +14,8 @@
 //!   through static imports, and of the runner setup files, the runner
 //!   config modules at the root, and their reach, and of the runner config
 //!   file that the run selects;
-//! - the lockfile;
+//! - the lockfile, without the fields of a workspace package that a release
+//!   changes (see [`lockfile`]);
 //! - the runner config files at the root, and the configs that the root
 //!   `tsconfig.json` extends. The root `package.json` gives only the fields
 //!   that a test run can read (see [`manifest`]).
@@ -40,8 +41,10 @@ use sha2::{Digest, Sha256};
 
 use super::protocol::Ready;
 use super::scheduler::{CachedResult, ResultLookup, ScheduleOutcome, ScheduledMutant};
+use lockfile::lockfile_digest;
 use manifest::{MANIFEST, manifest_hash};
 
+mod lockfile;
 mod manifest;
 
 /// The file name of the cache below `<cache dir>/mutation`.
@@ -53,22 +56,11 @@ pub const RESULT_CACHE_FILE: &str = "results.json";
 const MAX_RESULT_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 /// The version of the key and of the file format. A change to the key
 /// parts or to the file shape needs a new version.
-const FORMAT_VERSION: u32 = 11;
+const FORMAT_VERSION: u32 = 12;
 /// The most entries that the file keeps.
 pub const MAX_ENTRIES: usize = 20_000;
 /// The inputs of a test that the key does not hash.
 pub const NOT_KEYED: [&str; 2] = ["dynamic-imports", "file-reads"];
-
-/// The lockfile names. The first directory from the root upward that holds
-/// one of them gives the lockfile part of the key.
-const LOCKFILES: [&str; 6] = [
-    "package-lock.json",
-    "npm-shrinkwrap.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "bun.lock",
-    "bun.lockb",
-];
 
 /// The runner config and Vite test-mode env files at the root that are not
 /// modules. With [`RUNNER_CONFIG_MODULES`], a file that is absent also is a
@@ -119,28 +111,6 @@ fn file_hash(path: &Path) -> String {
 fn feed(hasher: &mut Sha256, text: &str) {
     hasher.update((text.len() as u64).to_le_bytes());
     hasher.update(text.as_bytes());
-}
-
-/// The lockfile digest: the lockfiles of the first directory from `root`
-/// upward that holds one.
-fn lockfile_digest(root: &Path) -> String {
-    let mut hasher = Sha256::new();
-    for dir in root.ancestors() {
-        let found: Vec<&str> = LOCKFILES
-            .iter()
-            .copied()
-            .filter(|name| dir.join(name).is_file())
-            .collect();
-        if found.is_empty() {
-            continue;
-        }
-        for name in found {
-            feed(&mut hasher, name);
-            feed(&mut hasher, &file_hash(&dir.join(name)));
-        }
-        break;
-    }
-    hex(&hasher.finalize())
 }
 
 /// The folders between the root and the root-relative `test_file`, from the

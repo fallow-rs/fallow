@@ -2765,7 +2765,23 @@ The key hashes these parts:
   selects, its `setupFiles` and `globalSetup`, and their static imports are
   support files too. The selected Vitest projects (`--runner-project`) are a
   key part too;
-- the lockfiles of the first directory from the root upward that has one;
+- the lockfiles of the root and of each directory above it, because a module
+  can resolve a package from the `node_modules` folder of each of these
+  directories. Of `bun.lock`, `package-lock.json` and `npm-shrinkwrap.json`,
+  the key leaves out these parts: the `version` of the root package and of
+  each workspace package, the range of a dependency on a linked workspace
+  package, and the layout of the file. The package manager links a workspace
+  package from its source folder, so these fields select no code. Each
+  resolved package, each link, each package name, each other dependency range
+  and each other field stays in the key. The key hashes the full content of a
+  lockfile that does not parse, that has a duplicate key, or that has a
+  `lockfileVersion` other than 0 to 2 (Bun) or 2 and 3 (npm). It also hashes
+  the full content of `bun.lockb`, `pnpm-lock.yaml` and `yarn.lock`. The last
+  two do not record the version of a workspace package, but they record the
+  range of a dependency on it. `workspace:*` does not change in a release. A
+  release that changes an explicit range makes each entry miss. A test that
+  reads the version from the `package.json` of a workspace package through
+  `fs` is a `file-reads` input. An import of that file puts it in the reach;
 - for each covering test file, the `bunfig.toml` in each folder between the
   root and the test file. An absent file is also a key fact, because a new
   file changes the working folder of the `bun test` adapter;
@@ -3792,7 +3808,7 @@ CI job must restore that file to leave out test files. A cold cache gives only
 
 - The GitHub Action restores `results.json`, `dry-runs.json` and
   `shares-modules.json` from the
-  newest cache entry of the same lockfiles and runner config files. A pull
+  newest cache entry of the same runner config files. A pull
   request can read its own entries and the entries of the default branch.
   The action saves a new entry after each run that is not refused or
   skipped. It does not save an entry for a pull request from a fork, so a
@@ -5929,8 +5945,8 @@ faster, and a budgeted run continues after the stored results. The render
 reads only the report of the job, never the cache.
 
 - GitHub: `actions/cache/restore` and `actions/cache/save` keep the file. The
-  key has the runner OS, the root, a digest of the lockfiles and the runner
-  config files, and the run id. A restore takes the newest entry of the same
+  key has the runner OS, the root, a digest of the runner config files,
+  and the run id. A restore takes the newest entry of the same
   digest. The analysis cache leaves out `.fallow/mutation`. A fork pull
   request restores the cache but never saves it, so its tests cannot write
   results that a later trusted run reads. For the same reason, the Action
@@ -5941,15 +5957,13 @@ reads only the report of the job, never the cache.
   removed before the run. A fork pipeline that runs in the fork project
   writes only to the cache of the fork project.
 
-The digest covers `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`,
-`pnpm-lock.yaml`, `bun.lock` and `bun.lockb` at the root and at the top of the
-git worktree, and `vitest.config.*`, `vite.config.*`, `vitest.workspace.*`,
+The digest covers `vitest.config.*`, `vite.config.*`, `vitest.workspace.*`,
 `bunfig.toml` and `tsconfig.json` at the root. The digest leaves out
-`package.json`, so an edit of `package.json`, for example a script change,
-keeps the CI cache. The keys of the entries in the file stay the authority
-(see [Result cache](#result-cache)): they hash the `package.json` fields that
-a test run can read, also the dependency fields of a project without a
-lockfile.
+`package.json` and the lockfiles, so a script change or a release of a
+workspace package keeps the CI cache. The keys of the entries in the file stay
+the authority (see [Result cache](#result-cache)). They hash the lockfile and
+the `package.json` fields that a test run can read, so a dependency change
+makes each entry miss.
 A config that moves the cache directory moves the file out of the CI cache.
 
 ### Base ref on GitLab
