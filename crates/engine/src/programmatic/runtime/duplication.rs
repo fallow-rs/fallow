@@ -60,6 +60,8 @@ pub enum DuplicationSource<'a> {
         config: &'a fallow_config::ResolvedConfig,
         /// Discovered files, before focus filtering.
         files: &'a [fallow_types::discover::DiscoveredFile],
+        /// Optional symlink facts recorded during discovery.
+        symlinks: Option<&'a fallow_types::discover::DiscoveredSymlinks>,
         /// Tokens from the dead-code parse, if available.
         shared_parse: Option<&'a crate::duplication::SharedParseTokens>,
         /// Optional audit state for a shared parse.
@@ -99,6 +101,7 @@ impl DuplicationRequest for PreparedDuplication<'_> {
             DuplicationSource::Walk {
                 config,
                 files,
+                symlinks,
                 shared_parse,
                 delta_slot,
             } => {
@@ -109,6 +112,7 @@ impl DuplicationRequest for PreparedDuplication<'_> {
                             &crate::duplication::SharedParseDuplicationRequest {
                                 root: &config.root,
                                 files,
+                                discovered_symlinks: symlinks,
                                 config: detector,
                                 changed_files: focus,
                                 cache_dir: cache,
@@ -121,17 +125,21 @@ impl DuplicationRequest for PreparedDuplication<'_> {
                         crate::duplication::find_duplication_touching_files_with_defaults(
                             &config.root,
                             files,
+                            symlinks,
                             detector,
                             focus,
                             cache,
                         )
                     }
-                    (None, None) => crate::duplication::find_duplication_with_defaults(
-                        &config.root,
-                        files,
-                        detector,
-                        cache,
-                    ),
+                    (None, None) => {
+                        crate::duplication::find_duplication_with_defaults_and_symlinks(
+                            &config.root,
+                            files,
+                            symlinks,
+                            detector,
+                            cache,
+                        )
+                    }
                 }
             }
         }

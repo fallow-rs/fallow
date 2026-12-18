@@ -93,11 +93,12 @@ pub(super) fn run_audit_check_and_duplication<'a>(
 ) -> Result<(Option<CheckResult>, Option<DuplicationResult>), ExitCode> {
     let shared = plan.shared_walk(pass.run).map(|(walked, runnable)| {
         let files = walked.files().to_vec();
+        let symlinks = walked.symlinks().clone();
         let duplication_opts =
             build_audit_duplication_options(opts, pass.changed_since, pass.changed_files, runnable);
-        let duplication = CombinedDuplicationOnParse::with_files_and_delta_slot(
+        let duplication = CombinedDuplicationOnParse::with_walk_and_delta_slot(
             duplication_opts,
-            Some(files),
+            Some((files, symlinks)),
             pass.delta_duplication,
         );
         (WalkedFilesSlot::new(Some(walked)), duplication)
@@ -419,7 +420,11 @@ fn run_audit_duplication<'a>(
     let duplication_opts =
         build_audit_duplication_options(opts, changed_since, changed_files, runnable);
     let duplication_run = if let Some(files) = pre_discovered {
-        crate::duplication::execute_duplication_with_files(&duplication_opts, files)
+        crate::duplication::execute_duplication_with_files(
+            &duplication_opts,
+            files,
+            fallow_types::discover::DiscoveredSymlinks::Unknown,
+        )
     } else {
         crate::duplication::execute_duplication(&duplication_opts)
     };

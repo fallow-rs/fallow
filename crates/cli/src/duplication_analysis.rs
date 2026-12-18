@@ -43,6 +43,7 @@ pub(super) fn print_test_minimum_note(stats: &fallow_engine::duplication::Duplic
 /// walked, with the tokens that its parse gave.
 pub(super) struct PreDiscoveredFiles<'a> {
     pub(super) files: Vec<fallow_types::discover::DiscoveredFile>,
+    pub(super) symlinks: fallow_types::discover::DiscoveredSymlinks,
     pub(super) shared_parse: Option<&'a SharedParseTokens>,
     pub(super) delta_slot: Option<&'a AuditDupeDeltaSlot>,
 }
@@ -52,6 +53,7 @@ impl PreDiscoveredFiles<'_> {
         super::DuplicationSource::Walk {
             config,
             files: &self.files,
+            symlinks: Some(&self.symlinks),
             shared_parse: self.shared_parse,
             delta_slot: self.delta_slot,
         }
@@ -64,9 +66,11 @@ impl PreDiscoveredFiles<'_> {
 pub fn execute_duplication_with_files(
     opts: &DuplicationOptions<'_>,
     files: Vec<fallow_types::discover::DiscoveredFile>,
+    symlinks: fallow_types::discover::DiscoveredSymlinks,
 ) -> Result<DuplicationResult, ExitCode> {
     let pre = PreDiscoveredFiles {
         files,
+        symlinks,
         shared_parse: None,
         delta_slot: None,
     };
@@ -80,11 +84,13 @@ pub fn execute_duplication_with_files(
 pub fn execute_duplication_sharing_parse_with_delta(
     opts: &DuplicationOptions<'_>,
     files: Vec<fallow_types::discover::DiscoveredFile>,
+    symlinks: fallow_types::discover::DiscoveredSymlinks,
     shared_parse: &SharedParseTokens,
     delta_slot: Option<&AuditDupeDeltaSlot>,
 ) -> Result<DuplicationResult, ExitCode> {
     let pre = PreDiscoveredFiles {
         files,
+        symlinks,
         shared_parse: Some(shared_parse),
         delta_slot,
     };

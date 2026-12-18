@@ -274,6 +274,17 @@ impl AnalysisDiscovery {
     pub(crate) fn into_files(self) -> Vec<DiscoveredFile> {
         self.files
     }
+
+    /// Consume this discovery prelude and return its files and symlink facts.
+    #[must_use]
+    pub(crate) fn into_files_and_symlinks(
+        self,
+    ) -> (
+        Vec<DiscoveredFile>,
+        fallow_types::discover::DiscoveredSymlinks,
+    ) {
+        (self.files, self.symlinks)
+    }
 }
 
 /// Run engine-owned workspace and source discovery for a resolved project.

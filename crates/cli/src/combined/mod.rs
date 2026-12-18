@@ -311,7 +311,7 @@ fn execute_sections(
     let shared = plan.shared_walk(opts.run).map(|(walked, duplication)| {
         let adapter =
             CombinedDuplicationOnParse::new(build_combined_duplication_options(opts, duplication));
-        adapter.set_files(Some(walked.files().to_vec()));
+        adapter.set_walk(Some((walked.files().to_vec(), walked.symlinks().clone())));
         (WalkedFilesSlot::new(Some(walked)), adapter)
     });
     let shared_pass = shared.as_ref().map(|(files, duplication)| {
