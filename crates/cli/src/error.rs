@@ -16,9 +16,10 @@ static ERROR_OUTPUT: AtomicU8 = AtomicU8::new(PRINT_EACH);
 
 /// While this value lives, the process prints one error.
 ///
-/// `fallow audit` analyzes the head and the base at the same time. One cause
-/// can fail both sides, and each side reports it. Two JSON documents on stdout
-/// are not valid JSON, so only the first error is printed.
+/// Use it around two passes that run at the same time: the head and the base of
+/// `fallow audit`, or the dead-code and the duplication pass of a combined run.
+/// One cause can fail both passes, and each pass reports it. Two JSON documents
+/// on stdout are not valid JSON, so only the first error is printed.
 #[must_use = "the limit ends when this value is dropped"]
 pub struct SingleError(());
 

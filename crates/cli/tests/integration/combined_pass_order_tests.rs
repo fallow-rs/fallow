@@ -9,7 +9,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::run_fallow_raw;
+use crate::common::{parse_json, run_fallow_raw};
 use tempfile::TempDir;
 
 fn project() -> TempDir {
@@ -51,4 +51,26 @@ fn a_failed_duplication_pass_still_saves_the_dead_code_baseline() {
         "the dead-code pass saved no baseline: {}",
         output.stderr
     );
+}
+
+/// The two passes run at the same time, and the missing workspace fails both.
+/// `parse_json` reads the complete stdout, so a second error document fails
+/// the test.
+#[test]
+fn two_failed_passes_report_one_error() {
+    let dir = project();
+    let output = run_fallow_raw(&[
+        "--root",
+        dir.path().to_str().expect("UTF-8 path"),
+        "--only",
+        "dead-code,dupes",
+        "--workspace",
+        "missing",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+
+    assert_eq!(output.code, 2, "{}", output.stderr);
+    assert_eq!(parse_json(&output)["error"], true);
 }
