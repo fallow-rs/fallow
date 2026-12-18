@@ -214,13 +214,13 @@ fn shipped_template_reports_new_function_under_the_call_rule_only() {
 #[test]
 fn banned_effect_output_does_not_change_for_new_expressions() {
     let dir = project(
-        "export const a = new RegExp(\"x\");\nexport const b = new Array(3);\nexport const c = new Function(\"x\");\nexport const d = RegExp(\"y\");\n",
+        "export const a = new RegExp(\"x\");\nexport const b = new Array(3);\nexport const c = new Function(\"x\");\nexport const d = Function(\"y\");\n",
         r#"{ "id": "no-process", "kind": "banned-effect", "effects": ["process"] }"#,
     );
     // Line 4 is the positive control: the call form still reports.
     assert_eq!(
         policy_lines(&policy_json(dir.path())),
-        vec![pair(4, "process: RegExp")]
+        vec![pair(4, "process: Function")]
     );
 }
 
