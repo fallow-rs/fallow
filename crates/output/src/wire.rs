@@ -168,6 +168,13 @@ pub(crate) fn resolve_wire_severity<'a>(
         })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ExplicitFindingId<'a> {
+    Absent,
+    Blank,
+    Present(&'a str),
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "single source of truth for wire finding_id computation across Value and streaming paths"
@@ -179,19 +186,24 @@ pub(crate) fn write_wire_finding_id(
     name: &str,
     line: Option<u64>,
     col: Option<u64>,
-    explicit_id: Option<&str>,
+    explicit_id: ExplicitFindingId<'_>,
     fingerprint: Option<&str>,
     problem: Option<&str>,
     token: Option<&str>,
 ) {
     out.clear();
-    if let Some(id) = explicit_id.filter(|s| !s.is_empty()) {
-        out.push_str(id);
-        return;
-    }
-    if let Some(fp) = fingerprint.filter(|s| !s.is_empty()) {
-        out.push_str(fp);
-        return;
+    match explicit_id {
+        ExplicitFindingId::Present(id) if !id.is_empty() => {
+            out.push_str(id);
+            return;
+        }
+        ExplicitFindingId::Present(_) | ExplicitFindingId::Blank => {}
+        ExplicitFindingId::Absent => {
+            if let Some(fp) = fingerprint.filter(|s| !s.is_empty()) {
+                out.push_str(fp);
+                return;
+            }
+        }
     }
     let marker;
     let effective_name = if matches!(
@@ -230,12 +242,18 @@ fn finding(kind: &str, rule: &str, row: Value) -> Value {
         details.get("severity").and_then(Value::as_str),
     )
     .to_owned();
-    let actions = match details.remove("actions") {
+    let actions = match details.shift_remove("actions") {
         Some(Value::Array(actions)) => actions,
         _ => Vec::new(),
     };
-    let explicit_id = details.remove("finding_id");
-    let explicit_id_str = explicit_id.as_ref().and_then(Value::as_str);
+    let explicit_id = details.shift_remove("finding_id");
+    let explicit_id_state = match explicit_id.as_ref() {
+        None => ExplicitFindingId::Absent,
+        Some(value) => match value.as_str() {
+            Some(id) if !id.is_empty() => ExplicitFindingId::Present(id),
+            _ => ExplicitFindingId::Blank,
+        },
+    };
     let name = NAME_KEYS
         .iter()
         .find_map(|key| details.get(*key)?.as_str())
@@ -248,7 +266,7 @@ fn finding(kind: &str, rule: &str, row: Value) -> Value {
         name,
         location.line,
         location.col,
-        explicit_id_str,
+        explicit_id_state,
         details.get("fingerprint").and_then(Value::as_str),
         details.get("problem").and_then(Value::as_str),
         details.get("token").and_then(Value::as_str),
@@ -368,7 +386,7 @@ fn rename(map: &mut Object, from: &str, to: &str) {
 }
 
 fn move_abstention(body: &mut Object) {
-    if let Some(value) = body.remove("unused_load_data_keys_global_abstain") {
+    if let Some(value) = body.shift_remove("unused_load_data_keys_global_abstain") {
         body.entry("_meta").or_insert_with(|| json!({}))["unused_load_data_keys_global_abstain"] =
             value;
     }
@@ -425,13 +443,17 @@ fn project_section(body: &mut Object, kind: &str) -> Counts {
     }
     if kind == "health"
         && let Some(summary) = body.get_mut("summary").and_then(Value::as_object_mut)
-        && let Some(value) = summary.remove("baseline_staleness")
+        && let Some(value) = summary.shift_remove("baseline_staleness")
     {
         body.insert("baseline_staleness".into(), value);
     }
     write_counts(body, &counts);
     counts
 }
+
+/// Canonical section-key order for hoisted `baseline_staleness` entries.
+pub(crate) const BASELINE_STALENESS_SECTION_ORDER: &[&str] =
+    &["dead_code", "architecture", "duplication", "health"];
 
 const SECTIONS: &[(&str, &str)] = &[
     ("dead_code", "dead-code"),
@@ -489,7 +511,7 @@ fn split_architecture(root: &mut Object) {
         let mut architecture = crate::architecture_meta();
         architecture
             .rules
-            .retain(|rule, _| rules.remove(rule).is_some());
+            .retain(|rule, _| rules.shift_remove(rule).is_some());
         meta.insert("architecture".into(), json!(architecture));
     }
     root.insert("architecture".into(), Value::Object(section));
@@ -511,8 +533,8 @@ fn project_sections(root: &mut Object) {
         for (rule, count) in project_section(section, kind) {
             *totals.entry(rule).or_default() += count;
         }
-        let baseline = section.remove("baseline_staleness");
-        let diagnostics = section.remove("workspace_diagnostics");
+        let baseline = section.shift_remove("baseline_staleness");
+        let diagnostics = section.shift_remove("workspace_diagnostics");
         if let Some(value) = baseline {
             root.entry("baseline_staleness")
                 .or_insert_with(|| json!({}))[key] = value;

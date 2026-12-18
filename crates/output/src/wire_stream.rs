@@ -883,9 +883,6 @@ fn write_check_envelope_tail<W: Write>(
     lean: bool,
     prefix: &RootPrefix<'_>,
 ) -> Result<(), serde_json::Error> {
-    if abstain {
-        obj.field("exit_code", &exit_code)?;
-    }
     if let Some(hidden) = output.results.misplaced_dependencies_hidden {
         obj.field("misplaced_dependencies_hidden", &hidden)?;
     }
@@ -952,9 +949,7 @@ fn write_check_envelope_tail<W: Write>(
     if meta_after_next_steps {
         write_check_meta_field(obj, None, run_id, shared_actions, abstain, prefix)?;
     }
-    if !abstain {
-        obj.field("exit_code", &exit_code)?;
-    }
+    obj.field("exit_code", &exit_code)?;
     if meta_after_exit {
         obj.field(
             "_meta",
@@ -1160,20 +1155,13 @@ pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
     let health_baseline = input
         .health
         .and_then(|h| h.summary.baseline_staleness.as_ref());
-    if check_baseline.is_some() || duplication_baseline.is_some() || health_baseline.is_some() {
-        obj.key("baseline_staleness")?;
-        let mut bs = ObjWriter::open(obj.writer, obj.child_depth())?;
-        if let Some(b) = check_baseline {
-            bs.field("dead_code", &relative(b, &prefix))?;
-        }
-        if let Some(b) = duplication_baseline {
-            bs.field("duplication", &relative(b, &prefix))?;
-        }
-        if let Some(b) = health_baseline {
-            bs.field("health", &relative(b, &prefix))?;
-        }
-        bs.close()?;
-    }
+    write_combined_hoisted_baselines(
+        &mut obj,
+        check_baseline,
+        duplication_baseline,
+        health_baseline,
+        &prefix,
+    )?;
 
     let total_findings: usize = total_counts.values().sum();
     obj.field(
@@ -1183,6 +1171,32 @@ pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
     obj.field("type_aware", &type_aware)?;
     obj.close()?;
     buffered.flush().map_err(serde_json::Error::io)
+}
+
+fn write_combined_hoisted_baselines<W: Write>(
+    obj: &mut ObjWriter<'_, W>,
+    check_baseline: Option<&BaselineStaleness>,
+    duplication_baseline: Option<&BaselineStaleness>,
+    health_baseline: Option<&BaselineStaleness>,
+    prefix: &RootPrefix<'_>,
+) -> Result<(), serde_json::Error> {
+    if check_baseline.is_none() && duplication_baseline.is_none() && health_baseline.is_none() {
+        return Ok(());
+    }
+    obj.key("baseline_staleness")?;
+    let mut bs = ObjWriter::open(obj.writer, obj.child_depth())?;
+    for &section_key in crate::wire::BASELINE_STALENESS_SECTION_ORDER {
+        let value = match section_key {
+            "dead_code" => check_baseline,
+            "duplication" => duplication_baseline,
+            "health" => health_baseline,
+            _ => None,
+        };
+        if let Some(baseline) = value {
+            bs.field(section_key, &relative(baseline, prefix))?;
+        }
+    }
+    bs.close()
 }
 
 fn write_combined_check_section<W: Write>(
@@ -1526,7 +1540,7 @@ fn write_combined_health_section<W: Write>(
     let mut summary = serde_json::to_value(relative(&report.summary, prefix))?;
     let total_findings: usize = counts.values().sum();
     if let Value::Object(map) = &mut summary {
-        map.remove("baseline_staleness");
+        map.shift_remove("baseline_staleness");
         map.insert("by_rule".into(), serde_json::to_value(counts)?);
         map.insert("total_findings".into(), json!(total_findings));
     }
@@ -1794,7 +1808,8 @@ fn build_combined_wire_meta<M: CloneMetadata>(
                 .and_then(Value::as_object_mut)
             {
                 let mut arch = architecture_meta();
-                arch.rules.retain(|rule, _| rules.remove(rule).is_some());
+                arch.rules
+                    .retain(|rule, _| rules.shift_remove(rule).is_some());
                 map.insert(
                     "architecture".into(),
                     serde_json::to_value(arch).unwrap_or_else(|_| json!({})),
@@ -1814,3 +1829,7 @@ fn build_combined_wire_meta<M: CloneMetadata>(
         after_skipped,
     }
 }
+
+#[cfg(test)]
+#[path = "wire_stream_parity_tests.rs"]
+mod wire_stream_parity_tests;

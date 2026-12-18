@@ -16,8 +16,8 @@ use serde::ser::{
 use serde_json::{Map, Value};
 
 use crate::wire::{
-    NAME_KEYS, PATH_KEYS, SITE_ARRAY_KEYS, complexity_rule_code, resolve_wire_severity,
-    styling_rule_code, write_wire_finding_id,
+    ExplicitFindingId, NAME_KEYS, PATH_KEYS, SITE_ARRAY_KEYS, complexity_rule_code,
+    resolve_wire_severity, styling_rule_code, write_wire_finding_id,
 };
 
 /// Callback for patching a finding's `actions` array when harmonization,
@@ -97,6 +97,24 @@ impl SiteCapture {
 }
 
 #[derive(Default)]
+enum CapturedFindingId {
+    #[default]
+    Absent,
+    Blank,
+    Present(String),
+}
+
+impl CapturedFindingId {
+    fn as_explicit(&self) -> ExplicitFindingId<'_> {
+        match self {
+            Self::Absent => ExplicitFindingId::Absent,
+            Self::Blank => ExplicitFindingId::Blank,
+            Self::Present(id) => ExplicitFindingId::Present(id.as_str()),
+        }
+    }
+}
+
+#[derive(Default)]
 struct RowMeta {
     root_site: SiteCapture,
     sites: [SiteCapture; 8],
@@ -105,7 +123,7 @@ struct RowMeta {
     names: [Option<String>; 7],
     effective_severity: Option<String>,
     severity: Option<String>,
-    finding_id: Option<String>,
+    finding_id: CapturedFindingId,
     fingerprint: Option<String>,
     problem: Option<String>,
     token: Option<String>,
@@ -125,7 +143,7 @@ impl RowMeta {
         self.names.fill(None);
         self.effective_severity = None;
         self.severity = None;
-        self.finding_id = None;
+        self.finding_id = CapturedFindingId::Absent;
         self.fingerprint = None;
         self.problem = None;
         self.token = None;
@@ -142,7 +160,13 @@ impl RowMeta {
         match key {
             "effective_severity" => self.effective_severity = Some(v.to_owned()),
             "severity" => self.severity = Some(v.to_owned()),
-            "finding_id" => self.finding_id = Some(v.to_owned()),
+            "finding_id" => {
+                self.finding_id = if v.is_empty() {
+                    CapturedFindingId::Blank
+                } else {
+                    CapturedFindingId::Present(v.to_owned())
+                };
+            }
             "fingerprint" => self.fingerprint = Some(v.to_owned()),
             "problem" => self.problem = Some(v.to_owned()),
             "token" => self.token = Some(v.to_owned()),
@@ -250,7 +274,7 @@ pub fn write_compact_wire_row<W: Write, T: Serialize>(
         scratch.meta.resolve_name(),
         line,
         col,
-        scratch.meta.finding_id.as_deref(),
+        scratch.meta.finding_id.as_explicit(),
         scratch.meta.fingerprint.as_deref(),
         scratch.meta.problem.as_deref(),
         scratch.meta.token.as_deref(),
@@ -363,7 +387,7 @@ macro_rules! forward_prim_to_json {
             serde_json::to_writer(&mut *self.buf, &v)
         }
         fn serialize_f32(self, v: f32) -> Result<(), Self::Error> {
-            serde_json::to_writer(&mut *self.buf, &v)
+            serde_json::to_writer(&mut *self.buf, &f64::from(v))
         }
         fn serialize_f64(self, v: f64) -> Result<(), Self::Error> {
             serde_json::to_writer(&mut *self.buf, &v)
@@ -586,7 +610,7 @@ macro_rules! impl_scalar_tee {
                 serde_json::to_writer(&mut *self.buf, &v)
             }
             fn serialize_f32(self, v: f32) -> Result<(), Self::Error> {
-                serde_json::to_writer(&mut *self.buf, &v)
+                serde_json::to_writer(&mut *self.buf, &f64::from(v))
             }
             fn serialize_f64(self, v: f64) -> Result<(), Self::Error> {
                 serde_json::to_writer(&mut *self.buf, &v)
@@ -803,11 +827,12 @@ impl RootObjSerializer<'_> {
             return Ok(());
         }
         if key == "finding_id" {
-            let mut cap = SingleStrCapture(None);
+            let mut cap = JsonStringCapture(None);
             let _ = value.serialize(&mut cap);
-            if let Some(id) = cap.0 {
-                self.scratch.meta.finding_id = Some(id);
-            }
+            self.scratch.meta.finding_id = match cap.0 {
+                Some(id) if !id.is_empty() => CapturedFindingId::Present(id),
+                _ => CapturedFindingId::Blank,
+            };
             return Ok(());
         }
         if !self.first {
@@ -916,11 +941,133 @@ impl SerializeMap for RootObjSerializer<'_> {
 // Minimal tee serializers
 // ---------------------------------------------------------------------------
 
-struct SingleStrCapture(Option<String>);
+struct JsonStringCapture(Option<String>);
 
-macro_rules! ignore_scalar {
+macro_rules! ignore_non_string {
     ($($fn_name:ident ($($arg:ident : $ty:ty),*)),* $(,)?) => {
         $(fn $fn_name(self, $($arg: $ty),*) -> Result<(), Self::Error> { Ok(()) })*
+    };
+}
+
+impl Serializer for &mut JsonStringCapture {
+    type Ok = ();
+    type Error = serde_json::Error;
+    type SerializeSeq = ser::Impossible<(), serde_json::Error>;
+    type SerializeTuple = ser::Impossible<(), serde_json::Error>;
+    type SerializeTupleStruct = ser::Impossible<(), serde_json::Error>;
+    type SerializeTupleVariant = ser::Impossible<(), serde_json::Error>;
+    type SerializeMap = ser::Impossible<(), serde_json::Error>;
+    type SerializeStruct = ser::Impossible<(), serde_json::Error>;
+    type SerializeStructVariant = ser::Impossible<(), serde_json::Error>;
+
+    fn serialize_str(self, v: &str) -> Result<(), Self::Error> {
+        self.0 = Some(v.to_owned());
+        Ok(())
+    }
+    fn serialize_char(self, v: char) -> Result<(), Self::Error> {
+        self.0 = Some(v.to_string());
+        Ok(())
+    }
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _idx: u32,
+        variant: &'static str,
+    ) -> Result<(), Self::Error> {
+        self.0 = Some(variant.to_owned());
+        Ok(())
+    }
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), Self::Error> {
+        value.serialize(self)
+    }
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        value.serialize(self)
+    }
+
+    ignore_non_string!(
+        serialize_none(),
+        serialize_unit(),
+        serialize_bool(_v: bool),
+        serialize_i8(_v: i8),
+        serialize_i16(_v: i16),
+        serialize_i32(_v: i32),
+        serialize_i64(_v: i64),
+        serialize_u8(_v: u8),
+        serialize_u16(_v: u16),
+        serialize_u32(_v: u32),
+        serialize_u64(_v: u64),
+        serialize_f32(_v: f32),
+        serialize_f64(_v: f64),
+        serialize_bytes(_v: &[u8]),
+        serialize_unit_struct(_name: &'static str),
+    );
+
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        _idx: u32,
+        _variant: &'static str,
+        _value: &T,
+    ) -> Result<(), Self::Error> {
+        Err(ser::Error::custom("not a string"))
+    }
+    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        Err(ser::Error::custom("not a string"))
+    }
+    fn serialize_tuple(self, _len: usize) -> Result<Self::SerializeTuple, Self::Error> {
+        Err(ser::Error::custom("not a string"))
+    }
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
+        Err(ser::Error::custom("not a string"))
+    }
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _idx: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+        Err(ser::Error::custom("not a string"))
+    }
+    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+        Err(ser::Error::custom("not a string"))
+    }
+    fn serialize_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStruct, Self::Error> {
+        Err(ser::Error::custom("not a string"))
+    }
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _idx: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStructVariant, Self::Error> {
+        Err(ser::Error::custom("not a string"))
+    }
+}
+
+struct SingleStrCapture(Option<String>);
+
+macro_rules! stringify_scalar_key {
+    ($($fn_name:ident ($ty:ty)),* $(,)?) => {
+        $(
+            fn $fn_name(self, v: $ty) -> Result<(), Self::Error> {
+                self.0 = Some(v.to_string());
+                Ok(())
+            }
+        )*
     };
 }
 
@@ -963,23 +1110,40 @@ impl Serializer for &mut SingleStrCapture {
         value.serialize(self)
     }
 
-    ignore_scalar!(
-        serialize_none(),
-        serialize_unit(),
-        serialize_bool(_v: bool),
-        serialize_i8(_v: i8),
-        serialize_i16(_v: i16),
-        serialize_i32(_v: i32),
-        serialize_i64(_v: i64),
-        serialize_u8(_v: u8),
-        serialize_u16(_v: u16),
-        serialize_u32(_v: u32),
-        serialize_u64(_v: u64),
-        serialize_f32(_v: f32),
-        serialize_f64(_v: f64),
-        serialize_bytes(_v: &[u8]),
-        serialize_unit_struct(_name: &'static str),
+    stringify_scalar_key!(
+        serialize_bool(bool),
+        serialize_i8(i8),
+        serialize_i16(i16),
+        serialize_i32(i32),
+        serialize_i64(i64),
+        serialize_u8(u8),
+        serialize_u16(u16),
+        serialize_u32(u32),
+        serialize_u64(u64),
     );
+
+    fn serialize_f32(self, v: f32) -> Result<(), Self::Error> {
+        self.serialize_f64(f64::from(v))
+    }
+    fn serialize_f64(self, v: f64) -> Result<(), Self::Error> {
+        if !v.is_finite() {
+            return Err(ser::Error::custom("key must be a string"));
+        }
+        self.0 = Some(serde_json::to_string(&v)?);
+        Ok(())
+    }
+    fn serialize_none(self) -> Result<(), Self::Error> {
+        Err(ser::Error::custom("key must be a string"))
+    }
+    fn serialize_unit(self) -> Result<(), Self::Error> {
+        Err(ser::Error::custom("key must be a string"))
+    }
+    fn serialize_bytes(self, _v: &[u8]) -> Result<(), Self::Error> {
+        Err(ser::Error::custom("key must be a string"))
+    }
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<(), Self::Error> {
+        Err(ser::Error::custom("key must be a string"))
+    }
 
     fn serialize_newtype_variant<T: ?Sized + Serialize>(
         self,

@@ -103,12 +103,6 @@ enum PackageBinField {
     Other,
 }
 
-fn deserialize_present_bin<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<PackageBinField>, D::Error> {
-    <PackageBinField as serde::Deserialize>::deserialize(deserializer).map(Some)
-}
-
 impl<'de> serde::Deserialize<'de> for PackageBinField {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Visitor;
@@ -157,10 +151,35 @@ impl<'de> serde::Deserialize<'de> for PackageBinField {
     }
 }
 
-#[derive(serde::Deserialize)]
 struct PackageJsonBin {
-    #[serde(default, deserialize_with = "deserialize_present_bin")]
     bin: Option<PackageBinField>,
+}
+
+impl<'de> serde::Deserialize<'de> for PackageJsonBin {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = PackageJsonBin;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a package.json object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut bin = None;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    if key == "bin" {
+                        bin = Some(map.next_value::<PackageBinField>()?);
+                    } else {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(PackageJsonBin { bin })
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
 }
 
 /// Build a reverse map from binary names to package names by reading each
@@ -176,18 +195,26 @@ pub fn build_bin_to_package_map(
     node_modules_roots: &[&Path],
     dep_names: &[String],
 ) -> FxHashMap<String, String> {
-    let existing_nm_dirs: Vec<(PathBuf, FxHashSet<std::ffi::OsString>)> = node_modules_roots
-        .iter()
-        .filter_map(|root| {
-            let nm_dir = root.join("node_modules");
-            let entries = std::fs::read_dir(&nm_dir).ok()?;
-            let names: FxHashSet<std::ffi::OsString> = entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.file_name())
-                .collect();
-            (!names.is_empty()).then_some((nm_dir, names))
-        })
-        .collect();
+    let existing_nm_dirs: Vec<(PathBuf, Option<FxHashSet<std::ffi::OsString>>)> =
+        node_modules_roots
+            .iter()
+            .filter_map(|root| {
+                let nm_dir = root.join("node_modules");
+                match std::fs::read_dir(&nm_dir) {
+                    Ok(entries) => {
+                        let names: FxHashSet<std::ffi::OsString> = entries
+                            .filter_map(Result::ok)
+                            .map(|entry| entry.file_name())
+                            .collect();
+                        (!names.is_empty()).then_some((nm_dir, Some(names)))
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                        Some((nm_dir, None))
+                    }
+                    Err(_) => None,
+                }
+            })
+            .collect();
     if existing_nm_dirs.is_empty() {
         return FxHashMap::default();
     }
@@ -202,7 +229,9 @@ pub fn build_bin_to_package_map(
         let bin = cache.entry(dep_name.as_str()).or_insert_with(|| {
             let top_segment = std::ffi::OsStr::new(dep_name.split('/').next().unwrap_or(dep_name));
             existing_nm_dirs.iter().find_map(|(nm_dir, entries)| {
-                if !entries.contains(top_segment) {
+                if let Some(names) = entries
+                    && !names.contains(top_segment)
+                {
                     return None;
                 }
                 let pkg_path = nm_dir.join(dep_name).join("package.json");
@@ -1186,5 +1215,43 @@ mod tests {
         let map =
             build_bin_to_package_map(&[root], &["pkg-a".into(), "pkg-b".into(), "pkg-a".into()]);
         assert_eq!(map.get("shared").map(String::as_str), Some("pkg-a"));
+    }
+
+    #[test]
+    fn build_bin_map_duplicate_bin_key_keeps_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        std::fs::write(
+            root.join("node_modules/pkg/package.json"),
+            r#"{"name": "pkg", "bin": {"first": "./a.js"}, "bin": {"second": "./b.js"}}"#,
+        )
+        .unwrap();
+
+        let map = build_bin_to_package_map(&[root], &["pkg".into()]);
+        assert!(!map.contains_key("first"));
+        assert_eq!(map.get("second").map(String::as_str), Some("pkg"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn build_bin_map_unreadable_node_modules_falls_back_to_direct_probe() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let nm = root.join("node_modules");
+        std::fs::create_dir_all(nm.join("pkg")).unwrap();
+        std::fs::write(
+            nm.join("pkg/package.json"),
+            r#"{"name": "pkg", "bin": {"exec-only": "./cli.js"}}"#,
+        )
+        .unwrap();
+
+        std::fs::set_permissions(&nm, std::fs::Permissions::from_mode(0o111)).unwrap();
+        let map = build_bin_to_package_map(&[root], &["pkg".into()]);
+        std::fs::set_permissions(&nm, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(map.get("exec-only").map(String::as_str), Some("pkg"));
     }
 }
