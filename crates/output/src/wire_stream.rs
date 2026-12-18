@@ -405,102 +405,109 @@ impl CheckSlice {
     }
 }
 
+macro_rules! for_each_check_family_key {
+    ($meta:expr, $results:expr, $on_slice:ident) => {{
+        let meta = $meta;
+        match meta.result_key {
+            "unused_files" => $on_slice!(meta, &$results.unused_files),
+            "unused_exports" => $on_slice!(meta, &$results.unused_exports),
+            "unused_types" => $on_slice!(meta, &$results.unused_types),
+            "private_type_leaks" => $on_slice!(meta, &$results.private_type_leaks),
+            "deprecated_exports_in_use" => {
+                $on_slice!(meta, &$results.deprecated_exports_in_use)
+            }
+            "unused_dependencies" => $on_slice!(meta, &$results.unused_dependencies),
+            "unused_dev_dependencies" => $on_slice!(meta, &$results.unused_dev_dependencies),
+            "unused_optional_dependencies" => {
+                $on_slice!(meta, &$results.unused_optional_dependencies)
+            }
+            "unused_enum_members" => $on_slice!(meta, &$results.unused_enum_members),
+            "unused_class_members" => $on_slice!(meta, &$results.unused_class_members),
+            "unused_protected_class_members" => {
+                $on_slice!(meta, &$results.unused_protected_class_members)
+            }
+            "namespace_escapes" => $on_slice!(meta, &$results.namespace_escapes),
+            "unused_namespace_members" => {
+                $on_slice!(meta, &$results.unused_namespace_members)
+            }
+            "unused_store_members" => $on_slice!(meta, &$results.unused_store_members),
+            "unprovided_injects" => $on_slice!(meta, &$results.unprovided_injects),
+            "unrendered_components" => $on_slice!(meta, &$results.unrendered_components),
+            "unused_component_props" => $on_slice!(meta, &$results.unused_component_props),
+            "absent_component_props" => $on_slice!(meta, &$results.absent_component_props),
+            "constant_parameters" => $on_slice!(meta, &$results.constant_parameters),
+            "unused_component_emits" => $on_slice!(meta, &$results.unused_component_emits),
+            "unused_component_inputs" => $on_slice!(meta, &$results.unused_component_inputs),
+            "unused_component_outputs" => {
+                $on_slice!(meta, &$results.unused_component_outputs)
+            }
+            "unused_svelte_events" => $on_slice!(meta, &$results.unused_svelte_events),
+            "unused_effect_layers" => $on_slice!(meta, &$results.unused_effect_layers),
+            "unused_tagged_errors" => $on_slice!(meta, &$results.unused_tagged_errors),
+            "unproduced_catch_tags" => $on_slice!(meta, &$results.unproduced_catch_tags),
+            "unused_server_actions" => $on_slice!(meta, &$results.unused_server_actions),
+            "unused_load_data_keys" => $on_slice!(meta, &$results.unused_load_data_keys),
+            "unresolved_imports" => $on_slice!(meta, &$results.unresolved_imports),
+            "unlisted_dependencies" => $on_slice!(meta, &$results.unlisted_dependencies),
+            "unlisted_binaries" => $on_slice!(meta, &$results.unlisted_binaries),
+            "duplicate_exports" => $on_slice!(meta, &$results.duplicate_exports),
+            "duplicate_export_aliases" => {
+                $on_slice!(meta, &$results.duplicate_export_aliases)
+            }
+            "type_only_dependencies" => $on_slice!(meta, &$results.type_only_dependencies),
+            "test_only_dependencies" => $on_slice!(meta, &$results.test_only_dependencies),
+            "dev_dependencies_in_production" => {
+                $on_slice!(meta, &$results.dev_dependencies_in_production)
+            }
+            "test_only_exports" => $on_slice!(meta, &$results.test_only_exports),
+            "low_signal_tests" => $on_slice!(meta, &$results.low_signal_tests),
+            "circular_dependencies" => $on_slice!(meta, &$results.circular_dependencies),
+            "re_export_cycles" => $on_slice!(meta, &$results.re_export_cycles),
+            "package_cycles" => $on_slice!(meta, &$results.package_cycles),
+            "boundary_violations" => $on_slice!(meta, &$results.boundary_violations),
+            "boundary_coverage_violations" => {
+                $on_slice!(meta, &$results.boundary_coverage_violations)
+            }
+            "boundary_call_violations" => {
+                $on_slice!(meta, &$results.boundary_call_violations)
+            }
+            "policy_violations" => $on_slice!(meta, &$results.policy_violations),
+            "stale_suppressions" => $on_slice!(meta, &$results.stale_suppressions),
+            "unused_catalog_entries" => $on_slice!(meta, &$results.unused_catalog_entries),
+            "empty_catalog_groups" => $on_slice!(meta, &$results.empty_catalog_groups),
+            "unresolved_catalog_references" => {
+                $on_slice!(meta, &$results.unresolved_catalog_references)
+            }
+            "unused_dependency_overrides" => {
+                $on_slice!(meta, &$results.unused_dependency_overrides)
+            }
+            "misconfigured_dependency_overrides" => {
+                $on_slice!(meta, &$results.misconfigured_dependency_overrides)
+            }
+            "invalid_client_exports" => $on_slice!(meta, &$results.invalid_client_exports),
+            "mixed_client_server_barrels" => {
+                $on_slice!(meta, &$results.mixed_client_server_barrels)
+            }
+            "misplaced_directives" => $on_slice!(meta, &$results.misplaced_directives),
+            "route_collisions" => $on_slice!(meta, &$results.route_collisions),
+            "dynamic_segment_name_conflicts" => {
+                $on_slice!(meta, &$results.dynamic_segment_name_conflicts)
+            }
+            "prop_drilling_chains" => $on_slice!(meta, &$results.prop_drilling_chains),
+            "thin_wrappers" => $on_slice!(meta, &$results.thin_wrappers),
+            "duplicate_prop_shapes" => $on_slice!(meta, &$results.duplicate_prop_shapes),
+            other => unreachable!("unhandled result finding key: {other}"),
+        }
+    }};
+}
+
 macro_rules! for_each_check_family {
     ($results:expr, $slice:expr, $on_slice:ident) => {{
         for meta in result_finding_metas() {
             if !$slice.includes(meta.result_key) {
                 continue;
             }
-            match meta.result_key {
-                "unused_files" => $on_slice!(meta, &$results.unused_files),
-                "unused_exports" => $on_slice!(meta, &$results.unused_exports),
-                "unused_types" => $on_slice!(meta, &$results.unused_types),
-                "private_type_leaks" => $on_slice!(meta, &$results.private_type_leaks),
-                "deprecated_exports_in_use" => {
-                    $on_slice!(meta, &$results.deprecated_exports_in_use)
-                }
-                "unused_dependencies" => $on_slice!(meta, &$results.unused_dependencies),
-                "unused_dev_dependencies" => $on_slice!(meta, &$results.unused_dev_dependencies),
-                "unused_optional_dependencies" => {
-                    $on_slice!(meta, &$results.unused_optional_dependencies)
-                }
-                "unused_enum_members" => $on_slice!(meta, &$results.unused_enum_members),
-                "unused_class_members" => $on_slice!(meta, &$results.unused_class_members),
-                "unused_protected_class_members" => {
-                    $on_slice!(meta, &$results.unused_protected_class_members)
-                }
-                "namespace_escapes" => $on_slice!(meta, &$results.namespace_escapes),
-                "unused_namespace_members" => {
-                    $on_slice!(meta, &$results.unused_namespace_members)
-                }
-                "unused_store_members" => $on_slice!(meta, &$results.unused_store_members),
-                "unprovided_injects" => $on_slice!(meta, &$results.unprovided_injects),
-                "unrendered_components" => $on_slice!(meta, &$results.unrendered_components),
-                "unused_component_props" => $on_slice!(meta, &$results.unused_component_props),
-                "absent_component_props" => $on_slice!(meta, &$results.absent_component_props),
-                "constant_parameters" => $on_slice!(meta, &$results.constant_parameters),
-                "unused_component_emits" => $on_slice!(meta, &$results.unused_component_emits),
-                "unused_component_inputs" => $on_slice!(meta, &$results.unused_component_inputs),
-                "unused_component_outputs" => {
-                    $on_slice!(meta, &$results.unused_component_outputs)
-                }
-                "unused_svelte_events" => $on_slice!(meta, &$results.unused_svelte_events),
-                "unused_effect_layers" => $on_slice!(meta, &$results.unused_effect_layers),
-                "unused_tagged_errors" => $on_slice!(meta, &$results.unused_tagged_errors),
-                "unproduced_catch_tags" => $on_slice!(meta, &$results.unproduced_catch_tags),
-                "unused_server_actions" => $on_slice!(meta, &$results.unused_server_actions),
-                "unused_load_data_keys" => $on_slice!(meta, &$results.unused_load_data_keys),
-                "unresolved_imports" => $on_slice!(meta, &$results.unresolved_imports),
-                "unlisted_dependencies" => $on_slice!(meta, &$results.unlisted_dependencies),
-                "unlisted_binaries" => $on_slice!(meta, &$results.unlisted_binaries),
-                "duplicate_exports" => $on_slice!(meta, &$results.duplicate_exports),
-                "duplicate_export_aliases" => {
-                    $on_slice!(meta, &$results.duplicate_export_aliases)
-                }
-                "type_only_dependencies" => $on_slice!(meta, &$results.type_only_dependencies),
-                "test_only_dependencies" => $on_slice!(meta, &$results.test_only_dependencies),
-                "dev_dependencies_in_production" => {
-                    $on_slice!(meta, &$results.dev_dependencies_in_production)
-                }
-                "test_only_exports" => $on_slice!(meta, &$results.test_only_exports),
-                "low_signal_tests" => $on_slice!(meta, &$results.low_signal_tests),
-                "circular_dependencies" => $on_slice!(meta, &$results.circular_dependencies),
-                "re_export_cycles" => $on_slice!(meta, &$results.re_export_cycles),
-                "package_cycles" => $on_slice!(meta, &$results.package_cycles),
-                "boundary_violations" => $on_slice!(meta, &$results.boundary_violations),
-                "boundary_coverage_violations" => {
-                    $on_slice!(meta, &$results.boundary_coverage_violations)
-                }
-                "boundary_call_violations" => {
-                    $on_slice!(meta, &$results.boundary_call_violations)
-                }
-                "policy_violations" => $on_slice!(meta, &$results.policy_violations),
-                "stale_suppressions" => $on_slice!(meta, &$results.stale_suppressions),
-                "unused_catalog_entries" => $on_slice!(meta, &$results.unused_catalog_entries),
-                "empty_catalog_groups" => $on_slice!(meta, &$results.empty_catalog_groups),
-                "unresolved_catalog_references" => {
-                    $on_slice!(meta, &$results.unresolved_catalog_references)
-                }
-                "unused_dependency_overrides" => {
-                    $on_slice!(meta, &$results.unused_dependency_overrides)
-                }
-                "misconfigured_dependency_overrides" => {
-                    $on_slice!(meta, &$results.misconfigured_dependency_overrides)
-                }
-                "invalid_client_exports" => $on_slice!(meta, &$results.invalid_client_exports),
-                "mixed_client_server_barrels" => {
-                    $on_slice!(meta, &$results.mixed_client_server_barrels)
-                }
-                "misplaced_directives" => $on_slice!(meta, &$results.misplaced_directives),
-                "route_collisions" => $on_slice!(meta, &$results.route_collisions),
-                "dynamic_segment_name_conflicts" => {
-                    $on_slice!(meta, &$results.dynamic_segment_name_conflicts)
-                }
-                "prop_drilling_chains" => $on_slice!(meta, &$results.prop_drilling_chains),
-                "thin_wrappers" => $on_slice!(meta, &$results.thin_wrappers),
-                "duplicate_prop_shapes" => $on_slice!(meta, &$results.duplicate_prop_shapes),
-                other => unreachable!("unhandled result finding key: {other}"),
-            }
+            for_each_check_family_key!(meta, $results, $on_slice);
         }
     }};
 }
@@ -700,6 +707,43 @@ fn write_check_findings<W: Write>(
                 )?;
             }
         }};
+    }
+    if arr.depth.is_none()
+        && lean_shared.is_none()
+        && slice.includes("unused_files")
+        && !results.unused_files.is_empty()
+    {
+        for meta in result_finding_metas() {
+            if !slice.includes(meta.result_key) {
+                continue;
+            }
+            if meta.result_key == "unused_files" {
+                for (idx, item) in results.unused_files.iter().enumerate() {
+                    if let Some(comment) = harmonized.get(&("unused_files", idx)) {
+                        emit_projected_item(
+                            arr,
+                            kind,
+                            "unused_files",
+                            meta.code,
+                            item,
+                            prefix,
+                            Some(comment.as_str()),
+                            false,
+                            None,
+                            &mut counts,
+                        )?;
+                    } else {
+                        let (writer, scratch) = arr.before_compact_item()?;
+                        crate::wire_capture::write_compact_unused_file_row(
+                            writer, scratch, kind, item, prefix,
+                        )?;
+                    }
+                }
+                continue;
+            }
+            for_each_check_family_key!(meta, results, emit_slice);
+        }
+        return Ok(());
     }
     for_each_check_family!(results, slice, emit_slice);
     Ok(())

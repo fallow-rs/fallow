@@ -2,9 +2,23 @@
 //! output forward slashes, regardless of platform. This ensures consistent
 //! JSON/SARIF output on Windows.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use serde::Serializer;
+
+fn normalized_path_str(path: &Path) -> Cow<'_, str> {
+    if let Some(s) = path.to_str()
+        && !s.contains('\\')
+    {
+        return Cow::Borrowed(s);
+    }
+    let lossy = path.to_string_lossy();
+    if !lossy.contains('\\') {
+        return lossy;
+    }
+    Cow::Owned(lossy.replace('\\', "/"))
+}
 
 /// Serialize a `Path` with forward slashes for cross-platform consistency.
 ///
@@ -12,7 +26,7 @@ use serde::Serializer;
 ///
 /// Returns any serializer error produced while writing the normalized path string.
 pub fn serialize<S: Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error> {
-    s.serialize_str(&path.to_string_lossy().replace('\\', "/"))
+    s.serialize_str(&normalized_path_str(path))
 }
 
 /// Serialize an `Option<PathBuf>` with forward slashes for cross-platform consistency.
@@ -22,7 +36,7 @@ pub fn serialize<S: Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error> {
 /// Returns any serializer error produced while writing the normalized optional path.
 pub fn serialize_option<S: Serializer>(path: &Option<PathBuf>, s: S) -> Result<S::Ok, S::Error> {
     match path {
-        Some(path) => s.serialize_some(&path.to_string_lossy().replace('\\', "/")),
+        Some(path) => s.serialize_some(normalized_path_str(path).as_ref()),
         None => s.serialize_none(),
     }
 }
@@ -36,7 +50,7 @@ pub fn serialize_vec<S: Serializer>(paths: &[PathBuf], s: S) -> Result<S::Ok, S:
     use serde::ser::SerializeSeq;
     let mut seq = s.serialize_seq(Some(paths.len()))?;
     for p in paths {
-        seq.serialize_element(&p.to_string_lossy().replace('\\', "/"))?;
+        seq.serialize_element(normalized_path_str(p).as_ref())?;
     }
     seq.end()
 }
