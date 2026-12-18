@@ -90,6 +90,21 @@ impl Target {
         self
     }
 
+    /// Whether this target is an audit review brief or walkthrough view, which
+    /// runs every sub-analysis and rejects analysis selectors and weakening gates.
+    pub fn is_audit_brief(self) -> bool {
+        matches!(
+            self,
+            Self::Scope(scope::Options {
+                report: scope::Report::AuditBrief | scope::Report::AuditWalkthrough,
+                ..
+            }) | Self::WithoutReader(scope::Options {
+                report: scope::Report::AuditBrief | scope::Report::AuditWalkthrough,
+                ..
+            })
+        )
+    }
+
     /// Classify a canonical option before making any edits to the invocation.
     pub fn classify(self, option: &str, growth_gate: bool) -> Option<Migration> {
         use Migration::{Manual, QuietTrace, SplitGate};
@@ -242,6 +257,8 @@ pub fn canonical(name: &str) -> &str {
         "--annotations-path-prefix" => "--report-path-prefix",
         "-w" => "--workspace",
         "--fail-on-issues" => "--fail-on-findings",
+        "--only" => "--only-analyses",
+        "--skip" => "--skip-analyses",
         _ => name,
     }
 }

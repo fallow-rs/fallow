@@ -241,6 +241,7 @@ pub(super) fn add(
         changed |= file.rewrite(plan, health_gates, &shared, &pipeline)?;
     }
     plan.notes.extend(job_notes);
+    super::baseline_files::note_unconverted(plan, handled.iter(), &candidates);
     for (path, line, suggestion) in other_files(
         &root,
         candidates,
@@ -255,10 +256,7 @@ pub(super) fn add(
         ));
     }
     if changed {
-        plan.notes.push(
-            "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
-                .into(),
-        );
+        plan.notes.push(super::baseline_files::version_note(plan));
     }
     Ok(())
 }

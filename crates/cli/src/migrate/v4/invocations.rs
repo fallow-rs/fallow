@@ -203,23 +203,80 @@ pub struct Rewrite {
 
 #[derive(Clone, Copy)]
 struct Token<'a> {
+    /// The range of the word with its quotes.
     start: usize,
     end: usize,
+    /// The word, without the quotes that [`unquote_names`] removed.
     text: &'a str,
+    /// The length of one removed quote: 0 or 1.
+    quote: usize,
+}
+
+impl Token<'_> {
+    /// Replace the word and keep its quotes. A replacement of several words
+    /// takes the place of the quotes too.
+    fn replace(&self, new: String) -> Change {
+        let words = new.contains(' ') && !self.text.contains(' ');
+        let quote = if words { 0 } else { self.quote };
+        (self.start + quote, self.end - quote, new)
+    }
+
+    /// Remove the word and the space before it.
+    fn remove(&self, line: &str) -> Change {
+        (line[..self.start].trim_end().len(), self.end, String::new())
+    }
+
+    /// The word without one enclosing pair of quotes.
+    fn unquoted(&self) -> Option<&str> {
+        let quote = self
+            .text
+            .chars()
+            .next()
+            .filter(|ch| matches!(ch, '\'' | '"'))?;
+        let inner = self.text.strip_prefix(quote)?.strip_suffix(quote)?;
+        (!inner.contains(quote)).then_some(inner)
+    }
+}
+
+/// The open quote and the escape of a scan through a command line.
+#[derive(Default)]
+struct Quoting {
+    quote: Option<u8>,
+    escaped: bool,
+}
+
+impl Quoting {
+    /// Whether the byte has no shell meaning of its own: a quote, a backslash,
+    /// or text that one of them covers.
+    fn covers(&mut self, byte: u8) -> bool {
+        // A backslash at the end of a line does not join the next command.
+        if std::mem::take(&mut self.escaped) && !matches!(byte, b'\n' | b'\r') {
+            return true;
+        }
+        if byte == b'\\' && self.quote != Some(b'\'') {
+            self.escaped = true;
+            return true;
+        }
+        if let Some(open) = self.quote {
+            self.quote = (byte != open).then_some(open);
+            return true;
+        }
+        self.quote = matches!(byte, b'\'' | b'"').then_some(byte);
+        self.quote.is_some()
+    }
 }
 
 /// Split a command line into commands at `&&`, `||`, `;` and `|`, and each
 /// command into words. A quoted part stays inside its word, so a flag name in
-/// a quoted argument is not a flag. A `#` at the start of a word ends the
-/// line: the rest is a comment.
+/// a longer quoted argument is not a flag. A redirection starts a new word. A
+/// `#` at the start of a word ends the line: the rest is a comment.
 fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
     let mut out = vec![Vec::new()];
-    let (mut quote, mut start) = (None, None::<usize>);
+    let mut start = None::<usize>;
+    let mut quoting = Quoting::default();
     for (index, &byte) in line.as_bytes().iter().enumerate() {
-        if let Some(open) = quote {
-            if byte == open {
-                quote = None;
-            }
+        if quoting.covers(byte) {
+            start.get_or_insert(index);
             continue;
         }
         if byte == b'#' && start.is_none() {
@@ -236,8 +293,12 @@ fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
             }
             continue;
         }
-        if matches!(byte, b'\'' | b'"') {
-            quote = Some(byte);
+        // `health>out.json` is a value and a redirection. `2>` is one word.
+        if matches!(byte, b'<' | b'>')
+            && let Some(from) = start.filter(|&from| is_value(&line[from..index]))
+        {
+            push_token(&mut out, line, from, index);
+            start = None;
         }
         start.get_or_insert(index);
     }
@@ -245,7 +306,90 @@ fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
         push_token(&mut out, line, from, line.len());
     }
     out.retain(|command| !command.is_empty());
+    for command in &mut out {
+        unquote_names(command);
+    }
     out
+}
+
+/// Whether the text before a `<` or `>` is a word of its own, and not a file
+/// descriptor, the first half of `>>` or a part of a `<dir>` placeholder.
+fn is_value(text: &str) -> bool {
+    !text.contains('<')
+        && !text.ends_with('=')
+        && !text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'>')
+}
+
+/// The shell removes the quotes of `"--only"` and `"fallow"`. Remove them
+/// from options, the launcher and the command path. A quoted value keeps its
+/// quotes, so an edit of the value keeps them too. A quoted path to Fallow is
+/// also a value in the arguments of another program and in a list of paths.
+fn unquote_names(tokens: &mut [Token<'_>]) {
+    for token in tokens.iter_mut() {
+        if token.unquoted().is_some_and(|text| text.starts_with('-')) {
+            unquote(token);
+        }
+    }
+    let Some(launcher) = tokens
+        .iter()
+        .position(|token| is_fallow(token.unquoted().unwrap_or(token.text)))
+    else {
+        return;
+    };
+    let alone = tokens[launcher + 1..]
+        .iter()
+        .all(|token| token.text == "\\");
+    if alone || !command_position(&tokens[..launcher]) {
+        return;
+    }
+    unquote(&mut tokens[launcher]);
+    let mut from = launcher + 1;
+    // `config baselines prune` is the longest command path.
+    for _ in 0..3 {
+        let Some(index) = first_word(&tokens[from..]) else {
+            return;
+        };
+        unquote(&mut tokens[from + index]);
+        from += index + 1;
+    }
+}
+
+fn unquote(token: &mut Token<'_>) {
+    let text = token.text;
+    if token.unquoted().is_some() {
+        token.text = &text[1..text.len() - 1];
+        token.quote = 1;
+    }
+}
+
+/// Text that the shell or the workflow changes before Fallow starts: a
+/// variable, a command substitution, a `%NAME%` variable of Windows, or an
+/// escaped space, which is a path separator in a Windows command.
+fn expands(text: &str) -> bool {
+    text.contains(['$', '`']) || escaped_space(text) || windows_variable(text)
+}
+
+fn escaped_space(text: &str) -> bool {
+    text.as_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'\\' && pair[1].is_ascii_whitespace())
+}
+
+fn windows_variable(text: &str) -> bool {
+    let mut parts = text.split('%').skip(1).peekable();
+    while let Some(name) = parts.next() {
+        if parts.peek().is_some()
+            && name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn push_token<'a>(out: &mut [Vec<Token<'a>>], line: &'a str, start: usize, end: usize) {
@@ -254,6 +398,7 @@ fn push_token<'a>(out: &mut [Vec<Token<'a>>], line: &'a str, start: usize, end: 
             start,
             end,
             text: &line[start..end],
+            quote: 0,
         });
     }
 }
@@ -313,10 +458,17 @@ fn architecture_accepts(option: &str) -> bool {
 }
 
 /// Whether a token starts Fallow: `fallow`, a path that ends in `/fallow`,
-/// or a package spec such as `fallow@3` or `@fallow-rs/fallow@3`.
+/// or a package spec such as `fallow@3` or `@fallow-rs/fallow@3`. On Windows
+/// the path can have backslashes and the name an extension.
 fn is_fallow(token: &str) -> bool {
-    let name = token.rsplit('/').next().unwrap_or(token);
-    name == "fallow" || name.starts_with("fallow@")
+    let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
+    let stem = name.rsplit_once('.').map_or(name, |(stem, extension)| {
+        let known = ["exe", "cmd", "ps1"]
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known));
+        if known { stem } else { name }
+    });
+    stem == "fallow" || name.starts_with("fallow@")
 }
 
 const SUBCOMMANDS: &[&str] = &[
@@ -517,9 +669,9 @@ fn migrate_agent_harness(tokens: &[Token<'_>], changes: &mut Vec<Change>) -> Res
     while let Some(token) = args.next() {
         let (end, value) = if token.text == "--harness" {
             let Some(next) = args.next() else { break };
-            (next.end, next.text)
+            (next.end - next.quote, next.text)
         } else if let Some(value) = token.text.strip_prefix("--harness=") {
-            (token.end, value)
+            (token.end - token.quote, value)
         } else {
             continue;
         };
@@ -684,12 +836,19 @@ pub(super) fn expand_wrapper_selection(list: &str, extra: &str) -> bool {
         .is_some_and(|selection| selection.architecture_change().is_some())
 }
 
+pub(super) struct WrapperArgsResult {
+    pub value: String,
+    pub notices: Vec<String>,
+    pub skips_readers: bool,
+    pub audit_brief: bool,
+}
+
 /// The CI wrappers select JSON and own the command name. Only edit arguments.
 pub(super) fn wrapper_args(
     command: &str,
     selection: &str,
     args: &str,
-) -> Result<(String, Vec<String>, bool), String> {
+) -> Result<WrapperArgsResult, String> {
     let prefix = format!("{command} {selection} --format json");
     let line = format!("{prefix} {args}");
     let parts = commands(&line);
@@ -698,27 +857,71 @@ pub(super) fn wrapper_args(
     };
     let tokens = options_part(words);
     let mut changes = summary_changes(&line, tokens);
-    let mut notices = unread_args::check(&line, tokens, &mut changes)?;
-    if command.is_empty() || command == "audit" {
+    let expand_notice = if command.is_empty() || command == "audit" {
         let (inputs, extra) =
             tokens.split_at(tokens.partition_point(|token| token.start < prefix.len()));
         let expand =
             command.is_empty() && expands_architecture(tokens) && !expands_architecture(inputs);
         changes.extend(analysis_option_changes(extra, expand));
-        if expand {
-            notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
+        if command == "audit" {
+            changes.extend(dupes_baseline_changes(extra));
         }
+        expand
+    } else {
+        false
+    };
+    let mut notices = unread_args::check_from(&line, tokens, prefix.len(), &mut changes)?;
+    if expand_notice {
+        notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
     }
-    let skips_readers = matches!(
-        unread_args::target(tokens),
-        Some(super::unread::Target::WithoutReader(_))
-    );
+    let target = unread_args::target(tokens);
+    let skips_readers = matches!(target, Some(super::unread::Target::WithoutReader(_)));
+    let audit_brief = target.is_some_and(super::unread::Target::is_audit_brief);
     let text = apply_command_changes(&line, changes).unwrap_or(line);
-    Ok((
-        text[prefix.len()..].trim_start().to_owned(),
+    Ok(WrapperArgsResult {
+        value: text[prefix.len()..].trim_start().to_owned(),
         notices,
         skips_readers,
-    ))
+        audit_brief,
+    })
+}
+
+fn dupes_baseline_changes(tokens: &[Token<'_>]) -> Vec<Change> {
+    tokens
+        .iter()
+        .filter_map(|token| {
+            let (flag, rest) = token
+                .text
+                .split_at(token.text.find('=').unwrap_or(token.text.len()));
+            (flag == "--dupes-baseline")
+                .then(|| token.replace(format!("--duplication-baseline{rest}")))
+        })
+        .collect()
+}
+
+/// The words in which `--dupes-baseline` belongs to `audit`, `review`,
+/// `baselines prune` or `config baselines prune`.
+fn dupes_baseline_args<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
+    dupes_baseline_subcommand_end(tokens).map_or(&[], |index| &tokens[index + 1..])
+}
+
+fn dupes_baseline_subcommand_end(tokens: &[Token<'_>]) -> Option<usize> {
+    let index = first_subcommand(tokens)?;
+    let tail = &tokens[index + 1..];
+    match tokens[index].text {
+        "audit" | "review" => Some(index),
+        "baselines" => first_word(tail)
+            .filter(|&pos| tail[pos].text == "prune")
+            .map(|pos| index + 1 + pos),
+        "config" => {
+            let baselines = first_word(tail).filter(|&pos| tail[pos].text == "baselines")?;
+            let after_baselines = &tail[baselines + 1..];
+            first_word(after_baselines)
+                .filter(|&pos| after_baselines[pos].text == "prune")
+                .map(|pos| index + 1 + baselines + 1 + pos)
+        }
+        _ => None,
+    }
 }
 
 fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change> {
@@ -729,6 +932,7 @@ fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change
     let drop_issues =
         audit && (preserve || policy.is_some() || tokens.iter().any(|token| token.text == "--ci"));
     let mut changes = summary_changes(line, tokens);
+    changes.extend(dupes_baseline_changes(dupes_baseline_args(tokens)));
     for token in tokens {
         let (flag, rest) = token
             .text
@@ -742,15 +946,11 @@ fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change
             "--no-fail-on-warnings" if audit => "--no-fail-on-findings",
             _ => continue,
         };
-        if replacement.is_empty() {
-            changes.push((
-                line[..token.start].trim_end().len(),
-                token.end,
-                String::new(),
-            ));
+        changes.push(if replacement.is_empty() {
+            token.remove(line)
         } else {
-            changes.push((token.start, token.end, format!("{replacement}{rest}")));
-        }
+            token.replace(format!("{replacement}{rest}"))
+        });
     }
     changes
 }
@@ -818,7 +1018,7 @@ fn renamed_names(line: &str, tokens: &[Token<'_>], preserve: bool) -> Result<Vec
         && let Some(new) = row.child(tail[pos].text)
         && new != tail[pos].text
     {
-        changes.push((tail[pos].start, tail[pos].end, new.to_owned()));
+        changes.push(tail[pos].replace(new.to_owned()));
     }
     let view = views[0];
     if view.kind == paths::Kind::FlagToPath {
@@ -831,7 +1031,13 @@ fn renamed_names(line: &str, tokens: &[Token<'_>], preserve: bool) -> Result<Vec
     } else {
         view.new
     };
-    changes.push((token.start, token.end, target.to_owned()));
+    // The old command can already have an option that the new path contains.
+    let target = target
+        .split(' ')
+        .filter(|word| !word.starts_with('-') || !tokens.iter().any(|token| token.text == *word))
+        .collect::<Vec<_>>()
+        .join(" ");
+    changes.push(token.replace(target));
     Ok(changes)
 }
 
@@ -859,8 +1065,18 @@ fn first_word(tokens: &[Token<'_>]) -> Option<usize> {
 fn takes_value(word: &str) -> bool {
     use clap::CommandFactory as _;
     static OPTIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    // These v3 options take a value even when the current CLI rejects them.
-    if matches!(word, "--only" | "--skip" | "--for") {
+    // These options take a value on one or both CLI versions even when not top-level.
+    if matches!(
+        word,
+        "--only"
+            | "--skip"
+            | "--for"
+            | "--mutation-report"
+            | "--dupes-baseline"
+            | "--duplication-baseline"
+            | "--health-baseline"
+            | "--dead-code-baseline"
+    ) {
         return true;
     }
     if !word.starts_with('-') || word.contains('=') {
@@ -968,11 +1184,7 @@ fn selection_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, St
         let list = rule_list(command, &flag_names)
             .map_err(|reason| format!("`{}`: {reason}", invocation_text(line, tokens)))?;
         let first = flags[0];
-        changes.push((
-            first.start,
-            first.end,
-            format!("--only-rules {}", list.names),
-        ));
+        changes.push(first.replace(format!("--only-rules {}", list.names)));
         for token in &flags[1..] {
             let start = line[..token.start].trim_end().len();
             changes.push((start, token.end, String::new()));
@@ -994,7 +1206,7 @@ fn selection_changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, St
         list.command
     };
     if target.name() != name.text {
-        changes.push((name.start, name.end, target.name().to_owned()));
+        changes.push(name.replace(target.name().to_owned()));
     }
     Ok(changes)
 }
@@ -1019,7 +1231,7 @@ fn analysis_option_changes(tokens: &[Token<'_>], bare: bool) -> Vec<Change> {
             (token, value)
         } else {
             if new != flag {
-                changes.push((token.start, token.end, new.to_owned()));
+                changes.push(token.replace(new.to_owned()));
             }
             let Some(value) = tokens.get(index + 1) else {
                 continue;
@@ -1039,7 +1251,7 @@ fn analysis_option_changes(tokens: &[Token<'_>], bare: bool) -> Vec<Change> {
             value
         };
         if replacement != target.text {
-            changes.push((target.start, target.end, replacement));
+            changes.push(target.replace(replacement));
         }
     }
     changes
@@ -1113,6 +1325,7 @@ fn check_invocation(
     args: &[Token<'_>],
     edits: &mut Result<Vec<Change>, String>,
     variable: bool,
+    expanded: bool,
 ) -> Result<Vec<String>, String> {
     let mut removals = Vec::new();
     if let Ok(changes) = edits {
@@ -1123,7 +1336,10 @@ fn check_invocation(
             .map_err(|reason| format!("`{invocation}` {reason}"))?;
     }
     let renames = edits.as_ref().map_or(true, |found| !found.is_empty());
-    if variable && (selects(args) || renames || unread_args::dynamic_mode(args)) {
+    let edited = edits.as_ref().is_ok_and(|found| !found.is_empty());
+    if (variable && (selects(args) || renames || unread_args::dynamic_mode(args)))
+        || (expanded && edited)
+    {
         return Err(variable_notice(invocation, args));
     }
     Ok(removals)
@@ -1178,6 +1394,8 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
         let args = &tokens[launcher + 1..];
         let variable = tokens.iter().any(|token| token.text.contains('$'));
         let starts_command = command_position(&tokens[..launcher]);
+        // Prose and comments that name Fallow have backticks too.
+        let expanded = starts_command && tokens.iter().any(|token| expands(token.text));
         if starts_command {
             audit_notices(options_part(args), preserve, &mut notices);
         }
@@ -1188,13 +1406,14 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             continue;
         }
         let mut edits = invocation_changes(line, args, preserve);
-        let removals = match check_invocation(line, invocation, args, &mut edits, variable) {
-            Ok(notes) => notes,
-            Err(note) => {
-                skipped.push(note);
-                continue;
-            }
-        };
+        let removals =
+            match check_invocation(line, invocation, args, &mut edits, variable, expanded) {
+                Ok(notes) => notes,
+                Err(note) => {
+                    skipped.push(note);
+                    continue;
+                }
+            };
         match edits {
             Ok(found) if found.is_empty() && !starts_command => {}
             Ok(_) if !starts_command => skipped.push(format!(
@@ -1213,7 +1432,7 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             Err(reason) => skipped.push(reason),
         }
         if include_health_gates && starts_command {
-            apply_health_gate_migration(args, variable, preserve, &mut changes, &mut skipped);
+            apply_health_gate_migration(args, expanded, preserve, &mut changes, &mut skipped);
         }
     }
     Rewrite {
@@ -1238,8 +1457,12 @@ fn apply_command_changes(line: &str, mut changes: Vec<Change>) -> Option<String>
 fn variable_notice(invocation: &str, args: &[Token<'_>]) -> String {
     if matches!(summary_action(options_part(args)), SummaryAction::Remove) {
         format!("`{invocation}` uses a variable. {SUMMARY_NOTE}")
-    } else {
+    } else if invocation.contains('$') {
         format!("`{invocation}` uses a shell or workflow variable. Check its flags by hand")
+    } else {
+        format!(
+            "`{invocation}` uses a command substitution, a `%NAME%` variable or an escaped space. Check its flags by hand"
+        )
     }
 }
 

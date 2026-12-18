@@ -126,11 +126,19 @@ mod tests {
             "fallow --only-analyses dead-code --only-analyses architecture",
             "fallow audit --skip-analyses dead-code,architecture",
             "fallow --skip-analyses dead-code,architecture --type-aware",
-            "fallow audit --brief --only-analyses duplication --type-aware-require complete",
+            "fallow audit --brief --type-aware-require complete",
         ] {
             let result = rewrite_command(line);
             assert!(result.text.is_none() && result.notices.is_empty(), "{line}");
         }
+        let brief_selector = rewrite_command(
+            "fallow audit --brief --only-analyses duplication --type-aware-require complete",
+        );
+        assert_eq!(
+            brief_selector.text.as_deref(),
+            Some("fallow audit --brief --type-aware-require complete")
+        );
+        assert_eq!(brief_selector.notices.len(), 1);
         let dynamic = rewrite_command("fallow --only-analyses $LIST --type-aware");
         assert!(dynamic.text.is_none() && !dynamic.skipped.is_empty());
     }

@@ -12,7 +12,7 @@ Audits changed files for dead code, complexity, duplication, and styling. Return
 | `--production-dupes` | `bool` | `false` | Run duplication analysis in production mode for this audit |
 | `--dead-code-baseline` | `string` | - | Compare dead-code findings against a saved baseline (created by `fallow dead-code --save-baseline`). Dead-code findings in the baseline do not count toward the verdict. |
 | `--health-baseline` | `string` | - | Compare health findings against a saved baseline (created by `fallow health --save-baseline`). Health findings in the baseline do not count toward the verdict. |
-| `--dupes-baseline` | `string` | - | Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`). Clone groups in the baseline do not count toward the verdict. |
+| `--dupes-baseline` | `string` | - | Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`). `--duplication-baseline` is the version 4 name. Clone groups in the baseline do not count toward the verdict. |
 | `--max-crap` | `string` | - | Maximum CRAP score threshold (overrides the config file; default: 30.0). Functions at or above this score fail the audit; pair with `--coverage` for measured scores |
 | `--coverage` | `string` | - | Path to Istanbul (`coverage-final.json`) or raw V8 coverage (`NODE_V8_COVERAGE` directory or single JSON file) for measured CRAP scores. Also configurable via `FALLOW_COVERAGE` or `health.coverage`. A relative path resolves against `--root`. |
 | `--coverage-root` | `string` | - | Absolute path prefix to strip from coverage file paths before matching. Use this if coverage was generated under a different checkout root in CI or Docker; also configurable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot` |

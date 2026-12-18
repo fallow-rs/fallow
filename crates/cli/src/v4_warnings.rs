@@ -93,6 +93,18 @@ fn warn_combined_options(root: &Command, matches: &ArgMatches) {
             continue;
         };
         if matches.value_source(arg.get_id().as_str()) == Some(ValueSource::CommandLine) {
+            if long == "dupes-baseline" {
+                eprintln!(
+                    "warning: --dupes-baseline on bare fallow is deprecated. Version 4 removes it. Set baselines.duplication in the config for combined runs, or use fallow duplication --baseline."
+                );
+                continue;
+            }
+            if long == "health-baseline" {
+                eprintln!(
+                    "warning: --health-baseline on bare fallow is deprecated. Version 4 removes it. Set baselines.health in the config for combined runs, or use fallow health --baseline."
+                );
+                continue;
+            }
             let option = long
                 .strip_prefix("dupes-")
                 .or_else(|| long.strip_prefix("health-"))
@@ -218,18 +230,21 @@ pub(super) fn warn_unread(root: &Command, matches: &ArgMatches, bridged: bool, q
     let Some((name, sub)) = matches.subcommand() else {
         return;
     };
-    let mut path = name.to_owned();
-    let mut leaf = sub;
-    while let Some((child, next)) = leaf.subcommand() {
-        path.push(' ');
-        path.push_str(child);
-        leaf = next;
-    }
+    let (path, leaf) = command_path(name, sub);
+    let review_alias = name == "audit"
+        && super::args_invoked_review_alias(
+            std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
+        );
     let has = |flag: &str| {
+        if flag == "--brief" && review_alias {
+            return true;
+        }
         let id = flag.trim_start_matches("--").replace('-', "_");
-        sub.try_contains_id(&id).unwrap_or(false)
-            && sub.value_source(&id) == Some(ValueSource::CommandLine)
+        on_command_line(sub, &id)
     };
+    if !quiet {
+        warn_dupes_baseline(&path, leaf);
+    }
     let Some(target) = Target::from_command(&path, has).or_else(|| Target::from_command(name, has))
     else {
         return;
@@ -253,30 +268,84 @@ pub(super) fn warn_unread(root: &Command, matches: &ArgMatches, bridged: bool, q
             }
             other => other,
         };
-        match migration {
-            Some(Migration::Remove) => {
-                eprintln!(
-                    "warning: {option} has no effect on fallow {command}. Version 4 rejects it."
-                );
-            }
-            Some(Migration::Applied) => {
-                eprintln!(
-                    "warning: {option} has no effect on fallow {command}. Version 4 applies it. Remove the option to keep this result after the upgrade."
-                );
-            }
-            Some(Migration::QuietTrace) => {
-                eprintln!(
-                    "warning: Version 4 rejects {option} on fallow {command}. Use --quiet with --format human or --format json."
-                );
-            }
-            Some(Migration::SplitGate) => {
-                eprintln!("warning: Version 4 rejects {option} on fallow {command}.");
-            }
-            _ => {}
-        }
+        emit_unread_warning(migration, option, &command);
     }
-    if !quiet && target == Target::ImpactClosure && growth_gate {
+    if quiet {
+        return;
+    }
+    if name == "audit"
+        && let Some(audit) = root.find_subcommand(name)
+    {
+        warn_audit_options(audit, sub, target, &command);
+    }
+    if target == Target::ImpactClosure && growth_gate {
         eprintln!("Run the baseline growth gate in a separate `fallow dead-code` command.");
+    }
+}
+
+/// The full command path and the matches of its last subcommand.
+fn command_path<'a>(name: &str, sub: &'a ArgMatches) -> (String, &'a ArgMatches) {
+    let mut path = name.to_owned();
+    let mut leaf = sub;
+    while let Some((child, next)) = leaf.subcommand() {
+        path.push(' ');
+        path.push_str(child);
+        leaf = next;
+    }
+    (path, leaf)
+}
+
+fn on_command_line(matches: &ArgMatches, id: &str) -> bool {
+    matches.try_contains_id(id).unwrap_or(false)
+        && matches.value_source(id) == Some(ValueSource::CommandLine)
+}
+
+fn warn_dupes_baseline(path: &str, leaf: &ArgMatches) {
+    if matches!(path, "audit" | "baselines prune")
+        && on_command_line(leaf, "dupes_baseline")
+        && supplied("--dupes-baseline")
+    {
+        eprintln!("warning: --dupes-baseline is deprecated. Use --duplication-baseline.");
+    }
+}
+
+/// Warn for the options of `fallow audit` that the selected report ignores.
+fn warn_audit_options(audit: &Command, matches: &ArgMatches, target: Target, command: &str) {
+    for arg in audit.get_arguments().filter(|arg| !arg.is_global_set()) {
+        if !on_command_line(matches, arg.get_id().as_str()) {
+            continue;
+        }
+        let Some(long) = arg.get_long() else { continue };
+        let option = format!("--{long}");
+        let migration = target.classify(canonical(&option), false);
+        let option = match option.as_str() {
+            "--only" if supplied("--only-analyses") => "--only-analyses",
+            "--skip" if supplied("--skip-analyses") => "--skip-analyses",
+            other => other,
+        };
+        emit_unread_warning(migration, option, command);
+    }
+}
+
+fn emit_unread_warning(migration: Option<Migration>, option: &str, command: &str) {
+    match migration {
+        Some(Migration::Remove) => {
+            eprintln!("warning: {option} has no effect on fallow {command}. Version 4 rejects it.");
+        }
+        Some(Migration::Applied) => {
+            eprintln!(
+                "warning: {option} has no effect on fallow {command}. Version 4 applies it. Remove the option to keep this result after the upgrade."
+            );
+        }
+        Some(Migration::QuietTrace) => {
+            eprintln!(
+                "warning: Version 4 rejects {option} on fallow {command}. Use --quiet with --format human or --format json."
+            );
+        }
+        Some(Migration::SplitGate) => {
+            eprintln!("warning: Version 4 rejects {option} on fallow {command}.");
+        }
+        _ => {}
     }
 }
 
