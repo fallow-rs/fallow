@@ -142,6 +142,11 @@ impl CanonicalDirCache {
         }
     }
 
+    /// Drop all cached directory entries.
+    pub fn clear(&self) {
+        self.start_epoch();
+    }
+
     /// Drop the entries, and refuse the entry of each lookup that already
     /// started.
     fn start_epoch(&self) {
@@ -188,15 +193,24 @@ impl CanonicalDirCache {
         if !cfg!(target_os = "linux") {
             return dunce::canonicalize(path);
         }
-        if let Some(cached) = self.cached(self.epoch.load(Ordering::SeqCst), path) {
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        if let Some(cached) = self.cached(epoch, path) {
             return cached;
         }
         let meta = std::fs::symlink_metadata(path)?;
+        #[cfg(all(test, target_os = "linux"))]
+        tests::run_after_lstat();
+        if meta.is_dir() {
+            return self.canonicalize_plain_dir(epoch, path);
+        }
         self.canonicalize_with_meta(path, &meta)
     }
 
     /// Canonicalize `path` when the caller has already fetched its
     /// `symlink_metadata`.
+    ///
+    /// The metadata can be older than the current epoch, so it never decides a
+    /// cache entry. A directory is read again before the cache stores it.
     ///
     /// # Errors
     ///
@@ -211,7 +225,7 @@ impl CanonicalDirCache {
             return dunce::canonicalize(path);
         }
         if meta.is_dir() {
-            return self.canonicalize_plain_dir(path);
+            return self.canonicalize_dir(path);
         }
         let Some((parent, name)) = split_normal(path) else {
             return dunce::canonicalize(path);
@@ -236,9 +250,7 @@ impl CanonicalDirCache {
         if let Some((parent, name)) = split_normal(dir) {
             match std::fs::symlink_metadata(dir) {
                 Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {
-                    let canonical = self.canonicalize_dir(parent)?.join(name);
-                    self.store(epoch, dir, Some(canonical.clone()));
-                    return Ok(canonical);
+                    return self.store_child_dir(epoch, dir, parent, name);
                 }
                 Err(error)
                     if matches!(
@@ -270,24 +282,28 @@ impl CanonicalDirCache {
         result
     }
 
-    /// Canonicalize a directory that `symlink_metadata` already confirmed is a
-    /// non-symlink directory, avoiding a duplicate `lstat`.
-    fn canonicalize_plain_dir(&self, dir: &Path) -> io::Result<PathBuf> {
-        let epoch = self.epoch.load(Ordering::SeqCst);
-        if let Some(cached) = self.cached(epoch, dir) {
-            return cached;
-        }
-        #[cfg(target_os = "linux")]
+    /// Canonicalize a directory that a `symlink_metadata` call of `epoch`
+    /// confirmed as a non-symlink directory, without a second `lstat`.
+    fn canonicalize_plain_dir(&self, epoch: u64, dir: &Path) -> io::Result<PathBuf> {
         if let Some((parent, name)) = split_normal(dir) {
-            let canonical = self.canonicalize_dir(parent)?.join(name);
-            self.store(epoch, dir, Some(canonical.clone()));
-            return Ok(canonical);
+            return self.store_child_dir(epoch, dir, parent, name);
         }
-        let result = dunce::canonicalize(dir);
-        if let Ok(canonical) = &result {
-            self.store(epoch, dir, Some(canonical.clone()));
-        }
-        result
+        let canonical = dunce::canonicalize(dir)?;
+        self.store(epoch, dir, Some(canonical.clone()));
+        Ok(canonical)
+    }
+
+    /// Resolve and store the non-symlink directory `name` in `parent`.
+    fn store_child_dir(
+        &self,
+        epoch: u64,
+        dir: &Path,
+        parent: &Path,
+        name: &OsStr,
+    ) -> io::Result<PathBuf> {
+        let canonical = self.canonicalize_dir(parent)?.join(name);
+        self.store(epoch, dir, Some(canonical.clone()));
+        Ok(canonical)
     }
 }
 
@@ -324,6 +340,20 @@ fn split_normal(path: &Path) -> Option<(&Path, &OsStr)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    thread_local! {
+        /// Runs one time, between the `lstat` of a lookup and its store.
+        static AFTER_LSTAT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn run_after_lstat() {
+        if let Some(action) = AFTER_LSTAT.take() {
+            action();
+        }
+    }
 
     #[test]
     fn split_normal_accepts_clean_unix_paths_and_rejects_dots_or_extra_slashes() {
@@ -456,6 +486,58 @@ mod tests {
             canonicalize(&link.join("index.ts")).unwrap(),
             target("b/index.ts")
         );
+    }
+
+    /// Replace the directory `pkg` in `root` with a link to `new`.
+    #[cfg(unix)]
+    fn replace_pkg_with_link(root: &Path) {
+        std::fs::rename(root.join("pkg"), root.join("old")).unwrap();
+        std::os::unix::fs::symlink("new", root.join("pkg")).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[cfg_attr(miri, ignore = "uses the real filesystem")]
+    #[test]
+    fn metadata_of_an_earlier_epoch_decides_no_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let pkg = root.join("pkg");
+        std::fs::create_dir(&pkg).unwrap();
+        std::fs::create_dir(root.join("new")).unwrap();
+        std::fs::write(root.join("new/index.ts"), "").unwrap();
+        let cache = CanonicalDirCache::new();
+
+        let meta = std::fs::symlink_metadata(&pkg).unwrap();
+        replace_pkg_with_link(&root);
+        cache.start_epoch();
+        cache.canonicalize_with_meta(&pkg, &meta).unwrap();
+
+        assert_eq!(
+            cache.canonicalize(&pkg.join("index.ts")).unwrap(),
+            root.join("new/index.ts")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(miri, ignore = "uses the real filesystem")]
+    #[test]
+    fn a_lookup_that_spans_two_epochs_stores_no_entry_for_the_second() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let pkg = root.join("pkg");
+        std::fs::create_dir(&pkg).unwrap();
+        std::fs::create_dir(root.join("new")).unwrap();
+        let cache = std::rc::Rc::new(CanonicalDirCache::new());
+
+        let (shared, project) = (std::rc::Rc::clone(&cache), root.clone());
+        AFTER_LSTAT.set(Some(Box::new(move || {
+            replace_pkg_with_link(&project);
+            shared.start_epoch();
+        })));
+        cache.canonicalize(&pkg).unwrap();
+
+        assert_eq!(cache.canonicalize(&pkg).unwrap(), root.join("new"));
+        assert_eq!(cache.canonicalize_dir(&pkg).unwrap(), root.join("new"));
     }
 
     #[cfg(unix)]
