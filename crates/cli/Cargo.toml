@@ -82,7 +82,6 @@ tracing-subscriber = { workspace = true }
 notify = { workspace = true }
 rayon = { workspace = true }
 tempfile = { workspace = true }
-miette = { workspace = true, features = ["fancy"] }
 rustc-hash = { workspace = true }
 fallow-viz = { version = "3.59.0", path = "../viz", default-features = false }
 xxhash-rust = { workspace = true }
@@ -148,7 +147,6 @@ url = "2"
 [package.metadata.fallow.deps]
 ignored = [
     "hashbrown",    # feature-only dep: unifies features with a workspace build
-    "miette",       # feature-only dep: activates fancy rendering for fallow-config's miette::Report
 ]
 
 [lints]
