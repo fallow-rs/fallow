@@ -224,7 +224,10 @@ export class ProjectTree {
         return false;
       }
       this.log.push(() => {
+        // A later step can leave the file without the write permission.
+        if (existsSync(this.path(relativePath))) chmodSync(this.path(relativePath), 0o600);
         writeFileSync(this.path(relativePath), previous);
+        chmodSync(this.path(relativePath), stat.mode & 0o7777);
         utimesSync(this.path(relativePath), stat.atime, stat.mtime);
       });
       writeFileSync(path, content);
