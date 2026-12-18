@@ -121,6 +121,18 @@ seed range that runs them again. Add the sequence to `REGRESSIONS` in
 `crates/engine/tests/integration/cache_model/sequences.rs` when you fix the
 cause. The sweep does not gate a release.
 
+`scripts/warm-parity.mjs` is the long form of the same check on a built
+binary. It changes a project copy, runs with the earlier cache, and compares
+the report with a `--no-cache` run. It covers changes that the Rust model does
+not make: a git branch switch, a damaged cache file, two processes at once,
+and two fallow versions on one cache. Run it by hand before you merge a change
+to a cache key or to the content of a cache. Add each failure to `REGRESSIONS`:
+
+```bash
+node scripts/warm-parity.mjs --bin target/release/fallow --work /tmp/warm-parity \
+  --project monorepo --project tests/fixtures/nextjs-project --sequences 2000
+```
+
 A second job runs the seed sweep of the mutation result cache model in
 `crates/mutation-runner/src/mutation/cache_model`. Each of its steps runs the real Vitest
 or `bun test` runner, so a step costs much more than an analysis run. Pull
