@@ -26,19 +26,32 @@ pub(super) fn parse_files_with_config(
     parse_files_observed(config, files, need_complexity, cancellation, None)
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static SKIP_POST_RESOLUTION_RELEASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static POST_RESOLUTION_RELEASE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Drop resolution-only and inactive-detector `ModuleInfo` payloads before
 /// dead-code detectors allocate their working sets.
 pub(super) fn release_dead_code_module_payloads(
     config: &ResolvedConfig,
+    prelude: &core_backend::DeadCodeBackendPrelude<'_>,
     retain_modules: bool,
     modules: &mut Arc<[ModuleInfo]>,
 ) {
+    #[cfg(test)]
+    if SKIP_POST_RESOLUTION_RELEASE.with(std::cell::Cell::get) {
+        return;
+    }
     if retain_modules {
         return;
     }
     let Some(slice) = Arc::get_mut(modules) else {
         return;
     };
+    #[cfg(test)]
+    POST_RESOLUTION_RELEASE_COUNT.with(|count| count.set(count.get() + 1));
     let keep_policy_fields = (!config.rule_packs.is_empty()
         || !config.banned_dependencies.is_empty())
         && (config.rules.policy_violation != fallow_config::Severity::Off
@@ -55,13 +68,25 @@ pub(super) fn release_dead_code_module_payloads(
                 .thin_wrapper
                 .is_some_and(|severity| severity != fallow_config::Severity::Off)
         });
+    let keep_constant_parameters = config.rules.constant_parameters != fallow_config::Severity::Off
+        || config.overrides.iter().any(|override_config| {
+            override_config
+                .rules
+                .constant_parameters
+                .is_some_and(|severity| severity != fallow_config::Severity::Off)
+        });
     let keep_security_facts = config.reads_security_facts();
+    let has_virtual_module_providers = prelude.has_virtual_module_providers();
+    let keep = fallow_types::flag_set!(fallow_types::extract::PostResolutionKeep {
+        DYNAMIC_IMPORTS: keep_policy_fields || has_virtual_module_providers,
+        REQUIRE_CALLS: keep_policy_fields || keep_security_facts || has_virtual_module_providers,
+        PROOF_FACTS: keep_policy_fields,
+        COMPLEXITY: keep_complexity,
+        SECURITY_FACTS: keep_security_facts,
+        IMPORT_BINDING_REFERENCES: keep_constant_parameters,
+    });
     for module in slice.iter_mut() {
-        module.release_post_resolution_payload(
-            keep_policy_fields,
-            keep_complexity,
-            keep_security_facts,
-        );
+        module.release_post_resolution_payload(keep);
     }
 }
 
@@ -685,3 +710,7 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         assert_eq!(exports, vec!["bravo".to_string()]);
     }
 }
+
+#[cfg(test)]
+#[path = "session_parse_release_tests.rs"]
+mod release_tests;

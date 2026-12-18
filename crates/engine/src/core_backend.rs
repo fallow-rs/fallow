@@ -187,6 +187,14 @@ impl DeadCodeBackendPrelude<'_> {
         self.inner.script_used_packages()
     }
 
+    pub fn has_virtual_module_providers(&self) -> bool {
+        !self
+            .inner
+            .plugin_result()
+            .virtual_module_providers
+            .is_empty()
+    }
+
     /// The trace provenance of the run, with the package.json script of each
     /// script entry point in `entry_points`.
     pub fn trace_provenance(

@@ -1242,7 +1242,7 @@ fn run_engine_owned_dead_code_pipeline(
         graph,
         graph_cache_rejection,
     } = discover_entry_points_and_graph(config, &prelude, &modules, retention.traces(), &stopped)?;
-    parsing::release_dead_code_module_payloads(config, retain_modules, &mut modules);
+    parsing::release_dead_code_module_payloads(config, &prelude, retain_modules, &mut modules);
     stopped("the dead-code detectors")?;
     let mut detector = core_backend::run_dead_code_detectors(
         &prelude,

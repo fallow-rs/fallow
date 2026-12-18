@@ -336,12 +336,7 @@ impl ModuleInfo {
 
     /// Release resolution-only and inactive-detector payload before dead-code
     /// detectors run on an unshared module slice.
-    pub fn release_post_resolution_payload(
-        &mut self,
-        keep_policy_fields: bool,
-        keep_complexity: bool,
-        keep_security_facts: bool,
-    ) {
+    pub fn release_post_resolution_payload(&mut self, keep: PostResolutionKeep) {
         if self.referenced_import_bindings.is_empty() && !self.imports.is_empty() {
             self.prepare_analysis_facts();
         } else if !self.whole_object_uses.is_empty() {
@@ -357,15 +352,19 @@ impl ModuleInfo {
                     .any(|name| name == "$fallow.routeLoaderData");
             self.module_flags.set_loader_uses(page_store, route_loader);
         }
-        if !keep_policy_fields {
+        if !keep.contains(PostResolutionKeep::DYNAMIC_IMPORTS) {
             Self::release_vec(&mut self.dynamic_imports);
+        }
+        if !keep.contains(PostResolutionKeep::REQUIRE_CALLS) {
             Self::release_vec(&mut self.require_calls);
+        }
+        if !keep.contains(PostResolutionKeep::PROOF_FACTS) {
             self.proof_facts = None;
         }
-        if !keep_complexity {
+        if !keep.contains(PostResolutionKeep::COMPLEXITY) {
             Self::release_vec(&mut self.complexity);
         }
-        if !keep_security_facts {
+        if !keep.contains(PostResolutionKeep::SECURITY_FACTS) {
             self.security_facts = None;
         }
         Self::release_vec(&mut self.flag_uses);
@@ -376,7 +375,9 @@ impl ModuleInfo {
             facts.bin_path_references = Box::default();
         });
         Self::release_arc_slice(&mut self.whole_object_uses);
-        Self::release_arc_slice(&mut self.import_binding_references);
+        if !keep.contains(PostResolutionKeep::IMPORT_BINDING_REFERENCES) {
+            Self::release_arc_slice(&mut self.import_binding_references);
+        }
         Self::release_vec(&mut self.unused_import_bindings);
         Self::release_vec(&mut self.type_referenced_import_bindings);
         Self::release_vec(&mut self.value_referenced_import_bindings);
@@ -392,6 +393,25 @@ impl ModuleInfo {
     /// the sharing `ResolvedModule` releases its clone too.
     fn release_arc_slice<T>(values: &mut Arc<[T]>) {
         *values = Arc::default();
+    }
+}
+
+crate::flag_set! {
+    /// Optional `ModuleInfo` fields to retain after resolution when an active
+    /// dead-code detector still reads them.
+    pub struct PostResolutionKeep {
+        /// Policy rules or virtual-module providers read `dynamic_imports`.
+        DYNAMIC_IMPORTS,
+        /// Policy rules, security rules, or virtual-module providers read `require_calls`.
+        REQUIRE_CALLS,
+        /// Policy rules read `proof_facts`.
+        PROOF_FACTS,
+        /// `thin-wrapper` rules read `complexity`.
+        COMPLEXITY,
+        /// Security rules read `security_facts`.
+        SECURITY_FACTS,
+        /// `constant-parameter` rules read `import_binding_references`.
+        IMPORT_BINDING_REFERENCES,
     }
 }
 
