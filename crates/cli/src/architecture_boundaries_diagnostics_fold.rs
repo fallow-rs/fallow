@@ -23,20 +23,25 @@ fn diagnostics_outputs_use_stage_owned_lists_after_the_session_fold() {
         "the engine session's live read must use the filtered registry leg"
     );
 
-    for (path, site, owned_marker) in [
+    // The marker of the combined fold also occurs in other functions of its
+    // file, so that site is checked inside the body of the fold function.
+    for (path, site, fold_fn, owned_marker) in [
         (
             "crates/cli/src/report/json.rs",
             "the CLI audit family's dead-code section",
+            None,
             "analysis_diagnostics.to_vec()",
         ),
         (
             "crates/cli/src/combined/output.rs",
             "the CLI combined root fold",
+            Some("fn combined_workspace_diagnostics("),
             "result.workspace_diagnostics.as_slice()",
         ),
         (
             "crates/api/src/runtime_json.rs",
             "the programmatic combined root fold",
+            None,
             "dead_code.output.workspace_diagnostics.clone()",
         ),
     ] {
@@ -45,9 +50,27 @@ fn diagnostics_outputs_use_stage_owned_lists_after_the_session_fold() {
             !source.contains("registry_diagnostics_to_fold("),
             "{site} ({path}) must not re-read process-global diagnostics"
         );
+        let scope = fold_fn.map_or(source.as_str(), |signature| {
+            top_level_fn_body(&source, signature)
+                .unwrap_or_else(|| panic!("{site} ({path}) must define `{signature}`"))
+        });
         assert!(
-            source.contains(owned_marker),
+            scope.contains(owned_marker),
             "{site} ({path}) must compose diagnostics from stage-owned lists"
         );
+        if fold_fn.is_some() {
+            assert!(
+                scope.contains("merge_workspace_diagnostic_slices("),
+                "{site} ({path}) must merge the stage-owned lists"
+            );
+        }
     }
+}
+
+/// Text of a top-level function, from its signature to its closing brace.
+fn top_level_fn_body<'a>(source: &'a str, signature: &str) -> Option<&'a str> {
+    let start = source.find(signature)?;
+    let rest = &source[start..];
+    let end = rest.find("\n}\n")?;
+    Some(&rest[..end])
 }
