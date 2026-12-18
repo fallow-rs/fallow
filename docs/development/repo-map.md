@@ -100,9 +100,9 @@ Find the first incorrect stage before editing:
   parity matrix (`tests/fixtures/run-parity/cases/`). Each surface row wires
   its real translator: `crates/engine/src/programmatic/run_parity_tests.rs`,
   `crates/napi/src/run_parity_tests.rs`, `crates/lsp/src/run_parity_tests.rs`,
-  `crates/mcp/src/tools/run_parity_tests.rs` (the typed MCP row and the MCP
-  CLI route row) and `editors/vscode/test/run-parity.test.ts`, which compares
-  the initialization options of the extension with the `lsp` input of a case.
+  `crates/mcp/src/tools/run_parity_tests.rs` and
+  `editors/vscode/test/run-parity.test.ts`, which compares the initialization
+  options of the extension with the `lsp` input of a case.
 - `crates/engine/src/results.rs`: engine result carriers.
 - `crates/engine/src/duplication.rs` and `duplication_detector/`: duplication
   orchestration and detection.

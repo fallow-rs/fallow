@@ -21,8 +21,6 @@ use super::api_runtime::{
 };
 use super::run_inputs::{ToolProduction, TypedTool, typed_call};
 use super::validation_error_body;
-#[cfg(test)]
-use super::{push_global, push_remote_extends};
 
 /// The error for `package` on the JavaScript route: only a Cargo workspace
 /// has packages in this sense.
@@ -81,23 +79,17 @@ fn run_mutation_inspect_report(
 ) -> super::embedded::Report {
     use super::embedded::*;
     validate_mutation_inspect(params).map_err(invalid)?;
-    let path = |value: &String| PathBuf::from(report_path(params.root.as_deref(), value.trim()));
-    let opts = fallow_mutation_runner::MutationReportOptions {
-        analysis: analysis(
-            super::api_runtime::SharedParams {
-                root: params.root.as_deref(),
-                config: params.config.as_deref(),
-                allow_remote_extends: params.allow_remote_extends,
-                ..Default::default()
-            },
-            None,
-            None,
-            token,
-        ),
-        report: params.report.as_ref().map(path),
-        authored_mutants: params.mutants.as_ref().map(path),
-        search_ancestors: false,
-    };
+    let opts = report_options(
+        super::api_runtime::SharedParams {
+            root: params.root.as_deref(),
+            config: params.config.as_deref(),
+            allow_remote_extends: params.allow_remote_extends,
+            ..Default::default()
+        },
+        params.report.as_deref(),
+        params.mutants.as_deref(),
+        token,
+    );
     fallow_output::serialize_mutation_inspect_json_output(fallow_mutation_runner::inspect_mutation(
         &opts,
         params.mutant_id.trim(),
@@ -116,23 +108,17 @@ fn run_mutation_tasks_report(
 ) -> super::embedded::Report {
     use super::embedded::*;
     validate_mutation_tasks(params).map_err(invalid)?;
-    let path = |value: &String| PathBuf::from(report_path(params.root.as_deref(), value.trim()));
-    let opts = fallow_mutation_runner::MutationReportOptions {
-        analysis: analysis(
-            super::api_runtime::SharedParams {
-                root: params.root.as_deref(),
-                config: params.config.as_deref(),
-                allow_remote_extends: params.allow_remote_extends,
-                ..Default::default()
-            },
-            None,
-            None,
-            token,
-        ),
-        report: params.report.as_ref().map(path),
-        authored_mutants: params.mutants.as_ref().map(path),
-        search_ancestors: false,
-    };
+    let opts = report_options(
+        super::api_runtime::SharedParams {
+            root: params.root.as_deref(),
+            config: params.config.as_deref(),
+            allow_remote_extends: params.allow_remote_extends,
+            ..Default::default()
+        },
+        params.report.as_deref(),
+        params.mutants.as_deref(),
+        token,
+    );
     fallow_output::serialize_mutation_tasks_json_output(
         fallow_mutation_runner::list_mutation_tasks(
             &opts,
@@ -140,6 +126,24 @@ fn run_mutation_tasks_report(
         )?,
     )
     .map_err(serialization)
+}
+
+/// The report to read. Without `report`, the runner reads the report of the
+/// last run.
+fn report_options(
+    shared: super::api_runtime::SharedParams<'_>,
+    report: Option<&str>,
+    mutants: Option<&str>,
+    token: super::embedded::Token,
+) -> fallow_mutation_runner::MutationReportOptions {
+    let root = shared.root;
+    let path = |value: &str| PathBuf::from(report_path(root, value.trim()));
+    fallow_mutation_runner::MutationReportOptions {
+        report: report.map(path),
+        authored_mutants: mutants.map(path),
+        analysis: super::embedded::analysis(shared, None, None, token),
+        search_ancestors: false,
+    }
 }
 
 /// Map the plan parameters to the typed plan options, with the same scope
@@ -256,58 +260,6 @@ fn validate_mutation_inspect(params: &MutationInspectParams) -> Result<(), Strin
     Ok(())
 }
 
-#[cfg(test)]
-/// Build the CLI arguments of `mutation_inspect`.
-///
-/// # Errors
-///
-/// Returns a validation error body when `mutant_id` or a given `report` is
-/// empty, or when `mutant_id` starts with `-`.
-fn build_mutation_inspect_args(params: &MutationInspectParams) -> Result<Vec<String>, String> {
-    validate_mutation_inspect(params)?;
-    let mutant_id = params.mutant_id.trim();
-    let mut args = vec![
-        "mutation".to_owned(),
-        "--format".to_owned(),
-        "json".to_owned(),
-        "--quiet".to_owned(),
-    ];
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        None,
-        None,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    args.extend(["inspect".to_owned(), mutant_id.to_owned()]);
-    if let Some(report) = &params.report {
-        args.extend([
-            "--report".to_owned(),
-            report_path(params.root.as_deref(), report.trim()),
-        ]);
-    }
-    push_mutants(&mut args, params.root.as_deref(), params.mutants.as_deref())?;
-    Ok(args)
-}
-
-/// Adds `--mutants <path>` for an authored mutants document.
-#[cfg(test)]
-fn push_mutants(
-    args: &mut Vec<String>,
-    root: Option<&str>,
-    mutants: Option<&str>,
-) -> Result<(), String> {
-    let Some(mutants) = mutants else {
-        return Ok(());
-    };
-    if mutants.trim().is_empty() {
-        return Err(validation_error_body("mutants must not be empty"));
-    }
-    args.extend(["--mutants".to_owned(), report_path(root, mutants.trim())]);
-    Ok(())
-}
-
 fn validate_mutation_tasks(params: &MutationTasksParams) -> Result<(), String> {
     if params
         .report
@@ -324,39 +276,6 @@ fn validate_mutation_tasks(params: &MutationTasksParams) -> Result<(), String> {
         return Err(validation_error_body("mutants must not be empty"));
     }
     Ok(())
-}
-
-#[cfg(test)]
-/// Build the CLI arguments of `mutation_tasks`.
-///
-/// # Errors
-///
-/// Returns a validation error body when a given `report` is empty.
-fn build_mutation_tasks_args(params: &MutationTasksParams) -> Result<Vec<String>, String> {
-    validate_mutation_tasks(params)?;
-    let mut args = vec![
-        "mutation".to_owned(),
-        "--format".to_owned(),
-        "json".to_owned(),
-        "--quiet".to_owned(),
-    ];
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        None,
-        None,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    args.push("tasks".to_owned());
-    if let Some(report) = &params.report {
-        args.extend([
-            "--report".to_owned(),
-            report_path(params.root.as_deref(), report.trim()),
-        ]);
-    }
-    push_mutants(&mut args, params.root.as_deref(), params.mutants.as_deref())?;
-    Ok(args)
 }
 
 /// A relative report path resolves against `root`, as the plan `paths` do.
@@ -532,95 +451,60 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
-    #[test]
-    fn inspect_and_tasks_forward_the_authored_mutants_document() {
-        let mutants = Path::new("/repo").join("authored.json");
-        let mutants = mutants.to_string_lossy();
-        let args = build_mutation_inspect_args(&inspect_params(serde_json::json!({
-            "mutant_id": "edge",
-            "root": "/repo",
-            "mutants": "authored.json",
-        })))
-        .unwrap();
-        assert_eq!(args[args.len() - 2..], ["--mutants", mutants.as_ref()]);
-        let tasks: MutationTasksParams = serde_json::from_value(serde_json::json!({
-            "root": "/repo",
-            "mutants": "authored.json",
-        }))
-        .unwrap();
-        let args = build_mutation_tasks_args(&tasks).unwrap();
-        assert_eq!(args[args.len() - 2..], ["--mutants", mutants.as_ref()]);
-        let empty: MutationTasksParams =
-            serde_json::from_value(serde_json::json!({ "mutants": " " })).unwrap();
-        assert!(build_mutation_tasks_args(&empty).is_err());
+    /// The report options that both report tools build for `root`.
+    fn options(
+        root: Option<&str>,
+        report: Option<&str>,
+        mutants: Option<&str>,
+    ) -> fallow_mutation_runner::MutationReportOptions {
+        report_options(
+            super::super::api_runtime::SharedParams {
+                root,
+                config: Some("/repo/.fallowrc.json"),
+                allow_remote_extends: Some(true),
+                ..Default::default()
+            },
+            report,
+            mutants,
+            None,
+        )
     }
 
     #[test]
-    fn inspect_forwards_the_mutant_and_report_to_the_cli() {
-        let report = Path::new("/repo").join("fallow-mutation.json");
-        let report = report.to_string_lossy();
-        let args = build_mutation_inspect_args(&inspect_params(serde_json::json!({
-            "mutant_id": " m_1a2b3c ",
-            "report": "fallow-mutation.json",
-            "root": "/repo",
-            "config": "/repo/.fallowrc.json",
-            "allow_remote_extends": true,
-        })))
-        .unwrap();
+    fn report_options_carry_the_shared_settings_and_the_authored_mutants() {
+        let options = options(Some("/repo"), None, Some("authored.json"));
+        assert_eq!(options.analysis.root.as_deref(), Some(Path::new("/repo")));
         assert_eq!(
-            args,
-            [
-                "mutation",
-                "--format",
-                "json",
-                "--quiet",
-                "--root",
-                "/repo",
-                "--config",
-                "/repo/.fallowrc.json",
-                "--allow-remote-extends",
-                "inspect",
-                "m_1a2b3c",
-                "--report",
-                report.as_ref(),
-            ]
+            options.analysis.config_path.as_deref(),
+            Some(Path::new("/repo/.fallowrc.json"))
+        );
+        assert!(options.analysis.allow_remote_extends);
+        assert_eq!(
+            options.authored_mutants,
+            Some(Path::new("/repo").join("authored.json"))
+        );
+        assert_eq!(
+            options.report, None,
+            "without a report the runner reads the last run"
         );
     }
 
     #[test]
-    fn tasks_forwards_the_report_and_the_root_to_the_cli() {
-        let params: MutationTasksParams = serde_json::from_value(serde_json::json!({
-            "report": "reports/run.json",
-            "root": "/repo",
-        }))
-        .unwrap();
-        let args = build_mutation_tasks_args(&params).unwrap();
-        let report = std::path::Path::new("/repo")
-            .join("reports/run.json")
-            .to_string_lossy()
-            .into_owned();
-        assert_eq!(
-            args,
-            [
-                "mutation", "--format", "json", "--quiet", "--root", "/repo", "tasks", "--report",
-                &report,
-            ]
-        );
-
-        let last_run: MutationTasksParams =
-            serde_json::from_value(serde_json::json!({ "root": "/repo" })).unwrap();
-        let args = build_mutation_tasks_args(&last_run).unwrap();
-        assert_eq!(args.last().map(String::as_str), Some("tasks"));
-
-        let empty: MutationTasksParams =
-            serde_json::from_value(serde_json::json!({ "report": " " })).unwrap();
-        let error = build_mutation_tasks_args(&empty).unwrap_err();
-        assert!(error.contains("report must not be empty"), "{error}");
+    fn tasks_refuses_an_empty_report_or_mutants_path() {
+        for field in ["report", "mutants"] {
+            let params: MutationTasksParams =
+                serde_json::from_value(serde_json::json!({ field: " " })).unwrap();
+            let error = validate_mutation_tasks(&params).unwrap_err();
+            assert!(
+                error.contains(&format!("{field} must not be empty")),
+                "{error}"
+            );
+        }
     }
 
     #[test]
     fn inspect_rejects_a_mutant_id_that_reads_as_a_flag() {
-        let error = build_mutation_inspect_args(&inspect_params(serde_json::json!({
+        let error = validate_mutation_inspect(&inspect_params(serde_json::json!({
             "mutant_id": " --replay",
         })))
         .unwrap_err();
@@ -628,75 +512,26 @@ mod tests {
     }
 
     #[test]
-    fn inspect_resolves_a_relative_report_against_the_root() {
-        let report_arg = |value: serde_json::Value| {
-            let args = build_mutation_inspect_args(&inspect_params(value)).unwrap();
-            args.last().unwrap().clone()
-        };
+    fn a_relative_report_resolves_against_the_root() {
+        let report =
+            |root: Option<&str>, report: &str| options(root, Some(report), None).report.unwrap();
         let absolute = std::env::temp_dir().join("plan.json");
-        let absolute = absolute.to_string_lossy().into_owned();
+        let in_root = Path::new("/repo").join("reports/plan.json");
+        assert_eq!(report(Some("/repo"), "reports/plan.json"), in_root);
         assert_eq!(
-            report_arg(serde_json::json!({
-                "mutant_id": "m_1",
-                "report": "reports/plan.json",
-                "root": "/repo",
-            })),
-            std::path::Path::new("/repo")
-                .join("reports/plan.json")
-                .to_string_lossy()
-        );
-        assert_eq!(
-            report_arg(serde_json::json!({
-                "mutant_id": "m_1",
-                "report": absolute,
-                "root": "/repo",
-            })),
+            report(Some("/repo"), &absolute.to_string_lossy()),
             absolute,
             "an absolute report path stays as it is"
         );
         assert_eq!(
-            report_arg(serde_json::json!({
-                "mutant_id": "m_1",
-                "report": " reports/plan.json ",
-                "root": "/repo",
-            })),
-            std::path::Path::new("/repo")
-                .join("reports/plan.json")
-                .to_string_lossy(),
+            report(Some("/repo"), " reports/plan.json "),
+            in_root,
             "outer whitespace is trimmed, as for mutant_id"
         );
         assert_eq!(
-            report_arg(serde_json::json!({
-                "mutant_id": "m_1",
-                "report": "plan.json",
-            })),
-            "plan.json",
+            report(None, "plan.json"),
+            Path::new("plan.json"),
             "without a root the server working directory applies"
-        );
-    }
-
-    #[test]
-    fn inspect_without_a_report_lets_the_cli_read_the_last_run_report() {
-        let args = build_mutation_inspect_args(&inspect_params(serde_json::json!({
-            "mutant_id": "m_1a2b3c",
-            "root": "/repo",
-            "config": "/repo/.fallowrc.json",
-        })))
-        .unwrap();
-        assert_eq!(
-            args,
-            [
-                "mutation",
-                "--format",
-                "json",
-                "--quiet",
-                "--root",
-                "/repo",
-                "--config",
-                "/repo/.fallowrc.json",
-                "inspect",
-                "m_1a2b3c",
-            ]
         );
     }
 
@@ -712,7 +547,7 @@ mod tests {
                 "report must not be empty",
             ),
         ] {
-            let error = build_mutation_inspect_args(&inspect_params(input.clone()))
+            let error = validate_mutation_inspect(&inspect_params(input.clone()))
                 .err()
                 .unwrap_or_else(|| panic!("input {input} must be refused"));
             assert!(error_message(&error).contains(expected), "{error}");
@@ -904,7 +739,7 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(error_message(&body), PACKAGE_ON_JS_MESSAGE);
-        let body = build_mutation_inspect_args(&inspect_params(serde_json::json!({
+        let body = validate_mutation_inspect(&inspect_params(serde_json::json!({
             "mutant_id": "m_1",
             "package": "core",
         })))

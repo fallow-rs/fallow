@@ -1,6 +1,6 @@
-//! End-to-end tests that exercise the full param → arg-builder → real fallow binary → JSON parse chain.
+//! End-to-end tests that run the tools on real projects and parse the report.
 //!
-//! These tests require the `fallow` binary in the Cargo profile directory of the
+//! Some tests require the `fallow` binary in the Cargo profile directory of the
 //! test binary (for example `target/debug/fallow`). When running
 //! `cargo test --workspace`, Cargo builds it automatically. If running `cargo test -p fallow-mcp`
 //! alone, build the binary first: `cargo build -p fallow-cli`.
@@ -10,11 +10,10 @@ use std::path::{Path, PathBuf};
 use rmcp::model::ContentBlock;
 
 use crate::tools::{
-    build_analyze_args, build_impact_closure_args, build_project_info_args,
-    build_security_candidates_args, build_trace_clone_args, build_trace_dependency_args,
-    build_trace_export_args, build_trace_file_args, execute_code_mode, inspect_target, run_analyze,
-    run_find_duplication, run_fix_apply, run_fix_preview, run_tool, run_trace_clone_tool,
-    run_trace_error_tool, run_trace_export_tool,
+    execute_code_mode, inspect_target, run_analyze, run_find_duplication, run_fix_apply,
+    run_fix_preview, run_impact_closure, run_project_info, run_security_candidates,
+    run_trace_clone_tool, run_trace_dependency_tool, run_trace_error_tool, run_trace_export_tool,
+    run_trace_file_tool,
 };
 
 /// The Cargo profile directory of the running test binary. Older Cargo
@@ -70,14 +69,12 @@ fn extract_text(result: &rmcp::model::CallToolResult) -> &str {
 
 #[tokio::test]
 async fn e2e_analyze_returns_json_on_basic_project() {
-    let bin = fallow_binary();
     let root = fixture_path("basic-project");
     let params = crate::params::AnalyzeParams {
         root: Some(root.to_string_lossy().to_string()),
         ..Default::default()
     };
-    let args = build_analyze_args(&params).unwrap();
-    let result = run_tool(&bin, "analyze", &args).await.unwrap();
+    let result = run_analyze(params).await.unwrap();
 
     assert_eq!(result.is_error, Some(false));
 
@@ -96,14 +93,12 @@ async fn e2e_analyze_returns_json_on_basic_project() {
 
 #[tokio::test]
 async fn e2e_project_info_returns_files() {
-    let bin = fallow_binary();
     let root = fixture_path("basic-project");
     let params = crate::params::ProjectInfoParams {
         root: Some(root.to_string_lossy().to_string()),
         ..Default::default()
     };
-    let args = build_project_info_args(&params);
-    let result = run_tool(&bin, "analyze", &args).await.unwrap();
+    let result = run_project_info(params).await.unwrap();
 
     assert_eq!(result.is_error, Some(false));
 
@@ -294,15 +289,13 @@ fn e2e_code_execute_rejects_fix_apply() {
 
 #[tokio::test]
 async fn e2e_analyze_with_one_rule() {
-    let bin = fallow_binary();
     let root = fixture_path("basic-project");
     let params = crate::params::AnalyzeParams {
         root: Some(root.to_string_lossy().to_string()),
         only_rules: Some(vec!["unused-file".to_string()]),
         ..Default::default()
     };
-    let args = build_analyze_args(&params).unwrap();
-    let result = run_tool(&bin, "analyze", &args).await.unwrap();
+    let result = run_analyze(params).await.unwrap();
 
     assert_eq!(result.is_error, Some(false));
 
@@ -317,14 +310,12 @@ async fn e2e_analyze_with_one_rule() {
 
 #[tokio::test]
 async fn e2e_security_candidates_returns_security_json() {
-    let bin = fallow_binary();
     let root = fixture_path("security-client-server-leak");
     let params = crate::params::SecurityCandidatesParams {
         root: Some(root.to_string_lossy().to_string()),
         ..Default::default()
     };
-    let args = build_security_candidates_args(&params).unwrap();
-    let result = run_tool(&bin, "analyze", &args).await.unwrap();
+    let result = run_security_candidates(params).await.unwrap();
 
     assert_eq!(result.is_error, Some(false));
 
@@ -339,16 +330,14 @@ async fn e2e_security_candidates_returns_security_json() {
 }
 
 #[tokio::test]
-async fn e2e_security_candidates_paths_scope_real_cli_output() {
-    let bin = fallow_binary();
+async fn e2e_security_candidates_paths_scope_the_report() {
     let root = fixture_path("security-client-server-leak");
     let params = crate::params::SecurityCandidatesParams {
         root: Some(root.to_string_lossy().to_string()),
         files: Some(vec!["src/export-browser.ts".to_string()]),
         ..Default::default()
     };
-    let args = build_security_candidates_args(&params).unwrap();
-    let result = run_tool(&bin, "analyze", &args).await.unwrap();
+    let result = run_security_candidates(params).await.unwrap();
 
     assert_eq!(result.is_error, Some(false));
 
@@ -361,34 +350,6 @@ async fn e2e_security_candidates_paths_scope_real_cli_output() {
         Some(0),
         "unrelated path scope should filter the fixture candidate"
     );
-}
-
-#[tokio::test]
-async fn e2e_trace_export_returns_json() {
-    let bin = fallow_binary();
-    let root = fixture_path("basic-project");
-    let args = build_trace_export_args(&crate::params::TraceExportParams {
-        file: "src/utils.ts".to_string(),
-        export_name: "usedFunction".to_string(),
-        root: Some(root.to_string_lossy().to_string()),
-        config: None,
-        allow_remote_extends: None,
-        production: None,
-        no_cache: None,
-        threads: None,
-    })
-    .unwrap();
-    let result = run_tool(&bin, "analyze", &args).await.unwrap();
-
-    assert_eq!(result.is_error, Some(false));
-
-    let text = extract_text(&result);
-    let json: serde_json::Value = serde_json::from_str(text)
-        .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {text}"));
-    assert_eq!(json["file"].as_str(), Some("src/utils.ts"));
-    assert_eq!(json["export_name"].as_str(), Some("usedFunction"));
-    assert_eq!(json["namespace"].as_str(), Some("value"));
-    assert_eq!(json["is_used"].as_bool(), Some(true));
 }
 
 #[tokio::test]
@@ -481,9 +442,8 @@ async fn api_backed_trace_error_tool_refuses_an_empty_trace() {
 
 #[tokio::test]
 async fn e2e_trace_file_returns_json() {
-    let bin = fallow_binary();
     let root = fixture_path("basic-project");
-    let args = build_trace_file_args(&crate::params::TraceFileParams {
+    let result = run_trace_file_tool(crate::params::TraceFileParams {
         file: "src/utils.ts".to_string(),
         root: Some(root.to_string_lossy().to_string()),
         config: None,
@@ -492,8 +452,8 @@ async fn e2e_trace_file_returns_json() {
         no_cache: None,
         threads: None,
     })
+    .await
     .unwrap();
-    let result = run_tool(&bin, "analyze", &args).await.unwrap();
 
     assert_eq!(result.is_error, Some(false));
 
@@ -510,9 +470,8 @@ async fn e2e_trace_file_returns_json() {
 
 #[tokio::test]
 async fn e2e_impact_closure_returns_json() {
-    let bin = fallow_binary();
     let root = fixture_path("basic-project");
-    let args = build_impact_closure_args(&crate::params::ImpactClosureParams {
+    let result = run_impact_closure(crate::params::ImpactClosureParams {
         file: "src/utils.ts".to_string(),
         root: Some(root.to_string_lossy().to_string()),
         config: None,
@@ -522,8 +481,8 @@ async fn e2e_impact_closure_returns_json() {
         threads: None,
         max_output_bytes: None,
     })
+    .await
     .unwrap();
-    let result = run_tool(&bin, "analyze", &args).await.unwrap();
 
     assert_eq!(result.is_error, Some(false));
 
@@ -640,9 +599,8 @@ async fn e2e_inspect_target_symbol_returns_symbol_and_file_evidence() {
 
 #[tokio::test]
 async fn e2e_trace_dependency_returns_json() {
-    let bin = fallow_binary();
     let root = fixture_path("basic-project");
-    let args = build_trace_dependency_args(&crate::params::TraceDependencyParams {
+    let result = run_trace_dependency_tool(crate::params::TraceDependencyParams {
         package_name: "react".to_string(),
         root: Some(root.to_string_lossy().to_string()),
         config: None,
@@ -652,8 +610,8 @@ async fn e2e_trace_dependency_returns_json() {
         threads: None,
         ..Default::default()
     })
+    .await
     .unwrap();
-    let result = run_tool(&bin, "analyze", &args).await.unwrap();
 
     assert_eq!(result.is_error, Some(false));
 
@@ -673,9 +631,7 @@ fn without_meta(mut value: serde_json::Value) -> serde_json::Value {
 }
 
 async fn trace_dependency_json(params: crate::params::TraceDependencyParams) -> serde_json::Value {
-    let bin = fallow_binary();
-    let args = build_trace_dependency_args(&params).unwrap();
-    let result = run_tool(&bin, "trace_dependency", &args).await.unwrap();
+    let result = run_trace_dependency_tool(params).await.unwrap();
     assert_eq!(result.is_error, Some(false), "{}", extract_text(&result));
     let text = extract_text(&result);
     without_meta(
@@ -755,63 +711,6 @@ fn e2e_code_execute_trace_dependency_accepts_usage_fields() {
 }
 
 #[tokio::test]
-async fn e2e_trace_clone_returns_json() {
-    let bin = fallow_binary();
-    let root = fixture_path("duplicate-code");
-    let args = build_trace_clone_args(&crate::params::TraceCloneParams {
-        file: Some("src/original.ts".to_string()),
-        line: Some(2),
-        fingerprint: None,
-        root: Some(root.to_string_lossy().to_string()),
-        config: None,
-        allow_remote_extends: None,
-        mode: None,
-        near: None,
-        min_tokens: None,
-        min_lines: None,
-        threshold: None,
-        skip_local: None,
-        ignore_symlinks: None,
-        cross_language: None,
-        ignore_imports: None,
-        no_cache: None,
-        threads: None,
-        min_occurrences: None,
-    })
-    .unwrap();
-    let result = run_tool(&bin, "analyze", &args).await.unwrap();
-
-    assert_eq!(result.is_error, Some(false));
-
-    let text = extract_text(&result);
-    let json: serde_json::Value = serde_json::from_str(text)
-        .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {text}"));
-    assert_eq!(json["file"].as_str(), Some("src/original.ts"));
-    assert_eq!(json["line"].as_u64(), Some(2));
-    assert!(json["matched_instance"].is_object());
-    assert!(json["clone_groups"].is_array());
-
-    let matched_file = json["matched_instance"]["file"]
-        .as_str()
-        .expect("matched_instance.file should be a string");
-    assert!(
-        !matched_file.starts_with('/')
-            && !matched_file.contains(":\\")
-            && !matched_file.contains(":/"),
-        "matched_instance.file should be relative, got {matched_file}",
-    );
-    for group in json["clone_groups"].as_array().expect("clone_groups array") {
-        for inst in group["instances"].as_array().expect("instances array") {
-            let file = inst["file"].as_str().expect("instance.file string");
-            assert!(
-                !file.starts_with('/') && !file.contains(":\\") && !file.contains(":/"),
-                "instance.file should be relative, got {file}",
-            );
-        }
-    }
-}
-
-#[tokio::test]
 async fn api_backed_trace_clone_tool_returns_json() {
     let root = fixture_path("duplicate-code");
     let result = run_trace_clone_tool(crate::params::TraceCloneParams {
@@ -846,6 +745,25 @@ async fn api_backed_trace_clone_tool_returns_json() {
     assert_eq!(json["line"].as_u64(), Some(2));
     assert!(json["matched_instance"].is_object());
     assert!(json["clone_groups"].is_array());
+
+    let matched_file = json["matched_instance"]["file"]
+        .as_str()
+        .expect("matched_instance.file should be a string");
+    assert!(
+        !matched_file.starts_with('/')
+            && !matched_file.contains(":\\")
+            && !matched_file.contains(":/"),
+        "matched_instance.file should be relative, got {matched_file}",
+    );
+    for group in json["clone_groups"].as_array().expect("clone_groups array") {
+        for inst in group["instances"].as_array().expect("instances array") {
+            let file = inst["file"].as_str().expect("instance.file string");
+            assert!(
+                !file.starts_with('/') && !file.contains(":\\") && !file.contains(":/"),
+                "instance.file should be relative, got {file}",
+            );
+        }
+    }
 }
 
 /// Write a project whose only consumer of an export failed to parse, so the

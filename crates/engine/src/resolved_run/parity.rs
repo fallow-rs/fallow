@@ -289,24 +289,6 @@ fn source_label(source: &Value) -> String {
     format!("{kind}:{name}")
 }
 
-/// The argv of an MCP CLI route without the arguments that the MCP server
-/// adds to each command: `--format json`, `--quiet` and `--explain`.
-#[must_use]
-pub fn normalize_mcp_cli_argv(argv: &[String]) -> Vec<String> {
-    let mut normalized = Vec::with_capacity(argv.len());
-    let mut args = argv.iter().peekable();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--quiet" | "--explain" | "--format=json" => {}
-            "--format" if args.peek().is_some_and(|next| *next == "json") => {
-                args.next();
-            }
-            _ => normalized.push(arg.clone()),
-        }
-    }
-    normalized
-}
-
 #[cfg(test)]
 #[path = "parity_tests.rs"]
 mod tests;

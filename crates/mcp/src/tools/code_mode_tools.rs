@@ -709,63 +709,6 @@ fn combined_duplication_mode(value: Option<&str>) -> Result<Option<DuplicationMo
     }
 }
 
-#[cfg(test)]
-fn build_combined_args(params: &CombinedParams) -> Vec<String> {
-    use super::super::{push_global, push_production, push_remote_extends};
-    let mut args = vec![
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-        "--explain".to_string(),
-    ];
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_production(&mut args, params.production);
-    super::super::push_type_aware(
-        &mut args,
-        params.type_aware,
-        params.type_aware_projects.as_deref(),
-        params.type_aware_require,
-    );
-    for (flag, names) in [
-        ("--only-analyses", &params.only_analyses),
-        ("--skip-analyses", &params.skip_analyses),
-    ] {
-        if let Some(names) = names {
-            args.extend([flag.into(), names.join(",")]);
-        }
-    }
-    push_opt_arg(&mut args, "--workspace", params.workspace.as_deref());
-    push_opt_arg(
-        &mut args,
-        "--changed-since",
-        params.changed_since.as_deref(),
-    );
-    if params.include_entry_exports == Some(true) {
-        args.push("--include-entry-exports".to_string());
-    }
-    if params.show_cascade == Some(true) {
-        args.push("--show-cascade".to_string());
-    }
-    if params.no_baseline == Some(true) {
-        args.push("--no-baseline".to_string());
-    }
-    args
-}
-
-#[cfg(test)]
-fn push_opt_arg(args: &mut Vec<String>, flag: &str, value: Option<&str>) {
-    if let Some(value) = value.filter(|value| !value.is_empty()) {
-        args.extend([flag.to_string(), value.to_string()]);
-    }
-}
-
 fn parse_params<T>(params: serde_json::Value) -> Result<T, String>
 where
     T: serde::de::DeserializeOwned,
@@ -1019,15 +962,16 @@ mod tests {
     }
 
     #[test]
-    fn combined_args_forward_no_baseline() {
-        let args = build_combined_args(&CombinedParams {
-            no_baseline: Some(true),
-            ..CombinedParams::default()
-        });
-        assert!(args.contains(&"--no-baseline".to_string()), "{args:?}");
-
-        let args = build_combined_args(&CombinedParams::default());
-        assert!(!args.contains(&"--no-baseline".to_string()), "{args:?}");
+    fn combined_forwards_no_baseline() {
+        for (value, expected) in [(Some(true), true), (None, false)] {
+            let params = CombinedParams {
+                no_baseline: value,
+                ..CombinedParams::default()
+            };
+            let options = combined_options_from_params(&params, None, EnvSnapshot::capture())
+                .expect("combined options");
+            assert_eq!(options.analysis.no_baseline, expected);
+        }
     }
 
     /// The modelled backing and the dispatcher cannot disagree: every
@@ -1125,18 +1069,18 @@ mod tests {
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of the `combined` host call express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::super::shared_settings::assert_shared_settings(
             "combined",
             &serde_json::json!({ "coverage": "coverage-final.json", "coverage_root": "/parity/ci" }),
-            |params: CombinedParams| build_combined_args(&params),
-            |params: CombinedParams| {
-                combined_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::ALL,
+            |params: &CombinedParams| {
+                combined_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .analysis
             },

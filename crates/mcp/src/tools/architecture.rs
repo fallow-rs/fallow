@@ -22,10 +22,6 @@ use super::{
     },
     run_inputs::{ToolProduction, TypedTool, typed_call},
 };
-#[cfg(test)]
-use super::{
-    push_baseline, push_global, push_no_baseline, push_remote_extends, push_scope, push_str_flag,
-};
 
 pub async fn run_architecture(params: ArchitectureParams) -> Result<CallToolResult, McpError> {
     let cancellation = call_cancellation();
@@ -42,47 +38,6 @@ pub async fn run_architecture(params: ArchitectureParams) -> Result<CallToolResu
     })
     .await?;
     Ok(typed_tool_result("check_architecture", result))
-}
-
-/// Build CLI arguments for the `check_architecture` tool.
-#[cfg(test)]
-pub fn build_architecture_args(params: &ArchitectureParams) -> Result<Vec<String>, String> {
-    let mut args = vec![
-        "architecture".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-        "--explain".to_string(),
-    ];
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, params.workspace.as_deref());
-    push_str_flag(
-        &mut args,
-        "--changed-since",
-        params.changed_since.as_deref(),
-    );
-    super::analyze::push_rules(
-        &mut args,
-        params.only_rules.as_deref(),
-        params.skip_rules.as_deref(),
-        RuleSurface::Architecture,
-    )?;
-    push_baseline(&mut args, params.baseline.as_deref());
-    push_no_baseline(&mut args, params.no_baseline);
-    push_str_flag(&mut args, "--group-by", params.group_by.as_deref());
-    for file in params.files.as_deref().unwrap_or_default() {
-        if !file.is_empty() {
-            args.extend(["--file".to_string(), file.clone()]);
-        }
-    }
-    Ok(args)
 }
 
 pub(super) fn architecture_options_from_params(
@@ -193,43 +148,34 @@ mod tests {
     }
 
     #[test]
-    fn architecture_args_start_with_the_architecture_command() {
-        let args = build_architecture_args(&ArchitectureParams::default()).unwrap();
-        assert_eq!(
-            args,
-            ["architecture", "--format", "json", "--quiet", "--explain"]
-        );
-    }
-
-    #[test]
-    fn architecture_args_forward_selectors_scope_and_baseline() {
-        let args = build_architecture_args(&ArchitectureParams {
-            root: Some("/project".to_string()),
-            only_rules: Some(vec!["re-export-cycle".into(), "policy-violation".into()]),
+    fn scope_baseline_and_files_reach_the_options() {
+        let params = ArchitectureParams {
             changed_since: Some("main".to_string()),
             baseline: Some("baseline.json".to_string()),
             group_by: Some("directory".to_string()),
             files: Some(vec!["src/a.ts".to_string(), String::new()]),
             ..ArchitectureParams::default()
-        })
-        .unwrap();
-        let joined = args.join(" ");
-        for expected in [
-            "--root /project",
-            "--only-rules=re-export-cycle,policy-violation",
-            "--changed-since main",
-            "--baseline baseline.json",
-            "--group-by directory",
-            "--file src/a.ts",
-        ] {
-            assert!(joined.contains(expected), "{expected} missing: {joined}");
-        }
-        assert!(!args.contains(&"--boundaries".to_string()));
-        assert_eq!(args.iter().filter(|arg| *arg == "--file").count(), 1);
+        };
+        let options = architecture_options_from_params(&params, None, EnvSnapshot::none())
+            .expect("architecture options");
+        assert_eq!(options.analysis.changed_since.as_deref(), Some("main"));
+        assert_eq!(
+            options.analysis.gates.baselines.dead_code,
+            Some(PathBuf::from("baseline.json"))
+        );
+        assert_eq!(
+            options.analysis.gates.group_by,
+            Some(fallow_output::GroupByMode::Directory)
+        );
+        assert_eq!(
+            options.files,
+            [PathBuf::from("src/a.ts")],
+            "a blank entry is dropped"
+        );
     }
 
     #[test]
-    fn architecture_rules_and_groups_reach_both_routes() {
+    fn architecture_rules_and_groups_reach_the_options() {
         for (name, rules) in RuleSurface::Architecture.names() {
             let params = ArchitectureParams {
                 skip_rules: Some(vec![name.to_owned()]),
@@ -243,8 +189,6 @@ mod tests {
                 "{name}"
             );
             assert!(options.analysis.explain);
-            let args = build_architecture_args(&params).expect(name);
-            assert!(args.contains(&format!("--skip-rules={name}")));
         }
     }
 
@@ -265,18 +209,18 @@ mod tests {
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of `architecture` express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "check_architecture",
             &serde_json::json!({}),
-            |params: ArchitectureParams| build_architecture_args(&params).unwrap(),
-            |params: ArchitectureParams| {
-                architecture_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::ALL,
+            |params: &ArchitectureParams| {
+                architecture_options_from_params(params, None, EnvSnapshot::capture())
                     .unwrap()
                     .analysis
             },

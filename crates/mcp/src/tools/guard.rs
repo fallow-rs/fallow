@@ -4,8 +4,6 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
 use super::validation_error_body;
-#[cfg(test)]
-use super::{push_remote_extends, push_str_flag};
 
 pub async fn run_guard(params: GuardParams) -> Result<CallToolResult, McpError> {
     let limit = params.max_output_bytes;
@@ -19,7 +17,14 @@ pub(super) fn run_guard_report(
     use super::embedded::*;
     use fallow_engine::programmatic as api;
     validate_guard(params).map_err(invalid)?;
-    let opts = analysis(
+    api::guard::report(&analysis_from_params(params, token), &params.files)
+}
+
+fn analysis_from_params(
+    params: &GuardParams,
+    token: super::embedded::Token,
+) -> fallow_engine::programmatic::AnalysisOptions {
+    super::embedded::analysis(
         super::api_runtime::SharedParams {
             root: params.root.as_deref(),
             allow_remote_extends: params.allow_remote_extends,
@@ -28,8 +33,7 @@ pub(super) fn run_guard_report(
         None,
         None,
         token,
-    );
-    api::guard::report(&opts, &params.files)
+    )
 }
 
 fn validate_guard(params: &GuardParams) -> Result<(), String> {
@@ -49,23 +53,6 @@ fn validate_guard(params: &GuardParams) -> Result<(), String> {
 }
 
 #[cfg(test)]
-/// Build CLI arguments for the `guard` tool.
-pub fn build_guard_args(params: &GuardParams) -> Result<Vec<String>, String> {
-    validate_guard(params)?;
-    let mut args = vec![
-        "guard".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_str_flag(&mut args, "--root", params.root.as_deref());
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    args.extend(params.files.iter().cloned());
-    Ok(args)
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -74,16 +61,17 @@ mod tests {
         for (value, expected) in [(Some(true), true), (Some(false), false), (None, false)] {
             let params = GuardParams {
                 files: vec!["src/main.ts".to_string()],
-                root: None,
+                root: Some("/repo".to_string()),
                 allow_remote_extends: value,
                 max_output_bytes: None,
             };
+            validate_guard(&params).expect("plain file entries are valid");
+            let analysis = analysis_from_params(&params, None);
 
+            assert_eq!(analysis.allow_remote_extends, expected);
             assert_eq!(
-                build_guard_args(&params)
-                    .expect("plain file entries are valid")
-                    .contains(&"--allow-remote-extends".to_string()),
-                expected
+                analysis.root.as_deref(),
+                Some(std::path::Path::new("/repo"))
             );
         }
     }
@@ -97,7 +85,7 @@ mod tests {
             max_output_bytes: None,
         };
 
-        let msg = build_guard_args(&params).expect_err("flag-like entry must be rejected");
+        let msg = validate_guard(&params).expect_err("flag-like entry must be rejected");
         assert!(msg.contains("must not start with '-'"));
         assert!(msg.contains("'--allow-remote-extends'"));
     }
@@ -111,7 +99,7 @@ mod tests {
             max_output_bytes: None,
         };
 
-        let msg = build_guard_args(&params).expect_err("empty entry must be rejected");
+        let msg = validate_guard(&params).expect_err("empty entry must be rejected");
         assert!(msg.contains("must not be empty"));
         assert!(msg.contains("'  '"));
     }

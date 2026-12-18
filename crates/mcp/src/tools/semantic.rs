@@ -4,44 +4,6 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
 use super::require_non_empty;
-#[cfg(test)]
-use super::{push_global, push_remote_extends, push_type_aware};
-
-#[cfg(test)]
-fn build_semantic_symbol_args(
-    params: &SemanticSymbolParams,
-    flag: &str,
-) -> Result<Vec<String>, String> {
-    require_non_empty("file", &params.file)?;
-    require_non_empty("export_name", &params.export_name)?;
-
-    let mut args = vec![
-        "dead-code".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-        "--explain".to_string(),
-    ];
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_type_aware(
-        &mut args,
-        Some(true),
-        params.type_aware_projects.as_deref(),
-        params.type_aware_require,
-    );
-    args.extend([
-        flag.to_string(),
-        format!("{}:{}", params.file, params.export_name),
-    ]);
-    Ok(args)
-}
 
 pub async fn run_symbol_trace(params: SemanticSymbolParams) -> Result<CallToolResult, McpError> {
     let limit = params.max_output_bytes;
@@ -56,19 +18,12 @@ pub(super) fn run_symbol_trace_report(
     use fallow_engine::programmatic as api;
     require_non_empty("file", &params.file).map_err(invalid)?;
     require_non_empty("export_name", &params.export_name).map_err(invalid)?;
-    let mut opts = analysis(
+    let opts = semantic_analysis(
         super::api_runtime::shared_params!(params),
-        None,
-        None,
-        token,
-    );
-    opts.type_aware_require_explicit = params.type_aware_require.is_some();
-    opts.type_aware = super::api_runtime::typed_type_aware(
-        Some(true),
         params.type_aware_projects.as_deref(),
         params.type_aware_require,
+        token,
     );
-    opts.explain = true;
 
     api::inspect::run_focused_trace(
         &opts,
@@ -90,25 +45,32 @@ pub(super) fn run_symbol_impact_report(
     use super::embedded::*;
     use fallow_engine::programmatic as api;
     let name = impact_target(params).map_err(invalid)?;
-    let mut opts = analysis(
+    let opts = semantic_analysis(
         super::api_runtime::shared_params!(params),
-        None,
-        None,
-        token,
-    );
-    opts.type_aware_require_explicit = params.type_aware_require.is_some();
-    opts.type_aware = super::api_runtime::typed_type_aware(
-        Some(true),
         params.type_aware_projects.as_deref(),
         params.type_aware_require,
+        token,
     );
-    opts.explain = true;
     api::inspect::run_focused_trace(
         &opts,
         &params.file,
         api::inspect::FocusedTrace::SymbolImpact(&name),
         &fallow_type_aware::InspectCompanion(&opts, None),
     )
+}
+
+/// Both symbol tools need type information, so the run is always type-aware.
+fn semantic_analysis(
+    shared: super::api_runtime::SharedParams<'_>,
+    projects: Option<&[String]>,
+    require: Option<crate::params::TypeAwareRequireParam>,
+    token: super::embedded::Token,
+) -> fallow_engine::programmatic::AnalysisOptions {
+    let mut options = super::embedded::analysis(shared, None, None, token);
+    options.type_aware_require_explicit = require.is_some();
+    options.type_aware = super::api_runtime::typed_type_aware(Some(true), projects, require);
+    options.explain = true;
+    options
 }
 
 fn impact_target(params: &SemanticImpactParams) -> Result<String, String> {
@@ -134,46 +96,15 @@ fn impact_target(params: &SemanticImpactParams) -> Result<String, String> {
 }
 
 #[cfg(test)]
-fn build_symbol_impact_args(params: &SemanticImpactParams) -> Result<Vec<String>, String> {
-    let target = impact_target(params)?;
-    let mut args = vec![
-        "dead-code".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-        "--explain".to_string(),
-    ];
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_type_aware(
-        &mut args,
-        Some(true),
-        params.type_aware_projects.as_deref(),
-        params.type_aware_require,
-    );
-    args.extend([
-        "--symbol-impact".to_string(),
-        format!("{}:{target}", params.file),
-    ]);
-    Ok(args)
-}
-
-#[cfg(test)]
 mod tests {
-    use super::{build_semantic_symbol_args, build_symbol_impact_args, run_symbol_trace};
+    use super::{impact_target, run_symbol_trace, semantic_analysis};
     use crate::params::{
         SemanticClassMethodSelector, SemanticExportSelector, SemanticImpactParams,
         SemanticImpactSelector, SemanticSymbolParams,
     };
 
     #[test]
-    fn semantic_symbol_args_enable_type_aware_mode() {
+    fn semantic_symbol_tools_enable_type_aware_mode() {
         let params = SemanticSymbolParams {
             file: "src/api.ts".to_string(),
             export_name: "load".to_string(),
@@ -186,13 +117,19 @@ mod tests {
             threads: None,
             max_output_bytes: None,
         };
-        let args = build_semantic_symbol_args(&params, "--symbol-impact")
-            .expect("valid semantic symbol args");
+        let options = semantic_analysis(
+            super::super::api_runtime::shared_params!(params),
+            params.type_aware_projects.as_deref(),
+            params.type_aware_require,
+            None,
+        );
 
-        assert!(args.iter().any(|arg| arg == "--type-aware"));
-        assert!(args.iter().any(|arg| arg == "--type-aware-project"));
-        assert!(args.iter().any(|arg| arg == "--symbol-impact"));
-        assert!(args.iter().any(|arg| arg == "--explain"));
+        assert_eq!(options.type_aware.enabled, Some(true));
+        assert_eq!(
+            options.type_aware.projects,
+            [std::path::PathBuf::from("tsconfig.json")]
+        );
+        assert!(options.explain);
     }
 
     #[tokio::test]
@@ -225,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    fn class_method_impact_args_use_exact_selector() {
+    fn class_method_impact_uses_the_exact_selector() {
         let params = SemanticImpactParams {
             file: "src/repository.ts".to_string(),
             target: SemanticImpactSelector::ClassMethod(SemanticClassMethodSelector {
@@ -241,15 +178,14 @@ mod tests {
             threads: None,
             max_output_bytes: None,
         };
-        let args = build_symbol_impact_args(&params).expect("valid class method selector");
-        assert!(
-            args.iter()
-                .any(|arg| arg == "src/repository.ts:UserRepository.save")
+        assert_eq!(
+            impact_target(&params).expect("valid class method selector"),
+            "UserRepository.save"
         );
     }
 
     #[test]
-    fn export_impact_args_remain_compatible() {
+    fn export_impact_uses_the_export_name() {
         let params = SemanticImpactParams {
             file: "src/api.ts".to_string(),
             target: SemanticImpactSelector::Export(SemanticExportSelector {
@@ -264,8 +200,10 @@ mod tests {
             threads: None,
             max_output_bytes: None,
         };
-        let args = build_symbol_impact_args(&params).expect("valid export selector");
-        assert!(args.iter().any(|arg| arg == "src/api.ts:load"));
+        assert_eq!(
+            impact_target(&params).expect("valid export selector"),
+            "load"
+        );
     }
 
     #[test]
@@ -286,6 +224,6 @@ mod tests {
             max_output_bytes: None,
         };
 
-        assert!(build_symbol_impact_args(&params).is_err());
+        assert!(impact_target(&params).is_err());
     }
 }

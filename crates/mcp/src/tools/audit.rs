@@ -13,11 +13,6 @@ use fallow_output::ProgrammaticError;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
-#[cfg(test)]
-use super::{
-    VALID_AUDIT_GATES, VALID_AUDIT_WORSENED, push_global, push_remote_extends, push_scope,
-    push_str_flag,
-};
 use super::{
     api_runtime::{
         call_cancellation, filled, non_empty_path, non_empty_string, resolve_typed_coverage_inputs,
@@ -108,153 +103,6 @@ fn with_resolved_coverage(
     Ok(options)
 }
 
-/// Build CLI arguments for the `audit` tool.
-#[cfg(test)]
-pub fn build_audit_args(params: &AuditParams) -> Result<Vec<String>, String> {
-    if let Some(ref gate) = params.gate
-        && !VALID_AUDIT_GATES.contains(&gate.as_str())
-    {
-        return Err(validation_error_body(format!(
-            "Invalid gate '{gate}'. Valid values: new-only, all"
-        )));
-    }
-    if let Some(ref worsened) = params.worsened
-        && !VALID_AUDIT_WORSENED.contains(&worsened.as_str())
-    {
-        return Err(validation_error_body(format!(
-            "Invalid worsened '{worsened}'. Valid values: warn, error, off"
-        )));
-    }
-    audit_gates(params)?;
-
-    let mut args = vec![
-        "audit".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-        "--explain".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    super::push_type_aware(
-        &mut args,
-        params.type_aware,
-        params.type_aware_projects.as_deref(),
-        params.type_aware_require,
-    );
-    push_str_flag(&mut args, "--base", params.base.as_deref());
-    push_scope(&mut args, params.production, params.workspace.as_deref());
-    push_audit_production_flags(&mut args, params);
-    push_selection(
-        &mut args,
-        "--only-analyses",
-        params.only_analyses.as_deref(),
-    );
-    push_selection(
-        &mut args,
-        "--skip-analyses",
-        params.skip_analyses.as_deref(),
-    );
-    if params.css == Some(false) {
-        args.push("--no-css".to_string());
-    }
-    if params.css_deep == Some(true) {
-        args.push("--css-deep".to_string());
-    } else if params.css_deep == Some(false) {
-        args.push("--no-css-deep".to_string());
-    }
-    push_str_flag(&mut args, "--group-by", params.group_by.as_deref());
-    push_str_flag(&mut args, "--gate", params.gate.as_deref());
-    push_str_flag(&mut args, "--worsened", params.worsened.as_deref());
-    match params.findings.fail_on_findings {
-        Some(true) => args.push("--fail-on-findings".to_string()),
-        Some(false) => args.push("--no-fail-on-findings".to_string()),
-        None => {}
-    }
-    match params.gate_test_files {
-        Some(true) => args.push("--gate-test-files".to_string()),
-        Some(false) => args.push("--no-gate-test-files".to_string()),
-        None => {}
-    }
-    push_audit_baseline_flags(&mut args, params);
-    if params.explain_skipped == Some(true) {
-        args.push("--explain-skipped".to_string());
-    }
-    push_audit_coverage_flags(&mut args, params);
-
-    Ok(args)
-}
-
-/// Push the per-analysis production-mode flags for the `audit` tool.
-#[cfg(test)]
-fn push_audit_production_flags(args: &mut Vec<String>, params: &AuditParams) {
-    if params.production_dead_code == Some(true) {
-        args.push("--production-dead-code".to_string());
-    }
-    if params.production_health == Some(true) {
-        args.push("--production-health".to_string());
-    }
-    if params.production_duplication == Some(true) {
-        args.push("--production-duplication".to_string());
-    }
-}
-
-/// Push the per-sub-analysis baseline flags for the `audit` tool.
-#[cfg(test)]
-fn push_audit_baseline_flags(args: &mut Vec<String>, params: &AuditParams) {
-    push_str_flag(
-        args,
-        "--dead-code-baseline",
-        params.dead_code_baseline.as_deref(),
-    );
-    push_str_flag(args, "--health-baseline", params.health_baseline.as_deref());
-    push_str_flag(
-        args,
-        "--baseline-mode",
-        params.health_baseline_mode.map(|mode| mode.as_cli()),
-    );
-    push_str_flag(
-        args,
-        "--duplication-baseline",
-        params.duplication_baseline.as_deref(),
-    );
-    super::push_no_baseline(args, params.no_baseline);
-}
-
-/// Push the coverage, entry-export, and runtime-coverage flags for `audit`.
-#[cfg(test)]
-fn push_audit_coverage_flags(args: &mut Vec<String>, params: &AuditParams) {
-    if let Some(max_crap) = params.max_crap {
-        args.extend(["--max-crap".to_string(), format!("{max_crap}")]);
-    }
-    push_str_flag(args, "--coverage", params.coverage.as_deref());
-    push_str_flag(args, "--coverage-root", params.coverage_root.as_deref());
-    if params.include_entry_exports == Some(true) {
-        args.push("--include-entry-exports".to_string());
-    }
-    if params.show_cascade == Some(true) {
-        args.push("--show-cascade".to_string());
-    }
-    push_str_flag(
-        args,
-        "--runtime-coverage",
-        params.runtime_coverage.as_deref(),
-    );
-    if let Some(min_invocations_hot) = params.min_invocations_hot {
-        args.extend([
-            "--min-invocations-hot".to_string(),
-            format!("{min_invocations_hot}"),
-        ]);
-    }
-}
-
 /// A baseline needs its analysis. Architecture uses the dead-code baseline.
 fn audit_gates(params: &AuditParams) -> Result<GateOptions, String> {
     let mut gates = GateOptions::report(
@@ -303,14 +151,6 @@ fn audit_gates(params: &AuditParams) -> Result<GateOptions, String> {
     gates.only_analyses = only;
     gates.skip_analyses = skip;
     Ok(gates)
-}
-
-/// Pass the selected analysis names in one comma-separated list.
-#[cfg(test)]
-fn push_selection(args: &mut Vec<String>, flag: &str, values: Option<&[String]>) {
-    if let Some(values) = values.filter(|values| !values.is_empty()) {
-        args.extend([flag.to_string(), values.join(",")]);
-    }
 }
 
 /// Build the typed audit options. A stop through `cancellation` is safe for
@@ -419,8 +259,7 @@ mod tests {
     use super::super::coverage_fixture::{COVERAGE_ROOT, CoverageFixture, branchy_finding};
     use super::*;
 
-    /// The typed route and the CLI route must agree: the CLI route pushes a
-    /// per-analysis flag only for `true`.
+    /// The CLI has no flag that turns one analysis off, so `false` is not set.
     #[test]
     fn a_false_analysis_production_parameter_counts_as_not_set() {
         let params = AuditParams {
@@ -436,16 +275,6 @@ mod tests {
         assert_eq!(options.production_dead_code, None);
         assert_eq!(options.production_health, Some(true));
         assert_eq!(options.production_duplication, None);
-        assert!(
-            build_audit_args(&params)
-                .expect("audit args")
-                .contains(&"--production-health".to_string())
-        );
-        assert!(
-            !build_audit_args(&params)
-                .expect("audit args")
-                .contains(&"--production-dead-code".to_string())
-        );
     }
 
     /// #2699: called without a `base` on a repository that has remote-tracking
@@ -723,22 +552,6 @@ mod tests {
             .expect("audit options");
         assert_eq!(options.gate, Some(AuditGate::All));
         assert!(options.analysis.explain);
-    }
-
-    #[test]
-    fn audit_args_forward_health_baseline_mode() {
-        let params = AuditParams {
-            health_baseline: Some("health.json".to_string()),
-            health_baseline_mode: Some(crate::params::BaselineModeParam::Identity),
-            ..AuditParams::default()
-        };
-        let args = build_audit_args(&params).expect("args");
-        assert!(args.contains(&"--health-baseline".to_string()));
-        assert!(args.contains(&"--baseline-mode".to_string()));
-        assert!(args.contains(&"identity".to_string()));
-
-        let omitted = build_audit_args(&AuditParams::default()).expect("args");
-        assert!(!omitted.contains(&"--baseline-mode".to_string()));
     }
 
     #[tokio::test]
@@ -1140,7 +953,7 @@ mod tests {
             assert_report(run_audit(params).await, "audit");
         }
 
-        // `type_aware: false` keeps the audit syntactic on both routes.
+        // `type_aware: false` keeps the audit syntactic.
         let project = audit_fixture();
         write_type_aware_config(project.path(), r#"{"audit":{"typeAware":true}}"#);
         let off = || AuditParams {
@@ -1154,8 +967,9 @@ mod tests {
             run_audit_api_value(&off()).expect("typed audit").is_some(),
             "`type_aware: false` stays on the typed route"
         );
-        let args = build_audit_args(&off()).expect("audit args");
-        assert!(args.contains(&"--no-type-aware".to_string()), "{args:?}");
+        let options =
+            audit_options_from_params(&off(), None, EnvSnapshot::none()).expect("audit options");
+        assert_eq!(options.analysis.type_aware.enabled, Some(false));
 
         let project = audit_fixture();
         write_type_aware_config(
@@ -1175,18 +989,18 @@ mod tests {
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of `audit` express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "audit",
             &serde_json::json!({}),
-            |params: AuditParams| build_audit_args(&params).expect("argv"),
-            |params: AuditParams| {
-                audit_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::ALL,
+            |params: &AuditParams| {
+                audit_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .analysis
             },

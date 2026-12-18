@@ -11,9 +11,7 @@ use fallow_config::{
 use fallow_types::sourced::{Given, Origin};
 use serde_json::Value;
 
-use super::{
-    Case, Deviation, Expected, RowResult, assert_rows, load_cases, normalize_mcp_cli_argv,
-};
+use super::{Case, Deviation, Expected, RowResult, assert_rows, load_cases};
 use crate::resolved_run::resolve::resolve_run;
 
 const ROW: &str = "mcp";
@@ -126,26 +124,4 @@ fn the_snapshot_cwd_is_not_the_case_root() {
         assert!(env.cwd().is_some());
         RowResult::Failed("probe".to_owned())
     });
-}
-
-#[test]
-fn mcp_cli_argv_drops_the_arguments_of_the_server() {
-    let argv: Vec<String> = [
-        "fallow",
-        "dead-code",
-        "--format",
-        "json",
-        "--quiet",
-        "--explain",
-        "--production",
-        "--format=json",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    assert_eq!(
-        normalize_mcp_cli_argv(&argv),
-        vec!["fallow", "dead-code", "--production"]
-    );
-    let human: Vec<String> = ["fallow", "--format", "human"].map(str::to_owned).to_vec();
-    assert_eq!(normalize_mcp_cli_argv(&human), human);
 }

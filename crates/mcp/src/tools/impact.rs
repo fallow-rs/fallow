@@ -4,8 +4,6 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
 use super::validation_error_body;
-#[cfg(test)]
-use super::{push_global, push_remote_extends, push_scope};
 
 pub async fn run_impact_closure(params: ImpactClosureParams) -> Result<CallToolResult, McpError> {
     let limit = params.max_output_bytes;
@@ -44,35 +42,10 @@ pub(super) fn analysis_from_params(
     .analysis
 }
 
-fn validate_impact_closure(params: &ImpactClosureParams) -> Result<(), String> {
+pub(super) fn validate_impact_closure(params: &ImpactClosureParams) -> Result<(), String> {
     if params.file.trim().is_empty() {
         return Err(validation_error_body("file must not be empty"));
     }
 
     Ok(())
-}
-
-#[cfg(test)]
-/// Build CLI arguments for the `impact_closure` tool.
-pub fn build_impact_closure_args(params: &ImpactClosureParams) -> Result<Vec<String>, String> {
-    validate_impact_closure(params)?;
-    let mut args = vec![
-        "dead-code".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, None);
-    args.extend(["--impact-closure".to_string(), params.file.clone()]);
-
-    Ok(args)
 }

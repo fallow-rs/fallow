@@ -32,18 +32,6 @@ pub enum EmailModeParam {
     Hash,
 }
 
-#[cfg(test)]
-impl EmailModeParam {
-    pub const fn as_cli(self) -> &'static str {
-        match self {
-            Self::Raw => "raw",
-            Self::Handle => "handle",
-            Self::Anonymized => "anonymized",
-            Self::Hash => "hash",
-        }
-    }
-}
-
 /// How a health baseline matches findings, mirroring the CLI's
 /// `--baseline-mode` flag.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
@@ -52,30 +40,11 @@ pub enum BaselineModeParam {
     Identity,
 }
 
-#[cfg(test)]
-impl BaselineModeParam {
-    pub const fn as_cli(self) -> &'static str {
-        match self {
-            Self::Identity => "identity",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum TypeAwareRequireParam {
     BestEffort,
     Complete,
-}
-
-#[cfg(test)]
-impl TypeAwareRequireParam {
-    pub const fn as_cli(self) -> &'static str {
-        match self {
-            Self::BestEffort => "best-effort",
-            Self::Complete => "complete",
-        }
-    }
 }
 
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
@@ -791,17 +760,6 @@ pub enum InspectFormatParam {
     Json,
     /// The plain text of `fallow inspect --format compact`.
     Compact,
-}
-
-#[cfg(test)]
-impl InspectFormatParam {
-    /// The value of the CLI `--format` flag.
-    pub const fn as_cli(self) -> &'static str {
-        match self {
-            Self::Json => "json",
-            Self::Compact => "compact",
-        }
-    }
 }
 
 #[derive(Deserialize, JsonSchema)]
