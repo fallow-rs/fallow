@@ -624,6 +624,7 @@ impl TsconfigCache {
     }
 
     /// Return the cached nearest `tsconfig.json` for a directory.
+    #[cfg(test)]
     pub fn nearest(&self, dir: &Path, find: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
         if let Some(entry) = self.nearest.get(dir) {
             return entry.clone();
@@ -631,6 +632,16 @@ impl TsconfigCache {
         let found = find();
         self.nearest.insert(dir.to_path_buf(), found.clone());
         found
+    }
+
+    /// Look up a cached nearest `tsconfig.json` entry for `dir`.
+    pub fn get_nearest(&self, dir: &Path) -> Option<Option<PathBuf>> {
+        self.nearest.get(dir).map(|entry| entry.clone())
+    }
+
+    /// Cache the nearest `tsconfig.json` result for `dir`.
+    pub fn insert_nearest(&self, dir: &Path, found: Option<PathBuf>) {
+        self.nearest.insert(dir.to_path_buf(), found);
     }
 
     /// Return whether the tsconfig files inside the root leave a source file

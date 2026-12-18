@@ -278,6 +278,10 @@ impl AnalysisSession {
                 discovery.source_diagnostics().to_vec(),
             );
         }
+        self.config.runtime = self
+            .config
+            .runtime
+            .without(fallow_config::ResolvedConfigFlags::FRESH_DISCOVERY);
         self.discovery = discovery;
         self.duplication.forget_files();
         !same_files
@@ -823,7 +827,16 @@ impl AnalysisSession {
         cancellation: Option<&AtomicBool>,
     ) -> SharedParsedModules {
         let read_started_ns = now_ns();
-        let fingerprints = source_fingerprints_for_files(self.files());
+        let retain_in_session_cache = !self
+            .config
+            .runtime
+            .contains(fallow_config::ResolvedConfigFlags::FRESH_DISCOVERY);
+        let need_fingerprints = retain_in_session_cache
+            || self.warm_parse.is_some()
+            || self.parsed_cache.lock().is_ok_and(|cache| cache.is_some());
+        let fingerprints = need_fingerprints
+            .then(|| source_fingerprints_for_files(self.files()))
+            .flatten();
         if let Some(fingerprints) = fingerprints.as_ref()
             && let Some(parsed) = self.reparse_changed_modules(
                 need_complexity,

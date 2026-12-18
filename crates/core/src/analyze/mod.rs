@@ -158,7 +158,7 @@ use unused_deps::{
     find_unused_dependencies,
 };
 use unused_exports::{collect_export_usages, find_private_type_leaks, find_unused_exports};
-use unused_files::find_unused_file_scan;
+use unused_files::find_unused_file_scan_with_exists_check;
 use unused_load_data_key::find_unused_load_data_keys;
 use unused_overrides::populate_pnpm_override_findings;
 use unused_server_action::reclassify_unused_server_actions;
@@ -1683,7 +1683,10 @@ fn run_unused_file_detector(
     if config.rules.unused_files == Severity::Off {
         return (Vec::new(), Vec::new());
     }
-    let scan = find_unused_file_scan(graph, suppressions);
+    let verify_exists = !config
+        .runtime
+        .contains(fallow_config::ResolvedConfigFlags::FRESH_DISCOVERY);
+    let scan = find_unused_file_scan_with_exists_check(graph, suppressions, verify_exists);
     let findings = scan
         .files
         .into_iter()

@@ -275,6 +275,11 @@ fallow_types::flag_set! {
         /// through the `parse-error` gate. The CLI flag `--fail-on-parse-error`
         /// arms the same gate.
         FAIL_ON_PARSE_ERROR,
+        /// When true, this is a single-run CLI session backed by a fresh file
+        /// walk. The session skips in-memory parse fingerprint tracking when
+        /// no warm store is installed, and unused-file detection skips
+        /// re-statting freshly discovered paths.
+        FRESH_DISCOVERY,
     }
 }
 

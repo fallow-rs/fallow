@@ -28,23 +28,36 @@ pub(super) fn local_tsconfig_chain(ctx: &ResolveContext<'_>, from_file: &Path) -
 
 fn nearest_tsconfig_path(ctx: &ResolveContext<'_>, from_file: &Path) -> Option<PathBuf> {
     let dir = from_file.parent()?;
-    ctx.tsconfig_cache.nearest(dir, || {
-        let root = ctx.root;
-        let mut current = dir;
-        loop {
-            let candidate = current.join("tsconfig.json");
-            if candidate.traced_is_file() {
-                return Some(candidate);
-            }
-            if current == root {
-                return None;
-            }
-            current = current.parent()?;
-            if !current.starts_with(root) {
-                return None;
-            }
+    if let Some(cached) = ctx.tsconfig_cache.get_nearest(dir) {
+        return cached;
+    }
+    let root = ctx.root;
+    let mut current = dir;
+    let mut walked: Vec<&Path> = Vec::new();
+    let found = loop {
+        if let Some(cached) = ctx.tsconfig_cache.get_nearest(current) {
+            break cached;
         }
-    })
+        walked.push(current);
+        let candidate = current.join("tsconfig.json");
+        if candidate.traced_is_file() {
+            break Some(candidate);
+        }
+        if current == root {
+            break None;
+        }
+        let Some(parent) = current.parent() else {
+            break None;
+        };
+        if !parent.starts_with(root) {
+            break None;
+        }
+        current = parent;
+    };
+    for ancestor in walked {
+        ctx.tsconfig_cache.insert_nearest(ancestor, found.clone());
+    }
+    found
 }
 
 /// True when the analysed root has a tsconfig on the walk from `from_file` up
