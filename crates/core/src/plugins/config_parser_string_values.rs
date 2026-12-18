@@ -1,6 +1,8 @@
 //! The string values of a config expression that holds one path or a list
 //! of paths.
 
+use std::path::PathBuf;
+
 use fallow_extract::JsText;
 use oxc_ast::ast::{Expression, ObjectPropertyKind};
 
@@ -132,4 +134,27 @@ fn static_string_array(expr: &Expression) -> Option<Vec<String>> {
         Expression::TSSatisfiesExpression(ts_sat) => static_string_array(&ts_sat.expression),
         _ => None,
     }
+}
+
+/// The argument `segment` at `index` of a `path.join` or `path.resolve` call,
+/// as a segment for [`join_path_segments`].
+///
+/// `join` keeps the earlier arguments before a segment with a leading slash.
+/// `resolve` starts again at that segment.
+pub(super) fn path_argument(callee: &str, index: usize, segment: String) -> String {
+    if callee != "join" || index == 0 || !segment.starts_with('/') {
+        return segment;
+    }
+    match segment.trim_start_matches('/') {
+        "" => ".".to_string(),
+        relative => relative.to_string(),
+    }
+}
+
+pub(super) fn join_path_segments(segments: &[String]) -> String {
+    let mut joined = PathBuf::new();
+    for segment in segments {
+        joined.push(segment);
+    }
+    joined.to_string_lossy().replace('\\', "/")
 }

@@ -26,7 +26,7 @@ pub(crate) use multi_config::{
     extract_each_config_entries, extract_each_config_require_strings,
     extract_each_config_shallow_strings, find_config_objects,
 };
-use string_values::string_or_array_in;
+use string_values::{join_path_segments, path_argument, string_or_array_in};
 #[path = "config_parser_alias_constant.rs"]
 mod alias_constant;
 #[path = "config_parser_alias_entry.rs"]
@@ -1579,7 +1579,11 @@ fn call_expression_to_path_string(call: &CallExpression, scope: PathScope<'_>) -
             return None;
         }
 
-        segments.push(scoped_string(expr, scope)?);
+        segments.push(path_argument(
+            callee_name,
+            index,
+            scoped_string(expr, scope)?,
+        ));
     }
 
     (!segments.is_empty()).then(|| join_path_segments(&segments))
@@ -1717,14 +1721,6 @@ fn is_import_meta_url_expression(expr: &Expression) -> bool {
     } else {
         false
     }
-}
-
-fn join_path_segments(segments: &[String]) -> String {
-    let mut joined = PathBuf::new();
-    for segment in segments {
-        joined.push(segment);
-    }
-    joined.to_string_lossy().replace('\\', "/")
 }
 
 /// Extract an alias replacement string plus whether it was written as a plain
