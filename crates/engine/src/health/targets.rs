@@ -889,6 +889,44 @@ fn insert_bounded_clone_sibling(
     }
 }
 
+fn collect_top_clone_siblings(
+    instances: &[fallow_types::duplication::CloneInstance],
+    order: &mut Vec<usize>,
+    top_siblings: &mut Vec<(usize, usize)>,
+) {
+    order.clear();
+    order.extend(0..instances.len());
+    order.sort_unstable_by(|&a, &b| {
+        let ia = &instances[a];
+        let ib = &instances[b];
+        ia.file
+            .cmp(&ib.file)
+            .then_with(|| ia.start_line.cmp(&ib.start_line))
+            .then_with(|| ia.end_line.cmp(&ib.end_line))
+            .then_with(|| a.cmp(&b))
+    });
+    top_siblings.clear();
+    for &inst_idx in order.iter() {
+        let inst = &instances[inst_idx];
+        let same_as_last = top_siblings.last().is_some_and(|&(prev_idx, _)| {
+            let prev = &instances[prev_idx];
+            prev.file == inst.file
+                && prev.start_line == inst.start_line
+                && prev.end_line == inst.end_line
+        });
+        if same_as_last {
+            if let Some(last) = top_siblings.last_mut() {
+                last.1 += 1;
+            }
+            continue;
+        }
+        if top_siblings.len() == MAX_CLONE_SIBLING_EVIDENCE + 1 {
+            break;
+        }
+        top_siblings.push((inst_idx, 1));
+    }
+}
+
 pub(super) fn build_clone_sibling_evidence(
     report: &DuplicationReport,
 ) -> rustc_hash::FxHashMap<std::path::PathBuf, Vec<CloneSiblingEvidence>> {
@@ -906,35 +944,7 @@ pub(super) fn build_clone_sibling_evidence(
         // Only the smallest MAX_CLONE_SIBLING_EVIDENCE + 1 distinct locations
         // in a group can ever survive the per-file truncation, since at most
         // one of them can be the instance itself.
-        order.clear();
-        order.extend(0..group.instances.len());
-        order.sort_unstable_by(|&a, &b| {
-            let ia = &group.instances[a];
-            let ib = &group.instances[b];
-            ia.file
-                .cmp(&ib.file)
-                .then_with(|| ia.start_line.cmp(&ib.start_line))
-                .then_with(|| ia.end_line.cmp(&ib.end_line))
-                .then_with(|| a.cmp(&b))
-        });
-        top_siblings.clear();
-        for &inst_idx in &order {
-            let inst = &group.instances[inst_idx];
-            if let Some(last) = top_siblings.last_mut() {
-                let prev = &group.instances[last.0];
-                if prev.file == inst.file
-                    && prev.start_line == inst.start_line
-                    && prev.end_line == inst.end_line
-                {
-                    last.1 += 1;
-                    continue;
-                }
-            }
-            if top_siblings.len() == MAX_CLONE_SIBLING_EVIDENCE + 1 {
-                break;
-            }
-            top_siblings.push((inst_idx, 1));
-        }
+        collect_top_clone_siblings(&group.instances, &mut order, &mut top_siblings);
 
         for (idx, instance) in group.instances.iter().enumerate() {
             let siblings = by_path.entry(instance.file.clone()).or_default();
