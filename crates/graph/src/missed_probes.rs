@@ -85,7 +85,7 @@ impl DirEntries {
     /// `name`, even on a case-insensitive filesystem.
     #[must_use]
     pub fn lacks(&self, name: &str) -> bool {
-        if !name.is_ascii() {
+        if !is_listable_probe_name(name) {
             return false;
         }
         match self {
@@ -245,7 +245,7 @@ impl MissedProbes {
     /// True when a missed path exists below `root` now.
     #[cfg(test)]
     #[must_use]
-    pub(crate) fn any_exists(&self, root: &Path) -> bool {
+    fn any_exists(&self, root: &Path) -> bool {
         self.any_exists_with_listings(root, None)
     }
 
@@ -320,10 +320,16 @@ fn check_missed_dir(
     check_names_streaming_read_dir(&dir, &entry.names)
 }
 
+/// True when `name` is an ordinary ASCII single-component filename that
+/// `read_dir` can match directly (excluding `""`, `"."`, and `".."`).
+fn is_listable_probe_name(name: &str) -> bool {
+    name.is_ascii() && !name.is_empty() && name != "." && name != ".."
+}
+
 /// Stream `std::fs::read_dir(dir)` once and compare entry names against
 /// `names` without allocating a hash set of all directory entries.
 fn check_names_streaming_read_dir(dir: &Path, names: &[String]) -> bool {
-    if names.iter().any(|name| !name.is_ascii()) {
+    if names.iter().any(|name| !is_listable_probe_name(name)) {
         return dir.metadata().is_ok()
             && names.iter().any(|name| dir.join(name).metadata().is_ok());
     }

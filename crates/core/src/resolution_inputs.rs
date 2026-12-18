@@ -319,80 +319,85 @@ fn scan_manifest_dirs<'a>(dirs: &[&'a Path]) -> Vec<ManifestDirScan<'a>> {
 /// direct filesystem checks on non-ASCII names or listing errors.
 fn scan_one_manifest_dir(dir: &Path) -> ManifestDirScan<'_> {
     let (listing, listed_tsconfigs) = read_manifest_dir_listing(dir);
-    let mut files = Vec::new();
-    let mut has_bun_lock = false;
-
     match &listing {
         DirEntries::Missing => ManifestDirScan {
             dir,
             listing,
-            files,
+            files: Vec::new(),
             has_node_modules: false,
             has_bun_lock: false,
         },
-        DirEntries::AsciiLower(_) => {
-            for name in PACKAGE_MANIFESTS
-                .iter()
-                .chain(TOP_LEVEL_INSTALL_STATE_FILES)
-            {
-                if !listing.lacks(name) {
-                    let path = dir.join(name);
-                    if path.is_file() {
-                        if BUN_LOCKFILES.contains(name) {
-                            has_bun_lock = true;
-                        }
-                        files.push(path);
-                    }
-                }
-            }
-            for config in listed_tsconfigs {
-                if config.is_file() {
-                    files.push(config);
-                }
-            }
-            let has_node_modules =
-                !listing.lacks("node_modules") && dir.join("node_modules").is_dir();
-            if has_node_modules {
-                for name in NODE_MODULES_INSTALL_STATE_FILES {
-                    let path = dir.join(name);
-                    if path.is_file() {
-                        files.push(path);
-                    }
-                }
-            }
-            ManifestDirScan {
-                dir,
-                listing,
-                files,
-                has_node_modules,
-                has_bun_lock,
-            }
-        }
-        DirEntries::Unknown => {
-            for name in PACKAGE_MANIFESTS
-                .iter()
-                .chain(TOP_LEVEL_INSTALL_STATE_FILES)
-                .chain(NODE_MODULES_INSTALL_STATE_FILES)
-            {
-                let path = dir.join(name);
-                if path.is_file() {
-                    if BUN_LOCKFILES.contains(name) {
-                        has_bun_lock = true;
-                    }
-                    files.push(path);
-                }
-            }
-            files.extend(root_level_tsconfigs(dir));
-            let has_node_modules = dir.join("node_modules").is_dir();
-            ManifestDirScan {
-                dir,
-                listing,
-                files,
-                has_node_modules,
-                has_bun_lock,
-            }
+        DirEntries::AsciiLower(_) => scan_manifest_dir_with_listing(dir, listing, listed_tsconfigs),
+        DirEntries::Unknown => scan_manifest_dir_unlisted(dir, listing),
+    }
+}
+
+fn scan_manifest_dir_with_listing(
+    dir: &Path,
+    listing: DirEntries,
+    listed_tsconfigs: Vec<PathBuf>,
+) -> ManifestDirScan<'_> {
+    let top_level = PACKAGE_MANIFESTS
+        .iter()
+        .chain(TOP_LEVEL_INSTALL_STATE_FILES)
+        .copied()
+        .filter(|name| !listing.lacks(name));
+    let (mut files, has_bun_lock) = collect_manifest_candidates(dir, top_level);
+    files.extend(
+        listed_tsconfigs
+            .into_iter()
+            .filter(|config| config.is_file()),
+    );
+
+    let has_node_modules = !listing.lacks("node_modules") && dir.join("node_modules").is_dir();
+    if has_node_modules {
+        let (nm_files, _) =
+            collect_manifest_candidates(dir, NODE_MODULES_INSTALL_STATE_FILES.iter().copied());
+        files.extend(nm_files);
+    }
+
+    ManifestDirScan {
+        dir,
+        listing,
+        files,
+        has_node_modules,
+        has_bun_lock,
+    }
+}
+
+fn scan_manifest_dir_unlisted(dir: &Path, listing: DirEntries) -> ManifestDirScan<'_> {
+    let all_candidates = PACKAGE_MANIFESTS
+        .iter()
+        .chain(TOP_LEVEL_INSTALL_STATE_FILES)
+        .chain(NODE_MODULES_INSTALL_STATE_FILES)
+        .copied();
+    let (mut files, has_bun_lock) = collect_manifest_candidates(dir, all_candidates);
+    files.extend(root_level_tsconfigs(dir));
+    let has_node_modules = dir.join("node_modules").is_dir();
+
+    ManifestDirScan {
+        dir,
+        listing,
+        files,
+        has_node_modules,
+        has_bun_lock,
+    }
+}
+
+fn collect_manifest_candidates<'a>(
+    dir: &Path,
+    names: impl Iterator<Item = &'a str>,
+) -> (Vec<PathBuf>, bool) {
+    let mut files = Vec::new();
+    let mut has_bun_lock = false;
+    for name in names {
+        let path = dir.join(name);
+        if path.is_file() {
+            has_bun_lock |= BUN_LOCKFILES.contains(&name);
+            files.push(path);
         }
     }
+    (files, has_bun_lock)
 }
 
 /// Read `dir` once to build [`DirEntries`] and collect candidate
@@ -439,15 +444,13 @@ fn extra_source_dirs_below_root(
     for file in files {
         let mut dir = file.path.parent();
         while let Some(current) = dir {
-            if !current.starts_with(root)
-                || already_scanned.contains(current)
-                || !dirs.insert(current.to_path_buf())
-            {
+            if !current.starts_with(root) || !dirs.insert(current.to_path_buf()) {
                 break;
             }
             dir = current.parent();
         }
     }
+    dirs.retain(|d| !already_scanned.contains(d));
     dirs.into_iter().collect()
 }
 
@@ -726,7 +729,7 @@ fn extract_package_entry_targets(content: &[u8]) -> Vec<String> {
     targets
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn package_entry_target_states(root: &Path, workspaces: &[WorkspaceInfo]) -> Vec<(String, bool)> {
     let mut states = Vec::new();
     let package_dirs = std::iter::once(root).chain(workspaces.iter().map(|ws| ws.root.as_path()));
@@ -1125,5 +1128,47 @@ mod tests {
                 resolution_inputs_hash_with_cache(&root, &[], &[], Some(&settled_cache));
             assert_ne!(after_edit.hash, cold.hash);
         }
+    }
+
+    #[test]
+    fn intermediate_tsconfig_between_workspace_and_root_keys_the_hash() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical");
+        let workspace_root = root.join("packages/app");
+        let source_file = workspace_root.join("src/index.ts");
+        let intermediate_tsconfig = root.join("packages/tsconfig.json");
+
+        write(
+            &root.join("package.json"),
+            r#"{"workspaces":["packages/*"]}"#,
+        );
+        write(&workspace_root.join("package.json"), r#"{"name":"app"}"#);
+        write(
+            &intermediate_tsconfig,
+            r#"{"compilerOptions":{"baseUrl":"./a"}}"#,
+        );
+        write(&source_file, "export const x = 1;\n");
+
+        let workspaces = vec![WorkspaceInfo {
+            root: workspace_root,
+            name: "app".to_string(),
+            is_internal_dependency: false,
+        }];
+        let files = vec![DiscoveredFile {
+            id: fallow_types::discover::FileId(0),
+            path: source_file,
+            size_bytes: 20,
+        }];
+
+        let before = resolution_inputs_hash(&root, &workspaces, &files);
+        write(
+            &intermediate_tsconfig,
+            r#"{"compilerOptions":{"baseUrl":"./b"}}"#,
+        );
+        let after = resolution_inputs_hash(&root, &workspaces, &files);
+        assert_ne!(
+            before, after,
+            "editing packages/tsconfig.json between workspace root and project root must change resolution_inputs_hash"
+        );
     }
 }
