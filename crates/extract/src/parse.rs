@@ -49,7 +49,7 @@ use fallow_types::extract::{FlagPatterns, FunctionComplexity, ImportInfo, Import
 
 use crate::flags::ExtractedFlags;
 use crate::parse_degradation::ParseDegradation;
-use crate::parse_options::{JSX_RETRY_SKIP_CLEAN_MAX_LEN, parse_options_for};
+use crate::parse_options::parse_options_for;
 
 struct JsxRetryParse {
     extractor: ModuleInfoExtractor,
@@ -519,11 +519,22 @@ struct JsxRetryInput<'a> {
     cjs_shadowed_root_spans: &'a rustc_hash::FxHashSet<Span>,
 }
 
+/// Returns `true` when `source` contains a JSX self-closing or closing tag
+/// marker (`/>` or `</`). Every valid JSX element or fragment contains one.
+fn has_jsx_tag_markers(source: &str) -> bool {
+    let bytes = source.as_bytes();
+    memchr::memmem::find(bytes, b"/>").is_some() || memchr::memmem::find(bytes, b"</").is_some()
+}
+
 fn parse_with_jsx_retry(input: &JsxRetryInput<'_>) -> Option<JsxRetryParse> {
-    // A small file with parse errors can still be a JSX component.
-    let small_and_clean =
-        input.source.len() <= JSX_RETRY_SKIP_CLEAN_MAX_LEN && input.primary_error_count == 0;
-    if input.total_extracted != 0 || small_and_clean || input.source_type.is_jsx() {
+    // A clean primary parse without syntax errors cannot hide JSX in JS or TS.
+    // A broken primary parse can only recover JSX if a tag marker is present.
+    if input.total_extracted != 0
+        || input.primary_error_count == 0
+        || input.source_type.is_jsx()
+        || input.source_type.is_typescript_definition()
+        || !has_jsx_tag_markers(input.parser_source)
+    {
         return None;
     }
 
@@ -532,80 +543,83 @@ fn parse_with_jsx_retry(input: &JsxRetryInput<'_>) -> Option<JsxRetryParse> {
     } else {
         SourceType::jsx()
     };
-    let allocator = Allocator::default();
-    let retry_return = Parser::new(&allocator, input.parser_source, jsx_type)
-        .with_options(parse_options_for(input.source_type))
-        .parse();
-    let degradation = ParseDegradation::from_parser(&retry_return);
-    let mut extractor = ModuleInfoExtractor::new();
-    extractor.set_route_load_harvest_mode(route_load_harvest_mode_for_path(input.path));
-    // The retry re-parses a `.js`/`.ts` file that turned out to contain JSX, so
-    // the JSX structural walk applies here too.
-    extractor.flags = extractor.flags.with(VisitorFlags::JSX_CAPABLE);
-    extractor.flags = extractor
-        .flags
-        .with_value(VisitorFlags::SKIP_SECURITY, !input.gates.security);
-    extractor
-        .cjs_shadowed_root_spans
-        .clone_from(input.cjs_shadowed_root_spans);
-    extractor.visit_program(&retry_return.program);
-    extractor.resolve_pending_local_export_specifiers();
-    let retry_total =
-        extractor.exports.len() + extractor.imports.len() + extractor.re_exports.len();
-    if retry_total <= input.total_extracted {
-        return None;
-    }
+    crate::nesting::parse_jsx_bounded(input.parser_source, || {
+        let allocator = Allocator::default();
+        let retry_return = Parser::new(&allocator, input.parser_source, jsx_type)
+            .with_options(parse_options_for(input.source_type))
+            .parse();
+        let degradation = ParseDegradation::from_parser(&retry_return);
+        let mut extractor = ModuleInfoExtractor::new();
+        extractor.set_route_load_harvest_mode(route_load_harvest_mode_for_path(input.path));
+        // The retry re-parses a `.js`/`.ts` file that turned out to contain JSX, so
+        // the JSX structural walk applies here too.
+        extractor.flags = extractor.flags.with(VisitorFlags::JSX_CAPABLE);
+        extractor.flags = extractor
+            .flags
+            .with_value(VisitorFlags::SKIP_SECURITY, !input.gates.security);
+        extractor
+            .cjs_shadowed_root_spans
+            .clone_from(input.cjs_shadowed_root_spans);
+        extractor.visit_program(&retry_return.program);
+        extractor.resolve_pending_local_export_specifiers();
+        let retry_total =
+            extractor.exports.len() + extractor.imports.len() + extractor.re_exports.len();
+        if retry_total <= input.total_extracted {
+            return None;
+        }
 
-    let template_used_imports =
-        collect_glimmer_template_into_extractor(&mut extractor, input.path, input.source);
-    let semantic_usage = compute_semantic_usage_for_extractor_with_mode(
-        &retry_return.program,
-        &mut extractor,
-        &template_used_imports,
-        input.gates,
-    );
-    extractor.resolve_vitest_mock_operations(&semantic_usage.mock_api_reference_spans);
-    let complexity = retry_complexity(
-        input.need_complexity,
-        &retry_return.program,
-        input.parser_source,
-        input.line_offsets,
-        &extractor,
-    );
-    let flags = input
-        .flag_patterns
-        .map_or_else(ExtractedFlags::default, |patterns| {
-            crate::flags::extract_flags(&retry_return.program, input.line_offsets, patterns)
-        });
-    let parsed_suppressions =
-        crate::suppress::parse_suppressions(&retry_return.program.comments, input.source);
-    let export_statements = crate::jsdoc_attach::export_statement_spans(&retry_return.program);
-    apply_jsdoc_visibility_tags(
-        &mut extractor.exports,
-        &mut extractor.re_exports,
-        &retry_return.program.comments,
-        input.source,
-        &export_statements,
-    );
-    crate::jsdoc_deprecated::apply_jsdoc_deprecated_tags(
-        &mut extractor.exports,
-        &retry_return.program.comments,
-        input.source,
-        &export_statements,
-    );
-    extract_jsdoc_import_types(
-        &mut extractor.imports,
-        &retry_return.program.comments,
-        input.source,
-    );
-    Some(JsxRetryParse {
-        extractor,
-        semantic_usage,
-        complexity,
-        flags,
-        parsed_suppressions,
-        degradation,
+        let template_used_imports =
+            collect_glimmer_template_into_extractor(&mut extractor, input.path, input.source);
+        let semantic_usage = compute_semantic_usage_for_extractor_with_mode(
+            &retry_return.program,
+            &mut extractor,
+            &template_used_imports,
+            input.gates,
+        );
+        extractor.resolve_vitest_mock_operations(&semantic_usage.mock_api_reference_spans);
+        let complexity = retry_complexity(
+            input.need_complexity,
+            &retry_return.program,
+            input.parser_source,
+            input.line_offsets,
+            &extractor,
+        );
+        let flags = input
+            .flag_patterns
+            .map_or_else(ExtractedFlags::default, |patterns| {
+                crate::flags::extract_flags(&retry_return.program, input.line_offsets, patterns)
+            });
+        let parsed_suppressions =
+            crate::suppress::parse_suppressions(&retry_return.program.comments, input.source);
+        let export_statements = crate::jsdoc_attach::export_statement_spans(&retry_return.program);
+        apply_jsdoc_visibility_tags(
+            &mut extractor.exports,
+            &mut extractor.re_exports,
+            &retry_return.program.comments,
+            input.source,
+            &export_statements,
+        );
+        crate::jsdoc_deprecated::apply_jsdoc_deprecated_tags(
+            &mut extractor.exports,
+            &retry_return.program.comments,
+            input.source,
+            &export_statements,
+        );
+        extract_jsdoc_import_types(
+            &mut extractor.imports,
+            &retry_return.program.comments,
+            input.source,
+        );
+        Some(JsxRetryParse {
+            extractor,
+            semantic_usage,
+            complexity,
+            flags,
+            parsed_suppressions,
+            degradation,
+        })
     })
+    .flatten()
 }
 
 fn retry_complexity(
