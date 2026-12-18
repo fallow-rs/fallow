@@ -44,7 +44,7 @@ use crate::source_edits::SourceEditIndex;
 use serde_json::Value;
 
 /// The header length that the generated-file check needs.
-const HEADER_BYTES: u64 = 4_096;
+const HEADER_BYTES: usize = 4_096;
 
 const COMPONENTS_FILE: &str = "components.json";
 
@@ -272,16 +272,28 @@ fn ignore_exports_action(description: &str, file: String) -> FindingAction {
 /// Whether the file is generated code, from its path below the project root
 /// and from the start of its text.
 fn is_generated_file(relative: &Path, path: &Path) -> bool {
-    let mut header = String::new();
-    let read = std::fs::File::open(path)
-        .map(|file| file.take(HEADER_BYTES))
-        .and_then(|mut head| {
-            let mut bytes = Vec::new();
-            head.read_to_end(&mut bytes).map(|_| bytes)
-        });
-    if let Ok(bytes) = read {
-        header = String::from_utf8_lossy(&bytes).into_owned();
+    if crate::source::is_generated_file(relative, "") {
+        return true;
     }
+    let mut buf = [0u8; HEADER_BYTES];
+    let len = std::fs::File::open(path)
+        .and_then(|mut file| {
+            let mut total = 0;
+            while total < buf.len() {
+                match file.read(&mut buf[total..]) {
+                    Ok(0) => break,
+                    Ok(n) => total += n,
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            Ok(total)
+        })
+        .unwrap_or(0);
+    if len == 0 {
+        return false;
+    }
+    let header = String::from_utf8_lossy(&buf[..len]);
     crate::source::is_generated_file(relative, &header)
 }
 
