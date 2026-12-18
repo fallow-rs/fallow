@@ -785,7 +785,7 @@ impl FallowMcp {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn code_execute(

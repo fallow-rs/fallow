@@ -119,6 +119,19 @@ fn dynamic_tools_list_covers_every_advertised_tool_and_rejects_unknown_args() {
 
     for tool in &tools {
         let name = tool["name"].as_str().expect("tool name");
+        let description = tool["description"].as_str().expect("tool description");
+        assert!(
+            !description.is_empty() && description.chars().count() <= 250,
+            "{name}: description has {} chars",
+            description.chars().count()
+        );
+        let annotations = tool["annotations"].as_object().expect("tool annotations");
+        for hint in ["readOnlyHint", "destructiveHint", "openWorldHint"] {
+            assert!(
+                annotations.get(hint).and_then(Value::as_bool).is_some(),
+                "{name}: missing boolean annotation {hint}: {annotations:?}"
+            );
+        }
         assert_flat_schema(name, &tool["inputSchema"]);
         assert!(
             server.instructed_tools().contains(name),

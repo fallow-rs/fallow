@@ -75,7 +75,10 @@ fn discovery_matches_the_manifest_and_the_routing_table() {
         .map(|tool| tool.name.as_ref())
         .collect();
     open_world.sort_unstable();
-    assert_eq!(open_world, ["coverage", "feedback", "inspect"]);
+    assert_eq!(
+        open_world,
+        ["code_execute", "coverage", "feedback", "inspect"]
+    );
     for (name, fields) in crate::tools::all_narrow_params() {
         let schema = crate::routes::group(name).unwrap().schema();
         for field in *fields {

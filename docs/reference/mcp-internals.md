@@ -253,9 +253,9 @@ gets the skill of the same version as the tools, with no separate install.
   host decides it through the CLI. The descriptions name `fallow mutation`
   for that reason. Code Mode refuses the three tools and names the
   standalone tools.
-- The server publishes 15 tools. The serialized `tools/list` response must
-  fit in 40,000 bytes. Keep each description within 2,000 bytes. Put long
-  explanations in `crates/mcp/src/tool_guides.rs`. Read one guide through
+- The server publishes 15 tools by default. The serialized `tools/list` response
+  must fit in 24,000 bytes. Keep each description within 250 characters. Put
+  long explanations in `crates/mcp/src/tool_guides.rs`. Read one guide through
   `fallow://tools/{tool}` or `explain` with `tool`.
 - `fix_apply` and `feedback` set `read_only` to false. Only `fix_apply` sets
   `modifies_source` to true. The manifest test checks the live annotations.
