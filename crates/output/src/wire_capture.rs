@@ -30,6 +30,11 @@ pub struct RowScratch {
     actions_buf: Vec<u8>,
     id_buf: String,
     meta: RowMeta,
+    cached_unused_file_actions: Option<(String, Vec<u8>)>,
+    cached_caveats: Option<(
+        Vec<fallow_types::output_dead_code::ReachabilityCaveat>,
+        Vec<u8>,
+    )>,
 }
 
 impl RowScratch {
@@ -39,6 +44,8 @@ impl RowScratch {
             actions_buf: Vec::with_capacity(256),
             id_buf: String::with_capacity(64),
             meta: RowMeta::default(),
+            cached_unused_file_actions: None,
+            cached_caveats: None,
         }
     }
 
@@ -53,6 +60,7 @@ impl RowScratch {
 #[derive(Default)]
 struct SiteCapture {
     present: bool,
+    paths_mask: u8,
     paths: [Option<String>; 8],
     str_val: Option<String>,
     line: Option<u64>,
@@ -64,7 +72,13 @@ struct SiteCapture {
 impl SiteCapture {
     fn reset(&mut self) {
         self.present = false;
-        self.paths.fill(None);
+        let mut mask = self.paths_mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            self.paths[idx] = None;
+            mask &= mask - 1;
+        }
+        self.paths_mask = 0;
         self.str_val = None;
         self.line = None;
         self.start_line = None;
@@ -75,6 +89,7 @@ impl SiteCapture {
     fn record_str(&mut self, key: &str, v: &str) {
         if let Some(idx) = PATH_KEYS.iter().position(|&k| k == key) {
             self.paths[idx] = Some(v.to_owned());
+            self.paths_mask |= 1u8 << idx;
         }
     }
 
@@ -117,9 +132,12 @@ impl CapturedFindingId {
 #[derive(Default)]
 struct RowMeta {
     root_site: SiteCapture,
+    sites_mask: u8,
     sites: [SiteCapture; 8],
+    chain_hop_touched: bool,
     chain_hop: SiteCapture,
     files_0: Option<String>,
+    names_mask: u8,
     names: [Option<String>; 7],
     effective_severity: Option<String>,
     severity: Option<String>,
@@ -135,12 +153,25 @@ struct RowMeta {
 impl RowMeta {
     fn reset(&mut self) {
         self.root_site.reset();
-        for site in &mut self.sites {
-            site.reset();
+        let mut sm = self.sites_mask;
+        while sm != 0 {
+            let idx = sm.trailing_zeros() as usize;
+            self.sites[idx].reset();
+            sm &= sm - 1;
         }
-        self.chain_hop.reset();
+        self.sites_mask = 0;
+        if self.chain_hop_touched {
+            self.chain_hop.reset();
+            self.chain_hop_touched = false;
+        }
         self.files_0 = None;
-        self.names.fill(None);
+        let mut nm = self.names_mask;
+        while nm != 0 {
+            let idx = nm.trailing_zeros() as usize;
+            self.names[idx] = None;
+            nm &= nm - 1;
+        }
+        self.names_mask = 0;
         self.effective_severity = None;
         self.severity = None;
         self.finding_id = CapturedFindingId::Absent;
@@ -156,6 +187,7 @@ impl RowMeta {
         self.root_site.record_str(key, v);
         if let Some(idx) = NAME_KEYS.iter().position(|&k| k == key) {
             self.names[idx] = Some(v.to_owned());
+            self.names_mask |= 1u8 << idx;
         }
         match key {
             "effective_severity" => self.effective_severity = Some(v.to_owned()),
@@ -337,6 +369,171 @@ pub fn write_compact_wire_row<W: Write, T: Serialize>(
         .write_all(&scratch.details_buf)
         .map_err(serde_json::Error::io)?;
     writer.write_all(b"}").map_err(serde_json::Error::io)
+}
+
+fn standard_unused_file_fix_note(actions: &[fallow_types::output::FindingAction]) -> Option<&str> {
+    use fallow_types::output::{FindingAction, FixActionType, SuppressFileKind};
+    match actions {
+        [
+            FindingAction::Fix(fix),
+            FindingAction::SuppressFile(suppress),
+        ] if fix.kind == FixActionType::DeleteFile
+            && !fix.auto_fixable
+            && fix.description == "Delete this file"
+            && fix.available_in_catalogs.is_none()
+            && fix.suggested_target.is_none()
+            && suppress.kind == SuppressFileKind::SuppressFile
+            && !suppress.auto_fixable
+            && suppress.description
+                == "Suppress with a file-level comment at the top of the file"
+            && suppress.comment == "// fallow-ignore-file unused-file" =>
+        {
+            fix.note.as_deref()
+        }
+        _ => None,
+    }
+}
+
+fn write_unused_file_actions<W: Write>(
+    writer: &mut W,
+    scratch: &mut RowScratch,
+    actions: &[fallow_types::output::FindingAction],
+    prefix: &crate::json_paths::RootPrefix<'_>,
+) -> Result<(), serde_json::Error> {
+    if let Some(note) = standard_unused_file_fix_note(actions) {
+        if let Some((cached_note, cached_bytes)) = &scratch.cached_unused_file_actions
+            && cached_note == note
+        {
+            return writer
+                .write_all(cached_bytes)
+                .map_err(serde_json::Error::io);
+        }
+        let bytes = serde_json::to_vec(&crate::json_paths_stream::relative(actions, prefix))?;
+        writer.write_all(&bytes).map_err(serde_json::Error::io)?;
+        scratch.cached_unused_file_actions = Some((note.to_owned(), bytes));
+        Ok(())
+    } else {
+        serde_json::to_writer(writer, &crate::json_paths_stream::relative(actions, prefix))
+    }
+}
+
+fn write_json_str<W: Write>(writer: &mut W, s: &str) -> Result<(), serde_json::Error> {
+    if s.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
+        serde_json::to_writer(writer, s)
+    } else {
+        writer.write_all(b"\"").map_err(serde_json::Error::io)?;
+        writer
+            .write_all(s.as_bytes())
+            .map_err(serde_json::Error::io)?;
+        writer.write_all(b"\"").map_err(serde_json::Error::io)
+    }
+}
+
+/// Emit one compact v4 wire JSON row for an `UnusedFileFinding` directly to
+/// `writer` without running `RowCaptureSerializer` or double-buffering.
+pub fn write_compact_unused_file_row<W: Write>(
+    writer: &mut W,
+    scratch: &mut RowScratch,
+    kind: &str,
+    item: &fallow_types::output_dead_code::UnusedFileFinding,
+    prefix: &crate::json_paths::RootPrefix<'_>,
+) -> Result<(), serde_json::Error> {
+    let owned_norm;
+    let norm_path: &str = match item.file.path.to_str() {
+        Some(s) if !s.contains('\\') => s,
+        _ => {
+            owned_norm = item.file.path.to_string_lossy().replace('\\', "/");
+            &owned_norm
+        }
+    };
+    let rel_path_cow = crate::json_paths::strip_root_prefix_str(norm_path, prefix);
+    let rel_path: &str = rel_path_cow.as_ref();
+    let eff_sev = item.effective_severity.map(|s| match s {
+        fallow_types::output_dead_code::EffectiveSeverity::Error => "error",
+        fallow_types::output_dead_code::EffectiveSeverity::Warn => "warn",
+    });
+    let severity = resolve_wire_severity(kind, "unused-file", eff_sev, None);
+    let stripped_id = item
+        .finding_id
+        .as_deref()
+        .map(|id| crate::json_paths::strip_root_prefix_str(id, prefix));
+    let explicit_id = match stripped_id.as_deref() {
+        None => ExplicitFindingId::Absent,
+        Some("") => ExplicitFindingId::Blank,
+        Some(id) => ExplicitFindingId::Present(id),
+    };
+
+    scratch.id_buf.clear();
+    write_wire_finding_id(
+        &mut scratch.id_buf,
+        "unused-file",
+        rel_path,
+        "",
+        None,
+        None,
+        explicit_id,
+        None,
+        None,
+        None,
+    );
+
+    writer
+        .write_all(b"{\"rule\":\"unused-file\",\"finding_id\":")
+        .map_err(serde_json::Error::io)?;
+    write_json_str(writer, scratch.id_buf.as_str())?;
+    writer
+        .write_all(b",\"severity\":\"")
+        .map_err(serde_json::Error::io)?;
+    writer
+        .write_all(severity.as_bytes())
+        .map_err(serde_json::Error::io)?;
+    writer
+        .write_all(b"\",\"location\":{\"path\":")
+        .map_err(serde_json::Error::io)?;
+    write_json_str(writer, rel_path)?;
+    writer
+        .write_all(b"},\"actions\":")
+        .map_err(serde_json::Error::io)?;
+    write_unused_file_actions(writer, scratch, &item.actions, prefix)?;
+    writer
+        .write_all(b",\"details\":{\"path\":")
+        .map_err(serde_json::Error::io)?;
+    write_json_str(writer, rel_path)?;
+    if let Some(introduced) = item.introduced {
+        writer
+            .write_all(b",\"introduced\":")
+            .map_err(serde_json::Error::io)?;
+        serde_json::to_writer(&mut *writer, &introduced)?;
+    }
+    if let Some(sev) = eff_sev {
+        writer
+            .write_all(b",\"effective_severity\":\"")
+            .map_err(serde_json::Error::io)?;
+        writer
+            .write_all(sev.as_bytes())
+            .map_err(serde_json::Error::io)?;
+        writer.write_all(b"\"").map_err(serde_json::Error::io)?;
+    }
+    if !item.reachability_caveats.is_empty() {
+        writer
+            .write_all(b",\"reachability_caveats\":")
+            .map_err(serde_json::Error::io)?;
+        if let Some((cached_caveats, cached_bytes)) = &scratch.cached_caveats
+            && cached_caveats.as_slice() == item.reachability_caveats.as_slice()
+        {
+            writer
+                .write_all(cached_bytes)
+                .map_err(serde_json::Error::io)?;
+        } else {
+            let bytes = serde_json::to_vec(&crate::json_paths_stream::relative(
+                &item.reachability_caveats,
+                prefix,
+            ))?;
+            writer.write_all(&bytes).map_err(serde_json::Error::io)?;
+            scratch.cached_caveats = Some((item.reachability_caveats.clone(), bytes));
+        }
+    }
+    writer.write_all(b"}}").map_err(serde_json::Error::io)
 }
 
 fn write_u64_ascii<W: Write>(writer: &mut W, mut value: u64) -> std::io::Result<()> {
@@ -843,12 +1040,14 @@ impl RootObjSerializer<'_> {
         self.scratch.details_buf.push(b':');
 
         if let Some(site_idx) = SITE_ARRAY_KEYS.iter().position(|&k| k == key) {
+            self.scratch.meta.sites_mask |= 1u8 << site_idx;
             let mut tee = SiteArrayTee {
                 buf: &mut self.scratch.details_buf,
                 site: &mut self.scratch.meta.sites[site_idx],
             };
             value.serialize(&mut tee)
         } else if key == "chain" {
+            self.scratch.meta.chain_hop_touched = true;
             let mut tee = ChainTee {
                 buf: &mut self.scratch.details_buf,
                 hop: &mut self.scratch.meta.chain_hop,

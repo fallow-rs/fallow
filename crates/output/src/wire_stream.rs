@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 
 use crate::check::{HarmonizedComments, check_envelope, compute_harmonized_comments};
 use crate::combined_output::CombinedJsonOutputInput;
-use crate::duplication_output::{CloneGroupFinding, CloneMetadata, DuplicationReportPayload};
+use crate::duplication_output::{CloneMetadata, DuplicationReportPayload};
 use crate::exit_code::apply_ci_gates_and_exit_code;
 use crate::json_output::CheckJsonOutputInput;
 use crate::json_paths::{RootPrefix, strip_root_prefix_str};
@@ -405,102 +405,109 @@ impl CheckSlice {
     }
 }
 
+macro_rules! for_each_check_family_key {
+    ($meta:expr, $results:expr, $on_slice:ident) => {{
+        let meta = $meta;
+        match meta.result_key {
+            "unused_files" => $on_slice!(meta, &$results.unused_files),
+            "unused_exports" => $on_slice!(meta, &$results.unused_exports),
+            "unused_types" => $on_slice!(meta, &$results.unused_types),
+            "private_type_leaks" => $on_slice!(meta, &$results.private_type_leaks),
+            "deprecated_exports_in_use" => {
+                $on_slice!(meta, &$results.deprecated_exports_in_use)
+            }
+            "unused_dependencies" => $on_slice!(meta, &$results.unused_dependencies),
+            "unused_dev_dependencies" => $on_slice!(meta, &$results.unused_dev_dependencies),
+            "unused_optional_dependencies" => {
+                $on_slice!(meta, &$results.unused_optional_dependencies)
+            }
+            "unused_enum_members" => $on_slice!(meta, &$results.unused_enum_members),
+            "unused_class_members" => $on_slice!(meta, &$results.unused_class_members),
+            "unused_protected_class_members" => {
+                $on_slice!(meta, &$results.unused_protected_class_members)
+            }
+            "namespace_escapes" => $on_slice!(meta, &$results.namespace_escapes),
+            "unused_namespace_members" => {
+                $on_slice!(meta, &$results.unused_namespace_members)
+            }
+            "unused_store_members" => $on_slice!(meta, &$results.unused_store_members),
+            "unprovided_injects" => $on_slice!(meta, &$results.unprovided_injects),
+            "unrendered_components" => $on_slice!(meta, &$results.unrendered_components),
+            "unused_component_props" => $on_slice!(meta, &$results.unused_component_props),
+            "absent_component_props" => $on_slice!(meta, &$results.absent_component_props),
+            "constant_parameters" => $on_slice!(meta, &$results.constant_parameters),
+            "unused_component_emits" => $on_slice!(meta, &$results.unused_component_emits),
+            "unused_component_inputs" => $on_slice!(meta, &$results.unused_component_inputs),
+            "unused_component_outputs" => {
+                $on_slice!(meta, &$results.unused_component_outputs)
+            }
+            "unused_svelte_events" => $on_slice!(meta, &$results.unused_svelte_events),
+            "unused_effect_layers" => $on_slice!(meta, &$results.unused_effect_layers),
+            "unused_tagged_errors" => $on_slice!(meta, &$results.unused_tagged_errors),
+            "unproduced_catch_tags" => $on_slice!(meta, &$results.unproduced_catch_tags),
+            "unused_server_actions" => $on_slice!(meta, &$results.unused_server_actions),
+            "unused_load_data_keys" => $on_slice!(meta, &$results.unused_load_data_keys),
+            "unresolved_imports" => $on_slice!(meta, &$results.unresolved_imports),
+            "unlisted_dependencies" => $on_slice!(meta, &$results.unlisted_dependencies),
+            "unlisted_binaries" => $on_slice!(meta, &$results.unlisted_binaries),
+            "duplicate_exports" => $on_slice!(meta, &$results.duplicate_exports),
+            "duplicate_export_aliases" => {
+                $on_slice!(meta, &$results.duplicate_export_aliases)
+            }
+            "type_only_dependencies" => $on_slice!(meta, &$results.type_only_dependencies),
+            "test_only_dependencies" => $on_slice!(meta, &$results.test_only_dependencies),
+            "dev_dependencies_in_production" => {
+                $on_slice!(meta, &$results.dev_dependencies_in_production)
+            }
+            "test_only_exports" => $on_slice!(meta, &$results.test_only_exports),
+            "low_signal_tests" => $on_slice!(meta, &$results.low_signal_tests),
+            "circular_dependencies" => $on_slice!(meta, &$results.circular_dependencies),
+            "re_export_cycles" => $on_slice!(meta, &$results.re_export_cycles),
+            "package_cycles" => $on_slice!(meta, &$results.package_cycles),
+            "boundary_violations" => $on_slice!(meta, &$results.boundary_violations),
+            "boundary_coverage_violations" => {
+                $on_slice!(meta, &$results.boundary_coverage_violations)
+            }
+            "boundary_call_violations" => {
+                $on_slice!(meta, &$results.boundary_call_violations)
+            }
+            "policy_violations" => $on_slice!(meta, &$results.policy_violations),
+            "stale_suppressions" => $on_slice!(meta, &$results.stale_suppressions),
+            "unused_catalog_entries" => $on_slice!(meta, &$results.unused_catalog_entries),
+            "empty_catalog_groups" => $on_slice!(meta, &$results.empty_catalog_groups),
+            "unresolved_catalog_references" => {
+                $on_slice!(meta, &$results.unresolved_catalog_references)
+            }
+            "unused_dependency_overrides" => {
+                $on_slice!(meta, &$results.unused_dependency_overrides)
+            }
+            "misconfigured_dependency_overrides" => {
+                $on_slice!(meta, &$results.misconfigured_dependency_overrides)
+            }
+            "invalid_client_exports" => $on_slice!(meta, &$results.invalid_client_exports),
+            "mixed_client_server_barrels" => {
+                $on_slice!(meta, &$results.mixed_client_server_barrels)
+            }
+            "misplaced_directives" => $on_slice!(meta, &$results.misplaced_directives),
+            "route_collisions" => $on_slice!(meta, &$results.route_collisions),
+            "dynamic_segment_name_conflicts" => {
+                $on_slice!(meta, &$results.dynamic_segment_name_conflicts)
+            }
+            "prop_drilling_chains" => $on_slice!(meta, &$results.prop_drilling_chains),
+            "thin_wrappers" => $on_slice!(meta, &$results.thin_wrappers),
+            "duplicate_prop_shapes" => $on_slice!(meta, &$results.duplicate_prop_shapes),
+            other => unreachable!("unhandled result finding key: {other}"),
+        }
+    }};
+}
+
 macro_rules! for_each_check_family {
     ($results:expr, $slice:expr, $on_slice:ident) => {{
         for meta in result_finding_metas() {
             if !$slice.includes(meta.result_key) {
                 continue;
             }
-            match meta.result_key {
-                "unused_files" => $on_slice!(meta, &$results.unused_files),
-                "unused_exports" => $on_slice!(meta, &$results.unused_exports),
-                "unused_types" => $on_slice!(meta, &$results.unused_types),
-                "private_type_leaks" => $on_slice!(meta, &$results.private_type_leaks),
-                "deprecated_exports_in_use" => {
-                    $on_slice!(meta, &$results.deprecated_exports_in_use)
-                }
-                "unused_dependencies" => $on_slice!(meta, &$results.unused_dependencies),
-                "unused_dev_dependencies" => $on_slice!(meta, &$results.unused_dev_dependencies),
-                "unused_optional_dependencies" => {
-                    $on_slice!(meta, &$results.unused_optional_dependencies)
-                }
-                "unused_enum_members" => $on_slice!(meta, &$results.unused_enum_members),
-                "unused_class_members" => $on_slice!(meta, &$results.unused_class_members),
-                "unused_protected_class_members" => {
-                    $on_slice!(meta, &$results.unused_protected_class_members)
-                }
-                "namespace_escapes" => $on_slice!(meta, &$results.namespace_escapes),
-                "unused_namespace_members" => {
-                    $on_slice!(meta, &$results.unused_namespace_members)
-                }
-                "unused_store_members" => $on_slice!(meta, &$results.unused_store_members),
-                "unprovided_injects" => $on_slice!(meta, &$results.unprovided_injects),
-                "unrendered_components" => $on_slice!(meta, &$results.unrendered_components),
-                "unused_component_props" => $on_slice!(meta, &$results.unused_component_props),
-                "absent_component_props" => $on_slice!(meta, &$results.absent_component_props),
-                "constant_parameters" => $on_slice!(meta, &$results.constant_parameters),
-                "unused_component_emits" => $on_slice!(meta, &$results.unused_component_emits),
-                "unused_component_inputs" => $on_slice!(meta, &$results.unused_component_inputs),
-                "unused_component_outputs" => {
-                    $on_slice!(meta, &$results.unused_component_outputs)
-                }
-                "unused_svelte_events" => $on_slice!(meta, &$results.unused_svelte_events),
-                "unused_effect_layers" => $on_slice!(meta, &$results.unused_effect_layers),
-                "unused_tagged_errors" => $on_slice!(meta, &$results.unused_tagged_errors),
-                "unproduced_catch_tags" => $on_slice!(meta, &$results.unproduced_catch_tags),
-                "unused_server_actions" => $on_slice!(meta, &$results.unused_server_actions),
-                "unused_load_data_keys" => $on_slice!(meta, &$results.unused_load_data_keys),
-                "unresolved_imports" => $on_slice!(meta, &$results.unresolved_imports),
-                "unlisted_dependencies" => $on_slice!(meta, &$results.unlisted_dependencies),
-                "unlisted_binaries" => $on_slice!(meta, &$results.unlisted_binaries),
-                "duplicate_exports" => $on_slice!(meta, &$results.duplicate_exports),
-                "duplicate_export_aliases" => {
-                    $on_slice!(meta, &$results.duplicate_export_aliases)
-                }
-                "type_only_dependencies" => $on_slice!(meta, &$results.type_only_dependencies),
-                "test_only_dependencies" => $on_slice!(meta, &$results.test_only_dependencies),
-                "dev_dependencies_in_production" => {
-                    $on_slice!(meta, &$results.dev_dependencies_in_production)
-                }
-                "test_only_exports" => $on_slice!(meta, &$results.test_only_exports),
-                "low_signal_tests" => $on_slice!(meta, &$results.low_signal_tests),
-                "circular_dependencies" => $on_slice!(meta, &$results.circular_dependencies),
-                "re_export_cycles" => $on_slice!(meta, &$results.re_export_cycles),
-                "package_cycles" => $on_slice!(meta, &$results.package_cycles),
-                "boundary_violations" => $on_slice!(meta, &$results.boundary_violations),
-                "boundary_coverage_violations" => {
-                    $on_slice!(meta, &$results.boundary_coverage_violations)
-                }
-                "boundary_call_violations" => {
-                    $on_slice!(meta, &$results.boundary_call_violations)
-                }
-                "policy_violations" => $on_slice!(meta, &$results.policy_violations),
-                "stale_suppressions" => $on_slice!(meta, &$results.stale_suppressions),
-                "unused_catalog_entries" => $on_slice!(meta, &$results.unused_catalog_entries),
-                "empty_catalog_groups" => $on_slice!(meta, &$results.empty_catalog_groups),
-                "unresolved_catalog_references" => {
-                    $on_slice!(meta, &$results.unresolved_catalog_references)
-                }
-                "unused_dependency_overrides" => {
-                    $on_slice!(meta, &$results.unused_dependency_overrides)
-                }
-                "misconfigured_dependency_overrides" => {
-                    $on_slice!(meta, &$results.misconfigured_dependency_overrides)
-                }
-                "invalid_client_exports" => $on_slice!(meta, &$results.invalid_client_exports),
-                "mixed_client_server_barrels" => {
-                    $on_slice!(meta, &$results.mixed_client_server_barrels)
-                }
-                "misplaced_directives" => $on_slice!(meta, &$results.misplaced_directives),
-                "route_collisions" => $on_slice!(meta, &$results.route_collisions),
-                "dynamic_segment_name_conflicts" => {
-                    $on_slice!(meta, &$results.dynamic_segment_name_conflicts)
-                }
-                "prop_drilling_chains" => $on_slice!(meta, &$results.prop_drilling_chains),
-                "thin_wrappers" => $on_slice!(meta, &$results.thin_wrappers),
-                "duplicate_prop_shapes" => $on_slice!(meta, &$results.duplicate_prop_shapes),
-                other => unreachable!("unhandled result finding key: {other}"),
-            }
+            for_each_check_family_key!(meta, $results, $on_slice);
         }
     }};
 }
@@ -700,6 +707,43 @@ fn write_check_findings<W: Write>(
                 )?;
             }
         }};
+    }
+    if arr.depth.is_none()
+        && lean_shared.is_none()
+        && slice.includes("unused_files")
+        && !results.unused_files.is_empty()
+    {
+        for meta in result_finding_metas() {
+            if !slice.includes(meta.result_key) {
+                continue;
+            }
+            if meta.result_key == "unused_files" {
+                for (idx, item) in results.unused_files.iter().enumerate() {
+                    if let Some(comment) = harmonized.get(&("unused_files", idx)) {
+                        emit_projected_item(
+                            arr,
+                            kind,
+                            "unused_files",
+                            meta.code,
+                            item,
+                            prefix,
+                            Some(comment.as_str()),
+                            false,
+                            None,
+                            &mut counts,
+                        )?;
+                    } else {
+                        let (writer, scratch) = arr.before_compact_item()?;
+                        crate::wire_capture::write_compact_unused_file_row(
+                            writer, scratch, kind, item, prefix,
+                        )?;
+                    }
+                }
+                continue;
+            }
+            for_each_check_family_key!(meta, results, emit_slice);
+        }
+        return Ok(());
     }
     for_each_check_family!(results, slice, emit_slice);
     Ok(())
@@ -1002,15 +1046,33 @@ fn write_check_meta_field<W: Write>(
 /// # Errors
 ///
 /// Returns a `serde_json::Error` if serialization or writing fails.
+pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
+    writer: W,
+    input: CombinedJsonOutputInput<'_, M>,
+    duplication_report: Option<&DuplicationReport>,
+    duplication_baseline: Option<&BaselineStaleness>,
+    pretty: bool,
+) -> Result<(), serde_json::Error> {
+    write_combined_wire_json_with_fingerprints(
+        writer,
+        input,
+        duplication_report,
+        duplication_baseline,
+        None,
+        pretty,
+    )
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "sequential combined envelope emission preserves exact wire JSON key order"
 )]
-pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
+pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata, W: Write>(
     writer: W,
     mut input: CombinedJsonOutputInput<'_, M>,
     duplication_report: Option<&DuplicationReport>,
     duplication_baseline: Option<&BaselineStaleness>,
+    precomputed_fingerprints: Option<&(M::Fingerprints, Vec<String>)>,
     pretty: bool,
 ) -> Result<(), serde_json::Error> {
     let root_str = format!("{}/", input.root.display());
@@ -1093,6 +1155,7 @@ pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
         write_combined_duplication_from_report::<M, _>(
             &mut obj,
             report,
+            precomputed_fingerprints,
             &prefix,
             dup_counts.as_ref().unwrap_or(&Counts::new()),
         )?;
@@ -1352,12 +1415,30 @@ fn write_combined_architecture_section<W: Write>(
 fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
     obj: &mut ObjWriter<'_, W>,
     report: &DuplicationReport,
+    precomputed_fingerprints: Option<&(M::Fingerprints, Vec<String>)>,
     prefix: &RootPrefix<'_>,
     counts: &Counts,
 ) -> Result<(), serde_json::Error> {
-    let (fp_set, ordered) = M::fingerprints(&report.clone_groups);
-    let (_, near_ordered) = M::fingerprints(&report.near_clone_groups);
+    let owned_fps;
+    let (fp_set, ordered): (&M::Fingerprints, &[String]) = match precomputed_fingerprints {
+        Some((set, list)) if list.len() == report.clone_groups.len() => (set, list.as_slice()),
+        _ => {
+            owned_fps = M::fingerprints(&report.clone_groups);
+            (&owned_fps.0, owned_fps.1.as_slice())
+        }
+    };
+    let (_, near_ordered) = if report.near_clone_groups.is_empty() {
+        (None, Vec::new())
+    } else {
+        let (set, list) = M::fingerprints(&report.near_clone_groups);
+        (Some(set), list)
+    };
     let group_index = crate::duplication_output::index_clone_groups(&report.clone_groups);
+    let suggested_names: Vec<Option<String>> = report
+        .clone_groups
+        .iter()
+        .map(M::dominant_identifier)
+        .collect();
     let total_findings: usize = counts.values().sum();
 
     obj.key("duplication")?;
@@ -1367,7 +1448,12 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
     sec.key("near_clone_groups")?;
     let mut near_arr = ArrWriter::open(sec.writer, sec.child_depth())?;
     for (group, fp) in report.near_clone_groups.iter().zip(near_ordered) {
-        let finding = CloneGroupFinding::<M>::with_fingerprint(group.clone(), fp);
+        let suggested_name = M::dominant_identifier(group).map(std::borrow::Cow::Owned);
+        let finding = crate::duplication_output::BorrowedCloneGroupFinding::new(
+            group,
+            std::borrow::Cow::Owned(fp),
+            suggested_name,
+        );
         near_arr.item(&relative(&finding, prefix))?;
     }
     near_arr.close()?;
@@ -1378,9 +1464,10 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
         let finding = crate::duplication_output::build_clone_family_finding_for_stream::<M>(
             family,
             &report.clone_groups,
-            &ordered,
+            ordered,
+            &suggested_names,
             &group_index,
-            &fp_set,
+            fp_set,
         );
         fam_arr.item(&relative(&finding, prefix))?;
     }
@@ -1396,11 +1483,39 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
 
     sec.key("findings")?;
     let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    write_combined_duplication_report_findings(
+        &mut arr,
+        report,
+        ordered,
+        &suggested_names,
+        prefix,
+    )?;
+    arr.close()?;
+    sec.field(
+        "summary",
+        &json!({ "by_rule": counts, "total_findings": total_findings }),
+    )?;
+    sec.close()
+}
+
+fn write_combined_duplication_report_findings<W: Write>(
+    arr: &mut ArrWriter<'_, W>,
+    report: &DuplicationReport,
+    ordered: &[String],
+    suggested_names: &[Option<String>],
+    prefix: &RootPrefix<'_>,
+) -> Result<(), serde_json::Error> {
     let mut dummy_counts = Counts::new();
-    for (group, fp) in report.clone_groups.iter().zip(ordered) {
-        let finding = CloneGroupFinding::<M>::with_fingerprint(group.clone(), fp);
+    for ((group, fp), suggested_name) in
+        report.clone_groups.iter().zip(ordered).zip(suggested_names)
+    {
+        let finding = crate::duplication_output::BorrowedCloneGroupFinding::new(
+            group,
+            std::borrow::Cow::Borrowed(fp.as_str()),
+            suggested_name.as_deref().map(std::borrow::Cow::Borrowed),
+        );
         emit_projected_item(
-            &mut arr,
+            arr,
             "duplication",
             "clone_groups",
             "code-duplication",
@@ -1414,7 +1529,7 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
     }
     for problem in &report.range_marker_problems {
         emit_projected_item(
-            &mut arr,
+            arr,
             "duplication",
             "range_marker_problems",
             "invalid-suppression-marker",
@@ -1428,7 +1543,7 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
     }
     for supp in &report.stale_suppressions {
         emit_projected_item(
-            &mut arr,
+            arr,
             "duplication",
             "stale_suppressions",
             "stale-suppression",
@@ -1440,12 +1555,7 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
             &mut dummy_counts,
         )?;
     }
-    arr.close()?;
-    sec.field(
-        "summary",
-        &json!({ "by_rule": counts, "total_findings": total_findings }),
-    )?;
-    sec.close()
+    Ok(())
 }
 
 fn write_combined_duplication_from_payload<M: CloneMetadata, W: Write>(
