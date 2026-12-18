@@ -302,9 +302,11 @@ pub fn read_project_bytes(root: &Path, path: &Path) -> Option<Vec<u8>> {
 /// in each workspace package, and most of them do not exist. One listing of
 /// the directory answers all of those probes, where each probe costs a
 /// `lstat` or `stat` call. Listings apply only while a [`ListingScope`] is
-/// open, and each directory is listed once per scope and shared across worker
-/// threads. So a file system change during one stage is not seen, and a change
-/// between two stages is.
+/// open, and each directory is listed once per epoch and shared across worker
+/// threads. Top-level runs open a fresh epoch with [`ListingScope::open`],
+/// while nested stages within a run join it with [`ListingScope::enter`]. So a
+/// file system change during one run is not seen, and a new run sees fresh
+/// listings.
 ///
 /// A file system can ignore the case or the Unicode form of a name. So a
 /// listed name that is equal to the probed name with the ASCII case ignored,
@@ -519,7 +521,6 @@ pub struct ListingScope(());
 
 impl ListingScope {
     /// Open a fresh scope with a new epoch until the returned value drops.
-    #[cfg(test)]
     pub fn open() -> Self {
         let _guard = SCOPE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         LISTING_EPOCH.fetch_add(1, Ordering::AcqRel);

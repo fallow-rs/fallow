@@ -83,7 +83,7 @@ mod core_backend;
 pub mod diff_risk;
 #[doc(hidden)]
 #[cfg(feature = "analysis")]
-pub use core_backend::{ListingScope, ProgressReporter, enter_listing_scope, set_progress_factory};
+pub use core_backend::{ListingScope, ProgressReporter, open_listing_scope, set_progress_factory};
 #[cfg(feature = "analysis")]
 mod clone_metadata;
 #[cfg(feature = "analysis")]

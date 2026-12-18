@@ -45,17 +45,22 @@ pub use fallow_core::ProgressReporter;
 pub use fallow_core::discover::ListingScope;
 pub use fallow_core::set_progress_factory;
 
-/// Join an active directory-listing scope, or open a new one.
-pub fn enter_listing_scope() -> ListingScope {
-    ListingScope::enter()
+/// Open a fresh directory-listing scope for one top-level CLI run.
+pub fn open_listing_scope() -> ListingScope {
+    ListingScope::open()
 }
 
-/// Begin a manifest read pass and join or open a directory-listing scope.
+/// Begin a manifest read pass and directory-listing scope for an analysis run.
+///
+/// Inside a CLI snapshot pass this joins the active listing scope. Outside a
+/// snapshot pass it opens a fresh epoch so overlapping runs see fresh listings.
 pub fn begin_analysis_read_scopes() -> (fallow_config::ManifestReadPass, ListingScope) {
-    (
-        fallow_config::begin_manifest_read_pass(),
-        ListingScope::enter(),
-    )
+    let listings = if fallow_config::is_snapshot_manifest_read_pass_active() {
+        ListingScope::enter()
+    } else {
+        ListingScope::open()
+    };
+    (fallow_config::begin_manifest_read_pass(), listings)
 }
 
 #[derive(Debug, Clone, Copy)]

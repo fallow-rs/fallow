@@ -572,7 +572,7 @@ fn enter_readonly_snapshot_guards(
     .then(|| {
         (
             fallow_config::begin_snapshot_manifest_read_pass(),
-            fallow_engine::enter_listing_scope(),
+            fallow_engine::open_listing_scope(),
         )
     })
 }

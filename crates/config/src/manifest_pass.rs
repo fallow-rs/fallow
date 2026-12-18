@@ -101,10 +101,10 @@ pub fn begin_snapshot_manifest_read_pass() -> ManifestReadPass {
     }
 }
 
-/// True when any [`ManifestReadPass`] is currently active.
+/// True when a snapshot [`ManifestReadPass`] is currently active.
 #[must_use]
-pub fn is_active() -> bool {
-    ACTIVE_PASSES.load(Ordering::Acquire) > 0
+pub fn is_snapshot_active() -> bool {
+    SNAPSHOT_PASSES.load(Ordering::Acquire) > 0
 }
 
 fn clear_all_pass_caches() {
@@ -128,12 +128,13 @@ impl Drop for ManifestReadPass {
     }
 }
 
-/// Return cached sorted UTF-8 entry names for `dir` while a pass is active.
+/// Return cached sorted UTF-8 entry names for `dir` while a snapshot pass is
+/// active.
 ///
-/// Returns `Some((all_ascii, entries))` on success, or `None` when no pass is
-/// active, the directory fails to read, or an entry name is not UTF-8.
+/// Returns `Some((all_ascii, entries))` on success, or `None` when no snapshot
+/// pass is active, the directory fails to read, or an entry name is not UTF-8.
 pub fn cached_dir_entries(dir: &Path) -> Option<(bool, Arc<[Box<str>]>)> {
-    if !is_active() {
+    if !is_snapshot_active() {
         return None;
     }
     if let Some(entry) = PASS_DIR_GLOBS
@@ -147,7 +148,7 @@ pub fn cached_dir_entries(dir: &Path) -> Option<(bool, Arc<[Box<str>]>)> {
     let mut entries = PASS_DIR_GLOBS
         .write()
         .unwrap_or_else(PoisonError::into_inner);
-    if is_active() {
+    if is_snapshot_active() {
         entries.insert(dir.to_path_buf(), loaded.clone());
     }
     loaded
@@ -480,7 +481,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_pass_reuses_without_restat_and_clears_on_drop() {
+    fn snapshot_pass_reuses_without_stamp_check_and_clears_on_drop() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("package.json");
@@ -497,7 +498,7 @@ mod tests {
             Ok(r#"{"name":"a"}"#)
         );
         std::fs::write(&path, r#"{"name":"bb"}"#).expect("rewrite manifest");
-        // Snapshot pass trusts cached entry without re-stating until drop.
+        // Snapshot pass trusts cached entry without checking metadata until drop.
         assert_eq!(
             read_kept(None, &path, read).as_deref(),
             Ok(r#"{"name":"a"}"#)
