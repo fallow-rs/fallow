@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn push_member_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -110,7 +110,7 @@ pub(super) fn push_member_sarif_results(
 }
 
 fn push_test_only_export_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -134,7 +134,7 @@ fn push_test_only_export_sarif_results(
 }
 
 fn push_low_signal_test_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {

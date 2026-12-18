@@ -3,7 +3,9 @@ use crate::report::grouping;
 use crate::report::test_helpers::sample_results;
 use fallow_config::RulesConfig;
 use fallow_engine::duplication::EngineCloneMetadata;
-use fallow_output::{CodeClimateAnnotationField, annotate_codeclimate_findings};
+use fallow_output::{
+    CodeClimateAnnotationField, annotate_codeclimate_findings, codeclimate_findings_to_value,
+};
 use fallow_types::output_dead_code::*;
 use fallow_types::results::*;
 use std::path::PathBuf;

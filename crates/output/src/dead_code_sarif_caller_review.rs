@@ -1,132 +1,111 @@
 //! SARIF results for findings that list the inspected callers.
 
 use super::*;
+use fallow_types::identity::IdentifiedFinding;
 
-fn candidate_sarif_region(
+/// The inspected call sites of a finding as SARIF `relatedLocations`, with
+/// ids from 1. A column that the source does not confirm is absent.
+fn inspected_call_sites<'a, 'm>(
+    sites: impl Iterator<Item = (&'a Path, u32, u32)>,
+    message: &'m str,
+    root: &Path,
     snippets: &mut SourceSnippetCache,
-    path: &Path,
-    line: u32,
-    byte_col: u32,
-) -> serde_json::Value {
-    let mut region = serde_json::json!({"startLine":line});
-    if let Some(column) = snippets
-        .line(path, line)
-        .and_then(|source| sarif_utf16_column(line, &source, byte_col))
-    {
-        region["startColumn"] = serde_json::json!(column);
-    }
-    region
+) -> Vec<SarifRelatedLocation<'m>> {
+    sites
+        .enumerate()
+        .map(|(index, (path, line, byte_col))| SarifRelatedLocation {
+            id: index + 1,
+            message: message.into(),
+            uri: relative_uri(path, root),
+            start_line: line,
+            start_column: snippets
+                .line_text(path, line)
+                .and_then(|source| sarif_utf16_column(line, source, byte_col)),
+        })
+        .collect()
 }
 
 pub(super) fn push_absent_component_prop_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
-    let start = sarif_results.len();
-    push_sarif_results(
-        sarif_results,
-        &ctx.results.absent_component_props,
-        snippets,
-        |finding| {
-            let prop = &finding.prop;
-            SarifFields {
-                rule_id: "fallow/absent-component-prop",
-                level: finding_level(finding, ctx.rules.absent_component_props),
-                message: format!(
+    for finding in &ctx.results.absent_component_props {
+        let prop = &finding.prop;
+        let related = inspected_call_sites(
+            prop.inspected_call_sites
+                .iter()
+                .map(|site| (site.path.as_path(), site.line, site.col)),
+            "Inspected caller does not supply this optional prop",
+            ctx.root,
+            snippets,
+        );
+        sarif_results.push(SarifFindingInput {
+            omit_unconfirmed_column: true,
+            properties: Some(
+                serde_json::json!({"framework":prop.framework,"hasDefault":prop.has_default}),
+            ),
+            finding_id: finding.finding_id(),
+            related_locations: Some(related),
+            ..SarifFindingInput::new(
+                "fallow/absent-component-prop",
+                finding_level(finding, ctx.rules.absent_component_props),
+                &format!(
                     "Optional prop '{}.{}' is absent from inspected callers. {}",
                     prop.component_name, prop.prop_name, prop.explanation
                 ),
-                uri: relative_uri(&prop.path, ctx.root),
-                region: Some((prop.line, prop.col + 1)),
-                source_path: Some(prop.path.clone()),
-                properties: Some(
-                    serde_json::json!({"framework":prop.framework,"hasDefault":prop.has_default}),
-                ),
-            }
-        },
-    );
-    for (result, finding) in sarif_results[start..]
-        .iter_mut()
-        .zip(&ctx.results.absent_component_props)
-    {
-        result["locations"][0]["physicalLocation"]["region"] = candidate_sarif_region(
-            snippets,
-            &finding.prop.path,
-            finding.prop.line,
-            finding.prop.col,
-        );
-        result["relatedLocations"] = serde_json::Value::Array(finding.prop.inspected_call_sites.iter().enumerate().map(|(index, site)| serde_json::json!({
-            "id": index + 1,
-            "message": {"text":"Inspected caller does not supply this optional prop"},
-            "physicalLocation": {"artifactLocation":{"uri":relative_uri(&site.path,ctx.root)},"region":candidate_sarif_region(snippets,&site.path,site.line,site.col)},
-        })).collect());
+                &relative_uri(&prop.path, ctx.root),
+                Some((prop.line, prop.col + 1)),
+                snippets.line_text(&prop.path, prop.line),
+            )
+        });
     }
 }
 
 pub(super) fn push_constant_parameter_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
-    let start = sarif_results.len();
-    push_sarif_results(
-        sarif_results,
-        &ctx.results.constant_parameters,
-        snippets,
-        |finding| {
-            let parameter = &finding.parameter;
-            SarifFields {
-                rule_id: "fallow/constant-parameter",
-                level: finding_level(finding, ctx.rules.constant_parameters),
-                message: format!(
+    for finding in &ctx.results.constant_parameters {
+        let parameter = &finding.parameter;
+        let related = inspected_call_sites(
+            parameter
+                .inspected_call_sites
+                .iter()
+                .map(|site| (site.path.as_path(), site.line, site.col)),
+            "Inspected call of the function",
+            ctx.root,
+            snippets,
+        );
+        let mut properties = serde_json::json!({
+            "reason": parameter.reason.as_str(),
+            "value": parameter.value.as_ref().map(|value| &value.text),
+            "callSiteCount": parameter.call_site_count,
+            "conditionReads": parameter.condition_reads,
+        });
+        if let Some(evidence) = parameter.evidence {
+            properties["evidence"] = serde_json::json!(evidence.as_str());
+        }
+        sarif_results.push(SarifFindingInput {
+            omit_unconfirmed_column: true,
+            properties: Some(properties),
+            finding_id: finding.finding_id(),
+            related_locations: Some(related),
+            ..SarifFindingInput::new(
+                "fallow/constant-parameter",
+                finding_level(finding, ctx.rules.constant_parameters),
+                &format!(
                     "Parameter '{}' of '{}': {}. {}",
                     parameter.label(),
                     parameter.function_name,
                     parameter.summary(),
                     parameter.explanation
                 ),
-                uri: relative_uri(&parameter.path, ctx.root),
-                region: Some((parameter.line, parameter.col + 1)),
-                source_path: Some(parameter.path.clone()),
-                properties: Some({
-                    let mut properties = serde_json::json!({
-                        "reason": parameter.reason.as_str(),
-                        "value": parameter.value.as_ref().map(|value| &value.text),
-                        "callSiteCount": parameter.call_site_count,
-                        "conditionReads": parameter.condition_reads,
-                    });
-                    if let Some(evidence) = parameter.evidence {
-                        properties["evidence"] = serde_json::json!(evidence.as_str());
-                    }
-                    properties
-                }),
-            }
-        },
-    );
-    for (result, finding) in sarif_results[start..]
-        .iter_mut()
-        .zip(&ctx.results.constant_parameters)
-    {
-        let parameter = &finding.parameter;
-        result["locations"][0]["physicalLocation"]["region"] =
-            candidate_sarif_region(snippets, &parameter.path, parameter.line, parameter.col);
-        result["relatedLocations"] = serde_json::Value::Array(
-            parameter
-                .inspected_call_sites
-                .iter()
-                .enumerate()
-                .map(|(index, site)| {
-                    serde_json::json!({
-                        "id": index + 1,
-                        "message": {"text": "Inspected call of the function"},
-                        "physicalLocation": {
-                            "artifactLocation": {"uri": relative_uri(&site.path, ctx.root)},
-                            "region": candidate_sarif_region(snippets, &site.path, site.line, site.col),
-                        },
-                    })
-                })
-                .collect(),
-        );
+                &relative_uri(&parameter.path, ctx.root),
+                Some((parameter.line, parameter.col + 1)),
+                snippets.line_text(&parameter.path, parameter.line),
+            )
+        });
     }
 }

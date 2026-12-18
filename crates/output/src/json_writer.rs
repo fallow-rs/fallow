@@ -1,6 +1,6 @@
 //! Compact and indented JSON share one serializer for report data.
 
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 
 use serde::Serialize;
 use serde_json::ser::{CompactFormatter, Formatter, PrettyFormatter, Serializer};
@@ -43,4 +43,25 @@ pub fn write_json<T: Serialize + ?Sized>(
 ) -> serde_json::Result<()> {
     let format = ReportFormat(pretty.then(PrettyFormatter::new));
     value.serialize(&mut Serializer::with_formatter(writer, format))
+}
+
+/// Write one indented JSON document of a spec-defined format.
+///
+/// The bytes equal those of [`serde_json::to_string_pretty`]. A failed
+/// serialization drops the bytes that are still in the buffer.
+///
+/// # Errors
+/// Returns the serialization or I/O error from the writer.
+pub fn write_pretty_json<T: Serialize + ?Sized>(
+    writer: &mut dyn Write,
+    value: &T,
+) -> serde_json::Result<()> {
+    let mut buffer = BufWriter::new(writer);
+    match crate::wire_stream::write_json_at_depth(&mut buffer, value, Some(0)) {
+        Ok(()) => buffer.flush().map_err(serde_json::Error::io),
+        Err(error) => {
+            drop(buffer.into_parts());
+            Err(error)
+        }
+    }
 }

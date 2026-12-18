@@ -449,9 +449,12 @@ impl SarifWriteFailure {
 
 fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFailure> {
     let mut sarif =
-        report::api_sarif_document(input.results, &input.config.root, &input.config.rules);
-    crate::report::sarif::annotate_type_aware_sarif(&mut sarif, input.type_aware);
-    crate::report::sarif::annotate_config_pattern_sarif(&mut sarif, input.workspace_diagnostics);
+        report::dead_code_sarif_document(input.results, &input.config.root, &input.config.rules);
+    crate::report::sarif::annotate_type_aware_sarif(sarif.envelope_mut(), input.type_aware);
+    crate::report::sarif::annotate_config_pattern_sarif(
+        sarif.envelope_mut(),
+        input.workspace_diagnostics,
+    );
     let file = fallow_engine::write_guard::create_file(
         input.sarif_path,
         fallow_engine::write_guard::WriteTarget::Path,

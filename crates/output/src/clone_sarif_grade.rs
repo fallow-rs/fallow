@@ -22,6 +22,8 @@
 //! and `fallow report --from` read the same fields, so both give the same
 //! levels.
 
+use crate::SarifFindingInput;
+
 /// The SARIF grade of one clone group of an audit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloneGroupSarifGrade {
@@ -62,40 +64,18 @@ pub fn audit_gate_is_new_only(gate: Option<&str>) -> bool {
     gate != Some("all")
 }
 
-/// Put the audit grade of one clone instance result in the result: the
-/// `introduced` and `added` values in the property bag, and the other
-/// instances of the group as `relatedLocations`. The fingerprints do not
-/// change.
+/// Put the audit grade of one clone instance in its result: the `introduced`
+/// and `added` values in the property bag. The fingerprints do not change.
 pub fn set_audit_clone_properties(
-    result: &mut serde_json::Value,
+    result: &mut SarifFindingInput<'_>,
     grade: &CloneGroupSarifGrade,
     position: usize,
-    related: serde_json::Value,
 ) {
-    let Some(object) = result.as_object_mut() else {
-        return;
-    };
-    if related
-        .as_array()
-        .is_some_and(|related| !related.is_empty())
-    {
-        object.insert("relatedLocations".to_owned(), related);
-    }
-    let added = grade.added.get(position).copied().flatten();
-    if grade.introduced.is_none() && added.is_none() {
-        return;
-    }
-    let props = object
-        .entry("properties")
-        .or_insert_with(|| serde_json::json!({}));
-    let Some(props) = props.as_object_mut() else {
-        return;
-    };
     if let Some(introduced) = grade.introduced {
-        props.insert("introduced".to_owned(), serde_json::Value::Bool(introduced));
+        result.set_property("introduced", introduced);
     }
-    if let Some(added) = added {
-        props.insert("added".to_owned(), serde_json::Value::Bool(added));
+    if let Some(added) = grade.added.get(position).copied().flatten() {
+        result.set_property("added", added);
     }
 }
 

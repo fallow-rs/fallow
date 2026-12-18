@@ -281,17 +281,24 @@ pub(crate) const fn plural(n: usize) -> &'static str {
 ///
 /// On success prints the JSON and returns `ExitCode::SUCCESS`.
 /// On serialization failure prints an error to stderr and returns exit code 2.
-pub(crate) fn emit_json(value: &serde_json::Value, kind: &str) -> ExitCode {
-    match serde_json::to_string_pretty(value) {
-        Ok(json) => {
-            outln!("{json}");
-            ExitCode::SUCCESS
-        }
+pub(crate) fn emit_json<T: serde::Serialize + ?Sized>(value: &T, kind: &str) -> ExitCode {
+    match write_pretty_report(value) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("Error: failed to serialize {kind} output: {e}");
             exit_invalid_input()
         }
     }
+}
+
+/// Write an indented JSON document and a newline to the report output.
+///
+/// The document goes to the output in chunks, so a large report needs no
+/// second copy of its text in memory.
+pub(crate) fn write_pretty_report<T: serde::Serialize + ?Sized>(
+    value: &T,
+) -> Result<(), serde_json::Error> {
+    sink::write_streamed_line(|writer| fallow_output::write_pretty_json(writer, value))
 }
 
 /// Serialize report JSON with the requested presentation style.
@@ -1594,9 +1601,10 @@ pub use fallow_output::build_markdown;
 pub use fallow_output::compact_output::build_compact_lines;
 pub(crate) use json::api_check_json_payload_with_config_fixable;
 pub(crate) use json::{build_baseline_deltas_output, check_json_extras};
-pub(crate) use sarif::api_duplication_sarif_input;
-pub(crate) use sarif::api_health_sarif_document;
-pub(crate) use sarif::api_sarif_document;
+pub(crate) use sarif::{
+    api_duplication_sarif_input, api_health_sarif_document, api_sarif_document,
+    dead_code_sarif_document, health_sarif_document,
+};
 
 #[cfg(test)]
 #[path = "mod_tests.rs"]
