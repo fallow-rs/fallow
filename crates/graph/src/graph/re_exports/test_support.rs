@@ -148,6 +148,7 @@ pub(super) fn discovered_files(modules: &[ResolvedModule]) -> Vec<DiscoveredFile
             id: module.file_id,
             path: module.path.clone(),
             size_bytes: 100,
+            metadata: None,
         })
         .collect()
 }

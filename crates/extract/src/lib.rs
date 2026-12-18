@@ -577,13 +577,17 @@ impl ParseFileResult {
 /// Parse a single file, consulting the cache first.
 ///
 /// Cache validation strategy (fast path -> slow path):
-/// 1. Open the file so unreadable sources cannot use stale cached analysis
-/// 2. Read mtime + ctime + size from the open handle
-/// 3. If all three match the cached entry -> cache hit, return immediately
-/// 4. Otherwise -> read file, compute content hash
+/// 1. When discovery captured metadata for a regular, non-symlink, readable
+///    file, compare its `(mtime, ctime, size)` against the settled cached entry
+///    without reopening the file.
+/// 2. Otherwise (symlinks, non-regular or restricted-mode files, missing
+///    discovery metadata), open the file and read `(mtime, ctime, size)` from
+///    the open handle so unreadable sources cannot use stale cached analysis.
+/// 3. If all three match a settled cached entry -> cache hit, return immediately.
+/// 4. Otherwise -> read file, compute content hash.
 /// 5. If content hash matches cached entry -> cache hit (file was rewritten or
-///    `touch`ed but its content is unchanged)
-/// 6. Otherwise -> cache miss, full parse
+///    `touch`ed but its content is unchanged).
+/// 6. Otherwise -> cache miss, full parse.
 ///
 /// Step 3 requires ctime as well as mtime because mtime is writer-controlled:
 /// a same-length rewrite whose mtime is restored (`touch -r`, a codemod, a
@@ -616,20 +620,29 @@ fn parse_single_file_cached(
     if let Some(cached) = cached_by_path
         && cached.file_size == file.size_bytes
     {
-        let source_file = match std::fs::File::open(&file.path) {
-            Ok(source_file) => source_file,
-            Err(error) => return ParseFileResult::read_failure(file, &error),
-        };
-        if let Ok(metadata) = source_file.metadata()
-            && metadata.len() == cached.file_size
-        {
-            let fingerprint =
-                fallow_types::source_fingerprint::SourceFingerprint::from_metadata(&metadata);
+        if let Some(fingerprint) = file.trusted_discovery_fingerprint() {
             if cached.source_fingerprint() == fingerprint
                 && fingerprint.is_trustworthy_without_content()
                 && let Some(module) = cache::cached_hit_to_module(cached, file.id, needs)
             {
                 return ParseFileResult::cache_hit(module);
+            }
+        } else {
+            let source_file = match std::fs::File::open(&file.path) {
+                Ok(source_file) => source_file,
+                Err(error) => return ParseFileResult::read_failure(file, &error),
+            };
+            if let Ok(metadata) = source_file.metadata()
+                && metadata.len() == cached.file_size
+            {
+                let fingerprint =
+                    fallow_types::source_fingerprint::SourceFingerprint::from_metadata(&metadata);
+                if cached.source_fingerprint() == fingerprint
+                    && fingerprint.is_trustworthy_without_content()
+                    && let Some(module) = cache::cached_hit_to_module(cached, file.id, needs)
+                {
+                    return ParseFileResult::cache_hit(module);
+                }
             }
         }
     }

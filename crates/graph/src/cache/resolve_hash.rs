@@ -529,6 +529,7 @@ mod tests {
             id: FileId(0),
             path: PathBuf::from("/project/src/a.ts"),
             size_bytes: 1,
+            metadata: None,
         }];
         GraphCacheManifest::from_discovered_files(
             Path::new("/project"),

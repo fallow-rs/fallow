@@ -124,6 +124,7 @@ mod tests {
                 id: FileId(u32::try_from(index).unwrap()),
                 path: path.clone(),
                 size_bytes: 0,
+                metadata: None,
             })
             .collect()
     }
@@ -322,11 +323,13 @@ mod tests {
                 id: FileId(0),
                 path: entry,
                 size_bytes: 0,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: helper,
                 size_bytes: 0,
+                metadata: None,
             },
         ];
         let mut entry_mod = ModuleInfo::empty(FileId(0));

@@ -775,6 +775,7 @@ mod tests {
             id: FileId(0),
             path,
             size_bytes: 1,
+            metadata: None,
         }
     }
 
@@ -794,6 +795,7 @@ mod tests {
             id: FileId(0),
             path: root.join(declaration),
             size_bytes: 1,
+            metadata: None,
         }];
         let mut modules = vec![module_info];
         for (file, info) in others {
@@ -815,6 +817,7 @@ mod tests {
             id: FileId(0),
             path: root.join(relative),
             size_bytes: 1,
+            metadata: None,
         }];
         let mut modules = vec![module_info];
         for (file, info) in others {

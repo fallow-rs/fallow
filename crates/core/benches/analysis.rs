@@ -114,6 +114,7 @@ export default function App({ name, age }: Props) {
         id: fallow_core::discover::FileId(0),
         path: test_file.clone(),
         size_bytes: std::fs::metadata(&test_file).unwrap().len(),
+        metadata: None,
     };
 
     ParseFileInput {
@@ -329,6 +330,7 @@ fn create_named_re_export_stub_input(re_export_count: u32) -> ReExportInput {
             id: FileId(0),
             path,
             size_bytes: 100,
+            metadata: None,
         }],
         resolved_modules: vec![module],
         entry_points: Vec::new(),
@@ -474,6 +476,7 @@ fn create_namespace_re_export_input() -> ReExportInput {
             id: FileId(id),
             path,
             size_bytes: 100,
+            metadata: None,
         });
         resolved_modules.push(module);
     };
@@ -630,6 +633,7 @@ fn effective_export_files(count: u32) -> Vec<fallow_core::discover::DiscoveredFi
             id: FileId(id),
             path: PathBuf::from(format!("/project/src/module-{id}.ts")),
             size_bytes: 100,
+            metadata: None,
         })
         .collect()
 }
@@ -770,6 +774,7 @@ fn create_namespace_object_alias_input() -> ReExportInput {
             id: FileId(id),
             path,
             size_bytes: 100,
+            metadata: None,
         });
         resolved_modules.push(module);
     };
@@ -917,6 +922,7 @@ fn create_re_export_input() -> ReExportInput {
         id: FileId(0),
         path: PathBuf::from("/project/src/entry.ts"),
         size_bytes: 100,
+        metadata: None,
     });
 
     let entry_imports: Vec<ResolvedImport> = (0..barrel_count)
@@ -969,6 +975,7 @@ fn create_re_export_input() -> ReExportInput {
             id: barrel_id,
             path: PathBuf::from(format!("/project/src/barrel{b}.ts")),
             size_bytes: 50,
+            metadata: None,
         });
 
         let mut re_exports: Vec<ResolvedReExport> = Vec::new();
@@ -1062,6 +1069,7 @@ fn create_re_export_input() -> ReExportInput {
             id: source_id,
             path: PathBuf::from(format!("/project/src/source{s}.ts")),
             size_bytes: 200,
+            metadata: None,
         });
 
         let exports: Vec<ExportInfo> = (0..exports_per_source)
@@ -1140,6 +1148,7 @@ fn create_reverse_re_export_chain_input(chain_length: u32) -> ReExportInput {
         id: FileId(0),
         path: leaf_path.clone(),
         size_bytes: 50,
+        metadata: None,
     });
     let mut leaf = empty_resolved_module(FileId(0), leaf_path);
     leaf.exports = vec![ExportInfo::named(
@@ -1156,6 +1165,7 @@ fn create_reverse_re_export_chain_input(chain_length: u32) -> ReExportInput {
             id: FileId(idx),
             path: path.clone(),
             size_bytes: 50,
+            metadata: None,
         });
         let mut barrel = empty_resolved_module(FileId(idx), path);
         barrel.re_exports.push(ResolvedReExport {
@@ -1181,6 +1191,7 @@ fn create_reverse_re_export_chain_input(chain_length: u32) -> ReExportInput {
         id: consumer_id,
         path: consumer_path.clone(),
         size_bytes: 50,
+        metadata: None,
     });
     let mut consumer = empty_resolved_module(consumer_id, consumer_path.clone());
     consumer.resolved_imports.push(ResolvedImport {
@@ -1245,6 +1256,7 @@ fn create_star_barrel_monorepo_input(packages: u32) -> ReExportInput {
             id,
             path: path.clone(),
             size_bytes: 100,
+            metadata: None,
         });
         resolved_modules.push(empty_resolved_module(id, path));
         id

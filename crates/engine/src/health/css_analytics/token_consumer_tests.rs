@@ -16,11 +16,7 @@ fn write_file(root: &Path, id: u32, relative: &str, body: &str) -> DiscoveredFil
         std::fs::create_dir_all(parent).unwrap();
     }
     std::fs::write(&path, body).unwrap();
-    DiscoveredFile {
-        id: FileId(id),
-        size_bytes: u64::try_from(body.len()).unwrap(),
-        path,
-    }
+    DiscoveredFile::new(FileId(id), path, u64::try_from(body.len()).unwrap())
 }
 
 /// A `CssTokenSets` populated from a single stylesheet's `@theme`, `@apply`,

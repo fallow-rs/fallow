@@ -128,6 +128,7 @@ mod tests {
                 id: FileId(idx as u32),
                 path: PathBuf::from(path),
                 size_bytes: 0,
+                metadata: None,
             })
             .collect();
         files.sort_by(|a, b| a.path.cmp(&b.path));

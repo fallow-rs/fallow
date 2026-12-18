@@ -16,8 +16,8 @@ use rustc_hash::FxHashMap;
 use super::bin_scripts::BinScripts;
 use super::hidden_dir_scope::HiddenDirScope;
 use super::source_partition::{
-    ProductionExcludeProbe, SizedFile, is_declaration_file, partition_by_size,
-    partition_minified_generated_js,
+    ProductionExcludeProbe, SizedFile, WalkedFile, is_declaration_file, partition_by_size,
+    partition_minified_generated_js, to_sized_files,
 };
 use super::walk_types::{walk_file_types, walk_skips_file};
 use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST, should_emit_note_once};
@@ -746,7 +746,7 @@ fn note_largest_files(config: &ResolvedConfig, files: &[DiscoveredFile]) {
 /// non-source files admitted by the config-candidate type group flow to it
 /// instead. The two channels are disjoint and the source channel is byte-for-byte
 /// identical to the config-capture-disabled walk.
-type WalkCollector = Mutex<(Vec<(PathBuf, u64)>, DiscoveredSymlinks)>;
+type WalkCollector = Mutex<(Vec<WalkedFile>, DiscoveredSymlinks)>;
 
 struct FileVisitor<'a> {
     root: &'a Path,
@@ -765,7 +765,7 @@ struct FileVisitor<'a> {
     shared: &'a WalkCollector,
     config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
-    local: Vec<(std::path::PathBuf, u64)>,
+    local: Vec<WalkedFile>,
     local_symlinks: DiscoveredSymlinks,
     config_local: Vec<std::path::PathBuf>,
     excluded_local: ExclusionTally,
@@ -880,12 +880,13 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             return ignore::WalkState::Continue;
         }
         if !ignored && (has_source_extension(entry.path()) || self.bin_scripts.admits(relative)) {
-            let size_bytes = super::walk_types::record_source_entry_size(
+            let (size_bytes, metadata) = super::walk_types::record_source_entry_metadata(
                 &entry,
                 symlink_info,
                 &mut self.local_symlinks,
             );
-            self.local.push((entry.into_path(), size_bytes));
+            self.local
+                .push(WalkedFile::new(entry.into_path(), size_bytes, metadata));
         } else if self.config_shared.is_some() {
             // Plugin config reads have their own size and containment checks.
             self.config_local.push(entry.into_path());
@@ -1247,7 +1248,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
     // file set yields identical FileIds, so a cache hit (same paths +
     // fingerprints) can trust graph data persisted by FileId. Do not replace
     // this with insertion-order assignment.
-    sort_permuted(&mut raw, PermutationSite::Files, |a, b| a.0.cmp(&b.0));
+    sort_permuted(&mut raw, PermutationSite::Files, |a, b| a.path.cmp(&b.path));
 
     let mut config_candidates = config_collected
         .into_inner()
@@ -1270,6 +1271,8 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let (kept, skipped) = partition_by_size(raw, config.max_file_size_bytes);
     let (kept, skipped_minified) =
         partition_minified_generated_js(kept, config.max_file_size_bytes);
+    let skipped = to_sized_files(skipped);
+    let skipped_minified = to_sized_files(skipped_minified);
     // One registry write replaces this root's whole source-discovery set, so a
     // stale entry from a previous pass drops out (issue #1086) without a window
     // in which a concurrent walk on the same root can observe or clobber a
@@ -1300,11 +1303,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let files: Vec<DiscoveredFile> = kept
         .into_iter()
         .enumerate()
-        .map(|(idx, (path, size_bytes))| DiscoveredFile {
-            id: FileId(idx as u32),
-            path,
-            size_bytes,
-        })
+        .map(|(idx, file)| file.into_discovered(FileId(idx as u32)))
         .collect();
 
     note_largest_files(config, &files);
@@ -1680,11 +1679,7 @@ mod tests {
     }
 
     fn disco(path: &str, size_bytes: u64) -> DiscoveredFile {
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from(path),
-            size_bytes,
-        }
+        DiscoveredFile::new(FileId(0), PathBuf::from(path), size_bytes)
     }
 
     #[test]

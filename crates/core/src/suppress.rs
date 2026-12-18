@@ -1084,6 +1084,7 @@ mod tests {
             id: FileId(0),
             path: path.clone(),
             size_bytes: 0,
+            metadata: None,
         }];
         let graph = ModuleGraph::build(&[], &[], &files);
         let config = fallow_config::FallowConfig::default().resolve(
@@ -1162,6 +1163,7 @@ mod tests {
             id: FileId(0),
             path: path.clone(),
             size_bytes: 0,
+            metadata: None,
         }];
         let graph = ModuleGraph::build(&[], &[], &files);
         let mut raw_config = fallow_config::FallowConfig::default();

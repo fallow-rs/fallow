@@ -45,6 +45,7 @@ fn discovered(id: usize, path: std::path::PathBuf, source: &str) -> DiscoveredFi
         id: FileId(u32::try_from(id).expect("small test id")),
         path,
         size_bytes: source.len() as u64,
+        metadata: None,
     }
 }
 

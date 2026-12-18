@@ -116,6 +116,7 @@ mod tests {
                 id: FileId(i as u32),
                 path: PathBuf::from(path),
                 size_bytes: 0,
+                metadata: None,
             })
             .collect();
 
@@ -171,6 +172,7 @@ mod tests {
                 id: FileId(index as u32),
                 path: PathBuf::from(path),
                 size_bytes: 0,
+                metadata: None,
             })
             .collect();
         let entry_points: Vec<EntryPoint> = file_specs
@@ -308,11 +310,13 @@ mod tests {
                 id: FileId(0),
                 path: dir.path().join("entry.ts"),
                 size_bytes: 0,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: orphan_path,
                 size_bytes: 0,
+                metadata: None,
             },
         ];
         let entry_points = vec![EntryPoint {

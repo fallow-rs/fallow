@@ -580,6 +580,7 @@ mod tests {
                 id: FileId(u32::try_from(idx).expect("test file count fits u32")),
                 path: path.clone(),
                 size_bytes: 0,
+                metadata: None,
             })
             .collect();
         let resolved: Vec<ResolvedModule> = files

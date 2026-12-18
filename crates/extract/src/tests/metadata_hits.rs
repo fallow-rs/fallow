@@ -15,6 +15,7 @@ fn source_file(root: &std::path::Path, name: &str, source: &str) -> DiscoveredFi
         id: FileId(0),
         path,
         size_bytes: u64::try_from(source.len()).expect("source length fits u64"),
+        metadata: None,
     }
 }
 
@@ -103,4 +104,128 @@ fn a_parse_without_a_cache_has_no_metadata_hits() {
             .metadata_hits
             .is_empty()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hit_from_discovery_metadata_skips_opening_the_file() {
+    use fallow_types::discover::DiscoveredFileMetadata;
+
+    let project = tempfile::tempdir().expect("create project");
+    let source = "export const alpha = 1;\n";
+    let real_file = source_file(project.path(), "api.ts", source);
+    let first = parse_all_files(std::slice::from_ref(&real_file), None, false);
+    let module = first.modules.first().expect("first parse produces module");
+
+    // Store the parsed module under a path that does not exist on disk.
+    // A metadata hit from discovery metadata proves parse_single_file_cached
+    // did not call File::open on the path.
+    let virtual_path = project.path().join("never-opened.ts");
+    let stored_fp = SourceFingerprint::with_ctime(1_000, 2_000, real_file.size_bytes);
+    let mut store = CacheStore::new(project.path());
+    store.record_module(&virtual_path, module, stored_fp, NO_FACTS);
+
+    let discovered = [DiscoveredFile {
+        id: FileId(0),
+        path: virtual_path,
+        size_bytes: real_file.size_bytes,
+        metadata: DiscoveredFileMetadata::from_timestamps(stored_fp.mtime_ns, stored_fp.ctime_ns),
+    }];
+    let second = parse_all_files_with_mode(
+        &discovered,
+        Some(&store),
+        NO_FACTS,
+        None,
+        &FlagPatterns::default(),
+        ExtractionMode::Standard,
+    );
+
+    assert_eq!(second.cache_hits, 1);
+    assert_eq!(second.cache_misses, 0);
+    assert_eq!(second.files_read, 0);
+    assert_eq!(second.metadata_hits, vec![FileId(0)]);
+    assert!(second.read_failures.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_discovery_metadata_falls_back_to_open() {
+    let project = tempfile::tempdir().expect("create project");
+    let source = "export const alpha = 1;\n";
+    let real_file = source_file(project.path(), "api.ts", source);
+    let first = parse_all_files(std::slice::from_ref(&real_file), None, false);
+    let module = first.modules.first().expect("first parse produces module");
+
+    let missing_path = project.path().join("restricted-missing.ts");
+    let stored_fp = SourceFingerprint::with_ctime(1_000, 2_000, real_file.size_bytes);
+    let mut store = CacheStore::new(project.path());
+    store.record_module(&missing_path, module, stored_fp, NO_FACTS);
+
+    let discovered = [DiscoveredFile::new(
+        FileId(0),
+        missing_path,
+        real_file.size_bytes,
+    )];
+    let second = parse_all_files_with_mode(
+        &discovered,
+        Some(&store),
+        NO_FACTS,
+        None,
+        &FlagPatterns::default(),
+        ExtractionMode::Standard,
+    );
+
+    assert_eq!(second.cache_hits, 0);
+    assert!(second.modules.is_empty());
+    assert_eq!(second.read_failures.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn unsettled_cached_entry_with_discovery_metadata_verifies_content_hash() {
+    use fallow_types::discover::DiscoveredFileMetadata;
+
+    let project = tempfile::tempdir().expect("create project");
+    let before = "export const alpha = 1;\n";
+    let after = "export const bravo = 1;\n";
+    assert_eq!(before.len(), after.len());
+
+    let file = source_file(project.path(), "api.ts", before);
+    let first = parse_all_files(std::slice::from_ref(&file), None, false);
+    let module = first.modules.first().expect("first parse produces module");
+    let meta = std::fs::metadata(&file.path).expect("metadata");
+    let full_fp = SourceFingerprint::from_metadata(&meta);
+
+    // An unsettled entry clears ctime_ns to 0 when stored.
+    let unsettled_fp = SourceFingerprint::new(full_fp.mtime_ns, full_fp.file_size);
+    let mut store = CacheStore::new(project.path());
+    store.record_module(&file.path, module, unsettled_fp, NO_FACTS);
+
+    // Same-size overwrite with discovery metadata still carrying the original timestamps.
+    std::fs::write(&file.path, after).expect("overwrite with same size");
+    let discovered = [DiscoveredFile {
+        id: FileId(0),
+        path: file.path.clone(),
+        size_bytes: file.size_bytes,
+        metadata: DiscoveredFileMetadata::from_timestamps(full_fp.mtime_ns, full_fp.ctime_ns),
+    }];
+
+    let second = parse_all_files_with_mode(
+        &discovered,
+        Some(&store),
+        NO_FACTS,
+        None,
+        &FlagPatterns::default(),
+        ExtractionMode::Standard,
+    );
+
+    assert_eq!(second.cache_hits, 0);
+    assert_eq!(second.cache_misses, 1);
+    assert!(second.metadata_hits.is_empty());
+    let exports: Vec<String> = second.modules[0]
+        .exports
+        .iter()
+        .map(|e| e.name.to_string())
+        .collect();
+    assert_eq!(exports, vec!["bravo".to_string()]);
 }

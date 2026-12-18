@@ -412,11 +412,13 @@ fn attach_ref_skips_unused_binding() {
             id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: std::path::PathBuf::from("/project/utils.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let entry_points = vec![fallow_types::discover::EntryPoint {
@@ -475,11 +477,13 @@ fn attach_ref_namespace_narrows_to_member_accesses() {
             id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: std::path::PathBuf::from("/project/utils.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let entry_points = vec![fallow_types::discover::EntryPoint {
@@ -559,11 +563,13 @@ fn attach_ref_namespace_whole_object_marks_all() {
             id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: std::path::PathBuf::from("/project/utils.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let entry_points = vec![fallow_types::discover::EntryPoint {
@@ -705,11 +711,13 @@ fn ambient_star_graph(imports: Vec<ImportInfo>) -> ModuleGraph {
             id: FileId(0),
             path: std::path::PathBuf::from("/project/ambient.d.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: std::path::PathBuf::from("/project/impl.ts"),
             size_bytes: 100,
+            metadata: None,
         },
     ];
     let resolved_modules = vec![
@@ -889,11 +897,13 @@ fn attach_ref_namespace_whole_object_on_entry_point_marks_all_not_nothing() {
                 id: FileId(0),
                 path: std::path::PathBuf::from("/project/entry.ts"),
                 size_bytes: 100,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: std::path::PathBuf::from("/project/utils.ts"),
                 size_bytes: 50,
+                metadata: None,
             },
         ];
         let entry_points = vec![fallow_types::discover::EntryPoint {
@@ -977,11 +987,13 @@ fn attach_ref_css_module_narrows_to_member_accesses() {
             id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: std::path::PathBuf::from("/project/Button.module.css"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let entry_points = vec![fallow_types::discover::EntryPoint {
@@ -1061,11 +1073,13 @@ fn attach_ref_default_import_creates_reference() {
             id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: std::path::PathBuf::from("/project/component.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let entry_points = vec![fallow_types::discover::EntryPoint {
@@ -1126,6 +1140,7 @@ fn type_only_package_usage_tracked_through_build() {
         id: FileId(0),
         path: std::path::PathBuf::from("/project/entry.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
     let entry_points = vec![fallow_types::discover::EntryPoint {
         path: std::path::PathBuf::from("/project/entry.ts"),

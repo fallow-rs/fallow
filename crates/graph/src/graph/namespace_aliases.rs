@@ -572,6 +572,7 @@ mod tests {
                 id: FileId(index as u32),
                 path: PathBuf::from(format!("/project/module-{index}.ts")),
                 size_bytes: 10,
+                metadata: None,
             })
             .collect();
         let modules: Vec<_> = adjacency

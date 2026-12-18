@@ -46,7 +46,9 @@ pub(crate) use entry_points::{
     resolve_entry_path_with_tracking, warn_skipped_entry_summary, workspace_runtime_script_seeds,
 };
 pub(crate) use entry_report::{record_entry_pattern_effect, summarize_entry_points};
-pub use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
+pub use fallow_types::discover::{
+    DiscoveredFile, DiscoveredFileMetadata, EntryPoint, EntryPointSource, FileId,
+};
 pub use hidden_dir_scope::{HiddenDirMatch, HiddenDirScope};
 pub(crate) use infrastructure::discover_infrastructure_entry_points;
 pub(crate) use infrastructure::has_production_only_install_dockerfile;

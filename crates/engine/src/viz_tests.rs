@@ -47,6 +47,7 @@ fn discovered(id: u32, path: PathBuf, size_bytes: u64) -> DiscoveredFile {
         id: FileId(id),
         path,
         size_bytes,
+        metadata: None,
     }
 }
 

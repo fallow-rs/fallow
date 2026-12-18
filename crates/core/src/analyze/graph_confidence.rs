@@ -350,6 +350,7 @@ mod tests {
                 id: FileId(u32::try_from(index).expect("test file count fits u32")),
                 path: PathBuf::from(path),
                 size_bytes: 0,
+                metadata: None,
             })
             .collect();
         let entry_points = vec![EntryPoint {

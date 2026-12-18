@@ -399,6 +399,7 @@ mod tests {
                 id: FileId(u32::try_from(index).unwrap()),
                 path,
                 size_bytes: 1,
+                metadata: None,
             })
             .collect()
     }

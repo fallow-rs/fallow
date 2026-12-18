@@ -620,7 +620,7 @@ impl AnalysisSession {
         }
         let ParsedModules {
             modules, metrics, ..
-        } = parse_files_with_config(&self.config, self.files(), need_complexity, None);
+        } = self.parse_files_for_parts(fingerprints.as_deref(), need_complexity);
         self.parsed_parts_from_modules(modules, metrics)
     }
 
@@ -850,7 +850,7 @@ impl AnalysisSession {
                 metrics,
                 read_failures,
                 parse_degradations,
-            } = parse_files_with_config(&self.config, self.files(), need_complexity, cancellation);
+            } = self.parse_files_reconciled(fingerprints.as_deref(), need_complexity, cancellation);
             let problems = SourceProblems {
                 read_failures,
                 parse_degradations,
@@ -938,7 +938,7 @@ impl AnalysisSession {
             });
         }
 
-        let parsed = parse_files_with_config(&self.config, self.files(), true, cancellation);
+        let parsed = self.parse_files_reconciled(Some(key.fingerprints), true, cancellation);
         store.record_parse(parsed.metrics.cache_misses, parsed.metrics.cache_hits);
         let modules: Arc<[ModuleInfo]> = parsed.modules.into();
         if !token_is_set(cancellation) {
@@ -1152,7 +1152,7 @@ struct SourceProblems {
 mod duplication;
 #[path = "session_parse.rs"]
 mod parsing;
-use parsing::{ParseCacheWrite, parse_files_with_config, parse_needs, write_parse_cache};
+use parsing::{ParseCacheWrite, parse_needs, write_parse_cache};
 fn token_is_set(cancellation: Option<&AtomicBool>) -> bool {
     cancellation.is_some_and(|cancelled| cancelled.load(Ordering::SeqCst))
 }

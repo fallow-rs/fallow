@@ -63,6 +63,7 @@ fn build_graph(root: &std::path::Path, file_names: &[&str]) -> ModuleGraph {
             id: FileId(u32::try_from(i).expect("test file count fits u32")),
             path: root.join(name),
             size_bytes: 100,
+            metadata: None,
         })
         .collect();
 

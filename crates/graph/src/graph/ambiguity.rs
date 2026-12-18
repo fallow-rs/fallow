@@ -294,6 +294,7 @@ mod tests {
                 id: FileId(index),
                 path: PathBuf::from(format!("/project/module-{index}.ts")),
                 size_bytes: 10,
+                metadata: None,
             })
             .collect();
         let modules = vec![
@@ -327,6 +328,7 @@ mod tests {
                 id: FileId(index),
                 path: PathBuf::from(format!("/project/module-{index}.ts")),
                 size_bytes: 10,
+                metadata: None,
             })
             .collect();
         let mut modules: Vec<ResolvedModule> = vec![
@@ -408,6 +410,7 @@ mod tests {
                 id: FileId(index),
                 path: PathBuf::from(format!("/project/module-{index}.ts")),
                 size_bytes: 10,
+                metadata: None,
             })
             .collect();
         let modules = vec![
@@ -467,6 +470,7 @@ mod tests {
                 id: FileId(index),
                 path: PathBuf::from(format!("/project/module-{index}.ts")),
                 size_bytes: 10,
+                metadata: None,
             })
             .collect();
         let type_only_named = ResolvedReExport {
@@ -550,6 +554,7 @@ mod tests {
             id: FileId(0),
             path: PathBuf::from("/project/only.ts"),
             size_bytes: 10,
+            metadata: None,
         }];
         let modules = vec![ResolvedModule {
             file_id: FileId(0),

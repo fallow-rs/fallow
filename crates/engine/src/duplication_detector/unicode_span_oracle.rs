@@ -79,6 +79,7 @@ proptest! {
                     id: FileId(index as u32),
                     path,
                     size_bytes: content.len() as u64,
+                    metadata: None,
                 },
                 content,
             ));

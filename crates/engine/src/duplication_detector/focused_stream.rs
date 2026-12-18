@@ -268,27 +268,17 @@ export function computeSummary(items: number[], scale: number): number {
         std::fs::write(&focus_small, focus_small_src).expect("write focus_small");
         std::fs::write(&partner, shared_body).expect("write partner");
 
+        let make = |id, path, len: usize| DiscoveredFile {
+            id: crate::discover::FileId(id),
+            path,
+            size_bytes: len as u64,
+            metadata: None,
+        };
         let mut files = vec![
-            DiscoveredFile {
-                id: crate::discover::FileId(0),
-                path: focus_active.clone(),
-                size_bytes: focus_active_src.len() as u64,
-            },
-            DiscoveredFile {
-                id: crate::discover::FileId(1),
-                path: focus_suppressed.clone(),
-                size_bytes: focus_suppressed_src.len() as u64,
-            },
-            DiscoveredFile {
-                id: crate::discover::FileId(2),
-                path: focus_small.clone(),
-                size_bytes: focus_small_src.len() as u64,
-            },
-            DiscoveredFile {
-                id: crate::discover::FileId(3),
-                path: partner,
-                size_bytes: shared_body.len() as u64,
-            },
+            make(0, focus_active.clone(), focus_active_src.len()),
+            make(1, focus_suppressed.clone(), focus_suppressed_src.len()),
+            make(2, focus_small.clone(), focus_small_src.len()),
+            make(3, partner, shared_body.len()),
         ];
         for i in 0..55_u32 {
             let path = dir.path().join(format!("filler_{i}.ts"));
@@ -304,6 +294,7 @@ export function computeSummary(items: number[], scale: number): number {
                 id: crate::discover::FileId(i + 4),
                 path,
                 size_bytes: src.len() as u64,
+                metadata: None,
             });
         }
 

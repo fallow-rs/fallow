@@ -40,6 +40,7 @@ fn create_graph_fixture() -> GraphFixture {
                 id: FileId(u32::try_from(index).expect("fixture file count fits in u32")),
                 size_bytes: 256,
                 path,
+                metadata: None,
             }
         })
         .collect::<Vec<_>>();

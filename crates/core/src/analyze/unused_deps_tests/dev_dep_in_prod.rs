@@ -11,6 +11,7 @@ fn graph_with_import_from(
         id: FileId(0),
         path: PathBuf::from(file_path),
         size_bytes: 100,
+        metadata: None,
     }];
     let entry_points = vec![EntryPoint {
         path: PathBuf::from(file_path),
@@ -249,6 +250,7 @@ fn dev_dep_not_flagged_when_importing_file_is_unreachable() {
             id: FileId(0),
             path: PathBuf::from(file_path),
             size_bytes: 100,
+            metadata: None,
         }];
         // No entry points: nothing is reachable.
         let entry_points = vec![];

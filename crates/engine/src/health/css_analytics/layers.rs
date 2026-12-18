@@ -670,11 +670,13 @@ mod tests {
                 id: FileId(0),
                 path: root.join("Card.vue"),
                 size_bytes: 0,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: root.join("vendor.css"),
                 size_bytes: 0,
+                metadata: None,
             },
         ];
         let mut module = ModuleInfo::empty(FileId(0));

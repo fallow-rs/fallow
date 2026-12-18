@@ -361,6 +361,7 @@ fn second_leading_feff_is_source_text_for_file_parse() {
         id: FileId(0),
         path,
         size_bytes: TWO_LEADING_FEFF.len() as u64,
+        metadata: None,
     };
 
     let single = crate::parse_single_file(&file).expect("parse the file");

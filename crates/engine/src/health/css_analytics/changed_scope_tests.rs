@@ -20,6 +20,7 @@ fn write_file(root: &Path, id: u32, relative: &str, body: &str) -> DiscoveredFil
         id: FileId(id),
         size_bytes: u64::try_from(body.len()).unwrap(),
         path,
+        metadata: None,
     }
 }
 

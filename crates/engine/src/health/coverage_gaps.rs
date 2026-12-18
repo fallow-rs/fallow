@@ -456,6 +456,7 @@ mod tests {
             id: file_id,
             path,
             size_bytes: source.len() as u64,
+            metadata: None,
         }];
         let graph = ModuleGraph::build(&[resolved], &[], &files);
         (graph, module)

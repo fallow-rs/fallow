@@ -19,11 +19,7 @@ fn build_graph(file_specs: &[(&str, bool)]) -> ModuleGraph {
     let files: Vec<DiscoveredFile> = file_specs
         .iter()
         .enumerate()
-        .map(|(i, (path, _))| DiscoveredFile {
-            id: FileId(i as u32),
-            path: PathBuf::from(path),
-            size_bytes: 0,
-        })
+        .map(|(i, (path, _))| DiscoveredFile::new(FileId(i as u32), PathBuf::from(path), 0))
         .collect();
 
     let entry_points: Vec<EntryPoint> = file_specs
@@ -250,11 +246,7 @@ fn build_graph_with_referenced_export(
     let files: Vec<DiscoveredFile> = file_specs
         .iter()
         .enumerate()
-        .map(|(index, (path, _))| DiscoveredFile {
-            id: FileId(index as u32),
-            path: PathBuf::from(path),
-            size_bytes: 0,
-        })
+        .map(|(index, (path, _))| DiscoveredFile::new(FileId(index as u32), PathBuf::from(path), 0))
         .collect();
     let entry_points: Vec<EntryPoint> = file_specs
         .iter()
@@ -304,11 +296,7 @@ pub(super) fn build_duplicate_graph(
     let files: Vec<DiscoveredFile> = file_specs
         .iter()
         .enumerate()
-        .map(|(index, (path, _))| DiscoveredFile {
-            id: FileId(index as u32),
-            path: PathBuf::from(path),
-            size_bytes: 0,
-        })
+        .map(|(index, (path, _))| DiscoveredFile::new(FileId(index as u32), PathBuf::from(path), 0))
         .collect();
     let entry_points: Vec<EntryPoint> = file_specs
         .iter()
@@ -496,11 +484,7 @@ fn duplicate_exports_follow_type_only_star_routes_for_value_backed_exports() {
     let files: Vec<DiscoveredFile> = paths
         .iter()
         .enumerate()
-        .map(|(index, path)| DiscoveredFile {
-            id: FileId(index as u32),
-            path: PathBuf::from(path),
-            size_bytes: 0,
-        })
+        .map(|(index, path)| DiscoveredFile::new(FileId(index as u32), PathBuf::from(path), 0))
         .collect();
     let entry_points = vec![EntryPoint {
         path: files[0].path.clone(),
@@ -574,21 +558,9 @@ fn duplicate_exports_follow_type_only_star_routes_for_value_backed_exports() {
 #[test]
 fn duplicate_exports_preserves_local_export_with_unrelated_re_export() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/src/entry.ts"),
-            size_bytes: 0,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/src/source.ts"),
-            size_bytes: 0,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/src/barrel.ts"),
-            size_bytes: 0,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/src/entry.ts"), 0),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/src/source.ts"), 0),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/src/barrel.ts"), 0),
     ];
     let entry_points = vec![EntryPoint {
         path: files[0].path.clone(),
@@ -2033,10 +2005,8 @@ fn normalize_components(mut components: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
 #[test]
 fn partition_direct_import_index_matches_position_scan() {
     let files: Vec<_> = (0..4)
-        .map(|file_id| DiscoveredFile {
-            id: FileId(file_id),
-            path: PathBuf::from(format!("f{file_id}.ts")),
-            size_bytes: 0,
+        .map(|file_id| {
+            DiscoveredFile::new(FileId(file_id), PathBuf::from(format!("f{file_id}.ts")), 0)
         })
         .collect();
     let named_import = |target: FileId| ResolvedImport {

@@ -487,6 +487,7 @@ mod tests {
             id: discover::FileId(0),
             path: root.join("src/types.ts"),
             size_bytes: 10,
+            metadata: None,
         }];
         let entries = discover::CategorizedEntryPoints::default();
         let checked = FxHashSet::default();
@@ -558,11 +559,13 @@ mod tests {
                     id: discover::FileId(0),
                     path: target,
                     size_bytes: 24,
+                    metadata: None,
                 },
                 discover::DiscoveredFile {
                     id: discover::FileId(1),
                     path: link.clone(),
                     size_bytes: 24,
+                    metadata: None,
                 },
             ];
             let canonical_target = std::fs::canonicalize(&link).expect("canonicalize link");

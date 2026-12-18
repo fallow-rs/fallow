@@ -163,6 +163,7 @@ pub(super) fn build_graph_with_npm_import_sources(
         id: FileId(0),
         path: PathBuf::from("/project/src/index.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let entry_points = vec![EntryPoint {

@@ -873,6 +873,7 @@ mod tests {
                 id: FileId(idx as u32),
                 path: path.clone(),
                 size_bytes: 10,
+                metadata: None,
             })
             .collect();
         let entry = |idx: usize, source: EntryPointSource| EntryPoint {

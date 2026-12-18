@@ -615,6 +615,7 @@ mod tests {
                 id: FileId(i as u32),
                 path: PathBuf::from(format!("/project/file{i}.ts")),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
 
@@ -712,6 +713,7 @@ mod tests {
                     id: FileId(u32::try_from(i).unwrap()),
                     path: PathBuf::from(path),
                     size_bytes: 100,
+                    metadata: None,
                 })
                 .collect();
 
@@ -1284,6 +1286,7 @@ mod tests {
                 id: FileId(i as u32),
                 path: PathBuf::from(format!("/project/file{i}.ts")),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
 

@@ -279,6 +279,7 @@ mod tests {
                 id: FileId(idx as u32),
                 path: root.join(path),
                 size_bytes: 0,
+                metadata: None,
             })
             .collect();
         static_site_index_entry(runtime, root, &files).map(|entry| entry.path)

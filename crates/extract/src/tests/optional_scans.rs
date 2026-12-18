@@ -95,6 +95,7 @@ fn write_source(root: &Path) -> DiscoveredFile {
         id: FileId(0),
         path,
         size_bytes: u64::try_from(TSX.len()).expect("source length fits u64"),
+        metadata: None,
     }
 }
 
@@ -254,6 +255,7 @@ fn an_entry_without_security_facts_is_not_served_to_a_security_run() {
         id: FileId(0),
         path,
         size_bytes: u64::try_from(source.len()).expect("source length fits u64"),
+        metadata: None,
     }];
     let security = NO_FACTS.with(crate::ParseNeeds::SECURITY);
     let mut store = CacheStore::new(project.path());

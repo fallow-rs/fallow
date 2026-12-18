@@ -121,6 +121,7 @@ fn builtin_modules_not_reported_as_unlisted() {
         id: FileId(0),
         path: PathBuf::from("/project/src/index.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
     let entry_points = vec![EntryPoint {
         path: PathBuf::from("/project/src/index.ts"),
@@ -184,6 +185,7 @@ fn virtual_modules_not_reported_as_unlisted() {
         id: FileId(0),
         path: PathBuf::from("/project/src/index.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
     let entry_points = vec![EntryPoint {
         path: PathBuf::from("/project/src/index.ts"),
@@ -280,11 +282,13 @@ fn undeclared_workspace_commonjs_require_retains_import_site() {
             id: FileId(0),
             path: source_path.clone(),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: workspace_source_path,
             size_bytes: 100,
+            metadata: None,
         },
     ];
     let entry_points = vec![EntryPoint {
@@ -429,11 +433,13 @@ fn unlisted_dep_detected_across_multiple_files() {
             id: FileId(0),
             path: PathBuf::from("/project/src/a.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/src/b.ts"),
             size_bytes: 100,
+            metadata: None,
         },
     ];
     let entry_points = vec![
@@ -540,6 +546,7 @@ fn dynamic_import_unlisted_dep_has_import_site() {
         id: FileId(0),
         path: PathBuf::from("/project/src/index.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
     let entry_points = vec![EntryPoint {
         path: PathBuf::from("/project/src/index.ts"),
@@ -1147,6 +1154,7 @@ fn build_workspace_case(spec: &WorkspaceCaseSpec<'_>, is_type_only: bool) -> Wor
         id: FileId(0),
         path: file_path.clone(),
         size_bytes: 100,
+        metadata: None,
     }];
     let entry_points = if spec.is_entry {
         vec![EntryPoint {

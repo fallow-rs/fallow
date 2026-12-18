@@ -870,6 +870,7 @@ mod tests {
                 id: FileId(i as u32),
                 path: PathBuf::from(ROOT).join(name),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
 

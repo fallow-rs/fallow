@@ -427,6 +427,7 @@ mod tests {
                 id: FileId(u32::try_from(i).unwrap_or(u32::MAX)),
                 path: path(i),
                 size_bytes: 10,
+                metadata: None,
             })
             .collect();
         let modules: Vec<ResolvedModule> = edges

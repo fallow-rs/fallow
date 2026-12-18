@@ -359,6 +359,7 @@ mod tests {
             id: FileId(id),
             path: PathBuf::from(path),
             size_bytes: 10,
+            metadata: None,
         }
     }
 

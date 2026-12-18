@@ -1348,6 +1348,7 @@ mod tests {
                 id: FileId(id),
                 path: PathBuf::from(format!("/project/file{id}.ts")),
                 size_bytes: 1,
+                metadata: None,
             })
             .collect();
         let modules = vec![
@@ -1431,6 +1432,7 @@ mod tests {
                 id: FileId(id),
                 path: PathBuf::from(format!("/project/file{id}.ts")),
                 size_bytes: 1,
+                metadata: None,
             })
             .collect();
         let modules = vec![
@@ -1492,6 +1494,7 @@ mod tests {
                 id: FileId(id),
                 path: PathBuf::from(format!("/project/file{id}.ts")),
                 size_bytes: 1,
+                metadata: None,
             })
             .collect();
         let mut type_only = import(FileId(1), ImportedName::Named("typed".to_string()));

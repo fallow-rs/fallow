@@ -204,6 +204,7 @@ export function otherHelper(value: number): number {
                 id: FileId(u32::try_from(index).expect("small index")),
                 path,
                 size_bytes: 0,
+                metadata: None,
             })
             .collect();
         (dir, files)
@@ -489,11 +490,13 @@ export function otherHelper(value: number): number {
                 id: FileId(0),
                 path: real,
                 size_bytes: CODE.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: linked_test,
                 size_bytes: CODE.len() as u64,
+                metadata: None,
             },
         ];
 

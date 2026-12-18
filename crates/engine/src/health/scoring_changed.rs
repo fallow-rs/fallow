@@ -395,11 +395,13 @@ mod tests {
                 id: FileId(0),
                 path: file_a.to_path_buf(),
                 size_bytes: 50,
+                metadata: None,
             },
             fallow_types::discover::DiscoveredFile {
                 id: FileId(1),
                 path: file_b.to_path_buf(),
                 size_bytes: 50,
+                metadata: None,
             },
         ];
         let resolved_modules = vec![

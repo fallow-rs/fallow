@@ -21,11 +21,13 @@ fn type_only_dep_not_detected_when_runtime_import_exists() {
             id: FileId(0),
             path: PathBuf::from("/project/src/index.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/src/other.ts"),
             size_bytes: 100,
+            metadata: None,
         },
     ];
 

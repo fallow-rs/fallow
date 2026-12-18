@@ -127,11 +127,13 @@ mod tests {
                 id: FileId(0),
                 path: root.join("src/main.ts"),
                 size_bytes: 0,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: root.join("packages/web/src/index.ts"),
                 size_bytes: 0,
+                metadata: None,
             },
         ];
 

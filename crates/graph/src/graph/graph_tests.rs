@@ -10,11 +10,13 @@ pub(super) fn build_simple_graph() -> ModuleGraph {
             id: FileId(0),
             path: PathBuf::from("/project/src/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/src/utils.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -73,6 +75,7 @@ fn declaration_seeding_graph(seeding: &DeclarationSeeding) -> ModuleGraph {
             id: FileId(id),
             path: PathBuf::from(path),
             size_bytes: 10,
+            metadata: None,
         })
         .collect();
     let resolved_modules = vec![
@@ -144,11 +147,13 @@ fn seeded_ambient_script_becomes_an_entry_point_and_reaches_its_imports() {
             id: FileId(0),
             path: PathBuf::from("/project/src/types.ts"),
             size_bytes: 10,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/src/target.ts"),
             size_bytes: 10,
+            metadata: None,
         },
     ];
     let resolved_modules = [
@@ -211,26 +216,31 @@ fn graph_distinguishes_runtime_test_and_support_reachability() {
             id: FileId(0),
             path: PathBuf::from("/project/src/main.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/src/runtime-only.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/tests/app.test.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(3),
             path: PathBuf::from("/project/tests/setup.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(4),
             path: PathBuf::from("/project/src/covered.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -389,11 +399,13 @@ fn graph_has_namespace_import() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/utils.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -458,16 +470,19 @@ fn reconstruct_namespace_imported_matches_fresh_build() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/utils.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/named-only.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let entry_points = vec![EntryPoint {
@@ -549,16 +564,19 @@ fn graph_unreachable_module() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/utils.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/orphan.ts"),
             size_bytes: 30,
+            metadata: None,
         },
     ];
 
@@ -621,6 +639,7 @@ fn graph_package_usage_tracked() {
         id: FileId(0),
         path: PathBuf::from("/project/entry.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let entry_points = vec![EntryPoint {
@@ -748,6 +767,7 @@ fn graph_cjs_exports_tracked() {
         id: FileId(0),
         path: PathBuf::from("/project/entry.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let entry_points = vec![EntryPoint {
@@ -814,11 +834,13 @@ fn graph_find_import_span_start_prefers_value_import_on_mixed_edge() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/utils.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let entry_points = vec![EntryPoint {
@@ -873,16 +895,19 @@ fn graph_find_import_span_start_names_the_statement_start() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/utils.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/lazy.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let entry_points = vec![EntryPoint {
@@ -966,6 +991,7 @@ fn graph_type_only_package_usage_tracked() {
         id: FileId(0),
         path: PathBuf::from("/project/entry.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
     let entry_points = vec![EntryPoint {
         path: PathBuf::from("/project/entry.ts"),
@@ -1009,11 +1035,13 @@ fn graph_default_import_reference() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/utils.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let entry_points = vec![EntryPoint {
@@ -1073,11 +1101,13 @@ fn graph_side_effect_import_no_export_reference() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/styles.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let entry_points = vec![EntryPoint {
@@ -1140,16 +1170,19 @@ fn graph_multiple_entry_points() {
             id: FileId(0),
             path: PathBuf::from("/project/main.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/worker.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/shared.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let entry_points = vec![
