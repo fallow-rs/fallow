@@ -1918,6 +1918,7 @@ mod simple_git_hooks;
 mod size_limit;
 mod solid_start;
 mod storybook;
+mod strapi;
 mod stryker;
 mod stylelint;
 mod supabase;
