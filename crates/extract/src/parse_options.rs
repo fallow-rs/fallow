@@ -3,9 +3,6 @@
 use oxc_parser::ParseOptions;
 use oxc_span::SourceType;
 
-/// A file without parse errors at or below this size skips the JSX retry.
-pub const JSX_RETRY_SKIP_CLEAN_MAX_LEN: usize = 100;
-
 /// Parser options for a source of `source_type`.
 ///
 /// A `.js`, `.jsx`, `.ts` or `.tsx` file can be a CommonJS module. Node.js

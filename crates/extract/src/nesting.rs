@@ -26,10 +26,11 @@
 //!
 //! In a JSX file the parser reads the text of an element as text, so quotes,
 //! comment openers and closing brackets there are not tokens. A plain scan
-//! cannot tell such text from code. Each script source is therefore scanned
-//! twice: once as code and once with JSX elements, and a source is refused
-//! when either view passes a limit. A `.ts` file can be parsed with JSX after
-//! a parse without JSX finds nothing, so both views apply to every source.
+//! cannot tell such text from code. A `.jsx` or `.tsx` file is scanned twice,
+//! once as code and once with JSX elements, and refused when either view passes
+//! a limit. Plain `.js` and `.ts` files run only the code view on the primary
+//! parse and run the JSX view lazily through [`parse_jsx_bounded`] only when
+//! the JSX retry triggers.
 //!
 //! A fragment that the extraction parses on its own, such as a template
 //! expression or a component script block, gets its own scan through
@@ -208,7 +209,7 @@ enum Dialect {
 /// parse of a fragment inside `parse` runs on the same stack and needs no
 /// second call.
 pub fn parse_bounded<R: Send>(source: &str, parse: impl FnOnce() -> R + Send) -> Option<R> {
-    parse_bounded_as(source, Dialect::Script, false, parse)
+    parse_bounded_as(source, Dialect::Script, false, true, parse)
 }
 
 /// [`parse_bounded`] for a lightningcss parse of stylesheet source. The
@@ -239,7 +240,32 @@ pub fn parse_file_bounded<R: Send>(
     } else {
         Dialect::Script
     };
-    parse_bounded_as(source, dialect, is_markup_host(path), parse)
+    let markup_host = is_markup_host(path);
+    parse_bounded_as(
+        source,
+        dialect,
+        markup_host,
+        is_jsx_path(path) || markup_host,
+        parse,
+    )
+}
+
+/// Run the JSX nesting guard before a JSX retry parse of a non-JSX file.
+///
+/// The primary parse already ran the code view. This checks only the JSX view
+/// and ensures the stack is large enough for its bracket depth. Records a
+/// refused fragment when the JSX view exceeds limits.
+pub fn parse_jsx_bounded<R: Send>(source: &str, parse: impl FnOnce() -> R + Send) -> Option<R> {
+    let jsx = scan_view(source, Dialect::Script, true);
+    if jsx.exceeds_limits() {
+        REFUSED_FRAGMENT.with(|refused| refused.set(true));
+        return None;
+    }
+    let result = run_bounded(source, jsx.brackets, parse);
+    if result.is_none() {
+        REFUSED_FRAGMENT.with(|refused| refused.set(true));
+    }
+    result
 }
 
 /// [`parse_bounded`] for a parse of the file at `path` that splits a markup
@@ -256,7 +282,18 @@ pub fn parse_bounded_for_file<R: Send>(
     source: &str,
     parse: impl FnOnce() -> R + Send,
 ) -> Option<R> {
-    parse_bounded_as(source, Dialect::Script, is_markup_host(path), parse)
+    // External callers (such as the duplication tokenizer) can retry `.js` or
+    // `.ts` files in JSX mode inside this guard, so scan the JSX view here too.
+    parse_bounded_as(source, Dialect::Script, is_markup_host(path), true, parse)
+}
+
+/// Whether `path` uses a JSX extension (`.jsx` or `.tsx`).
+fn is_jsx_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("jsx") || extension.eq_ignore_ascii_case("tsx")
+        })
 }
 
 /// Whether `path` is a markup file whose scripts and expressions are
@@ -276,9 +313,10 @@ fn parse_bounded_as<R: Send>(
     source: &str,
     dialect: Dialect,
     markup_host: bool,
+    include_jsx: bool,
     parse: impl FnOnce() -> R + Send,
 ) -> Option<R> {
-    let mut nesting = scan_nesting(source, dialect);
+    let mut nesting = scan_nesting_with_jsx(source, dialect, include_jsx);
     if markup_host {
         nesting.rereads_exceeded = false;
     }
@@ -340,11 +378,18 @@ impl Nesting {
 /// where a JSX element can start, so the JSX view runs only when the code
 /// view saw such a `<`.
 fn scan_nesting(source: &str, dialect: Dialect) -> Nesting {
+    scan_nesting_with_jsx(source, dialect, dialect == Dialect::Script)
+}
+
+fn scan_nesting_with_jsx(source: &str, dialect: Dialect, include_jsx: bool) -> Nesting {
     let mut code_scanner = Scanner::new(source, MAX_NESTING_DEPTH, dialect);
+    if include_jsx {
+        code_scanner.flags = code_scanner.flags.with(ScannerFlags::TRACK_JSX);
+    }
     code_scanner.skip_hashbang();
     code_scanner.scan();
     let code = code_scanner.nesting();
-    if dialect != Dialect::Script || code.exceeds_limits() || !code.jsx_tag {
+    if dialect != Dialect::Script || !include_jsx || code.exceeds_limits() || !code.jsx_tag {
         return code;
     }
     let jsx = if let Some(resume) = code_scanner.jsx_resume {
@@ -369,6 +414,9 @@ fn scan_nesting(source: &str, dialect: Dialect) -> Nesting {
 fn scan_view(source: &str, dialect: Dialect, jsx: bool) -> Nesting {
     let mut scanner = Scanner::new(source, MAX_NESTING_DEPTH, dialect);
     scanner.flags = scanner.flags.with_value(ScannerFlags::JSX, jsx);
+    if !jsx && dialect == Dialect::Script {
+        scanner.flags = scanner.flags.with(ScannerFlags::TRACK_JSX);
+    }
     scanner.skip_hashbang();
     scanner.scan();
     scanner.nesting()
@@ -399,6 +447,8 @@ fallow_types::flag_set! {
         REGEX_BODY,
         /// Whether this scan reads JSX elements, see [`Scanner::scan_jsx`].
         JSX,
+        /// Whether the code view tracks JSX-capable `<` tokens to run a JSX pass.
+        TRACK_JSX,
         /// Whether the scan saw a `<` where a JSX element can start.
         JSX_TAG,
     }
@@ -820,7 +870,9 @@ impl Scanner<'_> {
     /// Handles a `<` at `start` (`pos - 1`) in script mode, capturing a JSX
     /// resume snapshot on the first top-level JSX-capable `<` in the code view.
     fn scan_script_less_than(&mut self, start: usize) {
-        if (self.flags.contains(ScannerFlags::JSX) || !self.flags.contains(ScannerFlags::JSX_TAG))
+        if (self.flags.contains(ScannerFlags::JSX)
+            || (self.flags.contains(ScannerFlags::TRACK_JSX)
+                && !self.flags.contains(ScannerFlags::JSX_TAG)))
             && self.at_jsx_tag()
         {
             if !self.flags.contains(ScannerFlags::JSX)
@@ -1464,6 +1516,10 @@ impl Scanner<'_> {
         scanner.flags = scanner
             .flags
             .with_value(ScannerFlags::JSX, self.flags.contains(ScannerFlags::JSX));
+        scanner.flags = scanner.flags.with_value(
+            ScannerFlags::TRACK_JSX,
+            self.flags.contains(ScannerFlags::TRACK_JSX),
+        );
         scanner.reread_budget = u64::MAX;
         scanner.scan();
         self.rereads = self.rereads.saturating_add(scanner.rereads);
