@@ -375,7 +375,7 @@ impl GlobbedDirProbe {
         if !path.is_dir() || path.components().any(|c| c.as_os_str() == "node_modules") {
             return Self::Skipped;
         }
-        let Some(canonical) = dunce::canonicalize(&path)
+        let Some(canonical) = fallow_io::canonical_cache::canonicalize_dir(&path)
             .ok()
             .filter(|cp| cp.starts_with(canonical_root))
         else {
@@ -501,7 +501,7 @@ fn recover_nested_packages(
             continue;
         }
         let child = entry.path();
-        let Some(cp) = dunce::canonicalize(&child)
+        let Some(cp) = fallow_io::canonical_cache::canonicalize_dir(&child)
             .ok()
             .filter(|cp| cp.starts_with(canonical_root))
         else {
@@ -551,8 +551,10 @@ fn maybe_emit_glob_no_pkg_diag(
     if is_skip_listed_dir(&leaf) {
         return;
     }
-    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let canonical_path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical_root =
+        fallow_io::canonical_cache::canonicalize_dir(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical_path =
+        fallow_io::canonical_cache::canonicalize_dir(path).unwrap_or_else(|_| path.to_path_buf());
     let relative = canonical_path
         .strip_prefix(&canonical_root)
         .unwrap_or(canonical_path.as_path())
@@ -703,7 +705,7 @@ fn walk_workspace_dirs(
         };
         collect_matched_workspace_dir(&path, input);
         let canonical_child = if is_link {
-            match dunce::canonicalize(&path) {
+            match fallow_io::canonical_cache::canonicalize_dir(&path) {
                 Ok(target)
                     if target.starts_with(input.canonical_root)
                         && !target.starts_with(walk.canonical_base)
@@ -738,7 +740,7 @@ fn collect_matched_workspace_dir(path: &Path, input: &mut WorkspaceDirWalkInput<
             .is_some_and(|matcher| matcher.is_match(relative.as_str()));
     if matches
         && dir_has_package_manifest(path)
-        && let Ok(cp) = dunce::canonicalize(path)
+        && let Ok(cp) = fallow_io::canonical_cache::canonicalize_dir(path)
         && cp.starts_with(input.canonical_root)
     {
         input.results.push((path.to_path_buf(), cp));

@@ -284,6 +284,12 @@ pub struct ModuleGraph {
     /// [`ModuleGraph::read_decorator_metadata_options`].
     #[serde(skip, default)]
     decorator_metadata_elision: FxHashMap<FileId, ImportElision>,
+    /// True when source discovery confirmed that no discovered source file was
+    /// a symlink (`!DiscoveredSymlinks::has_symlinks()`). Not persisted; set
+    /// after build or cache load so [`package_entry::PackageEntryResolver`] can
+    /// skip building a full canonical module index.
+    #[serde(skip, default)]
+    no_discovered_symlinks: bool,
 }
 
 impl EdgeRef<'_> {
@@ -1111,6 +1117,19 @@ impl ModuleGraph {
                     .get(&reference.from_file)
                     .is_some_and(|elision| elision.reads_decorator_metadata(emit))
             })
+    }
+
+    /// Record whether source discovery confirmed that no discovered source file
+    /// was a symlink.
+    pub const fn set_no_discovered_symlinks(&mut self, no_symlinks: bool) {
+        self.no_discovered_symlinks = no_symlinks;
+    }
+
+    /// Whether source discovery confirmed that no discovered source file was a
+    /// symlink.
+    #[must_use]
+    const fn no_discovered_symlinks(&self) -> bool {
+        self.no_discovered_symlinks
     }
 
     /// Read the [`ImportElision`] of each module whose decorator metadata

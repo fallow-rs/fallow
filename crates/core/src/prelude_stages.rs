@@ -26,6 +26,7 @@ pub fn prepare_dead_code_backend_prelude(
     config: &ResolvedConfig,
     discovery: AnalysisDiscovery,
 ) -> Result<DeadCodeBackendPrelude<'_>, FallowError> {
+    let canonical_dir_pass = fallow_io::canonical_cache::begin_canonical_dir_pass();
     let progress = new_analysis_progress(config);
     let pipeline_start = Instant::now();
     let workspace_pkgs = load_workspace_packages(&discovery.workspaces);
@@ -48,6 +49,7 @@ pub fn prepare_dead_code_backend_prelude(
         plugin_result,
         plugins_ms,
         scripts_ms,
+        _canonical_dir_pass: canonical_dir_pass,
     })
 }
 
@@ -67,6 +69,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
     discovery: AnalysisDiscovery,
     run_beside: &RunBeside<'_>,
 ) -> Result<DeadCodeBackendPrelude<'a>, FallowError> {
+    let canonical_dir_pass = fallow_io::canonical_cache::begin_canonical_dir_pass();
     let progress = new_analysis_progress(config);
     let pipeline_start = Instant::now();
     let workspace_pkgs = load_workspace_packages(&discovery.workspaces);
@@ -113,6 +116,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
         plugin_result,
         plugins_ms,
         scripts_ms,
+        _canonical_dir_pass: canonical_dir_pass,
     })
 }
 

@@ -19,6 +19,8 @@ doctest = false
 testing = []
 
 [dependencies]
+dashmap = { workspace = true }
+dunce = { workspace = true }
 rustc-hash = { workspace = true }
 tempfile = { workspace = true }
 

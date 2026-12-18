@@ -64,13 +64,17 @@ static PASS_DIR_PROBES: LazyLock<RwLock<DirProbeEntries>> = LazyLock::new(RwLock
 /// Keeps the manifest read results until the guard drops. When the last
 /// live guard drops, the kept results go away.
 #[must_use = "the manifest reads are kept only while the guard is alive"]
-pub struct ManifestReadPass(());
+pub struct ManifestReadPass {
+    _canonical_dir_pass: fallow_io::canonical_cache::CanonicalDirPass,
+}
 
 /// Keep the manifest read results of this analysis pass until the returned
 /// guard drops.
 pub fn begin_manifest_read_pass() -> ManifestReadPass {
     ACTIVE_PASSES.fetch_add(1, Ordering::SeqCst);
-    ManifestReadPass(())
+    ManifestReadPass {
+        _canonical_dir_pass: fallow_io::canonical_cache::begin_canonical_dir_pass(),
+    }
 }
 
 impl Drop for ManifestReadPass {

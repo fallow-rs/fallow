@@ -523,6 +523,7 @@ pub(super) struct ResolveContext<'a> {
 #[derive(Default)]
 pub(super) struct CanonicalizeCache {
     map: DashMap<PathBuf, Option<PathBuf>, FxBuildHasher>,
+    dirs: fallow_io::canonical_cache::CanonicalDirCache,
 }
 
 impl CanonicalizeCache {
@@ -533,7 +534,7 @@ impl CanonicalizeCache {
         if let Some(value) = self.map.get(path) {
             return value.clone();
         }
-        let value = crate::read_trace::canonicalize_probe(path).ok();
+        let value = crate::read_trace::canonicalize_probe_with_cache(path, Some(&self.dirs)).ok();
         self.map.insert(path.to_path_buf(), value.clone());
         value
     }

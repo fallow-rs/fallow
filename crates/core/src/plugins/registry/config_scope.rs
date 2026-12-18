@@ -475,7 +475,7 @@ fn is_tsconfig_file(path: &Path) -> bool {
 }
 
 fn canonical_key(path: &Path) -> PathBuf {
-    dunce::canonicalize(path).unwrap_or_else(|_| normalize_lexically(path))
+    fallow_io::canonical_cache::canonicalize(path).unwrap_or_else(|_| normalize_lexically(path))
 }
 
 fn canonical_nearest_package_dir(config_path: &Path, project_root: &Path) -> Option<PathBuf> {

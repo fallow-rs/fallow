@@ -819,6 +819,7 @@ impl ModuleGraph {
                 namespace_escapes: Vec::new(),
                 effective_exports: super::effective_exports::EffectiveExportIndex::default(),
                 decorator_metadata_elision: FxHashMap::default(),
+                no_discovered_symlinks: false,
             },
             namespace_features,
         )

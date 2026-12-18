@@ -132,8 +132,10 @@ fn manifest_location_allowed(scope: Option<&std::path::Path>, path: &std::path::
     for component in lexical.components() {
         if matches!(component, Component::Normal(name) if name == "node_modules") {
             let base = scope_base(&prefix);
-            return dunce::canonicalize(path).is_ok_and(|target| target.starts_with(&base))
-                && dunce::canonicalize(&prefix).is_ok_and(|holder| holder.starts_with(&base));
+            return fallow_io::canonical_cache::canonicalize(path)
+                .is_ok_and(|target| target.starts_with(&base))
+                && fallow_io::canonical_cache::canonicalize_dir(&prefix)
+                    .is_ok_and(|holder| holder.starts_with(&base));
         }
         prefix.push(component);
     }
@@ -161,10 +163,10 @@ fn manifest_location_allowed(scope: Option<&std::path::Path>, path: &std::path::
     if !has_parent_dir && is_plain(&lexical, false) && is_plain(dir, true) {
         return true;
     }
-    let Ok(target) = dunce::canonicalize(path) else {
+    let Ok(target) = fallow_io::canonical_cache::canonicalize(path) else {
         return false;
     };
-    let Ok(canonical_dir) = dunce::canonicalize(dir) else {
+    let Ok(canonical_dir) = fallow_io::canonical_cache::canonicalize_dir(dir) else {
         return false;
     };
     if target.parent() != Some(canonical_dir.as_path()) {
@@ -178,7 +180,8 @@ fn manifest_location_allowed(scope: Option<&std::path::Path>, path: &std::path::
     }
     dir.parent().is_some_and(|holder| {
         target.starts_with(scope_base(holder))
-            || dunce::canonicalize(holder).is_ok_and(|holder| target.starts_with(holder))
+            || fallow_io::canonical_cache::canonicalize_dir(holder)
+                .is_ok_and(|holder| target.starts_with(holder))
     })
 }
 
