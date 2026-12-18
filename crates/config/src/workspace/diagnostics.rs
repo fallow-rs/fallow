@@ -514,14 +514,16 @@ pub fn append_workspace_diagnostics(root: &Path, additions: Vec<WorkspaceDiagnos
                     .or_insert(0) += 1;
             }
             let mut existing_matches: FxHashSet<(&str, &str)> = FxHashSet::default();
-            let mut canonical_paths: FxHashMap<&Path, String> = FxHashMap::default();
+            // Keyed by the exact spelling: when `canonicalize` fails, two spellings
+            // of one path are two keys.
+            let mut canonical_paths: FxHashMap<&std::ffi::OsStr, String> = FxHashMap::default();
             let mut seen: FxHashSet<(&str, String, &str)> = FxHashSet::default();
             for d in existing.iter() {
                 let pair = (d.kind.id(), d.message.as_str());
                 if addition_counts.contains_key(&pair) {
                     existing_matches.insert(pair);
                     let path_str = canonical_paths
-                        .entry(d.path.as_path())
+                        .entry(d.path.as_os_str())
                         .or_insert_with(|| {
                             dunce::canonicalize(&d.path)
                                 .unwrap_or_else(|_| d.path.clone())
@@ -542,7 +544,7 @@ pub fn append_workspace_diagnostics(root: &Path, additions: Vec<WorkspaceDiagnos
                         return true;
                     }
                     let path_str = canonical_paths
-                        .entry(addition.path.as_path())
+                        .entry(addition.path.as_os_str())
                         .or_insert_with(|| {
                             dunce::canonicalize(&addition.path)
                                 .unwrap_or_else(|_| addition.path.clone())
@@ -1036,6 +1038,37 @@ mod tests {
             1,
             "the workspace-discovery diagnostic is replaced, not duplicated"
         );
+    }
+
+    #[test]
+    fn append_keeps_two_spellings_of_a_missing_path_and_drops_an_equal_addition() {
+        let root = Path::new("/fallow-test-append-path-spelling");
+        let undeclared = |path: &str| {
+            let mut diagnostic = WorkspaceDiagnostic::new(
+                root,
+                root.join("pkg"),
+                WorkspaceDiagnosticKind::UndeclaredWorkspace,
+            );
+            diagnostic.path = PathBuf::from(path);
+            diagnostic
+        };
+        let plain = "/fallow-test-append-path-spelling/pkg";
+        let trailing = "/fallow-test-append-path-spelling/pkg/";
+        stash_workspace_diagnostics(root, vec![undeclared(plain)]);
+        append_workspace_diagnostics(
+            root,
+            vec![
+                undeclared(trailing),
+                undeclared(trailing),
+                undeclared(plain),
+            ],
+        );
+
+        let paths: Vec<String> = workspace_diagnostics_for(root)
+            .iter()
+            .map(|d| d.path.display().to_string())
+            .collect();
+        assert_eq!(paths, [plain, trailing]);
     }
 
     fn analysis_stage_diagnostics(root: &Path) -> Vec<WorkspaceDiagnostic> {
