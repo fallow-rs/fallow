@@ -30,6 +30,11 @@ pub struct RowScratch {
     actions_buf: Vec<u8>,
     id_buf: String,
     meta: RowMeta,
+    cached_unused_file_actions: Option<(String, Vec<u8>)>,
+    cached_caveats: Option<(
+        Vec<fallow_types::output_dead_code::ReachabilityCaveat>,
+        Vec<u8>,
+    )>,
 }
 
 impl RowScratch {
@@ -39,6 +44,8 @@ impl RowScratch {
             actions_buf: Vec::with_capacity(256),
             id_buf: String::with_capacity(64),
             meta: RowMeta::default(),
+            cached_unused_file_actions: None,
+            cached_caveats: None,
         }
     }
 
@@ -364,6 +371,64 @@ pub fn write_compact_wire_row<W: Write, T: Serialize>(
     writer.write_all(b"}").map_err(serde_json::Error::io)
 }
 
+fn standard_unused_file_fix_note(actions: &[fallow_types::output::FindingAction]) -> Option<&str> {
+    use fallow_types::output::{FindingAction, FixActionType, SuppressFileKind};
+    match actions {
+        [
+            FindingAction::Fix(fix),
+            FindingAction::SuppressFile(suppress),
+        ] if fix.kind == FixActionType::DeleteFile
+            && !fix.auto_fixable
+            && fix.description == "Delete this file"
+            && fix.available_in_catalogs.is_none()
+            && fix.suggested_target.is_none()
+            && suppress.kind == SuppressFileKind::SuppressFile
+            && !suppress.auto_fixable
+            && suppress.description
+                == "Suppress with a file-level comment at the top of the file"
+            && suppress.comment == "// fallow-ignore-file unused-file" =>
+        {
+            fix.note.as_deref()
+        }
+        _ => None,
+    }
+}
+
+fn write_unused_file_actions<W: Write>(
+    writer: &mut W,
+    scratch: &mut RowScratch,
+    actions: &[fallow_types::output::FindingAction],
+    prefix: &crate::json_paths::RootPrefix<'_>,
+) -> Result<(), serde_json::Error> {
+    if let Some(note) = standard_unused_file_fix_note(actions) {
+        if let Some((cached_note, cached_bytes)) = &scratch.cached_unused_file_actions
+            && cached_note == note
+        {
+            return writer
+                .write_all(cached_bytes)
+                .map_err(serde_json::Error::io);
+        }
+        let bytes = serde_json::to_vec(&crate::json_paths_stream::relative(actions, prefix))?;
+        writer.write_all(&bytes).map_err(serde_json::Error::io)?;
+        scratch.cached_unused_file_actions = Some((note.to_owned(), bytes));
+        Ok(())
+    } else {
+        serde_json::to_writer(writer, &crate::json_paths_stream::relative(actions, prefix))
+    }
+}
+
+fn write_json_str<W: Write>(writer: &mut W, s: &str) -> Result<(), serde_json::Error> {
+    if s.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
+        serde_json::to_writer(writer, s)
+    } else {
+        writer.write_all(b"\"").map_err(serde_json::Error::io)?;
+        writer
+            .write_all(s.as_bytes())
+            .map_err(serde_json::Error::io)?;
+        writer.write_all(b"\"").map_err(serde_json::Error::io)
+    }
+}
+
 /// Emit one compact v4 wire JSON row for an `UnusedFileFinding` directly to
 /// `writer` without running `RowCaptureSerializer` or double-buffering.
 pub fn write_compact_unused_file_row<W: Write>(
@@ -411,7 +476,7 @@ pub fn write_compact_unused_file_row<W: Write>(
     writer
         .write_all(b"{\"rule\":\"unused-file\",\"finding_id\":")
         .map_err(serde_json::Error::io)?;
-    serde_json::to_writer(&mut *writer, scratch.id_buf.as_str())?;
+    write_json_str(writer, scratch.id_buf.as_str())?;
     writer
         .write_all(b",\"severity\":\"")
         .map_err(serde_json::Error::io)?;
@@ -421,18 +486,15 @@ pub fn write_compact_unused_file_row<W: Write>(
     writer
         .write_all(b"\",\"location\":{\"path\":")
         .map_err(serde_json::Error::io)?;
-    serde_json::to_writer(&mut *writer, rel_path)?;
+    write_json_str(writer, rel_path)?;
     writer
         .write_all(b"},\"actions\":")
         .map_err(serde_json::Error::io)?;
-    serde_json::to_writer(
-        &mut *writer,
-        &crate::json_paths_stream::relative(&item.actions, prefix),
-    )?;
+    write_unused_file_actions(writer, scratch, &item.actions, prefix)?;
     writer
         .write_all(b",\"details\":{\"path\":")
         .map_err(serde_json::Error::io)?;
-    serde_json::to_writer(&mut *writer, rel_path)?;
+    write_json_str(writer, rel_path)?;
     if let Some(introduced) = item.introduced {
         writer
             .write_all(b",\"introduced\":")
@@ -452,10 +514,20 @@ pub fn write_compact_unused_file_row<W: Write>(
         writer
             .write_all(b",\"reachability_caveats\":")
             .map_err(serde_json::Error::io)?;
-        serde_json::to_writer(
-            &mut *writer,
-            &crate::json_paths_stream::relative(&item.reachability_caveats, prefix),
-        )?;
+        if let Some((cached_caveats, cached_bytes)) = &scratch.cached_caveats
+            && cached_caveats.as_slice() == item.reachability_caveats.as_slice()
+        {
+            writer
+                .write_all(cached_bytes)
+                .map_err(serde_json::Error::io)?;
+        } else {
+            let bytes = serde_json::to_vec(&crate::json_paths_stream::relative(
+                &item.reachability_caveats,
+                prefix,
+            ))?;
+            writer.write_all(&bytes).map_err(serde_json::Error::io)?;
+            scratch.cached_caveats = Some((item.reachability_caveats.clone(), bytes));
+        }
     }
     writer.write_all(b"}}").map_err(serde_json::Error::io)
 }
