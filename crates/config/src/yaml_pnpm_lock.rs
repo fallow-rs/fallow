@@ -4,9 +4,11 @@
 //! while preserving multi-document environment-lockfile filtering, alias
 //! budget enforcement, and YAML syntax validation.
 
+use std::hash::{Hash, Hasher};
+
 use deser_core::de::{Deserialize, Sink, SinkHandle};
-use deser_core::{Atom, Error, State};
-use rustc_hash::FxHashSet;
+use deser_core::{Atom, Error, ErrorKind, State};
+use rustc_hash::{FxHashSet, FxHasher};
 
 use super::{YamlError, alias_budget};
 
@@ -84,11 +86,118 @@ impl<'de> Deserialize<'de> for PnpmLockDoc {
                 stack: Vec::new(),
                 expecting_key: false,
                 last_was_atom: false,
+                key_depth: 0,
                 pending_key: PendingKey::Other,
             },
             state,
         )
     }
+}
+
+/// 128-bit fingerprint of a resolved YAML map key, matching `deser_value::Kind`
+/// equality (for example `null` == `~`, `yes` == `'yes'`, and `U64` == `I64`).
+type KeyDigest = (u64, u64);
+
+const TAG_NULL: u8 = 0;
+const TAG_BOOL: u8 = 1;
+const TAG_INT: u8 = 2;
+const TAG_F64: u8 = 3;
+const TAG_CHAR: u8 = 4;
+const TAG_STR: u8 = 5;
+const TAG_BYTES: u8 = 6;
+const TAG_EXT: u8 = 7;
+const TAG_SEQ: u8 = 8;
+const TAG_MAP: u8 = 9;
+
+/// Second independent 64-bit hash (FNV-1a) paired with `FxHasher` to form a
+/// 128-bit key digest without heap-allocating keys in every map frame.
+struct FnvHasher(u64);
+
+impl Default for FnvHasher {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for FnvHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
+
+fn hash_atom_into<H: Hasher>(atom: &Atom<'_>, state: &mut H) {
+    match atom {
+        Atom::Null => state.write_u8(TAG_NULL),
+        Atom::Bool(v) => {
+            state.write_u8(TAG_BOOL);
+            v.hash(state);
+        }
+        Atom::U64(v) => {
+            state.write_u8(TAG_INT);
+            state.write_i128(i128::from(*v));
+        }
+        Atom::I64(v) => {
+            state.write_u8(TAG_INT);
+            state.write_i128(i128::from(*v));
+        }
+        Atom::F32(v) => {
+            state.write_u8(TAG_F64);
+            f64::from(*v).to_bits().hash(state);
+        }
+        Atom::F64(v) => {
+            state.write_u8(TAG_F64);
+            v.to_bits().hash(state);
+        }
+        Atom::Char(v) => {
+            state.write_u8(TAG_CHAR);
+            v.hash(state);
+        }
+        Atom::Str(v) | Atom::Lexical(v) => {
+            state.write_u8(TAG_STR);
+            v.as_str().hash(state);
+        }
+        Atom::Bytes(v) => {
+            state.write_u8(TAG_BYTES);
+            v.as_ref().hash(state);
+        }
+        Atom::Ext(ext) => {
+            state.write_u8(TAG_EXT);
+            hash_atom_into(&ext.fallback(), state);
+        }
+        Atom::Implicit(v) => {
+            hash_atom_into(&v.value().to_atom(), state);
+        }
+        _ => {
+            state.write_u8(0xff);
+        }
+    }
+}
+
+fn digest_atom(atom: &Atom<'_>) -> KeyDigest {
+    let mut fx = FxHasher::default();
+    let mut fnv = FnvHasher::default();
+    hash_atom_into(atom, &mut fx);
+    hash_atom_into(atom, &mut fnv);
+    (fx.finish(), fnv.finish())
+}
+
+fn mix_digest(tag: u8, a: KeyDigest, b: KeyDigest) -> KeyDigest {
+    let mut fx = FxHasher::default();
+    let mut fnv = FnvHasher::default();
+    tag.hash(&mut fx);
+    a.hash(&mut fx);
+    b.hash(&mut fx);
+    tag.hash(&mut fnv);
+    a.hash(&mut fnv);
+    b.hash(&mut fnv);
+    (fx.finish(), fnv.finish())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,14 +208,42 @@ enum PendingKey {
     DepSection,
 }
 
+enum MapKind {
+    Root,
+    LockSection,
+    Importers,
+    ImporterEntry {
+        section_count: usize,
+        all_env: bool,
+    },
+    DepSection,
+    Other,
+    /// Mapping nested inside a complex key: checks duplicate keys and folds
+    /// entry digests without collecting package names.
+    Key {
+        acc: KeyDigest,
+        current_key: Option<KeyDigest>,
+    },
+}
+
 enum Frame {
-    RootMap,
-    LockSectionMap,
-    ImportersMap,
-    ImporterEntryMap { section_count: usize, all_env: bool },
-    DepSectionMap,
-    OtherMap,
-    Seq,
+    Map {
+        kind: MapKind,
+        seen_keys: FxHashSet<KeyDigest>,
+    },
+    Seq {
+        /// `Some` when this sequence is inside a complex key.
+        key_acc: Option<KeyDigest>,
+    },
+}
+
+impl Frame {
+    fn map(kind: MapKind) -> Self {
+        Self::Map {
+            kind,
+            seen_keys: FxHashSet::default(),
+        }
+    }
 }
 
 struct PnpmLockSink<'a> {
@@ -115,6 +252,7 @@ struct PnpmLockSink<'a> {
     stack: Vec<Frame>,
     expecting_key: bool,
     last_was_atom: bool,
+    key_depth: usize,
     pending_key: PendingKey,
 }
 
@@ -123,20 +261,63 @@ impl PnpmLockSink<'_> {
         if self.expecting_key {
             return;
         }
-        if matches!(self.stack.last(), Some(Frame::ImportersMap)) {
+        if matches!(
+            self.stack.last(),
+            Some(Frame::Map {
+                kind: MapKind::Importers,
+                ..
+            })
+        ) {
             self.doc.importer_count += 1;
             self.doc.importers_all_env = false;
         }
         self.pending_key = PendingKey::Other;
     }
 
-    fn note_key_atom(&mut self, text: Option<&str>) {
-        self.pending_key = PendingKey::Other;
+    fn record_map_key(&mut self, digest: KeyDigest) -> Result<(), Error> {
+        if let Some(Frame::Map { seen_keys, .. }) = self.stack.last_mut()
+            && !seen_keys.insert(digest)
+        {
+            return Err(Error::new(ErrorKind::DuplicateKey, "duplicate map key"));
+        }
+        Ok(())
+    }
+
+    fn fold_key_container_item(&mut self, digest: KeyDigest) -> Result<(), Error> {
         let Some(top) = self.stack.last_mut() else {
-            return;
+            return Ok(());
         };
         match top {
-            Frame::RootMap => match text {
+            Frame::Map {
+                kind: MapKind::Key { acc, current_key },
+                seen_keys,
+            } => {
+                if let Some(k) = current_key.take() {
+                    let entry = mix_digest(TAG_MAP, k, digest);
+                    acc.0 = acc.0.wrapping_add(entry.0);
+                    acc.1 = acc.1.wrapping_add(entry.1);
+                } else {
+                    if !seen_keys.insert(digest) {
+                        return Err(Error::new(ErrorKind::DuplicateKey, "duplicate map key"));
+                    }
+                    *current_key = Some(digest);
+                }
+            }
+            Frame::Seq { key_acc: Some(acc) } => {
+                *acc = mix_digest(TAG_SEQ, *acc, digest);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn note_key_atom(&mut self, text: Option<&str>) {
+        self.pending_key = PendingKey::Other;
+        let Some(Frame::Map { kind, .. }) = self.stack.last_mut() else {
+            return;
+        };
+        match kind {
+            MapKind::Root => match text {
                 Some("packages" | "snapshots") => self.pending_key = PendingKey::LockSection,
                 Some("importers") => self.pending_key = PendingKey::Importers,
                 Some(k) if LOCKFILE_DEPENDENCY_SECTIONS.contains(&k) => {
@@ -144,7 +325,7 @@ impl PnpmLockSink<'_> {
                 }
                 _ => {}
             },
-            Frame::LockSectionMap => {
+            MapKind::LockSection => {
                 if let Some(k) = text {
                     self.doc.lock_keys.push(k.to_owned());
                     if LOCKFILE_DEPENDENCY_SECTIONS.contains(&k) {
@@ -152,8 +333,8 @@ impl PnpmLockSink<'_> {
                     }
                 }
             }
-            Frame::ImportersMap | Frame::Seq => {}
-            Frame::ImporterEntryMap {
+            MapKind::Importers | MapKind::Key { .. } => {}
+            MapKind::ImporterEntry {
                 section_count,
                 all_env,
             } => {
@@ -165,7 +346,7 @@ impl PnpmLockSink<'_> {
                     self.pending_key = PendingKey::DepSection;
                 }
             }
-            Frame::DepSectionMap => {
+            MapKind::DepSection => {
                 if let Some(k) = text {
                     self.doc.dependency_names.insert(k.to_owned());
                     if LOCKFILE_DEPENDENCY_SECTIONS.contains(&k) {
@@ -173,7 +354,7 @@ impl PnpmLockSink<'_> {
                     }
                 }
             }
-            Frame::OtherMap => {
+            MapKind::Other => {
                 if text.is_some_and(|k| LOCKFILE_DEPENDENCY_SECTIONS.contains(&k)) {
                     self.pending_key = PendingKey::DepSection;
                 }
@@ -185,7 +366,13 @@ impl PnpmLockSink<'_> {
 impl<'de> Sink<'de> for PnpmLockSink<'_> {
     fn atom(&mut self, atom: Atom, _state: &mut State) -> Result<(), Error> {
         self.last_was_atom = true;
+        if self.key_depth > 0 {
+            let digest = digest_atom(&atom);
+            return self.fold_key_container_item(digest);
+        }
         if self.expecting_key {
+            let digest = digest_atom(&atom);
+            self.record_map_key(digest)?;
             let text = match &atom {
                 Atom::Str(v) | Atom::Lexical(v) => Some(v.as_str()),
                 Atom::Ext(ext) => match ext.fallback() {
@@ -203,43 +390,61 @@ impl<'de> Sink<'de> for PnpmLockSink<'_> {
 
     fn map(&mut self, _state: &mut State) -> Result<(), Error> {
         self.last_was_atom = false;
-        if self.expecting_key {
-            self.note_key_atom(None);
-            self.stack.push(Frame::OtherMap);
+        if self.key_depth > 0 || self.expecting_key {
+            if self.key_depth == 0 {
+                self.note_key_atom(None);
+            }
+            self.key_depth += 1;
+            self.stack.push(Frame::map(MapKind::Key {
+                acc: (0, 0),
+                current_key: None,
+            }));
             return Ok(());
         }
-        let next_frame = if self.stack.is_empty() {
-            Frame::RootMap
-        } else if matches!(self.stack.last(), Some(Frame::ImportersMap)) {
+        let next_kind = if self.stack.is_empty() {
+            MapKind::Root
+        } else if matches!(
+            self.stack.last(),
+            Some(Frame::Map {
+                kind: MapKind::Importers,
+                ..
+            })
+        ) {
             self.doc.importer_count += 1;
-            Frame::ImporterEntryMap {
+            MapKind::ImporterEntry {
                 section_count: 0,
                 all_env: true,
             }
         } else {
             match self.pending_key {
-                PendingKey::LockSection => Frame::LockSectionMap,
+                PendingKey::LockSection => MapKind::LockSection,
                 PendingKey::Importers => {
                     self.doc.importers_is_map = true;
-                    Frame::ImportersMap
+                    MapKind::Importers
                 }
-                PendingKey::DepSection => Frame::DepSectionMap,
-                PendingKey::Other => Frame::OtherMap,
+                PendingKey::DepSection => MapKind::DepSection,
+                PendingKey::Other => MapKind::Other,
             }
         };
         self.pending_key = PendingKey::Other;
-        self.stack.push(next_frame);
+        self.stack.push(Frame::map(next_kind));
         Ok(())
     }
 
     fn seq(&mut self, _state: &mut State) -> Result<(), Error> {
         self.last_was_atom = false;
-        if self.expecting_key {
-            self.note_key_atom(None);
-        } else {
-            self.note_non_map_value();
+        if self.key_depth > 0 || self.expecting_key {
+            if self.key_depth == 0 {
+                self.note_key_atom(None);
+            }
+            self.key_depth += 1;
+            self.stack.push(Frame::Seq {
+                key_acc: Some((0, 0)),
+            });
+            return Ok(());
         }
-        self.stack.push(Frame::Seq);
+        self.note_non_map_value();
+        self.stack.push(Frame::Seq { key_acc: None });
         Ok(())
     }
 
@@ -262,13 +467,39 @@ impl<'de> Sink<'de> for PnpmLockSink<'_> {
             return Ok(());
         }
         if let Some(frame) = self.stack.pop() {
-            if let Frame::ImporterEntryMap {
-                section_count,
-                all_env,
-            } = frame
-                && (section_count == 0 || !all_env)
-            {
-                self.doc.importers_all_env = false;
+            match frame {
+                Frame::Map {
+                    kind:
+                        MapKind::ImporterEntry {
+                            section_count,
+                            all_env,
+                        },
+                    ..
+                } if section_count == 0 || !all_env => {
+                    self.doc.importers_all_env = false;
+                }
+                Frame::Map {
+                    kind: MapKind::Key { acc, .. },
+                    ..
+                } => {
+                    self.key_depth -= 1;
+                    let digest = mix_digest(TAG_MAP, acc, (1, 1));
+                    if self.key_depth == 0 {
+                        self.record_map_key(digest)?;
+                    } else {
+                        self.fold_key_container_item(digest)?;
+                    }
+                }
+                Frame::Seq { key_acc: Some(acc) } => {
+                    self.key_depth -= 1;
+                    let digest = mix_digest(TAG_SEQ, acc, (2, 2));
+                    if self.key_depth == 0 {
+                        self.record_map_key(digest)?;
+                    } else {
+                        self.fold_key_container_item(digest)?;
+                    }
+                }
+                _ => {}
             }
             if self.stack.is_empty() {
                 *self.out = Some(std::mem::take(&mut self.doc));
@@ -485,10 +716,49 @@ packages:
             ("scalar_doc", "just-a-string\n"),
             ("seq_doc", "- a\n- b\n"),
             ("invalid_yaml", "packages:\n  foo: [unclosed\n"),
+            (
+                "dup_top_level",
+                "packages:\n  a@1.0.0: {}\npackages:\n  b@1.0.0: {}\n",
+            ),
+            (
+                "dup_inner_package",
+                "lockfileVersion: '9.0'\npackages:\n  express@4.21.2: {}\n  express@4.21.2: {}\n",
+            ),
+            (
+                "dup_importers",
+                "importers:\n  .:\n    dependencies:\n      a: 1.0.0\nimporters:\n  .:\n    dependencies:\n      b: 1.0.0\n",
+            ),
+            (
+                "dup_quoted_and_plain",
+                "packages:\n  yes: {}\n  'yes': {}\n",
+            ),
+            ("dup_null_and_tilde", "packages:\n  null: {}\n  ~: {}\n"),
+            (
+                "complex_mapping_key",
+                "? {dependencies: {hidden-in-key: 1}}\n: x\n",
+            ),
+            ("complex_mapping_key_dup", "? {a: 1}\n: x\n? {a: 1}\n: y\n"),
         ];
 
         for (name, source) in cases {
             assert_matches_reference(name, source);
         }
+    }
+
+    #[test]
+    fn importer_path_named_like_dep_section_skips_importer_name() {
+        let source = "\
+lockfileVersion: '9.0'
+importers:
+  dependencies:
+    devDependencies:
+      vitest: 1.0.0
+";
+        let scan = scan_pnpm_lock(source).expect("valid lockfile");
+        assert!(scan.lock_keys.is_empty());
+        assert_eq!(
+            scan.dependency_names,
+            FxHashSet::from_iter(["vitest".to_owned()])
+        );
     }
 }
