@@ -19,11 +19,14 @@ use crate::resolve::{
     ResolvedReExport, ResolvedReplacedModuleTarget,
 };
 
+mod resolution_input_cache;
 mod resolve_hash;
 #[cfg(test)]
 mod source_pin;
 mod store;
 
+pub use crate::missed_probes::DirEntries;
+pub use resolution_input_cache::{CachedResolutionInput, ResolutionInputCache};
 use resolve_hash::{NO_MODULE_RESOLVE_HASH, resolve_inputs_hash};
 pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 
@@ -48,7 +51,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 4001;
+pub const GRAPH_CACHE_VERSION: u32 = 4002;
 
 /// Cached form of a resolved target.
 ///
@@ -478,10 +481,14 @@ impl CachedResolvedProject {
 
     /// Check dependencies that discovery omits, such as extensionless files
     /// and build output in ignored directories.
-    fn check_probes(&self, root: &Path) -> Result<(), CacheRestoreError> {
+    fn check_probes(
+        &self,
+        root: &Path,
+        listings: Option<&rustc_hash::FxHashMap<PathBuf, DirEntries>>,
+    ) -> Result<(), CacheRestoreError> {
         let start = std::time::Instant::now();
         let result = if self.missed_probes.key.changed(root)
-            || self.missed_probes.any_exists(root)
+            || self.missed_probes.any_exists_with_listings(root, listings)
             || crate::missed_probes::any_missing(root, &self.external_targets)
         {
             Err(CacheRestoreError::ProbeChanged)
@@ -602,24 +609,52 @@ pub fn restore_resolved_project(
     files: &[DiscoveredFile],
     cached: &CachedResolvedProject,
 ) -> Result<ResolvedProject, CacheRestoreError> {
+    restore_resolved_project_owned(root, modules, files, cached.clone(), None)
+}
+
+/// Restore the resolver output by consuming `cached`, moving strings and
+/// vectors directly instead of cloning them while reusing pre-populated
+/// directory listings when validating missed probes.
+///
+/// # Errors
+///
+/// Returns the first invalid path, changed dependency, or mismatch with the
+/// current project. Validate all paths before any file system access.
+#[expect(
+    clippy::implicit_hasher,
+    reason = "fallow uses FxHashMap across the workspace"
+)]
+pub fn restore_resolved_project_owned(
+    root: &Path,
+    modules: &[fallow_types::extract::ModuleInfo],
+    files: &[DiscoveredFile],
+    cached: CachedResolvedProject,
+    listings: Option<rustc_hash::FxHashMap<PathBuf, DirEntries>>,
+) -> Result<ResolvedProject, CacheRestoreError> {
     if !cached.has_well_formed_paths() {
         return Err(CacheRestoreError::MalformedPath);
     }
     if modules.len() != cached.modules.len() {
         return Err(CacheRestoreError::MissingModule);
     }
-    cached.check_probes(root)?;
+    cached.check_probes(root, listings.as_ref())?;
+    drop(listings);
+
+    let CachedResolvedProject {
+        modules: cached_modules,
+        replaced_module_targets: cached_replaced,
+        missed_probes,
+        package_manifests,
+        ..
+    } = cached;
 
     let mut indexes = RestoreResolvedModuleIndexes::new(root, modules, files);
-    let resolved_modules = cached
-        .modules
-        .iter()
-        .map(|entry| restore_cached_resolved_module(entry, &mut indexes))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut replaced_module_targets = cached
-        .replaced_module_targets
-        .iter()
-        .cloned()
+    let mut resolved_modules = Vec::with_capacity(cached_modules.len());
+    for entry in cached_modules {
+        resolved_modules.push(restore_cached_resolved_module(entry, &mut indexes)?);
+    }
+    let mut replaced_module_targets = cached_replaced
+        .into_iter()
         .map(|target| target.into_resolved(&indexes.file_ids))
         .collect::<Result<Vec<_>, _>>()?;
     replaced_module_targets
@@ -629,69 +664,77 @@ pub fn restore_resolved_project(
         modules: resolved_modules,
         replaced_module_targets,
         work: crate::resolve::ResolveWork::default(),
-        missed_probes: cached.missed_probes.clone(),
-        package_manifests: cached.package_manifests.clone(),
+        missed_probes,
+        package_manifests,
     })
 }
 
 struct RestoreResolvedModuleIndexes<'a> {
     file_ids: rustc_hash::FxHashMap<StableFileKey, FileId>,
-    modules: rustc_hash::FxHashMap<StableFileKey, &'a fallow_types::extract::ModuleInfo>,
-    paths: rustc_hash::FxHashMap<StableFileKey, std::path::PathBuf>,
+    paths_by_id: Vec<Option<&'a Path>>,
+    modules_by_id: Vec<Option<&'a fallow_types::extract::ModuleInfo>>,
 }
 
 impl<'a> RestoreResolvedModuleIndexes<'a> {
     fn new(
         root: &Path,
         modules: &'a [fallow_types::extract::ModuleInfo],
-        files: &[DiscoveredFile],
+        files: &'a [DiscoveredFile],
     ) -> Self {
-        let key_by_file_id = stable_key_by_file_id(root, files);
-        let id_by_key: rustc_hash::FxHashMap<_, _> = key_by_file_id
+        let max_id = files
             .iter()
-            .map(|(file_id, key)| (key.clone(), *file_id))
-            .collect();
-        let by_key: rustc_hash::FxHashMap<_, _> = modules
-            .iter()
-            .filter_map(|module| {
-                key_by_file_id
-                    .get(&module.file_id)
-                    .map(|key| (key.clone(), module))
-            })
-            .collect();
-        let path_by_key: rustc_hash::FxHashMap<_, _> = files
-            .iter()
-            .map(|file| {
-                (
-                    StableFileKey::from_root_relative(root, &file.path),
-                    file.path.clone(),
-                )
-            })
-            .collect();
+            .map(|file| file.id.0 as usize)
+            .chain(modules.iter().map(|module| module.file_id.0 as usize))
+            .max()
+            .map_or(0, |id| id + 1);
+        let mut file_ids =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(files.len(), rustc_hash::FxBuildHasher);
+        let mut paths_by_id: Vec<Option<&'a Path>> = vec![None; max_id];
+        for file in files {
+            file_ids.insert(StableFileKey::from_root_relative(root, &file.path), file.id);
+            if let Some(slot) = paths_by_id.get_mut(file.id.0 as usize) {
+                *slot = Some(file.path.as_path());
+            }
+        }
+        let mut modules_by_id: Vec<Option<&'a fallow_types::extract::ModuleInfo>> =
+            vec![None; max_id];
+        for module in modules {
+            if let Some(slot) = modules_by_id.get_mut(module.file_id.0 as usize) {
+                *slot = Some(module);
+            }
+        }
 
         Self {
-            file_ids: id_by_key,
-            modules: by_key,
-            paths: path_by_key,
+            file_ids,
+            paths_by_id,
+            modules_by_id,
         }
     }
 }
 
 fn restore_cached_resolved_module(
-    entry: &CachedResolvedModule,
+    entry: CachedResolvedModule,
     indexes: &mut RestoreResolvedModuleIndexes<'_>,
 ) -> Result<ResolvedModule, CacheRestoreError> {
+    let file_id = indexes
+        .file_ids
+        .get(&entry.key)
+        .copied()
+        .ok_or(CacheRestoreError::MissingModule)?;
+    let slot = file_id.0 as usize;
     let module = indexes
-        .modules
-        .remove(&entry.key)
+        .modules_by_id
+        .get_mut(slot)
+        .and_then(Option::take)
         .ok_or(CacheRestoreError::MissingModule)?;
     let path = indexes
-        .paths
-        .get(&entry.key)
+        .paths_by_id
+        .get(slot)
+        .and_then(|entry| *entry)
         .ok_or(CacheRestoreError::UnknownKey)?
-        .clone();
+        .to_path_buf();
     let resolved_dynamic_pattern_targets =
-        restore_dynamic_pattern_targets(entry, module, &indexes.file_ids)?;
+        restore_dynamic_pattern_targets(&entry, module, &indexes.file_ids)?;
 
     Ok(ResolvedModule {
         file_id: module.file_id,
@@ -699,26 +742,22 @@ fn restore_cached_resolved_module(
         exports: Arc::clone(&module.exports),
         re_exports: entry
             .re_exports
-            .iter()
-            .cloned()
+            .into_iter()
             .map(|re_export| re_export.into_resolved(&indexes.file_ids))
             .collect::<Result<Vec<_>, _>>()?,
         resolved_imports: entry
             .resolved_imports
-            .iter()
-            .cloned()
+            .into_iter()
             .map(|import| import.into_resolved(&indexes.file_ids))
             .collect::<Result<Vec<_>, _>>()?,
         resolved_dynamic_imports: entry
             .resolved_dynamic_imports
-            .iter()
-            .cloned()
+            .into_iter()
             .map(|import| import.into_resolved(&indexes.file_ids))
             .collect::<Result<Vec<_>, _>>()?,
         resolved_augmentations: entry
             .resolved_augmentations
-            .iter()
-            .cloned()
+            .into_iter()
             .map(|import| import.into_resolved(&indexes.file_ids))
             .collect::<Result<Vec<_>, _>>()?,
         resolved_dynamic_patterns: module
@@ -741,7 +780,7 @@ fn restore_cached_resolved_module(
             &module.exported_factory_return_object_shapes,
         ),
         type_member_types: Arc::clone(&module.type_member_types),
-        missing_export_targets: entry.missing_export_targets.clone(),
+        missing_export_targets: entry.missing_export_targets,
         multiline_statement_spans: crate::resolve::multiline_statement_spans(module),
     })
 }

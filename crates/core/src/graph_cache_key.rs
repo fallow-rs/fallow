@@ -60,20 +60,39 @@ pub fn plugin_resolve_input<'a>(
 /// `production` and `ignore_patterns` intentionally stay out of this hash:
 /// they shape discovery, so changed file sets already miss through stable file
 /// keys and source fingerprints in the manifest.
+#[cfg(test)]
 pub fn resolver_options_hash(
     config: &ResolvedConfig,
     workspaces: &[fallow_config::WorkspaceInfo],
     files: &[discover::DiscoveredFile],
     discovered_symlinks: &fallow_types::discover::DiscoveredSymlinks,
 ) -> u64 {
+    resolver_options_hash_with_cache(config, workspaces, files, discovered_symlinks, None).0
+}
+
+/// Hash the resolver-affecting options while reusing settled per-file hashes
+/// from `cached`, returning the refreshed cache and directory listings.
+pub fn resolver_options_hash_with_cache(
+    config: &ResolvedConfig,
+    workspaces: &[fallow_config::WorkspaceInfo],
+    files: &[discover::DiscoveredFile],
+    discovered_symlinks: &fallow_types::discover::DiscoveredSymlinks,
+    cached: Option<&crate::graph_cache::ResolutionInputCache>,
+) -> (u64, resolution_inputs::ResolutionInputsOutput) {
     use std::hash::{Hash, Hasher};
+    let resolution_output = resolution_inputs::resolution_inputs_hash_with_cache(
+        &config.root,
+        workspaces,
+        files,
+        cached,
+    );
     let mut hasher = rustc_hash::FxHasher::default();
     config.cache_config_hash.hash(&mut hasher);
     config.resolve.conditions.hash(&mut hasher);
     config.keep_export_tags.canonical().hash(&mut hasher);
-    resolution_inputs::resolution_inputs_hash(&config.root, workspaces, files).hash(&mut hasher);
+    resolution_output.hash.hash(&mut hasher);
     hash_discovered_symlinks(&config.root, files, discovered_symlinks, &mut hasher);
-    hasher.finish()
+    (hasher.finish(), resolution_output)
 }
 
 /// Hash discovered source symlink targets root-relative so retargeting a

@@ -21,8 +21,14 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use fallow_config::WorkspaceInfo;
+use fallow_graph::cache::{CachedResolutionInput, DirEntries, ResolutionInputCache};
 use fallow_types::discover::DiscoveredFile;
-use rustc_hash::{FxHashSet, FxHasher};
+use fallow_types::source_fingerprint::{SourceFingerprint, now_ns};
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+
+/// Minimum work items before fanning out to Rayon in resolution input hashing.
+const PARALLEL_MIN: usize = 4;
 
 /// Manifests that the resolver loads from the project root and from each
 /// workspace root (package maps, Deno names, exports and import maps).
@@ -33,21 +39,9 @@ const PACKAGE_MANIFESTS: &[&str] = &["package.json", "deno.json", "deno.jsonc"];
 /// owning `tsconfig.json` (automatic tsconfig discovery).
 const NEAREST_CONFIGS: &[&str] = &["package.json", "tsconfig.json"];
 
-/// Lockfiles and install markers that change when a package manager adds,
-/// removes or updates a package in `node_modules`. Each path is relative to
-/// the project root or to a workspace root.
-///
-/// The hash reads the content of each file, not the modification time. A
-/// fresh install in CI writes the same content with a new time, so a time
-/// would make each restored cache miss. `node_modules/.modules.yaml` of pnpm
-/// holds an install timestamp, so the hash reads the copy of the lockfile in
-/// `node_modules/.pnpm/lock.yaml` instead.
-///
-/// Yarn Plug'n'Play writes `.pnp.cjs` and `.pnp.data.json` in place of
-/// `node_modules`. The resolver turns on PnP resolution when it finds
-/// `.pnp.cjs` at the root or above it. A switch of the Yarn linker can keep
-/// `yarn.lock` the same, so the hash reads these files too.
-const INSTALL_STATE_FILES: &[&str] = &[
+/// Direct-child lockfiles and PnP manifests at the project root, workspace
+/// root, or ancestor directory.
+const TOP_LEVEL_INSTALL_STATE_FILES: &[&str] = &[
     "package-lock.json",
     "npm-shrinkwrap.json",
     "pnpm-lock.yaml",
@@ -55,17 +49,25 @@ const INSTALL_STATE_FILES: &[&str] = &[
     "bun.lock",
     "bun.lockb",
     "deno.lock",
-    "node_modules/.package-lock.json",
-    "node_modules/.pnpm/lock.yaml",
-    "node_modules/.yarn-state.yml",
-    "node_modules/.yarn-integrity",
     ".pnp.cjs",
     ".pnp.data.json",
 ];
 
+/// Install markers stored inside `node_modules`.
+///
+/// `node_modules/.modules.yaml` of pnpm holds an install timestamp, so the
+/// hash reads the copy of the lockfile in `node_modules/.pnpm/lock.yaml`
+/// instead.
+const NODE_MODULES_INSTALL_STATE_FILES: &[&str] = &[
+    "node_modules/.package-lock.json",
+    "node_modules/.pnpm/lock.yaml",
+    "node_modules/.yarn-state.yml",
+    "node_modules/.yarn-integrity",
+];
+
 /// Lockfiles of Bun. Bun writes no install marker in `node_modules`, so a
 /// directory with one of these files keys the package names in its
-/// `node_modules` (see [`bun_install_listings`]).
+/// `node_modules` (see [`bun_install_listings_for_dirs`]).
 const BUN_LOCKFILES: &[&str] = &["bun.lock", "bun.lockb"];
 
 /// The directory in `node_modules` where the isolated linker of Bun puts one
@@ -77,14 +79,133 @@ const BUN_STORE_DIR: &str = ".bun";
 /// package. The top-level entries of `node_modules` are links into it.
 const DENO_STORE_DIR: &str = ".deno";
 
+/// Result of hashing resolution inputs, including the refreshed per-file
+/// fingerprint cache and directory listings collected during the scan.
+pub struct ResolutionInputsOutput {
+    /// Combined hash of workspaces, resolution input files, entry targets, and
+    /// package manager install state.
+    pub hash: u64,
+    /// Per-file settled fingerprints and content hashes to persist in the
+    /// graph cache for subsequent warm runs.
+    pub cache: ResolutionInputCache,
+    /// Complete directory listings collected while scanning manifest
+    /// directories, reusable for missed-probe validation.
+    pub dir_listings: FxHashMap<PathBuf, DirEntries>,
+}
+
 /// Hash the workspace `(name, root)` pairs and the content of every resolver
 /// input file. Every path is spelled relative to `root`, so a copy of the
 /// project under another absolute path hashes the same.
-pub fn resolution_inputs_hash(
+#[cfg(test)]
+fn resolution_inputs_hash(
     root: &Path,
     workspaces: &[WorkspaceInfo],
     files: &[DiscoveredFile],
 ) -> u64 {
+    resolution_inputs_hash_with_cache(root, workspaces, files, None).hash
+}
+
+struct CollectedResolutionInputs {
+    input_paths: Vec<PathBuf>,
+    manifest_package_jsons: FxHashSet<PathBuf>,
+    dir_listings: FxHashMap<PathBuf, DirEntries>,
+    install_states: Vec<(String, bool)>,
+    bun_dirs: Vec<PathBuf>,
+    deno_candidate_dirs: Vec<PathBuf>,
+}
+
+fn collect_resolution_inputs(
+    root: &Path,
+    workspaces: &[WorkspaceInfo],
+    files: &[DiscoveredFile],
+    cached: Option<&ResolutionInputCache>,
+) -> CollectedResolutionInputs {
+    let manifest_dirs: Vec<&Path> = std::iter::once(root)
+        .chain(workspaces.iter().map(|ws| ws.root.as_path()))
+        .collect();
+    let manifest_scans = scan_manifest_dirs(&manifest_dirs);
+
+    let mut dir_listings =
+        FxHashMap::with_capacity_and_hasher(manifest_scans.len(), rustc_hash::FxBuildHasher);
+    let mut scanned_dirs =
+        FxHashSet::with_capacity_and_hasher(manifest_scans.len(), rustc_hash::FxBuildHasher);
+    let mut inputs = FxHashSet::default();
+    let mut install_states = Vec::with_capacity(manifest_scans.len());
+    let mut bun_dirs = Vec::new();
+    let mut deno_candidate_dirs = Vec::new();
+
+    for scan in manifest_scans {
+        let dir = scan.dir;
+        scanned_dirs.insert(dir.to_path_buf());
+        dir_listings.insert(dir.to_path_buf(), scan.listing);
+        inputs.extend(scan.files);
+        install_states.push((
+            portable_key(root, &dir.join("node_modules")),
+            scan.has_node_modules,
+        ));
+        if scan.has_bun_lock {
+            bun_dirs.push(dir.to_path_buf());
+        }
+        if scan.has_node_modules {
+            deno_candidate_dirs.push(dir.to_path_buf());
+        }
+    }
+
+    let ancestors: Vec<PathBuf> = fallow_io::audit_snapshot::lookup_ancestors(root)
+        .skip(1)
+        .map(Path::to_path_buf)
+        .collect();
+    for dir in &ancestors {
+        for name in TOP_LEVEL_INSTALL_STATE_FILES
+            .iter()
+            .chain(NODE_MODULES_INSTALL_STATE_FILES)
+            .chain(NEAREST_CONFIGS)
+        {
+            insert_if_file(&mut inputs, dir.join(name));
+        }
+        if BUN_LOCKFILES.iter().any(|name| dir.join(name).is_file()) {
+            bun_dirs.push(dir.clone());
+        }
+        deno_candidate_dirs.push(dir.clone());
+    }
+
+    let extra_source_dirs = extra_source_dirs_below_root(root, files, &scanned_dirs);
+    inputs.extend(probe_nearest_configs(&extra_source_dirs));
+
+    let tsconfigs: Vec<PathBuf> = inputs
+        .iter()
+        .filter(|path| is_tsconfig_name(path))
+        .cloned()
+        .collect();
+    inputs.extend(collect_tsconfig_linked_files(root, &tsconfigs, cached));
+
+    let manifest_package_jsons = manifest_dirs
+        .iter()
+        .map(|dir| dir.join("package.json"))
+        .collect();
+
+    CollectedResolutionInputs {
+        input_paths: inputs.into_iter().collect(),
+        manifest_package_jsons,
+        dir_listings,
+        install_states,
+        bun_dirs,
+        deno_candidate_dirs,
+    }
+}
+
+/// Hash resolution inputs while reusing settled per-file content hashes from
+/// `cached` when available.
+///
+/// Unsettled, symlinked, outside-scope, or metadata-changed files are always
+/// re-read and re-hashed.
+pub fn resolution_inputs_hash_with_cache(
+    root: &Path,
+    workspaces: &[WorkspaceInfo],
+    files: &[DiscoveredFile],
+    cached: Option<&ResolutionInputCache>,
+) -> ResolutionInputsOutput {
+    let read_started_ns = now_ns();
     let mut hasher = FxHasher::default();
 
     let mut workspace_keys: Vec<(&str, String)> = workspaces
@@ -92,125 +213,462 @@ pub fn resolution_inputs_hash(
         .map(|ws| (ws.name.as_str(), portable_key(root, &ws.root)))
         .collect();
     workspace_keys.sort_unstable();
-    workspace_keys.len().hash(&mut hasher);
-    for key in &workspace_keys {
-        key.hash(&mut hasher);
+    hash_sorted_slice(&workspace_keys, &mut hasher);
+
+    let mut collected = collect_resolution_inputs(root, workspaces, files, cached);
+    let eval_ctx = InputEvalContext {
+        root,
+        read_started_ns,
+        manifest_package_jsons: &collected.manifest_package_jsons,
+        cached,
+    };
+    let evaluated: Vec<EvaluatedInput> = if collected.input_paths.len() < PARALLEL_MIN {
+        collected
+            .input_paths
+            .iter()
+            .filter_map(|path| eval_input_file(&eval_ctx, path))
+            .collect()
+    } else {
+        collected
+            .input_paths
+            .par_iter()
+            .filter_map(|path| eval_input_file(&eval_ctx, path))
+            .collect()
+    };
+
+    let mut hashed_inputs: Vec<(String, u64)> = Vec::with_capacity(evaluated.len());
+    let mut cache_entries: Vec<CachedResolutionInput> = Vec::with_capacity(evaluated.len());
+    let mut entry_target_paths: Vec<PathBuf> = Vec::new();
+    for item in evaluated {
+        hashed_inputs.push((item.key, item.content_hash));
+        if let Some(cached_item) = item.cache_entry {
+            cache_entries.push(cached_item);
+        }
+        if let Some((dir, targets)) = item.package_entry_targets {
+            entry_target_paths.extend(targets.into_iter().map(|target| dir.join(target)));
+        }
     }
 
-    let mut inputs: Vec<(String, Vec<u8>)> = collect_input_files(root, workspaces, files)
-        .into_iter()
-        .filter_map(|path| {
-            let content = input_fingerprint(root, &path)?;
-            Some((portable_key(root, &path), content))
-        })
-        .collect();
-    inputs.sort_unstable();
-    inputs.len().hash(&mut hasher);
-    for (key, content) in &inputs {
-        key.hash(&mut hasher);
-        content.hash(&mut hasher);
-    }
+    hashed_inputs.sort_unstable();
+    hash_sorted_slice(&hashed_inputs, &mut hasher);
 
-    let mut entry_targets = package_entry_target_states(root, workspaces);
+    let mut entry_targets: Vec<(String, bool)> = if entry_target_paths.len() < PARALLEL_MIN {
+        entry_target_paths
+            .iter()
+            .map(|path| (portable_key(root, path), path.exists()))
+            .collect()
+    } else {
+        entry_target_paths
+            .par_iter()
+            .map(|path| (portable_key(root, path), path.exists()))
+            .collect()
+    };
     entry_targets.sort_unstable();
-    entry_targets.len().hash(&mut hasher);
-    for target in &entry_targets {
-        target.hash(&mut hasher);
-    }
+    hash_sorted_slice(&entry_targets, &mut hasher);
 
-    let mut install_states = node_modules_states(root, workspaces);
-    install_states.sort_unstable();
-    install_states.len().hash(&mut hasher);
-    for state in &install_states {
-        state.hash(&mut hasher);
-    }
+    collected.install_states.sort_unstable();
+    hash_sorted_slice(&collected.install_states, &mut hasher);
 
-    let mut bun_listings = bun_install_listings(root, workspaces);
+    let mut bun_listings = bun_install_listings_for_dirs(root, &collected.bun_dirs);
     bun_listings.sort_unstable();
-    bun_listings.len().hash(&mut hasher);
-    for listing in &bun_listings {
-        listing.hash(&mut hasher);
-    }
+    hash_sorted_slice(&bun_listings, &mut hasher);
 
-    let mut deno_listings = deno_store_listings(root, workspaces);
+    let mut deno_listings = deno_store_listings_for_dirs(root, &collected.deno_candidate_dirs);
     deno_listings.sort_unstable();
-    deno_listings.len().hash(&mut hasher);
-    for listing in &deno_listings {
-        listing.hash(&mut hasher);
+    hash_sorted_slice(&deno_listings, &mut hasher);
+
+    cache_entries.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+    ResolutionInputsOutput {
+        hash: hasher.finish(),
+        cache: ResolutionInputCache {
+            entries: cache_entries,
+        },
+        dir_listings: collected.dir_listings,
+    }
+}
+
+fn hash_sorted_slice<T: Hash>(items: &[T], hasher: &mut FxHasher) {
+    items.len().hash(hasher);
+    for item in items {
+        item.hash(hasher);
+    }
+}
+
+struct ManifestDirScan<'a> {
+    dir: &'a Path,
+    listing: DirEntries,
+    files: Vec<PathBuf>,
+    has_node_modules: bool,
+    has_bun_lock: bool,
+}
+
+fn scan_manifest_dirs<'a>(dirs: &[&'a Path]) -> Vec<ManifestDirScan<'a>> {
+    if dirs.len() < PARALLEL_MIN {
+        dirs.iter().map(|&dir| scan_one_manifest_dir(dir)).collect()
+    } else {
+        dirs.par_iter()
+            .map(|&dir| scan_one_manifest_dir(dir))
+            .collect()
+    }
+}
+
+/// Scan one root or workspace directory with a single `read_dir` call.
+///
+/// The directory listing short-circuits absent manifests, lockfiles, tsconfigs,
+/// and `node_modules` without per-file `stat` calls, while falling back to
+/// direct filesystem checks on non-ASCII names or listing errors.
+fn scan_one_manifest_dir(dir: &Path) -> ManifestDirScan<'_> {
+    let (listing, listed_tsconfigs) = read_manifest_dir_listing(dir);
+    match &listing {
+        DirEntries::Missing => ManifestDirScan {
+            dir,
+            listing,
+            files: Vec::new(),
+            has_node_modules: false,
+            has_bun_lock: false,
+        },
+        DirEntries::AsciiLower(_) => scan_manifest_dir_with_listing(dir, listing, listed_tsconfigs),
+        DirEntries::Unknown => scan_manifest_dir_unlisted(dir, listing),
+    }
+}
+
+fn scan_manifest_dir_with_listing(
+    dir: &Path,
+    listing: DirEntries,
+    listed_tsconfigs: Vec<PathBuf>,
+) -> ManifestDirScan<'_> {
+    let top_level = PACKAGE_MANIFESTS
+        .iter()
+        .chain(TOP_LEVEL_INSTALL_STATE_FILES)
+        .copied()
+        .filter(|name| !listing.lacks(name));
+    let (mut files, has_bun_lock) = collect_manifest_candidates(dir, top_level);
+    files.extend(
+        listed_tsconfigs
+            .into_iter()
+            .filter(|config| config.is_file()),
+    );
+
+    let has_node_modules = !listing.lacks("node_modules") && dir.join("node_modules").is_dir();
+    if has_node_modules {
+        let (nm_files, _) =
+            collect_manifest_candidates(dir, NODE_MODULES_INSTALL_STATE_FILES.iter().copied());
+        files.extend(nm_files);
     }
 
-    hasher.finish()
+    ManifestDirScan {
+        dir,
+        listing,
+        files,
+        has_node_modules,
+        has_bun_lock,
+    }
 }
 
-/// Return `(path, exists)` for the `node_modules` directory of the project
-/// root and of each workspace root.
-///
-/// The resolver reports a bare import with a query string as unresolved
-/// only when the package is installed, so an install changes the result
-/// without an edit to a source file or a manifest. Only the existence keys the
-/// mode: a modification time changes on every fresh install in CI and would
-/// make each restored cache miss. The lockfiles and install markers in
-/// [`INSTALL_STATE_FILES`] key an install into an existing `node_modules`.
-fn node_modules_states(root: &Path, workspaces: &[WorkspaceInfo]) -> Vec<(String, bool)> {
-    std::iter::once(root)
-        .chain(workspaces.iter().map(|ws| ws.root.as_path()))
-        .map(|dir| {
-            let path = dir.join("node_modules");
-            (portable_key(root, &path), path.is_dir())
-        })
-        .collect()
+fn scan_manifest_dir_unlisted(dir: &Path, listing: DirEntries) -> ManifestDirScan<'_> {
+    let all_candidates = PACKAGE_MANIFESTS
+        .iter()
+        .chain(TOP_LEVEL_INSTALL_STATE_FILES)
+        .chain(NODE_MODULES_INSTALL_STATE_FILES)
+        .copied();
+    let (mut files, has_bun_lock) = collect_manifest_candidates(dir, all_candidates);
+    files.extend(root_level_tsconfigs(dir));
+    let has_node_modules = dir.join("node_modules").is_dir();
+
+    ManifestDirScan {
+        dir,
+        listing,
+        files,
+        has_node_modules,
+        has_bun_lock,
+    }
 }
 
-/// Return `(path, package names)` for the `node_modules` directory next to
-/// each Bun lockfile at the project root, at a workspace root, or above the
-/// root.
-///
-/// A Bun install into an existing `node_modules` does not change the lockfile
-/// when the lockfile already lists the package, for example after a pull of a
-/// lockfile change. The names are the top-level entries, the entries of each
-/// `@scope` directory, and the `<name>@<version>` entries of the isolated
-/// store. The list does not read file content or a modification time, so a
-/// fresh install of the same packages keeps the hash. Other dot entries are
-/// tool caches such as `.cache`, so the list skips them.
-fn bun_install_listings(root: &Path, workspaces: &[WorkspaceInfo]) -> Vec<(String, Vec<String>)> {
-    let dirs: FxHashSet<&Path> = std::iter::once(root)
-        .chain(workspaces.iter().map(|ws| ws.root.as_path()))
-        .chain(fallow_io::audit_snapshot::lookup_ancestors(root).skip(1))
-        .collect();
-    dirs.into_iter()
-        .filter(|dir| BUN_LOCKFILES.iter().any(|name| dir.join(name).is_file()))
-        .filter_map(|dir| {
-            let node_modules = dir.join("node_modules");
-            let names = node_modules_package_names(&node_modules)?;
-            Some((portable_key(root, &node_modules), names))
-        })
-        .collect()
+fn collect_manifest_candidates<'a>(
+    dir: &Path,
+    names: impl Iterator<Item = &'a str>,
+) -> (Vec<PathBuf>, bool) {
+    let mut files = Vec::new();
+    let mut has_bun_lock = false;
+    for name in names {
+        let path = dir.join(name);
+        if path.is_file() {
+            has_bun_lock |= BUN_LOCKFILES.contains(&name);
+            files.push(path);
+        }
+    }
+    (files, has_bun_lock)
 }
 
-/// Return `(path, entry names)` for each Deno store `node_modules/.deno` at
-/// the project root, at a workspace root, or above the root.
-///
-/// A Deno install into an existing `node_modules` does not change
-/// `deno.lock` when the lockfile already lists the package. Each store entry
-/// name holds the package name and version, so the names key an install, a
-/// removal and a version change. Dot entries are Deno state files, such as
-/// `.deno.lock` and `.setup-cache.bin`, so the list skips them.
-fn deno_store_listings(root: &Path, workspaces: &[WorkspaceInfo]) -> Vec<(String, Vec<String>)> {
-    let dirs: FxHashSet<&Path> = std::iter::once(root)
-        .chain(workspaces.iter().map(|ws| ws.root.as_path()))
-        .chain(fallow_io::audit_snapshot::lookup_ancestors(root).skip(1))
-        .collect();
-    dirs.into_iter()
-        .filter_map(|dir| {
-            let store = dir.join("node_modules").join(DENO_STORE_DIR);
-            let mut names: Vec<String> = dir_entry_names(&store)?
-                .into_iter()
-                .filter(|name| !name.starts_with('.'))
-                .collect();
-            names.sort_unstable();
-            Some((portable_key(root, &store), names))
-        })
-        .collect()
+/// Read `dir` once to build [`DirEntries`] and collect candidate
+/// `tsconfig*.json` / `tsconfig*.jsonc` paths at the same time.
+fn read_manifest_dir_listing(dir: &Path) -> (DirEntries, Vec<PathBuf>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return (DirEntries::Missing, Vec::new());
+        }
+        Err(_) => return (DirEntries::Unknown, Vec::new()),
+    };
+    let mut names = FxHashSet::default();
+    let mut tsconfigs = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return (DirEntries::Unknown, Vec::new());
+        };
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str().filter(|name| name.is_ascii()) else {
+            return (DirEntries::Unknown, Vec::new());
+        };
+        let lower = name.to_ascii_lowercase();
+        let entry_path = dir.join(&file_name);
+        if is_tsconfig_name(&entry_path) {
+            tsconfigs.push(entry_path);
+        }
+        names.insert(lower.into_boxed_str());
+    }
+    (DirEntries::AsciiLower(names), tsconfigs)
+}
+
+fn extra_source_dirs_below_root(
+    root: &Path,
+    files: &[DiscoveredFile],
+    already_scanned: &FxHashSet<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut dirs = FxHashSet::default();
+    for file in files {
+        let mut dir = file.path.parent();
+        while let Some(current) = dir {
+            if !current.starts_with(root) || !dirs.insert(current.to_path_buf()) {
+                break;
+            }
+            dir = current.parent();
+        }
+    }
+    dirs.retain(|d| !already_scanned.contains(d));
+    dirs.into_iter().collect()
+}
+
+fn probe_nearest_configs(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let probe_dir = |dir: &PathBuf| {
+        let mut found = Vec::new();
+        for name in NEAREST_CONFIGS {
+            let path = dir.join(name);
+            if path.is_file() {
+                found.push(path);
+            }
+        }
+        found
+    };
+    if dirs.len() < PARALLEL_MIN {
+        dirs.iter().flat_map(probe_dir).collect()
+    } else {
+        dirs.par_iter().flat_map(probe_dir).collect()
+    }
+}
+
+fn collect_tsconfig_linked_files(
+    root: &Path,
+    tsconfigs: &[PathBuf],
+    cached: Option<&ResolutionInputCache>,
+) -> Vec<PathBuf> {
+    let linked_for = |config: &PathBuf| {
+        if let Some(cache) = cached {
+            let key = portable_key(root, config);
+            if let Some(hit) = cache.get(&key)
+                && !hit.tsconfig_has_links
+                && hit.fingerprint.is_trustworthy_without_content()
+                && let Ok(lmeta) = config.symlink_metadata()
+                && !lmeta.file_type().is_symlink()
+                && lmeta.is_file()
+                && SourceFingerprint::from_metadata(&lmeta) == hit.fingerprint
+            {
+                return Vec::new();
+            }
+        }
+        fallow_config::tsconfig_linked_files(config)
+    };
+    if tsconfigs.len() < PARALLEL_MIN {
+        tsconfigs.iter().flat_map(linked_for).collect()
+    } else {
+        tsconfigs.par_iter().flat_map(linked_for).collect()
+    }
+}
+
+struct EvaluatedInput {
+    key: String,
+    content_hash: u64,
+    cache_entry: Option<CachedResolutionInput>,
+    package_entry_targets: Option<(PathBuf, Vec<String>)>,
+}
+
+struct InputEvalContext<'a> {
+    root: &'a Path,
+    read_started_ns: u64,
+    manifest_package_jsons: &'a FxHashSet<PathBuf>,
+    cached: Option<&'a ResolutionInputCache>,
+}
+
+fn eval_input_file(ctx: &InputEvalContext<'_>, path: &Path) -> Option<EvaluatedInput> {
+    let root = ctx.root;
+    let key = portable_key(root, path);
+    let needs_entry_targets = ctx.manifest_package_jsons.contains(path);
+    let is_tsconfig = is_tsconfig_name(path);
+    let cached_entry = ctx.cached.and_then(|cache| cache.get(&key));
+    let read_started_ns = ctx.read_started_ns;
+    let lmeta = path.symlink_metadata().ok()?;
+    if lmeta.file_type().is_symlink() {
+        // Symlinks are never trusted from cached metadata: the target or its
+        // contents can change without altering the link's own lstat metadata.
+        if let Some(bytes) = crate::discover::project_read::read_project_bytes(root, path) {
+            let content_hash = ResolutionInputCache::content_hash(&bytes);
+            let package_entry_targets = needs_entry_targets.then(|| {
+                (
+                    path.parent().unwrap_or(root).to_path_buf(),
+                    extract_package_entry_targets(&bytes),
+                )
+            });
+            return Some(EvaluatedInput {
+                key,
+                content_hash,
+                cache_entry: None,
+                package_entry_targets,
+            });
+        }
+        let metadata = std::fs::metadata(path)
+            .ok()
+            .filter(std::fs::Metadata::is_file)?;
+        return Some(EvaluatedInput {
+            key,
+            content_hash: outside_scope_hash_from_meta(&metadata),
+            cache_entry: None,
+            package_entry_targets: None,
+        });
+    }
+
+    if !lmeta.is_file() {
+        return None;
+    }
+
+    let in_scope = lmeta.len() <= fallow_io::read_guard::DEFAULT_MAX_READ_BYTES
+        && crate::discover::project_read::is_non_symlink_file_in_scope(root, path);
+
+    if in_scope {
+        let current_fp = SourceFingerprint::from_metadata(&lmeta);
+        if let Some(hit) = cached_entry
+            && hit.fingerprint.is_trustworthy_without_content()
+            && hit.fingerprint == current_fp
+            && (!needs_entry_targets || hit.package_entry_targets.is_some())
+        {
+            let package_entry_targets = needs_entry_targets.then(|| {
+                (
+                    path.parent().unwrap_or(root).to_path_buf(),
+                    hit.package_entry_targets.clone().unwrap_or_default(),
+                )
+            });
+            return Some(EvaluatedInput {
+                key,
+                content_hash: hit.content_hash,
+                cache_entry: Some(hit.clone()),
+                package_entry_targets,
+            });
+        }
+
+        if let Some(bytes) = crate::discover::project_read::read_project_bytes(root, path) {
+            let content_hash = ResolutionInputCache::content_hash(&bytes);
+            let stored_fp = current_fp.for_content_read_at(read_started_ns);
+            let tsconfig_has_links = is_tsconfig && bytes_may_have_tsconfig_links(&bytes);
+            let extracted_targets =
+                needs_entry_targets.then(|| extract_package_entry_targets(&bytes));
+            let cache_entry = CachedResolutionInput {
+                key: key.clone(),
+                fingerprint: stored_fp,
+                content_hash,
+                tsconfig_has_links,
+                package_entry_targets: extracted_targets.clone(),
+            };
+            let package_entry_targets = extracted_targets
+                .map(|targets| (path.parent().unwrap_or(root).to_path_buf(), targets));
+            return Some(EvaluatedInput {
+                key,
+                content_hash,
+                cache_entry: Some(cache_entry),
+                package_entry_targets,
+            });
+        }
+    }
+
+    Some(EvaluatedInput {
+        key,
+        content_hash: outside_scope_hash_from_meta(&lmeta),
+        cache_entry: None,
+        package_entry_targets: None,
+    })
+}
+
+fn outside_scope_hash_from_meta(metadata: &std::fs::Metadata) -> u64 {
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    let key = format!("outside-scope:{}:{modified}", metadata.len());
+    ResolutionInputCache::content_hash(key.as_bytes())
+}
+
+/// Conservative check for whether a tsconfig file may contain `extends` or
+/// `references` keys (or Unicode escapes that could spell them).
+fn bytes_may_have_tsconfig_links(bytes: &[u8]) -> bool {
+    contains_subslice(bytes, b"extends")
+        || contains_subslice(bytes, b"references")
+        || contains_subslice(bytes, b"\\u")
+}
+
+fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+fn bun_install_listings_for_dirs(root: &Path, dirs: &[PathBuf]) -> Vec<(String, Vec<String>)> {
+    let mut unique: Vec<&PathBuf> = dirs.iter().collect();
+    unique.sort_unstable();
+    unique.dedup();
+    let read_one = |dir: &&PathBuf| {
+        let node_modules = dir.join("node_modules");
+        let names = node_modules_package_names(&node_modules)?;
+        Some((portable_key(root, &node_modules), names))
+    };
+    if unique.len() < PARALLEL_MIN {
+        unique.iter().filter_map(read_one).collect()
+    } else {
+        unique.par_iter().filter_map(read_one).collect()
+    }
+}
+
+fn deno_store_listings_for_dirs(root: &Path, dirs: &[PathBuf]) -> Vec<(String, Vec<String>)> {
+    let mut unique: Vec<&PathBuf> = dirs.iter().collect();
+    unique.sort_unstable();
+    unique.dedup();
+    let read_one = |dir: &&PathBuf| {
+        let store = dir.join("node_modules").join(DENO_STORE_DIR);
+        let mut names: Vec<String> = dir_entry_names(&store)?
+            .into_iter()
+            .filter(|name| !name.starts_with('.'))
+            .collect();
+        names.sort_unstable();
+        Some((portable_key(root, &store), names))
+    };
+    if unique.len() < PARALLEL_MIN {
+        unique.iter().filter_map(read_one).collect()
+    } else {
+        unique.par_iter().filter_map(read_one).collect()
+    }
 }
 
 fn node_modules_package_names(node_modules: &Path) -> Option<Vec<String>> {
@@ -243,14 +701,35 @@ fn dir_entry_names(dir: &Path) -> Option<Vec<String>> {
 /// import. `exports` is read separately because it nests.
 const PACKAGE_ENTRY_FIELDS: &[&str] = &["main", "module", "types", "typings"];
 
-/// Return `(path, exists)` for every static entry path that the project and
-/// workspace `package.json` files name.
-///
-/// The resolver follows an entry that exists on disk (often build output that
-/// discovery ignores) and maps an entry that is absent back to source. A build
-/// that creates or removes the output changes the import target without an
-/// edit to a source file or a manifest, so the existence of each entry keys
-/// the mode too.
+/// Extract static relative entry target paths from a `package.json` payload.
+fn extract_package_entry_targets(content: &[u8]) -> Vec<String> {
+    let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(content) else {
+        return Vec::new();
+    };
+    let mut raw_targets = Vec::new();
+    for field in PACKAGE_ENTRY_FIELDS {
+        if let Some(serde_json::Value::String(target)) = manifest.get(*field) {
+            raw_targets.push(target.as_str());
+        }
+    }
+    if let Some(exports) = manifest.get("exports") {
+        collect_export_targets(exports, &mut raw_targets);
+    }
+    let mut targets = Vec::new();
+    for target in raw_targets {
+        if target.contains('*') {
+            continue;
+        }
+        let relative = target.strip_prefix("./").unwrap_or(target);
+        if relative.is_empty() || relative.starts_with('/') {
+            continue;
+        }
+        targets.push(relative.to_owned());
+    }
+    targets
+}
+
+#[cfg(all(test, unix))]
 fn package_entry_target_states(root: &Path, workspaces: &[WorkspaceInfo]) -> Vec<(String, bool)> {
     let mut states = Vec::new();
     let package_dirs = std::iter::once(root).chain(workspaces.iter().map(|ws| ws.root.as_path()));
@@ -260,26 +739,7 @@ fn package_entry_target_states(root: &Path, workspaces: &[WorkspaceInfo]) -> Vec
         else {
             continue;
         };
-        let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&content) else {
-            continue;
-        };
-        let mut targets = Vec::new();
-        for field in PACKAGE_ENTRY_FIELDS {
-            if let Some(serde_json::Value::String(target)) = manifest.get(*field) {
-                targets.push(target.as_str());
-            }
-        }
-        if let Some(exports) = manifest.get("exports") {
-            collect_export_targets(exports, &mut targets);
-        }
-        for target in targets {
-            if target.contains('*') {
-                continue;
-            }
-            let relative = target.strip_prefix("./").unwrap_or(target);
-            if relative.is_empty() || relative.starts_with('/') {
-                continue;
-            }
+        for relative in extract_package_entry_targets(&content) {
             let path = dir.join(relative);
             states.push((portable_key(root, &path), path.exists()));
         }
@@ -304,15 +764,7 @@ fn collect_export_targets<'a>(value: &'a serde_json::Value, targets: &mut Vec<&'
     }
 }
 
-/// The bytes that key the hash for the input file `path`, or `None` when no
-/// regular file is at `path`.
-///
-/// A file in the read scope of `root` keys the hash with its content. This
-/// function does not read the content of an input file outside the read
-/// scope. Such a file keys the hash with its size and modification time.
-/// This covers each input file outside the scope: install state above the
-/// root, an ancestor `package.json` or `tsconfig` file, and an `extends`
-/// target.
+#[cfg(test)]
 fn input_fingerprint(root: &Path, path: &Path) -> Option<Vec<u8>> {
     if let Some(content) = crate::discover::project_read::read_project_bytes(root, path) {
         return Some(content);
@@ -328,71 +780,10 @@ fn input_fingerprint(root: &Path, path: &Path) -> Option<Vec<u8>> {
     Some(format!("outside-scope:{}:{modified}", metadata.len()).into_bytes())
 }
 
-fn collect_input_files(
-    root: &Path,
-    workspaces: &[WorkspaceInfo],
-    files: &[DiscoveredFile],
-) -> FxHashSet<PathBuf> {
-    let mut inputs = FxHashSet::default();
-    let manifest_dirs = std::iter::once(root).chain(workspaces.iter().map(|ws| ws.root.as_path()));
-    for dir in manifest_dirs {
-        for name in PACKAGE_MANIFESTS.iter().chain(INSTALL_STATE_FILES) {
-            insert_if_file(&mut inputs, dir.join(name));
-        }
-        // The output-path fallback reads every root-level `tsconfig*.json`.
-        for config in root_level_tsconfigs(dir) {
-            inputs.insert(config);
-        }
-    }
-
-    // The resolver also reads `node_modules` above the root, for example in a
-    // monorepo where the project root is one package of the repository.
-    for dir in fallow_io::audit_snapshot::lookup_ancestors(root).skip(1) {
-        for name in INSTALL_STATE_FILES {
-            insert_if_file(&mut inputs, dir.join(name));
-        }
-    }
-
-    for dir in source_dirs_and_ancestors(root, files) {
-        for name in NEAREST_CONFIGS {
-            insert_if_file(&mut inputs, dir.join(name));
-        }
-    }
-
-    let tsconfigs: Vec<PathBuf> = inputs
-        .iter()
-        .filter(|path| is_tsconfig_name(path))
-        .cloned()
-        .collect();
-    for config in tsconfigs {
-        inputs.extend(fallow_config::tsconfig_linked_files(&config));
-    }
-    inputs
-}
-
 fn insert_if_file(inputs: &mut FxHashSet<PathBuf>, path: PathBuf) {
     if path.is_file() {
         inputs.insert(path);
     }
-}
-
-/// Every directory that holds a source file, each ancestor of it up to the
-/// project root, and each ancestor of the project root itself. Automatic
-/// tsconfig discovery and nearest-`package.json` lookup walk the same chain.
-fn source_dirs_and_ancestors(root: &Path, files: &[DiscoveredFile]) -> FxHashSet<PathBuf> {
-    let mut dirs: FxHashSet<PathBuf> = fallow_io::audit_snapshot::lookup_ancestors(root)
-        .map(Path::to_path_buf)
-        .collect();
-    for file in files {
-        let mut dir = file.path.parent();
-        while let Some(current) = dir {
-            if !current.starts_with(root) || !dirs.insert(current.to_path_buf()) {
-                break;
-            }
-            dir = current.parent();
-        }
-    }
-    dirs
 }
 
 fn root_level_tsconfigs(dir: &Path) -> Vec<PathBuf> {
@@ -655,5 +1046,129 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("package.json"), root.join("package.json"))
             .expect("link");
         assert!(package_entry_target_states(&root, &[]).is_empty());
+    }
+
+    #[test]
+    fn unsettled_same_second_edit_never_trusts_cached_fingerprint() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical");
+        let pkg = root.join("package.json");
+        write(&pkg, r#"{"name":"app","main":"./a.js"}"#);
+
+        let first = resolution_inputs_hash_with_cache(&root, &[], &[], None);
+        let cached_entry = first
+            .cache
+            .get("package.json")
+            .expect("package.json cached");
+        assert!(
+            !cached_entry.fingerprint.is_trustworthy_without_content(),
+            "freshly written file inside settle window must clear ctime_ns"
+        );
+
+        // Same-size, same-second edit must re-read and change the hash.
+        write(&pkg, r#"{"name":"app","main":"./b.js"}"#);
+        let second = resolution_inputs_hash_with_cache(&root, &[], &[], Some(&first.cache));
+        assert_ne!(
+            first.hash, second.hash,
+            "same-size edit to unsettled file must invalidate resolution_inputs_hash"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_manifest_is_always_reread_and_never_cached() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical");
+        let target = root.join("real-tsconfig.json");
+        let link = root.join("tsconfig.json");
+        write(&target, r#"{"compilerOptions":{"baseUrl":"./a"}}"#);
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+
+        let first = resolution_inputs_hash_with_cache(&root, &[], &[], None);
+        assert!(
+            first.cache.get("tsconfig.json").is_none(),
+            "symlinked resolution input must not store a trustworthy cache entry"
+        );
+
+        // Edit the target behind the symlink; link lstat does not change.
+        write(&target, r#"{"compilerOptions":{"baseUrl":"./b"}}"#);
+        let second = resolution_inputs_hash_with_cache(&root, &[], &[], Some(&first.cache));
+        assert_ne!(
+            first.hash, second.hash,
+            "editing symlink target must invalidate resolution_inputs_hash"
+        );
+    }
+
+    #[test]
+    fn settled_cached_entry_hits_and_misses_on_metadata_change() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical");
+        let tsconfig = root.join("tsconfig.json");
+        write(&tsconfig, r#"{"compilerOptions":{"strict":true}}"#);
+
+        let cold = resolution_inputs_hash_with_cache(&root, &[], &[], None);
+        let mut settled_cache = cold.cache.clone();
+        // Simulate a settled fingerprint matching current on-disk metadata.
+        let lmeta = tsconfig.symlink_metadata().expect("lstat");
+        let real_fp = SourceFingerprint::from_metadata(&lmeta);
+        if real_fp.is_trustworthy_without_content() {
+            let entry = settled_cache
+                .entries
+                .iter_mut()
+                .find(|e| e.key == "tsconfig.json")
+                .expect("tsconfig entry");
+            entry.fingerprint = real_fp;
+
+            let warm = resolution_inputs_hash_with_cache(&root, &[], &[], Some(&settled_cache));
+            assert_eq!(warm.hash, cold.hash);
+
+            // Change file size/content so metadata no longer matches.
+            write(&tsconfig, r#"{"compilerOptions":{"strict":false}}"#);
+            let after_edit =
+                resolution_inputs_hash_with_cache(&root, &[], &[], Some(&settled_cache));
+            assert_ne!(after_edit.hash, cold.hash);
+        }
+    }
+
+    #[test]
+    fn intermediate_tsconfig_between_workspace_and_root_keys_the_hash() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical");
+        let workspace_root = root.join("packages/app");
+        let source_file = workspace_root.join("src/index.ts");
+        let intermediate_tsconfig = root.join("packages/tsconfig.json");
+
+        write(
+            &root.join("package.json"),
+            r#"{"workspaces":["packages/*"]}"#,
+        );
+        write(&workspace_root.join("package.json"), r#"{"name":"app"}"#);
+        write(
+            &intermediate_tsconfig,
+            r#"{"compilerOptions":{"baseUrl":"./a"}}"#,
+        );
+        write(&source_file, "export const x = 1;\n");
+
+        let workspaces = vec![WorkspaceInfo {
+            root: workspace_root,
+            name: "app".to_string(),
+            is_internal_dependency: false,
+        }];
+        let files = vec![DiscoveredFile {
+            id: fallow_types::discover::FileId(0),
+            path: source_file,
+            size_bytes: 20,
+        }];
+
+        let before = resolution_inputs_hash(&root, &workspaces, &files);
+        write(
+            &intermediate_tsconfig,
+            r#"{"compilerOptions":{"baseUrl":"./b"}}"#,
+        );
+        let after = resolution_inputs_hash(&root, &workspaces, &files);
+        assert_ne!(
+            before, after,
+            "editing packages/tsconfig.json between workspace root and project root must change resolution_inputs_hash"
+        );
     }
 }

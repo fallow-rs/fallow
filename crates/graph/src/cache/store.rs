@@ -14,7 +14,7 @@ use fallow_io::path_guard::CacheTarget;
 use fallow_types::cache_rejection::CacheRejection;
 use serde::{Deserialize, Serialize};
 
-use super::{CachedResolvedProject, GRAPH_CACHE_VERSION, GraphCacheManifest};
+use super::{CachedResolvedProject, GRAPH_CACHE_VERSION, GraphCacheManifest, ResolutionInputCache};
 use crate::graph::ModuleGraph;
 
 /// Filename of the persisted graph cache inside the cache directory.
@@ -39,6 +39,10 @@ pub struct GraphCacheStore {
     /// it alongside the graph; stable-key resolver hits remap it and rebuild
     /// the graph with current `FileId`s.
     pub resolved_project: CachedResolvedProject,
+    /// Per-file settled fingerprints and content hashes for resolution input
+    /// files, used to avoid re-reading unchanged manifests, tsconfigs, and
+    /// lockfiles on warm runs.
+    pub resolution_inputs: ResolutionInputCache,
 }
 
 impl GraphCacheStore {

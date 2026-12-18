@@ -33,7 +33,7 @@ mod graph_cache_key;
 mod graph_cache_load;
 mod graph_cache_manifest;
 use graph_cache_load::try_load_analysis_graph_cache;
-use graph_cache_manifest::{GraphCacheManifestInput, build_graph_cache_manifest};
+use graph_cache_manifest::{GraphCacheManifestInput, build_graph_cache_manifest_with_cache};
 mod package_assets;
 mod package_credits;
 
@@ -627,16 +627,19 @@ struct BuildAnalysisGraphInput<'a> {
 fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::ModuleGraph {
     let caching_enabled = !input.config.no_cache();
     let current_manifest = caching_enabled.then(|| {
-        build_graph_cache_manifest(&GraphCacheManifestInput {
-            config: input.config,
-            plugin_result: input.plugin_result,
-            entry_points: input.entry_points,
-            files: input.files,
-            discovered_symlinks: input.discovered_symlinks,
-            workspaces: input.workspaces,
-            modules: input.modules,
-            declaration_seeding: input.declaration_seeding,
-        })
+        build_graph_cache_manifest_with_cache(
+            &GraphCacheManifestInput {
+                config: input.config,
+                plugin_result: input.plugin_result,
+                entry_points: input.entry_points,
+                files: input.files,
+                discovered_symlinks: input.discovered_symlinks,
+                workspaces: input.workspaces,
+                modules: input.modules,
+                declaration_seeding: input.declaration_seeding,
+            },
+            None,
+        )
     });
     let resolved_payload = current_manifest.as_ref().and_then(|_| {
         graph_cache::cache_resolved_project(&input.config.root, input.files, input.project)
@@ -663,15 +666,16 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
     credit_package_path_references(&mut graph, input.modules, input.excluded);
     credit_workspace_package_usage(&mut graph, &input.project.modules, input.workspaces);
 
-    if let Some(manifest) = current_manifest {
+    if let Some(built) = current_manifest {
         let Some(resolved_project) = resolved_payload else {
             return graph;
         };
         let store = graph_cache::GraphCacheStore {
             version: graph_cache::GRAPH_CACHE_VERSION,
-            manifest,
+            manifest: built.manifest,
             graph,
             resolved_project,
+            resolution_inputs: built.resolution_inputs,
         };
         store.save(input.config.cache_target());
         // `save` borrows the store, so the built graph moves back out. The

@@ -26,9 +26,81 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use dashmap::DashSet;
-use rustc_hash::FxBuildHasher;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use crate::installed_versions::PARALLEL_MIN;
+
+/// Minimum missed-probe names in one directory before listing the directory
+/// once with `read_dir` beats issuing one `stat` syscall per name.
+const READ_DIR_MIN_NAMES: usize = 3;
+
+/// Cached directory entry names used to short-circuit negative existence
+/// probes without issuing per-name `stat` syscalls.
+///
+/// Names are stored ASCII-lowercased so case-insensitive filesystems never
+/// get a false negative. Any non-ASCII directory entry or listing error
+/// falls back to [`Self::Unknown`], which always probes the filesystem.
+#[derive(Debug, Clone)]
+pub enum DirEntries {
+    /// Directory does not exist or is not a directory.
+    Missing,
+    /// Complete directory listing where every entry name is ASCII, stored in
+    /// lowercase.
+    AsciiLower(FxHashSet<Box<str>>),
+    /// Directory could not be listed cleanly or holds a non-ASCII name.
+    Unknown,
+}
+
+impl DirEntries {
+    /// Read a complete directory listing from disk.
+    #[must_use]
+    pub fn read(dir: &Path) -> Self {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Self::Missing;
+            }
+            Err(_) => return Self::Unknown,
+        };
+        let mut names = FxHashSet::default();
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return Self::Unknown;
+            };
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str().filter(|name| name.is_ascii()) else {
+                return Self::Unknown;
+            };
+            names.insert(name.to_ascii_lowercase().into_boxed_str());
+        }
+        Self::AsciiLower(names)
+    }
+
+    /// True when the listing proves that no entry in this directory can match
+    /// `name`, even on a case-insensitive filesystem.
+    #[must_use]
+    pub fn lacks(&self, name: &str) -> bool {
+        if !is_listable_probe_name(name) {
+            return false;
+        }
+        match self {
+            Self::Missing => true,
+            Self::AsciiLower(names) => {
+                if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                    !names.contains(name.to_ascii_lowercase().as_str())
+                } else {
+                    !names.contains(name)
+                }
+            }
+            Self::Unknown => false,
+        }
+    }
+}
 
 thread_local! {
     static CURRENT: RefCell<Option<Arc<Active>>> = const { RefCell::new(None) };
@@ -171,19 +243,21 @@ impl MissedProbes {
     }
 
     /// True when a missed path exists below `root` now.
+    #[cfg(test)]
     #[must_use]
-    pub(crate) fn any_exists(&self, root: &Path) -> bool {
-        let check = |entry: &MissedDir| {
-            let dir = root.join(&entry.dir);
-            // A missing directory holds none of the names, and the creation
-            // of the directory itself is a separate missed path when a
-            // resolution step checked it.
-            dir.metadata().is_ok()
-                && entry
-                    .names
-                    .iter()
-                    .any(|name| dir.join(name).metadata().is_ok())
-        };
+    fn any_exists(&self, root: &Path) -> bool {
+        self.any_exists_with_listings(root, None)
+    }
+
+    /// True when a missed path exists below `root` now, reusing any
+    /// pre-populated directory listings before probing the filesystem.
+    #[must_use]
+    pub(crate) fn any_exists_with_listings(
+        &self,
+        root: &Path,
+        listings: Option<&FxHashMap<PathBuf, DirEntries>>,
+    ) -> bool {
+        let check = |entry: &MissedDir| check_missed_dir(root, entry, listings);
         if self.dirs.len() < PARALLEL_MIN {
             return self.dirs.iter().any(check);
         }
@@ -214,6 +288,117 @@ impl MissedProbes {
                 }
             })
         })
+    }
+}
+
+/// Check whether any missed probe name in `entry` exists on disk.
+///
+/// Uses a pre-populated [`DirEntries`] listing when available, or streams
+/// `read_dir` once with zero per-entry allocations when enough names are
+/// checked to beat per-name `stat` calls. Any positive or uncertain listing
+/// result falls back to `metadata()` so case-sensitive filesystems and
+/// dangling symlinks match resolver semantics.
+fn check_missed_dir(
+    root: &Path,
+    entry: &MissedDir,
+    listings: Option<&FxHashMap<PathBuf, DirEntries>>,
+) -> bool {
+    let dir = if entry.dir.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(&entry.dir)
+    };
+    if let Some(listing) = listings.and_then(|map| map.get(&dir)) {
+        return check_names_against_listing(&dir, &entry.names, listing);
+    }
+    if entry.names.len() < READ_DIR_MIN_NAMES {
+        return entry
+            .names
+            .iter()
+            .any(|name| dir.join(name).metadata().is_ok());
+    }
+    check_names_streaming_read_dir(&dir, &entry.names)
+}
+
+/// True when `name` is an ordinary ASCII single-component filename that
+/// `read_dir` can match directly (excluding `""`, `"."`, and `".."`).
+fn is_listable_probe_name(name: &str) -> bool {
+    name.is_ascii() && !name.is_empty() && name != "." && name != ".."
+}
+
+/// Stream `std::fs::read_dir(dir)` once and compare entry names against
+/// `names` without allocating a hash set of all directory entries.
+fn check_names_streaming_read_dir(dir: &Path, names: &[String]) -> bool {
+    if names.iter().any(|name| !is_listable_probe_name(name)) {
+        return dir.metadata().is_ok()
+            && names.iter().any(|name| dir.join(name).metadata().is_ok());
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return false;
+        }
+        Err(_) => {
+            return dir.metadata().is_ok()
+                && names.iter().any(|name| dir.join(name).metadata().is_ok());
+        }
+    };
+
+    const LINEAR_PROBE_MAX: usize = 8;
+    let probe_set: Option<FxHashSet<String>> = (names.len() > LINEAR_PROBE_MAX).then(|| {
+        let mut set = FxHashSet::with_capacity_and_hasher(names.len(), FxBuildHasher);
+        for probe in names {
+            set.insert(probe.to_ascii_lowercase());
+        }
+        set
+    });
+    let mut lower_buf = String::new();
+
+    for dir_entry in entries {
+        let Ok(dir_entry) = dir_entry else {
+            return dir.metadata().is_ok()
+                && names.iter().any(|name| dir.join(name).metadata().is_ok());
+        };
+        let file_name = dir_entry.file_name();
+        let Some(entry_name) = file_name.to_str().filter(|name| name.is_ascii()) else {
+            return dir.metadata().is_ok()
+                && names.iter().any(|name| dir.join(name).metadata().is_ok());
+        };
+        let matched = if let Some(ref set) = probe_set {
+            lower_buf.clear();
+            lower_buf.push_str(entry_name);
+            lower_buf.make_ascii_lowercase();
+            set.contains(lower_buf.as_str())
+        } else {
+            names
+                .iter()
+                .any(|probe| entry_name.eq_ignore_ascii_case(probe))
+        };
+        if matched
+            && names.iter().any(|probe| {
+                entry_name.eq_ignore_ascii_case(probe) && dir.join(probe).metadata().is_ok()
+            })
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn check_names_against_listing(dir: &Path, names: &[String], listing: &DirEntries) -> bool {
+    match listing {
+        DirEntries::Missing => false,
+        DirEntries::AsciiLower(_) => names
+            .iter()
+            .any(|name| !listing.lacks(name) && dir.join(name).metadata().is_ok()),
+        DirEntries::Unknown => {
+            dir.metadata().is_ok() && names.iter().any(|name| dir.join(name).metadata().is_ok())
+        }
     }
 }
 
@@ -704,5 +889,36 @@ mod tests {
             recorded.missed.is_empty(),
             "a miss below node_modules is not recorded"
         );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn dir_listing_path_detects_new_probe_and_handles_multi_name_dirs() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/index.ts"), "").unwrap();
+
+        let missed = MissedProbes::from_paths(vec![
+            "src/util".to_string(),
+            "src/util.js".to_string(),
+            "src/util.json".to_string(),
+            "src/util.mjs".to_string(),
+        ]);
+
+        // Uncached read_dir path (>= READ_DIR_MIN_NAMES).
+        assert!(!missed.any_exists_with_listings(root, None));
+
+        // Pre-populated listing path.
+        let mut listings = FxHashMap::default();
+        listings.insert(root.join("src"), DirEntries::read(&root.join("src")));
+        assert!(!missed.any_exists_with_listings(root, Some(&listings)));
+
+        // Creating one of the missed probes must invalidate both paths.
+        std::fs::write(root.join("src/util"), "").unwrap();
+        assert!(missed.any_exists_with_listings(root, None));
+        let mut fresh_listings = FxHashMap::default();
+        fresh_listings.insert(root.join("src"), DirEntries::read(&root.join("src")));
+        assert!(missed.any_exists_with_listings(root, Some(&fresh_listings)));
     }
 }
