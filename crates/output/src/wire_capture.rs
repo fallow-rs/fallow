@@ -453,7 +453,11 @@ pub fn write_compact_unused_file_row<W: Write>(
         fallow_types::output_dead_code::EffectiveSeverity::Warn => "warn",
     });
     let severity = resolve_wire_severity(kind, "unused-file", eff_sev, None);
-    let explicit_id = match item.finding_id.as_deref() {
+    let stripped_id = item
+        .finding_id
+        .as_deref()
+        .map(|id| crate::json_paths::strip_root_prefix_str(id, prefix));
+    let explicit_id = match stripped_id.as_deref() {
         None => ExplicitFindingId::Absent,
         Some("") => ExplicitFindingId::Blank,
         Some(id) => ExplicitFindingId::Present(id),
