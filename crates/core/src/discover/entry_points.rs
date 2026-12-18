@@ -12,6 +12,7 @@ use super::{
 };
 use fallow_config::{PackageJson, ResolvedConfig, TsconfigOutputResolution};
 use fallow_graph::resolve::{OUTPUT_DIRS, output_entry_to_source_path_where};
+use fallow_io::canonical_cache::{canonicalize, canonicalize_dir};
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -272,8 +273,7 @@ impl<'a> DiscoveredPaths<'a> {
                 .binary_search_by(|index| self.files[*index].path.as_path().cmp(candidate))
                 .is_ok()
         };
-        has(path)
-            || fallow_io::canonical_cache::canonicalize(path).is_ok_and(|canonical| has(&canonical))
+        has(path) || canonicalize(path).is_ok_and(|canonical| has(&canonical))
     }
 }
 
@@ -512,7 +512,7 @@ fn validated_entry_point(
     source: EntryPointSource,
     mut skipped_entries: Option<&mut FxHashMap<String, usize>>,
 ) -> Option<EntryPoint> {
-    let canonical_candidate = match fallow_io::canonical_cache::canonicalize(candidate) {
+    let canonical_candidate = match canonicalize(candidate) {
         Ok(path) => path,
         Err(err) => {
             tracing::warn!(
@@ -885,8 +885,7 @@ pub fn discover_root_entry_points(
     push_manual_entry_matches(&mut discovery.entries, config, &relative_paths, files);
     push_support_entry_matches(&mut discovery, config, &relative_paths, files);
 
-    let canonical_root = fallow_io::canonical_cache::canonicalize_dir(&config.root)
-        .unwrap_or_else(|_| config.root.clone());
+    let canonical_root = canonicalize_dir(&config.root).unwrap_or_else(|_| config.root.clone());
     if let Some(pkg) = root_pkg {
         push_package_json_entries(
             &mut discovery,
@@ -1112,8 +1111,7 @@ pub fn discover_workspace_package_entry_points(
     let mut discovery = EntryPointDiscovery::default();
     let mut ws_files = WorkspaceFileView::new(ws_root, all_files, package_files);
     if let Some(pkg) = pkg {
-        let canonical_ws_root = fallow_io::canonical_cache::canonicalize_dir(ws_root)
-            .unwrap_or_else(|_| ws_root.to_path_buf());
+        let canonical_ws_root = canonicalize_dir(ws_root).unwrap_or_else(|_| ws_root.to_path_buf());
         let output_map = LazyTsconfigOutputMap::new(ws_root);
         for (field, path) in pkg.entry_points_by_field() {
             if path.contains('*') {

@@ -1128,7 +1128,7 @@ impl ModuleGraph {
     /// Whether source discovery confirmed that no discovered source file was a
     /// symlink.
     #[must_use]
-    pub(crate) const fn no_discovered_symlinks(&self) -> bool {
+    const fn no_discovered_symlinks(&self) -> bool {
         self.no_discovered_symlinks
     }
 

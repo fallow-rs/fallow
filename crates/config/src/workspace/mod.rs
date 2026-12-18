@@ -26,6 +26,7 @@ pub use deno_json::{
     load_root_deno_workspace_patterns, probe_dir_manifest,
 };
 pub use diagnostics::*;
+use fallow_io::canonical_cache::{begin_canonical_dir_pass, canonicalize_dir};
 #[cfg(test)]
 use ignore_filter::mark_internal_dependencies;
 use ignore_filter::mark_internal_dependencies_only;
@@ -238,7 +239,7 @@ fn collect_workspaces_and_diagnostics(
     ignore_workspaces: &crate::IgnoreWorkspacesMatcher,
     io: WorkspaceIo,
 ) -> Result<(Vec<WorkspaceInfo>, Vec<WorkspaceDiagnostic>), WorkspaceLoadError> {
-    let _canonical_dir_pass = fallow_io::canonical_cache::begin_canonical_dir_pass();
+    let _canonical_dir_pass = begin_canonical_dir_pass();
     let mut diagnostics = Vec::new();
     let manifest_declares_workspaces = !collect_declared_patterns(root, &[])?.is_empty();
     let declared = collect_declared_patterns(root, extra_patterns)?;
@@ -252,10 +253,8 @@ fn collect_workspaces_and_diagnostics(
         )
     }));
     let patterns = split_outside_root_patterns(root, declared, &mut diagnostics);
-    let canonical_root =
-        fallow_io::canonical_cache::canonicalize_dir(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical_root = canonicalize_dir(root).unwrap_or_else(|_| root.to_path_buf());
     let mut manifest_cache = ManifestCache::new(root);
-
     let scan = WorkspaceScan {
         root,
         canonical_root: &canonical_root,
@@ -347,9 +346,7 @@ pub fn link_only_workspace_dependencies(
     if links.is_empty() || workspaces.is_empty() {
         return rustc_hash::FxHashSet::default();
     }
-    let canonical = |path: &Path| {
-        fallow_io::canonical_cache::canonicalize_dir(path).unwrap_or_else(|_| path.to_path_buf())
-    };
+    let canonical = |path: &Path| canonicalize_dir(path).unwrap_or_else(|_| path.to_path_buf());
     let workspace_roots: rustc_hash::FxHashSet<PathBuf> =
         workspaces.iter().map(|ws| canonical(&ws.root)).collect();
     let linked: Vec<(String, PathBuf)> = links
@@ -566,12 +563,10 @@ fn tsconfig_workspace_from_dir(
     diagnostics: &mut Vec<WorkspaceDiagnostic>,
     manifest_cache: &mut ManifestCache,
 ) -> Option<(WorkspaceInfo, Vec<String>)> {
-    let canonical_dir =
-        fallow_io::canonical_cache::canonicalize_dir(&dir).unwrap_or_else(|_| dir.clone());
+    let canonical_dir = canonicalize_dir(&dir).unwrap_or_else(|_| dir.clone());
     if canonical_dir == *canonical_root || !canonical_dir.starts_with(canonical_root) {
         return None;
     }
-
     let (name, dep_names) =
         load_tsconfig_workspace_package(root, &dir, diagnostics, manifest_cache);
     Some((
@@ -664,8 +659,7 @@ fn collect_shallow_workspace_candidate(
     workspaces: &mut Vec<(WorkspaceInfo, Vec<String>)>,
     manifest_cache: &mut ManifestCache,
 ) {
-    let canonical_dir =
-        fallow_io::canonical_cache::canonicalize_dir(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let canonical_dir = canonicalize_dir(dir).unwrap_or_else(|_| dir.to_path_buf());
     if canonical_dir == *canonical_root || !canonical_dir.starts_with(canonical_root) {
         return;
     }

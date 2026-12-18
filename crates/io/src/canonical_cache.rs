@@ -6,10 +6,13 @@
 //! directories.
 //!
 //! `CanonicalDirCache` caches canonical directory paths across a single
-//! analysis pass. On Unix, a non-symlink file in normal form resolves as
+//! analysis pass. On Linux, a non-symlink file in normal form resolves as
 //! `canonical_dir(parent).join(file_name)` after a single `lstat` confirms the
-//! file exists and is not a symlink. Symlinks, missing paths, and paths with
-//! `.` or `..` components fall back to full `dunce::canonicalize`.
+//! file exists and is not a symlink. On macOS and Windows (where filesystems
+//! may be case-insensitive or use reparse points), file canonicalization
+//! delegates to `dunce::canonicalize` so filename case normalization matches.
+//! Symlinks, missing paths, and paths with `.` or `..` components always fall
+//! back to full `dunce::canonicalize`.
 //!
 //! Call `begin_canonical_dir_pass` at the start of an analysis pass and drop
 //! the returned `CanonicalDirPass` guard when the pass ends. When the last
@@ -144,7 +147,7 @@ impl CanonicalDirCache {
     /// Returns the filesystem error when `path` does not exist or cannot be
     /// canonicalized.
     pub fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        if !cfg!(unix) {
+        if !cfg!(target_os = "linux") {
             return dunce::canonicalize(path);
         }
         if let Some(entry) = self.dirs.get(path) {
@@ -169,7 +172,7 @@ impl CanonicalDirCache {
         path: &Path,
         meta: &std::fs::Metadata,
     ) -> io::Result<PathBuf> {
-        if !cfg!(unix) || meta.file_type().is_symlink() {
+        if !cfg!(target_os = "linux") || meta.file_type().is_symlink() {
             return dunce::canonicalize(path);
         }
         if meta.is_dir() {
@@ -189,7 +192,7 @@ impl CanonicalDirCache {
     ///
     /// Returns the filesystem error when `dir` does not exist or cannot be
     /// canonicalized.
-    pub fn canonicalize_dir(&self, dir: &Path) -> io::Result<PathBuf> {
+    fn canonicalize_dir(&self, dir: &Path) -> io::Result<PathBuf> {
         if let Some(entry) = self.dirs.get(dir) {
             return entry
                 .value()
@@ -394,6 +397,37 @@ mod tests {
                 canonicalize(&link.join("index.ts")).unwrap(),
                 dunce::canonicalize(&file_b).unwrap()
             );
+        }
+    }
+
+    #[cfg(unix)]
+    #[cfg_attr(miri, ignore = "uses the real filesystem")]
+    #[test]
+    fn case_mismatched_file_matches_dunce_canonicalize() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let lower = src.join("utils.ts");
+        std::fs::write(&lower, "export const x = 1;").unwrap();
+        let upper = src.join("Utils.ts");
+
+        let cache = CanonicalDirCache::new();
+        assert_eq!(
+            cache.canonicalize(&lower).ok(),
+            dunce::canonicalize(&lower).ok()
+        );
+        assert_eq!(
+            cache.canonicalize(&upper).ok(),
+            dunce::canonicalize(&upper).ok()
+        );
+        if let Ok(meta) = std::fs::symlink_metadata(&upper) {
+            assert_eq!(
+                cache.canonicalize_with_meta(&upper, &meta).ok(),
+                dunce::canonicalize(&upper).ok()
+            );
+        }
+        if cfg!(target_os = "linux") {
+            assert!(!cache.is_empty());
         }
     }
 }

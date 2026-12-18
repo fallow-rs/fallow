@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::{IgnoreDependencyMatcher, PackageJson, ResolvedConfig};
+use fallow_io::canonical_cache::{canonicalize_dir, canonicalize_with_meta};
 
 use crate::results::{
     DependencyLocation, ImportSite, TestOnlyDependency, TypeOnlyDependency, UnlistedDependency,
@@ -2072,9 +2073,7 @@ fn add_source_package_manifests(
 ) {
     let loaded: FxHashSet<PathBuf> = manifests.iter().map(|owner| owner.root.clone()).collect();
     let mut visited = FxHashSet::default();
-    let canonical_root = fallow_io::canonical_cache::canonicalize_dir(&config.root)
-        .unwrap_or_else(|_| config.root.clone());
-
+    let canonical_root = canonicalize_dir(&config.root).unwrap_or_else(|_| config.root.clone());
     for module in graph.modules() {
         let source = normalize_lexically(&module.path);
         if !source.starts_with(&config.root) {
@@ -2097,15 +2096,13 @@ fn add_source_package_manifests(
             if is_package_json_ignored(&path, config) {
                 continue;
             }
-            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            let Some(meta) = std::fs::symlink_metadata(&path)
+                .ok()
+                .filter(std::fs::Metadata::is_file)
+            else {
                 continue;
             };
-            if !metadata.is_file() {
-                continue;
-            }
-            let Ok(canonical) =
-                fallow_io::canonical_cache::canonicalize_with_meta(&path, &metadata)
-            else {
+            let Ok(canonical) = canonicalize_with_meta(&path, &meta) else {
                 continue;
             };
             if !canonical.starts_with(&canonical_root) {
