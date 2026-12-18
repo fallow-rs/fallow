@@ -97,23 +97,23 @@ struct PluginScriptCacheManifest {
     config_candidates_digest: u64,
     watched_files: Vec<WatchedFileEntry>,
     watched_dirs: Vec<WatchedDirEntry>,
-    watched_dir_exists: Vec<PathBuf>,
-    watched_file_exists: Vec<PathBuf>,
-    watched_missing: Vec<PathBuf>,
+    watched_dir_exists: Vec<String>,
+    watched_file_exists: Vec<String>,
+    watched_missing: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct WatchedFileEntry {
-    path: PathBuf,
+    path: String,
     fingerprint: SourceFingerprint,
     content_hash: u64,
     is_symlink: bool,
-    symlink_target: Option<PathBuf>,
+    symlink_target: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct WatchedDirEntry {
-    path: PathBuf,
+    path: String,
     state: Option<WatchedDirState>,
 }
 
@@ -282,7 +282,7 @@ fn manifest_matches(manifest: &PluginScriptCacheManifest, input: &PluginScriptIn
     let dir_exists_valid = manifest
         .watched_dir_exists
         .par_iter()
-        .all(|path| path.is_dir());
+        .all(|path| Path::new(path).is_dir());
     if !dir_exists_valid {
         return false;
     }
@@ -290,7 +290,7 @@ fn manifest_matches(manifest: &PluginScriptCacheManifest, input: &PluginScriptIn
     let file_exists_valid = manifest
         .watched_file_exists
         .par_iter()
-        .all(|path| path.is_file());
+        .all(|path| Path::new(path).is_file());
     if !file_exists_valid {
         return false;
     }
@@ -316,7 +316,7 @@ fn validate_watched_file(entry: &WatchedFileEntry) -> bool {
         let Ok(target) = std::fs::read_link(&entry.path) else {
             return false;
         };
-        if entry.symlink_target.as_ref() != Some(&target) {
+        if entry.symlink_target.as_deref() != target.to_str() {
             return false;
         }
         let Ok(target_meta) = std::fs::metadata(&entry.path) else {
@@ -363,7 +363,7 @@ fn validate_watched_dir(entry: &WatchedDirEntry) -> bool {
                 if !target_meta.is_dir() {
                     return false;
                 }
-                return hash_dir_entries(&entry.path)
+                return hash_dir_entries(Path::new(&entry.path))
                     .is_some_and(|hash| hash == saved.entries_hash);
             }
             if !meta.is_dir() {
@@ -374,7 +374,7 @@ fn validate_watched_dir(entry: &WatchedDirEntry) -> bool {
             {
                 return true;
             }
-            hash_dir_entries(&entry.path).is_some_and(|hash| hash == saved.entries_hash)
+            hash_dir_entries(Path::new(&entry.path)).is_some_and(|hash| hash == saved.entries_hash)
         }
     }
 }
@@ -468,7 +468,7 @@ fn build_manifest(
     let existing_watched_dirs: FxHashSet<&Path> = watched_dirs
         .iter()
         .filter(|entry| entry.state.is_some())
-        .map(|entry| entry.path.as_path())
+        .map(|entry| Path::new(entry.path.as_str()))
         .collect();
 
     let watched_dir_exists =
@@ -501,7 +501,7 @@ fn verify_unmodified_present_paths<S>(
     already_watched: &impl PathLookup<S>,
     expect_dir: bool,
     read_started_ns: u64,
-) -> Option<Vec<PathBuf>> {
+) -> Option<Vec<String>> {
     let mut kept = Vec::new();
     for path in paths {
         if already_watched.contains_path(&path) {
@@ -517,7 +517,7 @@ fn verify_unmodified_present_paths<S>(
         {
             return None;
         }
-        kept.push(path);
+        kept.push(path_to_utf8(&path)?);
     }
     kept.sort_unstable();
     kept.dedup();
@@ -545,7 +545,7 @@ fn verify_still_missing_paths(
     file_map: &FxHashMap<PathBuf, Option<u64>>,
     dir_set: &FxHashSet<PathBuf>,
     existing_watched_dirs: &FxHashSet<&Path>,
-) -> Option<Vec<PathBuf>> {
+) -> Option<Vec<String>> {
     let mut kept = Vec::new();
     for path in missing_set {
         if file_map.contains_key(&path) || dir_set.contains(&path) {
@@ -561,7 +561,7 @@ fn verify_still_missing_paths(
         {
             continue;
         }
-        kept.push(path);
+        kept.push(path_to_utf8(&path)?);
     }
     kept.sort_unstable();
     kept.dedup();
@@ -573,12 +573,14 @@ fn snapshot_watched_file(
     observed_hash: Option<u64>,
     read_started_ns: u64,
 ) -> Option<WatchedFileEntry> {
+    let path_str = path_to_utf8(path)?;
     let meta = std::fs::symlink_metadata(path).ok()?;
     let is_symlink = meta.file_type().is_symlink();
     let (target_meta, symlink_target) = if is_symlink {
         let target = std::fs::read_link(path).ok()?;
+        let target_str = path_to_utf8(&target)?;
         let target_meta = std::fs::metadata(path).ok()?;
-        (target_meta, Some(target))
+        (target_meta, Some(target_str))
     } else {
         (meta, None)
     };
@@ -598,7 +600,7 @@ fn snapshot_watched_file(
     }
     let fingerprint = raw_fp.for_content_read_at(read_started_ns);
     Some(WatchedFileEntry {
-        path: path.to_path_buf(),
+        path: path_str,
         fingerprint,
         content_hash,
         is_symlink,
@@ -607,9 +609,10 @@ fn snapshot_watched_file(
 }
 
 fn snapshot_watched_dir(path: &Path, read_started_ns: u64) -> Option<WatchedDirEntry> {
+    let path_str = path_to_utf8(path)?;
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(WatchedDirEntry {
-            path: path.to_path_buf(),
+            path: path_str,
             state: None,
         }),
         Err(_) => None,
@@ -629,7 +632,7 @@ fn snapshot_watched_dir(path: &Path, read_started_ns: u64) -> Option<WatchedDirE
             let entries_hash = hash_dir_entries(path)?;
             let fingerprint = raw_fp.for_content_read_at(read_started_ns);
             Some(WatchedDirEntry {
-                path: path.to_path_buf(),
+                path: path_str,
                 state: Some(WatchedDirState {
                     fingerprint,
                     entries_hash,
@@ -727,15 +730,45 @@ fn compute_paths_digest(paths: &[PathBuf]) -> u64 {
     hasher.finish()
 }
 
+fn path_to_utf8(path: &Path) -> Option<String> {
+    path.to_str().map(str::to_owned)
+}
+
+fn opt_path_to_utf8(path: Option<&Path>) -> Result<Option<String>, ()> {
+    path.map(|p| path_to_utf8(p).ok_or(())).transpose()
+}
+
+fn paths_to_utf8(paths: &[PathBuf]) -> Option<Vec<String>> {
+    paths.iter().map(|path| path_to_utf8(path)).collect()
+}
+
+fn path_pairs_to_utf8(pairs: &[(PathBuf, String)]) -> Option<Vec<(String, String)>> {
+    pairs
+        .iter()
+        .map(|(path, label)| Some((path_to_utf8(path)?, label.clone())))
+        .collect()
+}
+
+fn utf8_to_paths(paths: Vec<String>) -> Vec<PathBuf> {
+    paths.into_iter().map(PathBuf::from).collect()
+}
+
+fn utf8_pairs_to_paths(pairs: Vec<(String, String)>) -> Vec<(PathBuf, String)> {
+    pairs
+        .into_iter()
+        .map(|(path, label)| (PathBuf::from(path), label))
+        .collect()
+}
+
 #[derive(Serialize, Deserialize)]
 struct CachedDependencyBinaries {
-    root: PathBuf,
+    root: String,
     bin_map: Vec<(String, String)>,
     declared_packages: Vec<String>,
 }
 
 impl CachedDependencyBinaries {
-    fn from_runtime(bins: &DependencyBinaries) -> Self {
+    fn from_runtime(bins: &DependencyBinaries) -> Option<Self> {
         let mut bin_map: Vec<(String, String)> = bins
             .bin_map()
             .iter()
@@ -744,18 +777,50 @@ impl CachedDependencyBinaries {
         bin_map.sort_unstable();
         let mut declared_packages: Vec<String> = bins.declared_packages().iter().cloned().collect();
         declared_packages.sort_unstable();
-        Self {
-            root: bins.root().to_path_buf(),
+        Some(Self {
+            root: path_to_utf8(bins.root())?,
             bin_map,
             declared_packages,
-        }
+        })
     }
 
     fn into_runtime(self) -> DependencyBinaries {
         let bin_map: FxHashMap<String, String> = self.bin_map.into_iter().collect();
         let declared_packages: FxHashSet<String> = self.declared_packages.into_iter().collect();
-        DependencyBinaries::new(self.root, bin_map, declared_packages)
+        DependencyBinaries::new(PathBuf::from(self.root), bin_map, declared_packages)
     }
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedDependencyReference {
+    name: String,
+    plugin: String,
+    config: Option<String>,
+    manifest: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedPluginToolingDependencies {
+    plugin: String,
+    dependencies: Vec<String>,
+    references: Vec<String>,
+    own_config: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedPluginConfigDiagnostic {
+    config_path: String,
+    plugin: String,
+    key: String,
+    reason: String,
+    effect: crate::plugins::PluginConfigEffect,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedTsconfigJsxDir {
+    dir: String,
+    config_path: String,
+    automatic_react: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -784,9 +849,9 @@ enum CachedAutoImportKind {
 #[derive(Serialize, Deserialize)]
 struct CachedAutoImportRule {
     name: String,
-    source: PathBuf,
+    source: String,
     kind: CachedAutoImportKind,
-    scope: Vec<PathBuf>,
+    scope: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -802,7 +867,7 @@ enum CachedUsedClassMemberRule {
 #[derive(Serialize, Deserialize)]
 struct CachedJsxImportSourceRule {
     source: String,
-    config_dir: PathBuf,
+    config_dir: String,
     include: Vec<String>,
     exclude: Vec<String>,
 }
@@ -811,7 +876,7 @@ struct CachedJsxImportSourceRule {
 struct CachedJsxPackageCreditRule {
     rule: CachedJsxImportSourceRule,
     plugin: String,
-    config_path: PathBuf,
+    config_path: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -829,7 +894,7 @@ enum CachedRequiredProviders {
 #[derive(Serialize, Deserialize)]
 struct CachedRequiredDependency {
     package_name: String,
-    config_path: PathBuf,
+    config_path: String,
     line: u32,
     col: u32,
     dev_only: bool,
@@ -840,7 +905,7 @@ struct CachedRequiredDependency {
 #[derive(Serialize, Deserialize)]
 struct CachedFederationSource {
     target: FederationSourceTarget,
-    config_path: PathBuf,
+    config_path: String,
     plugin: String,
     key: CachedFederationKey,
 }
@@ -860,14 +925,14 @@ struct CachedAggregatedPluginResult {
     used_class_members: Vec<CachedUsedClassMemberRule>,
     framework_class_member_contracts: Vec<SemanticFrameworkContract>,
     referenced_dependencies: Vec<String>,
-    package_referenced_dependencies: Vec<(PathBuf, String)>,
+    package_referenced_dependencies: Vec<(String, String)>,
     required_dependencies: Vec<CachedRequiredDependency>,
-    dependency_references: Vec<DependencyReference>,
+    dependency_references: Vec<CachedDependencyReference>,
     discovered_always_used: Vec<(String, String)>,
     project_root_always_used: Vec<(String, String)>,
-    setup_files: Vec<(PathBuf, String)>,
+    setup_files: Vec<(String, String)>,
     tooling_dependencies: Vec<String>,
-    plugin_tooling: Vec<PluginToolingDependencies>,
+    plugin_tooling: Vec<CachedPluginToolingDependencies>,
     script_used_packages: Vec<String>,
     dependency_binaries: CachedDependencyBinaries,
     dev_dependency_names: Vec<String>,
@@ -884,26 +949,24 @@ struct CachedAggregatedPluginResult {
     active_plugins: Vec<String>,
     active_plugin_scopes: Vec<(String, String)>,
     fixture_patterns: Vec<(String, String, Option<String>)>,
-    scss_include_paths: Vec<PathBuf>,
-    static_dir_mappings: Vec<(PathBuf, String)>,
-    framework_static_dir_mappings: Vec<(PathBuf, String)>,
+    scss_include_paths: Vec<String>,
+    static_dir_mappings: Vec<(String, String)>,
+    framework_static_dir_mappings: Vec<(String, String)>,
     provided_dependencies: Vec<ProvidedDependencyRule>,
-    config_diagnostics: Vec<PluginConfigDiagnostic>,
+    config_diagnostics: Vec<CachedPluginConfigDiagnostic>,
     federation_sources: Vec<CachedFederationSource>,
     jsx_import_sources: Vec<CachedJsxImportSourceRule>,
     jsx_package_credits: Vec<CachedJsxPackageCreditRule>,
-    tsconfig_jsx_dirs: Vec<TsconfigJsxDir>,
-    tsconfig_references: Vec<PathBuf>,
-    tsconfig_script_targets: Vec<PathBuf>,
-    web_server_app_dirs: Vec<PathBuf>,
-    resolved_config_files: Vec<PathBuf>,
+    tsconfig_jsx_dirs: Vec<CachedTsconfigJsxDir>,
+    tsconfig_references: Vec<String>,
+    tsconfig_script_targets: Vec<String>,
+    web_server_app_dirs: Vec<String>,
+    resolved_config_files: Vec<String>,
     production_output_bundling: Vec<(String, String, ProductionOutputBundling)>,
 }
 
 impl CachedAggregatedPluginResult {
     fn from_runtime(r: &AggregatedPluginResult) -> Option<Self> {
-        let federation_sources = cached_federation_sources(&r.federation_sources)?;
-        let required_dependencies = cached_required_dependencies(&r.required_dependencies)?;
         Some(Self {
             entry_patterns: r.entry_patterns.clone(),
             replaced_entry_plugins: sorted_set(&r.replaced_entry_plugins),
@@ -918,16 +981,18 @@ impl CachedAggregatedPluginResult {
             used_class_members: cached_used_class_members(&r.used_class_members),
             framework_class_member_contracts: r.framework_class_member_contracts.clone(),
             referenced_dependencies: r.referenced_dependencies.clone(),
-            package_referenced_dependencies: r.package_referenced_dependencies.clone(),
-            required_dependencies,
-            dependency_references: r.dependency_references.clone(),
+            package_referenced_dependencies: path_pairs_to_utf8(
+                &r.package_referenced_dependencies,
+            )?,
+            required_dependencies: cached_required_dependencies(&r.required_dependencies)?,
+            dependency_references: cached_dependency_references(&r.dependency_references)?,
             discovered_always_used: r.discovered_always_used.clone(),
             project_root_always_used: r.project_root_always_used.clone(),
-            setup_files: r.setup_files.clone(),
+            setup_files: path_pairs_to_utf8(&r.setup_files)?,
             tooling_dependencies: r.tooling_dependencies.clone(),
-            plugin_tooling: r.plugin_tooling.clone(),
+            plugin_tooling: cached_plugin_tooling(&r.plugin_tooling)?,
             script_used_packages: sorted_set(&r.script_used_packages),
-            dependency_binaries: CachedDependencyBinaries::from_runtime(&r.dependency_binaries),
+            dependency_binaries: CachedDependencyBinaries::from_runtime(&r.dependency_binaries)?,
             dev_dependency_names: sorted_set(&r.dev_dependency_names),
             virtual_module_prefixes: r.virtual_module_prefixes.clone(),
             virtual_package_suffixes: r.virtual_package_suffixes.clone(),
@@ -938,23 +1003,27 @@ impl CachedAggregatedPluginResult {
             scoped_path_aliases: cached_scoped_aliases(&r.scoped_path_aliases),
             wildcard_aliases: cached_wildcard_aliases(&r.wildcard_aliases),
             checked_alias_prefixes: r.checked_alias_prefixes.clone(),
-            auto_imports: cached_auto_imports(&r.auto_imports),
+            auto_imports: cached_auto_imports(&r.auto_imports)?,
             active_plugins: r.active_plugins.clone(),
             active_plugin_scopes: r.active_plugin_scopes.clone(),
             fixture_patterns: r.fixture_patterns.clone(),
-            scss_include_paths: r.scss_include_paths.clone(),
-            static_dir_mappings: r.static_dir_mappings.clone(),
-            framework_static_dir_mappings: r.framework_static_dir_mappings.clone(),
+            scss_include_paths: paths_to_utf8(&r.scss_include_paths)?,
+            static_dir_mappings: path_pairs_to_utf8(&r.static_dir_mappings)?,
+            framework_static_dir_mappings: path_pairs_to_utf8(&r.framework_static_dir_mappings)?,
             provided_dependencies: r.provided_dependencies.clone(),
-            config_diagnostics: r.config_diagnostics.clone(),
-            federation_sources,
-            jsx_import_sources: r.jsx_import_sources.iter().map(cached_jsx_rule).collect(),
-            jsx_package_credits: cached_jsx_credits(&r.jsx_package_credits),
-            tsconfig_jsx_dirs: r.tsconfig_jsx_dirs.clone(),
-            tsconfig_references: r.tsconfig_references.clone(),
-            tsconfig_script_targets: r.tsconfig_script_targets.clone(),
-            web_server_app_dirs: r.web_server_app_dirs.clone(),
-            resolved_config_files: sorted_path_set(&r.resolved_config_files),
+            config_diagnostics: cached_config_diagnostics(&r.config_diagnostics)?,
+            federation_sources: cached_federation_sources(&r.federation_sources)?,
+            jsx_import_sources: r
+                .jsx_import_sources
+                .iter()
+                .map(cached_jsx_rule)
+                .collect::<Option<Vec<_>>>()?,
+            jsx_package_credits: cached_jsx_credits(&r.jsx_package_credits)?,
+            tsconfig_jsx_dirs: cached_tsconfig_jsx_dirs(&r.tsconfig_jsx_dirs)?,
+            tsconfig_references: paths_to_utf8(&r.tsconfig_references)?,
+            tsconfig_script_targets: paths_to_utf8(&r.tsconfig_script_targets)?,
+            web_server_app_dirs: paths_to_utf8(&r.web_server_app_dirs)?,
+            resolved_config_files: sorted_path_set(&r.resolved_config_files)?,
             production_output_bundling: r.production_output_bundling.clone(),
         })
     }
@@ -974,14 +1043,16 @@ impl CachedAggregatedPluginResult {
             used_class_members: runtime_used_class_members(self.used_class_members),
             framework_class_member_contracts: self.framework_class_member_contracts,
             referenced_dependencies: self.referenced_dependencies,
-            package_referenced_dependencies: self.package_referenced_dependencies,
+            package_referenced_dependencies: utf8_pairs_to_paths(
+                self.package_referenced_dependencies,
+            ),
             required_dependencies: runtime_required_dependencies(self.required_dependencies),
-            dependency_references: self.dependency_references,
+            dependency_references: runtime_dependency_references(self.dependency_references),
             discovered_always_used: self.discovered_always_used,
             project_root_always_used: self.project_root_always_used,
-            setup_files: self.setup_files,
+            setup_files: utf8_pairs_to_paths(self.setup_files),
             tooling_dependencies: self.tooling_dependencies,
-            plugin_tooling: self.plugin_tooling,
+            plugin_tooling: runtime_plugin_tooling(self.plugin_tooling),
             script_used_packages: self.script_used_packages.into_iter().collect(),
             dependency_binaries: self.dependency_binaries.into_runtime(),
             dev_dependency_names: self.dev_dependency_names.into_iter().collect(),
@@ -998,11 +1069,11 @@ impl CachedAggregatedPluginResult {
             active_plugins: self.active_plugins,
             active_plugin_scopes: self.active_plugin_scopes,
             fixture_patterns: self.fixture_patterns,
-            scss_include_paths: self.scss_include_paths,
-            static_dir_mappings: self.static_dir_mappings,
-            framework_static_dir_mappings: self.framework_static_dir_mappings,
+            scss_include_paths: utf8_to_paths(self.scss_include_paths),
+            static_dir_mappings: utf8_pairs_to_paths(self.static_dir_mappings),
+            framework_static_dir_mappings: utf8_pairs_to_paths(self.framework_static_dir_mappings),
             provided_dependencies: self.provided_dependencies,
-            config_diagnostics: self.config_diagnostics,
+            config_diagnostics: runtime_config_diagnostics(self.config_diagnostics),
             federation_sources: runtime_federation_sources(self.federation_sources),
             jsx_import_sources: self
                 .jsx_import_sources
@@ -1010,14 +1081,128 @@ impl CachedAggregatedPluginResult {
                 .map(runtime_jsx_rule)
                 .collect(),
             jsx_package_credits: runtime_jsx_credits(self.jsx_package_credits),
-            tsconfig_jsx_dirs: self.tsconfig_jsx_dirs,
-            tsconfig_references: self.tsconfig_references,
-            tsconfig_script_targets: self.tsconfig_script_targets,
-            web_server_app_dirs: self.web_server_app_dirs,
-            resolved_config_files: self.resolved_config_files.into_iter().collect(),
+            tsconfig_jsx_dirs: runtime_tsconfig_jsx_dirs(self.tsconfig_jsx_dirs),
+            tsconfig_references: utf8_to_paths(self.tsconfig_references),
+            tsconfig_script_targets: utf8_to_paths(self.tsconfig_script_targets),
+            web_server_app_dirs: utf8_to_paths(self.web_server_app_dirs),
+            resolved_config_files: self
+                .resolved_config_files
+                .into_iter()
+                .map(PathBuf::from)
+                .collect(),
             production_output_bundling: self.production_output_bundling,
         }
     }
+}
+
+fn cached_dependency_references(
+    refs: &[DependencyReference],
+) -> Option<Vec<CachedDependencyReference>> {
+    refs.iter()
+        .map(|entry| {
+            Some(CachedDependencyReference {
+                name: entry.name.clone(),
+                plugin: entry.plugin.clone(),
+                config: opt_path_to_utf8(entry.config.as_deref()).ok()?,
+                manifest: opt_path_to_utf8(entry.manifest.as_deref()).ok()?,
+            })
+        })
+        .collect()
+}
+
+fn runtime_dependency_references(refs: Vec<CachedDependencyReference>) -> Vec<DependencyReference> {
+    refs.into_iter()
+        .map(|entry| DependencyReference {
+            name: entry.name,
+            plugin: entry.plugin,
+            config: entry.config.map(PathBuf::from),
+            manifest: entry.manifest.map(PathBuf::from),
+        })
+        .collect()
+}
+
+fn cached_plugin_tooling(
+    entries: &[PluginToolingDependencies],
+) -> Option<Vec<CachedPluginToolingDependencies>> {
+    entries
+        .iter()
+        .map(|entry| {
+            Some(CachedPluginToolingDependencies {
+                plugin: entry.plugin.clone(),
+                dependencies: entry.dependencies.clone(),
+                references: entry.references.clone(),
+                own_config: opt_path_to_utf8(entry.own_config.as_deref()).ok()?,
+            })
+        })
+        .collect()
+}
+
+fn runtime_plugin_tooling(
+    entries: Vec<CachedPluginToolingDependencies>,
+) -> Vec<PluginToolingDependencies> {
+    entries
+        .into_iter()
+        .map(|entry| PluginToolingDependencies {
+            plugin: entry.plugin,
+            dependencies: entry.dependencies,
+            references: entry.references,
+            own_config: entry.own_config.map(PathBuf::from),
+        })
+        .collect()
+}
+
+fn cached_config_diagnostics(
+    diags: &[PluginConfigDiagnostic],
+) -> Option<Vec<CachedPluginConfigDiagnostic>> {
+    diags
+        .iter()
+        .map(|diag| {
+            Some(CachedPluginConfigDiagnostic {
+                config_path: path_to_utf8(&diag.config_path)?,
+                plugin: diag.plugin.clone(),
+                key: diag.key.clone(),
+                reason: diag.reason.clone(),
+                effect: diag.effect,
+            })
+        })
+        .collect()
+}
+
+fn runtime_config_diagnostics(
+    diags: Vec<CachedPluginConfigDiagnostic>,
+) -> Vec<PluginConfigDiagnostic> {
+    diags
+        .into_iter()
+        .map(|diag| PluginConfigDiagnostic {
+            config_path: PathBuf::from(diag.config_path),
+            plugin: diag.plugin,
+            key: diag.key,
+            reason: diag.reason,
+            effect: diag.effect,
+        })
+        .collect()
+}
+
+fn cached_tsconfig_jsx_dirs(dirs: &[TsconfigJsxDir]) -> Option<Vec<CachedTsconfigJsxDir>> {
+    dirs.iter()
+        .map(|entry| {
+            Some(CachedTsconfigJsxDir {
+                dir: path_to_utf8(&entry.dir)?,
+                config_path: path_to_utf8(&entry.config_path)?,
+                automatic_react: entry.automatic_react,
+            })
+        })
+        .collect()
+}
+
+fn runtime_tsconfig_jsx_dirs(dirs: Vec<CachedTsconfigJsxDir>) -> Vec<TsconfigJsxDir> {
+    dirs.into_iter()
+        .map(|entry| TsconfigJsxDir {
+            dir: PathBuf::from(entry.dir),
+            config_path: PathBuf::from(entry.config_path),
+            automatic_react: entry.automatic_react,
+        })
+        .collect()
 }
 
 fn cached_federation_sources(sources: &[FederationSource]) -> Option<Vec<CachedFederationSource>> {
@@ -1031,7 +1216,7 @@ fn cached_federation_sources(sources: &[FederationSource]) -> Option<Vec<CachedF
             };
             Some(CachedFederationSource {
                 target: src.target.clone(),
-                config_path: src.config_path.clone(),
+                config_path: path_to_utf8(&src.config_path)?,
                 plugin: src.plugin.clone(),
                 key,
             })
@@ -1044,7 +1229,7 @@ fn runtime_federation_sources(sources: Vec<CachedFederationSource>) -> Vec<Feder
         .into_iter()
         .map(|src| FederationSource {
             target: src.target,
-            config_path: src.config_path,
+            config_path: PathBuf::from(src.config_path),
             plugin: src.plugin,
             key: match src.key {
                 CachedFederationKey::Exposes => "exposes",
@@ -1066,7 +1251,7 @@ fn cached_required_dependencies(
             };
             Some(CachedRequiredDependency {
                 package_name: req.package_name.clone(),
-                config_path: req.config_path.clone(),
+                config_path: path_to_utf8(&req.config_path)?,
                 line: req.line,
                 col: req.col,
                 dev_only: req.dev_only,
@@ -1081,7 +1266,7 @@ fn runtime_required_dependencies(deps: Vec<CachedRequiredDependency>) -> Vec<Req
     deps.into_iter()
         .map(|req| RequiredDependency {
             package_name: req.package_name,
-            config_path: req.config_path,
+            config_path: PathBuf::from(req.config_path),
             line: req.line,
             col: req.col,
             dev_only: req.dev_only,
@@ -1142,18 +1327,20 @@ fn runtime_wildcard_aliases(aliases: Vec<CachedWildcardAlias>) -> Vec<WildcardAl
         .collect()
 }
 
-fn cached_auto_imports(rules: &[AutoImportRule]) -> Vec<CachedAutoImportRule> {
+fn cached_auto_imports(rules: &[AutoImportRule]) -> Option<Vec<CachedAutoImportRule>> {
     rules
         .iter()
-        .map(|rule| CachedAutoImportRule {
-            name: rule.name.clone(),
-            source: rule.source.clone(),
-            kind: match rule.kind {
-                AutoImportKind::Named => CachedAutoImportKind::Named,
-                AutoImportKind::Default => CachedAutoImportKind::Default,
-                AutoImportKind::DefaultComponent => CachedAutoImportKind::DefaultComponent,
-            },
-            scope: rule.scope.clone(),
+        .map(|rule| {
+            Some(CachedAutoImportRule {
+                name: rule.name.clone(),
+                source: path_to_utf8(&rule.source)?,
+                kind: match rule.kind {
+                    AutoImportKind::Named => CachedAutoImportKind::Named,
+                    AutoImportKind::Default => CachedAutoImportKind::Default,
+                    AutoImportKind::DefaultComponent => CachedAutoImportKind::DefaultComponent,
+                },
+                scope: paths_to_utf8(&rule.scope)?,
+            })
         })
         .collect()
 }
@@ -1163,24 +1350,26 @@ fn runtime_auto_imports(rules: Vec<CachedAutoImportRule>) -> Vec<AutoImportRule>
         .into_iter()
         .map(|rule| AutoImportRule {
             name: rule.name,
-            source: rule.source,
+            source: PathBuf::from(rule.source),
             kind: match rule.kind {
                 CachedAutoImportKind::Named => AutoImportKind::Named,
                 CachedAutoImportKind::Default => AutoImportKind::Default,
                 CachedAutoImportKind::DefaultComponent => AutoImportKind::DefaultComponent,
             },
-            scope: rule.scope,
+            scope: utf8_to_paths(rule.scope),
         })
         .collect()
 }
 
-fn cached_jsx_credits(credits: &[JsxPackageCreditRule]) -> Vec<CachedJsxPackageCreditRule> {
+fn cached_jsx_credits(credits: &[JsxPackageCreditRule]) -> Option<Vec<CachedJsxPackageCreditRule>> {
     credits
         .iter()
-        .map(|credit| CachedJsxPackageCreditRule {
-            rule: cached_jsx_rule(&credit.rule),
-            plugin: credit.plugin.clone(),
-            config_path: credit.config_path.clone(),
+        .map(|credit| {
+            Some(CachedJsxPackageCreditRule {
+                rule: cached_jsx_rule(&credit.rule)?,
+                plugin: credit.plugin.clone(),
+                config_path: path_to_utf8(&credit.config_path)?,
+            })
         })
         .collect()
 }
@@ -1191,7 +1380,7 @@ fn runtime_jsx_credits(credits: Vec<CachedJsxPackageCreditRule>) -> Vec<JsxPacka
         .map(|credit| JsxPackageCreditRule {
             rule: runtime_jsx_rule(credit.rule),
             plugin: credit.plugin,
-            config_path: credit.config_path,
+            config_path: PathBuf::from(credit.config_path),
         })
         .collect()
 }
@@ -1228,19 +1417,19 @@ fn runtime_used_class_members(rules: Vec<CachedUsedClassMemberRule>) -> Vec<Used
         .collect()
 }
 
-fn cached_jsx_rule(rule: &JsxImportSourceRule) -> CachedJsxImportSourceRule {
-    CachedJsxImportSourceRule {
+fn cached_jsx_rule(rule: &JsxImportSourceRule) -> Option<CachedJsxImportSourceRule> {
+    Some(CachedJsxImportSourceRule {
         source: rule.source.clone(),
-        config_dir: rule.config_dir.clone(),
+        config_dir: path_to_utf8(&rule.config_dir)?,
         include: rule.include.clone(),
         exclude: rule.exclude.clone(),
-    }
+    })
 }
 
 fn runtime_jsx_rule(rule: CachedJsxImportSourceRule) -> JsxImportSourceRule {
     JsxImportSourceRule {
         source: rule.source,
-        config_dir: rule.config_dir,
+        config_dir: PathBuf::from(rule.config_dir),
         include: rule.include,
         exclude: rule.exclude,
     }
@@ -1258,10 +1447,13 @@ fn sorted_pair_set(set: &FxHashSet<(String, String)>) -> Vec<(String, String)> {
     out
 }
 
-fn sorted_path_set(set: &FxHashSet<PathBuf>) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = set.iter().cloned().collect();
+fn sorted_path_set(set: &FxHashSet<PathBuf>) -> Option<Vec<String>> {
+    let mut out: Vec<String> = set
+        .iter()
+        .map(|path| path_to_utf8(path))
+        .collect::<Option<Vec<_>>>()?;
     out.sort_unstable();
-    out
+    Some(out)
 }
 
 fn sorted_role_map(map: &FxHashMap<String, EntryPointRole>) -> Vec<(String, EntryPointRole)> {

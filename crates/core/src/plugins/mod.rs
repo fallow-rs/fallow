@@ -50,7 +50,7 @@ pub enum PluginConfigEffect {
 /// the project root, and `config_path` is kept ABSOLUTE until then so the
 /// registry's canonical dedupe and the serialized root-relative form both work
 /// from one value (issue #2736).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginConfigDiagnostic {
     /// Absolute path of the config file that was read.
     pub config_path: PathBuf,

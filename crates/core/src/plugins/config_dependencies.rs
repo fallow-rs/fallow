@@ -46,7 +46,7 @@ pub struct RequiredDependency {
 /// A dependency name that an active plugin credits from a config or a
 /// package.json, with the plugin and the file. The trace reads it to name
 /// the config that makes the unused-dependency check credit the name.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyReference {
     /// The credited package name.
     pub name: String,

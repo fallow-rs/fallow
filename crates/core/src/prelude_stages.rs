@@ -7,7 +7,7 @@ use fallow_config::ResolvedConfig;
 use crate::{
     AnalysisDiscovery, DeadCodeBackendPrelude, FallowError, PluginScriptInput, analyze_all_scripts,
     load_workspace_packages, new_analysis_progress, plugin_cache, plugins,
-    record_plugin_config_diagnostics, run_plugins, run_plugins_and_scripts,
+    publish_cached_plugin_diagnostics, run_plugins, run_plugins_and_scripts,
 };
 
 /// Runs the first job on a helper thread while the calling thread runs the
@@ -84,7 +84,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
         config_candidates: &discovery.config_candidates,
     };
     if let Some((plugin_result, plugins_ms)) = plugin_cache::try_load(&plugin_input) {
-        record_plugin_config_diagnostics(&plugin_result, &config.root);
+        publish_cached_plugin_diagnostics(&plugin_result, &config.root);
         return Ok(DeadCodeBackendPrelude {
             config,
             pipeline_start,
@@ -154,7 +154,7 @@ pub fn run_plugins_and_scripts_staged(
     input: &PluginScriptInput<'_>,
 ) -> Result<(plugins::AggregatedPluginResult, f64, f64), FallowError> {
     if let Some((plugin_result, plugins_ms)) = plugin_cache::try_load(input) {
-        record_plugin_config_diagnostics(&plugin_result, &input.config.root);
+        publish_cached_plugin_diagnostics(&plugin_result, &input.config.root);
         return Ok((plugin_result, plugins_ms, 0.0));
     }
 

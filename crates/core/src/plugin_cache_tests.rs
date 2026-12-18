@@ -359,7 +359,10 @@ module.exports = {
     );
 
     // Clear recorded diagnostics, then run a warm cache hit and verify they are restored.
-    let _ = fallow_config::record_plugin_config_diagnostics(&root, Vec::new());
+    crate::publish_cached_plugin_diagnostics(
+        &crate::plugins::AggregatedPluginResult::default(),
+        &root,
+    );
     let discovery_warm = discover_for_test(&config);
     let _warm = prepare_dead_code_backend_prelude(&config, discovery_warm).expect("warm prelude");
     let warm_diags: Vec<PathBuf> = fallow_config::workspace_diagnostics_for(&root)

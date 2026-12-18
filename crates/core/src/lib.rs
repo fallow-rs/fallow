@@ -1164,6 +1164,11 @@ fn record_plugin_config_diagnostics(result: &plugins::AggregatedPluginResult, ro
     let _ = fallow_config::record_plugin_config_diagnostics(root, diagnostics);
 }
 
+/// Replay cached plugin config advisories through the single registry writer.
+fn publish_cached_plugin_diagnostics(result: &plugins::AggregatedPluginResult, root: &Path) {
+    record_plugin_config_diagnostics(result, root);
+}
+
 type WorkspacePluginResult = Result<
     (plugins::AggregatedPluginResult, String),
     Vec<plugins::registry::PluginRegexValidationError>,
