@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use globset::{GlobSet, GlobSetBuilder};
 use serde_json::Value;
 
 use fallow_config::{MergedTsconfig, TsconfigFileSet, TsconfigPattern};
@@ -242,61 +243,115 @@ enum IncludeScope {
 
 /// Lightweight matcher for tsconfig `include` and `exclude` patterns.
 ///
-/// tsc treats only `*` and `?` as wildcards inside a segment and `**` as a
-/// multi-segment wildcard. Matching those directly avoids allocating regex NFAs
-/// and per-thread lazy DFA caches for every tsconfig in a monorepo.
+/// Common ASCII patterns with literal segments, single-segment `*` wildcards,
+/// and `**` directory wildcards match directly without allocating regex NFAs
+/// or per-thread lazy DFA caches. Any pattern outside that proven subset
+/// (`?`, `[`, `]`, `{`, `}`, `\`, non-ASCII, empty/trailing segments, or
+/// embedded `**`) falls back to `globset::GlobSet` so matching stays identical
+/// to the `globset` path.
 struct CompiledPatternSet {
-    patterns: Vec<CompiledTsconfigPattern>,
+    direct: Vec<CompiledTsconfigPattern>,
+    fallback: Option<GlobSet>,
 }
 
 struct CompiledTsconfigPattern {
-    /// Normalized forward-slash literal directory/file prefix (no trailing `/`
-    /// unless it is the root `"/"`).
-    prefix: String,
+    /// Normalized literal directory/file prefix bytes (no trailing `/` unless
+    /// it is the root `"/"`).
+    prefix: Vec<u8>,
     tail: PatternTail,
 }
 
 enum PatternTail {
     /// Exact match against `prefix`.
     Exact,
-    /// Matches any descendant path under `prefix/` (`**/*` or `**`).
+    /// Matches any non-empty descendant path under `prefix/` (`**/*` or `**`).
     AnyUnder,
     /// Segment-by-segment wildcard match on the path relative to `prefix/`.
     Segments(Vec<PatternSegment>),
 }
 
 enum PatternSegment {
-    /// Matches zero or more path segments (`**`).
+    /// Matches zero or more path segments (`**` before another segment).
     GlobStar,
-    /// Exact segment equality.
-    Literal(String),
-    /// Single-segment wildcard containing `*` or `?`.
-    Wildcard(String),
+    /// Matches one or more path segments (trailing `**` after another segment).
+    GlobStarTail,
+    /// Exact ASCII segment equality.
+    Literal(Vec<u8>),
+    /// Single-segment ASCII wildcard containing `*` (never `**`, `?`, `[`, `{`, `\`).
+    Wildcard(Vec<u8>),
+}
+
+fn is_direct_eligible(literal: &Path, rest: &str) -> bool {
+    let Some(lit_str) = literal.to_str() else {
+        return false;
+    };
+    if !lit_str.is_ascii() || lit_str.contains('\\') {
+        return false;
+    }
+    if rest.is_empty() {
+        return true;
+    }
+    if !rest.is_ascii()
+        || rest.starts_with('/')
+        || rest.ends_with('/')
+        || rest.contains("//")
+        || rest.contains(['?', '[', ']', '{', '}', '\\'])
+    {
+        return false;
+    }
+    let mut prev_globstar = false;
+    for seg in rest.split('/') {
+        if seg == "**" {
+            if prev_globstar {
+                return false;
+            }
+            prev_globstar = true;
+        } else {
+            if seg.contains("**") {
+                return false;
+            }
+            prev_globstar = false;
+        }
+    }
+    true
+}
+
+fn candidate_bytes(path: &Path) -> Cow<'_, [u8]> {
+    #[cfg(windows)]
+    {
+        let raw = path.to_string_lossy();
+        if raw.contains('\\') {
+            return Cow::Owned(raw.replace('\\', "/").into_bytes());
+        }
+        return Cow::Owned(raw.into_owned().into_bytes());
+    }
+    #[cfg(not(windows))]
+    {
+        Cow::Borrowed(path.as_os_str().as_encoded_bytes())
+    }
 }
 
 impl CompiledPatternSet {
     fn is_match<P: AsRef<Path>>(&self, path: P) -> bool {
-        let raw = path.as_ref().to_string_lossy();
-        let candidate: Cow<'_, str> = if raw.contains('\\') {
-            Cow::Owned(raw.replace('\\', "/"))
-        } else {
-            raw
-        };
-        self.patterns
-            .iter()
-            .any(|pattern| pattern.is_match(&candidate))
+        let path = path.as_ref();
+        if !self.direct.is_empty() {
+            let candidate = candidate_bytes(path);
+            if self
+                .direct
+                .iter()
+                .any(|pattern| pattern.is_match(&candidate))
+            {
+                return true;
+            }
+        }
+        self.fallback.as_ref().is_some_and(|set| set.is_match(path))
     }
 }
 
 impl CompiledTsconfigPattern {
     fn from_entry(literal: &Path, rest: &str) -> Self {
-        let raw_prefix = literal.to_string_lossy();
-        let mut prefix = if raw_prefix.contains('\\') {
-            raw_prefix.replace('\\', "/")
-        } else {
-            raw_prefix.into_owned()
-        };
-        while prefix.len() > 1 && prefix.ends_with('/') {
+        let mut prefix = literal.to_string_lossy().into_owned().into_bytes();
+        while prefix.len() > 1 && prefix.last() == Some(&b'/') {
             prefix.pop();
         }
         let tail = if rest.is_empty() {
@@ -304,15 +359,22 @@ impl CompiledTsconfigPattern {
         } else if rest == "**/*" || rest == "**" {
             PatternTail::AnyUnder
         } else {
-            let segments = rest
-                .split('/')
-                .map(|seg| {
+            let raw_segs: Vec<&str> = rest.split('/').collect();
+            let last_idx = raw_segs.len().saturating_sub(1);
+            let segments = raw_segs
+                .into_iter()
+                .enumerate()
+                .map(|(i, seg)| {
                     if seg == "**" {
-                        PatternSegment::GlobStar
-                    } else if seg.contains(['*', '?']) {
-                        PatternSegment::Wildcard(seg.to_owned())
+                        if i == last_idx {
+                            PatternSegment::GlobStarTail
+                        } else {
+                            PatternSegment::GlobStar
+                        }
+                    } else if seg.contains('*') {
+                        PatternSegment::Wildcard(seg.as_bytes().to_vec())
                     } else {
-                        PatternSegment::Literal(seg.to_owned())
+                        PatternSegment::Literal(seg.as_bytes().to_vec())
                     }
                 })
                 .collect();
@@ -321,10 +383,12 @@ impl CompiledTsconfigPattern {
         Self { prefix, tail }
     }
 
-    fn is_match(&self, candidate: &str) -> bool {
+    fn is_match(&self, candidate: &[u8]) -> bool {
         match &self.tail {
-            PatternTail::Exact => candidate == self.prefix,
-            PatternTail::AnyUnder => self.strip_prefix_dir(candidate).is_some(),
+            PatternTail::Exact => candidate == self.prefix.as_slice(),
+            PatternTail::AnyUnder => self
+                .strip_prefix_dir(candidate)
+                .is_some_and(|rem| !rem.is_empty()),
             PatternTail::Segments(segments) => {
                 let Some(remainder) = self.strip_prefix_dir(candidate) else {
                     return false;
@@ -334,23 +398,23 @@ impl CompiledTsconfigPattern {
         }
     }
 
-    fn strip_prefix_dir<'a>(&self, candidate: &'a str) -> Option<&'a str> {
-        if self.prefix == "/" {
-            candidate.strip_prefix('/')
+    fn strip_prefix_dir<'a>(&self, candidate: &'a [u8]) -> Option<&'a [u8]> {
+        if self.prefix.as_slice() == b"/" {
+            candidate.strip_prefix(b"/")
         } else {
-            candidate.strip_prefix(&self.prefix)?.strip_prefix('/')
+            candidate
+                .strip_prefix(self.prefix.as_slice())?
+                .strip_prefix(b"/")
         }
     }
 }
 
-fn match_segments(pattern: &[PatternSegment], remainder: &str) -> bool {
+fn match_segments(pattern: &[PatternSegment], remainder: &[u8]) -> bool {
     let mut pi = 0usize;
     let mut si = 0usize;
     let mut star_pi: Option<usize> = None;
     let mut star_si = 0usize;
-    // Collect segment slices on the stack for typical path depths; fall back
-    // to a Vec only for unusually deep paths.
-    let segs: Vec<&str> = remainder.split('/').collect();
+    let segs: Vec<&[u8]> = remainder.split(|&b| b == b'/').collect();
 
     while si < segs.len() {
         if pi < pattern.len() {
@@ -361,12 +425,16 @@ fn match_segments(pattern: &[PatternSegment], remainder: &str) -> bool {
                     pi += 1;
                     continue;
                 }
-                PatternSegment::Literal(lit) if segs[si] == lit => {
+                PatternSegment::GlobStarTail => {
+                    // Trailing `**` must consume at least one remaining segment.
+                    return true;
+                }
+                PatternSegment::Literal(lit) if segs[si] == lit.as_slice() => {
                     pi += 1;
                     si += 1;
                     continue;
                 }
-                PatternSegment::Wildcard(pat) if match_wildcard_segment(pat, segs[si]) => {
+                PatternSegment::Wildcard(pat) if match_wildcard_bytes(pat, segs[si]) => {
                     pi += 1;
                     si += 1;
                     continue;
@@ -389,30 +457,23 @@ fn match_segments(pattern: &[PatternSegment], remainder: &str) -> bool {
     pi == pattern.len()
 }
 
-/// Match a single path segment against a pattern with `*` (0+ chars) and `?` (1 char).
-fn match_wildcard_segment(pattern: &str, text: &str) -> bool {
-    if pattern.is_ascii() && text.is_ascii() {
-        return match_wildcard_slice(pattern.as_bytes(), text.as_bytes(), b'*', b'?');
-    }
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    match_wildcard_slice(&p, &t, '*', '?')
-}
-
-fn match_wildcard_slice<T: Copy + PartialEq>(p: &[T], t: &[T], star: T, qmark: T) -> bool {
+/// Match a single path segment against an ASCII pattern with `*` (0+ bytes).
+/// Tests `*` before literal equality so a literal `*` in a file name still
+/// establishes a wildcard backtrack point.
+fn match_wildcard_bytes(p: &[u8], t: &[u8]) -> bool {
     let mut pi = 0usize;
     let mut ti = 0usize;
     let mut star_pi: Option<usize> = None;
     let mut star_ti = 0usize;
 
     while ti < t.len() {
-        if pi < p.len() && (p[pi] == qmark || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == star {
+        if pi < p.len() && p[pi] == b'*' {
             star_pi = Some(pi);
             star_ti = ti;
             pi += 1;
+        } else if pi < p.len() && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
         } else if let Some(sp) = star_pi {
             star_ti += 1;
             ti = star_ti;
@@ -422,7 +483,7 @@ fn match_wildcard_slice<T: Copy + PartialEq>(p: &[T], t: &[T], star: T, qmark: T
         }
     }
 
-    while pi < p.len() && p[pi] == star {
+    while pi < p.len() && p[pi] == b'*' {
         pi += 1;
     }
     pi == p.len()
@@ -495,17 +556,43 @@ impl CompiledTsconfigScope {
     }
 }
 
+fn build_fallback_glob_str(literal: &Path, rest: &str) -> String {
+    let mut glob = globset::escape(&literal.to_string_lossy().replace('\\', "/"));
+    if !rest.is_empty() && !glob.ends_with('/') {
+        glob.push('/');
+    }
+    for symbol in rest.chars() {
+        if matches!(symbol, '[' | ']' | '{' | '}') {
+            glob.extend(['[', symbol, ']']);
+        } else {
+            glob.push(symbol);
+        }
+    }
+    glob
+}
+
 fn compile_patterns_with_prefix(
     patterns: &[TsconfigPattern],
 ) -> Option<(Option<PathBuf>, CompiledPatternSet)> {
-    let mut compiled = Vec::with_capacity(patterns.len());
+    let mut direct = Vec::new();
+    let mut fallback_builder = GlobSetBuilder::new();
+    let mut has_fallback = false;
     let mut common_prefix: Option<PathBuf> = None;
     let mut prefix_valid = true;
 
     for pattern in patterns {
         let base_dir = normalize_path_lexically(&pattern.base);
         let (literal, rest) = tsconfig_entry_parts(&base_dir, &pattern.pattern);
-        compiled.push(CompiledTsconfigPattern::from_entry(&literal, rest));
+        if is_direct_eligible(&literal, rest) {
+            direct.push(CompiledTsconfigPattern::from_entry(&literal, rest));
+        } else {
+            let glob_str = build_fallback_glob_str(&literal, rest);
+            let Ok(glob) = fallow_config::compile_path_glob(&glob_str) else {
+                continue;
+            };
+            fallback_builder.add(glob);
+            has_fallback = true;
+        }
 
         if prefix_valid {
             if rest.contains("..") {
@@ -523,10 +610,15 @@ fn compile_patterns_with_prefix(
         }
     }
 
-    if compiled.is_empty() {
+    if direct.is_empty() && !has_fallback {
         return None;
     }
-    Some((common_prefix, CompiledPatternSet { patterns: compiled }))
+    let fallback = if has_fallback {
+        Some(fallback_builder.build().ok()?)
+    } else {
+        None
+    };
+    Some((common_prefix, CompiledPatternSet { direct, fallback }))
 }
 
 fn common_path_prefix(a: &Path, b: &Path) -> Option<PathBuf> {
@@ -678,5 +770,223 @@ mod tests {
         assert!(scope.matches(Path::new("/repo/pkg/src/index.ts")));
         assert!(scope.exclude_set.get().is_some());
         assert!(!scope.matches(Path::new("/repo/pkg/src/generated/skip.ts")));
+    }
+
+    fn reference_globset_compile(
+        patterns: &[TsconfigPattern],
+    ) -> Option<(Option<PathBuf>, GlobSet)> {
+        let mut builder = GlobSetBuilder::new();
+        let mut has_patterns = false;
+        let mut common_prefix: Option<PathBuf> = None;
+        let mut prefix_valid = true;
+        for pattern in patterns {
+            let base_dir = normalize_path_lexically(&pattern.base);
+            let (literal, rest) = tsconfig_entry_parts(&base_dir, &pattern.pattern);
+            let glob_str = build_fallback_glob_str(&literal, rest);
+            let Ok(glob) = fallow_config::compile_path_glob(&glob_str) else {
+                continue;
+            };
+            builder.add(glob);
+            has_patterns = true;
+            if prefix_valid {
+                if rest.contains("..") {
+                    prefix_valid = false;
+                    common_prefix = None;
+                } else {
+                    common_prefix = match common_prefix {
+                        None => Some(literal),
+                        Some(existing) => common_path_prefix(&existing, &literal),
+                    };
+                    if common_prefix.is_none() {
+                        prefix_valid = false;
+                    }
+                }
+            }
+        }
+        if !has_patterns {
+            return None;
+        }
+        let set = builder.build().ok()?;
+        Some((common_prefix, set))
+    }
+
+    #[test]
+    fn trailing_globstar_after_wildcard_requires_at_least_one_segment() {
+        let base = Path::new("/repo");
+        let patterns = vec![TsconfigPattern {
+            base: base.to_path_buf(),
+            pattern: "src/test*/**".to_owned(),
+        }];
+        let (_, set) = compile_patterns_with_prefix(&patterns).expect("pattern should compile");
+        assert!(set.fallback.is_none(), "ASCII pattern stays on direct path");
+        assert!(!set.is_match("/repo/src/testStyles.scss"));
+        assert!(!set.is_match("/repo/src/testUtils.ts"));
+        assert!(set.is_match("/repo/src/test/a.ts"));
+        assert!(set.is_match("/repo/src/tests/nested/b.ts"));
+    }
+
+    #[test]
+    fn literal_star_in_file_name_still_matches_wildcard() {
+        let base = Path::new("/repo");
+        for (pat, path) in [("*b", "/repo/*xb"), ("**/*?*", "/repo/*")] {
+            let patterns = vec![TsconfigPattern {
+                base: base.to_path_buf(),
+                pattern: pat.to_owned(),
+            }];
+            let (_, old) = reference_globset_compile(&patterns).expect("reference compiles");
+            let (_, new) = compile_patterns_with_prefix(&patterns).expect("new compiles");
+            assert_eq!(
+                old.is_match(path),
+                new.is_match(path),
+                "pat={pat} path={path}"
+            );
+            assert!(new.is_match(path), "pat={pat} path={path}");
+        }
+    }
+
+    #[test]
+    fn question_mark_on_multibyte_char_matches_globset_parity() {
+        let base = Path::new("/repo");
+        for (pat, path) in [("?", "/repo/é"), ("??", "/repo/é")] {
+            let patterns = vec![TsconfigPattern {
+                base: base.to_path_buf(),
+                pattern: pat.to_owned(),
+            }];
+            let (_, old) = reference_globset_compile(&patterns).expect("reference compiles");
+            let (_, new) = compile_patterns_with_prefix(&patterns).expect("new compiles");
+            assert_eq!(
+                old.is_match(path),
+                new.is_match(path),
+                "pat={pat} path={path}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn unix_backslashes_match_globset_parity() {
+        let base = Path::new("/repo");
+        let cases = [
+            ("*", "/repo/a\\b.ts"),
+            ("a", "/repo/a\\b.ts/c.ts"),
+            ("src/*/\\", "/repo/src/x/y.ts"),
+            ("\\/*", "/repo/x.ts"),
+        ];
+        for (pat, path) in cases {
+            let patterns = vec![TsconfigPattern {
+                base: base.to_path_buf(),
+                pattern: pat.to_owned(),
+            }];
+            let old = reference_globset_compile(&patterns);
+            let new = compile_patterns_with_prefix(&patterns);
+            assert_eq!(old.is_some(), new.is_some(), "pat={pat}");
+            if let (Some((op, os)), Some((np, ns))) = (&old, &new) {
+                assert_eq!(op, np, "prefix pat={pat}");
+                assert_eq!(
+                    os.is_match(path),
+                    ns.is_match(path),
+                    "pat={pat} path={path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    fn compiled_pattern_set_matches_globset_differentially() {
+        struct Rng(u64);
+        impl Rng {
+            fn next(&mut self) -> u64 {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                self.0
+            }
+            fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+                items[(self.next() % items.len() as u64) as usize]
+            }
+        }
+
+        const PAT_SEGS: &[&str] = &[
+            "a", "b", "src", "*", "?", "**", "*.ts", "a*", "?.ts", "[ab]", "[!a]", "{a,b}", "\\*",
+            "\\", ".", "..", "", ".hidden", "é", "?b", "a**", "**.ts", "*?*", "A", "*.TS", "a\\b",
+            "é?", "??", "*.d.ts", "[a-z]", "!a", "a,b", "**a", "x.ts", "ab", "a?",
+        ];
+        const PATH_SEGS: &[&str] = &[
+            "a", "b", "src", "x.ts", "a.ts", "é.ts", "ab", "[ab]", "{a,b}", ".hidden", "a\\b.ts",
+            "*", "?", "aé", "A", "X.TS", "b.d.ts", "é", "!a", "a,b", "aa", "éé", "😀", "😀.ts",
+        ];
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(tmp.path().join("src/a")).expect("mkdir src/a");
+        std::fs::create_dir_all(tmp.path().join("a")).expect("mkdir a");
+        let bases = [
+            PathBuf::from("/r6924/base"),
+            tmp.path().to_path_buf(),
+            PathBuf::from("/"),
+        ];
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for round in 0..5_000 {
+            let base = &bases[round % bases.len()];
+            let npats = 1 + (rng.next() % 2) as usize;
+            let mut pats = Vec::with_capacity(npats);
+            for _ in 0..npats {
+                let nseg = 1 + (rng.next() % 3) as usize;
+                let mut segs: Vec<&str> = std::iter::repeat_with(|| rng.pick(PAT_SEGS))
+                    .take(nseg)
+                    .collect();
+                match rng.next() % 6 {
+                    0 => segs.insert(0, "."),
+                    1 => segs.insert(0, ".."),
+                    _ => {}
+                }
+                let mut p = segs.join("/");
+                if rng.next().is_multiple_of(8) {
+                    p.push('/');
+                }
+                pats.push(TsconfigPattern {
+                    base: base.clone(),
+                    pattern: p,
+                });
+            }
+            let old = reference_globset_compile(&pats);
+            let new = compile_patterns_with_prefix(&pats);
+            assert_eq!(old.is_some(), new.is_some(), "round {round} pats={pats:?}");
+            if let (Some((op, _)), Some((np, _))) = (&old, &new) {
+                assert_eq!(op, np, "round {round} prefix pats={pats:?}");
+            }
+            let mut paths = Vec::with_capacity(14);
+            for _ in 0..12 {
+                let nseg = 1 + (rng.next() % 4) as usize;
+                let rel: Vec<&str> = std::iter::repeat_with(|| rng.pick(PATH_SEGS))
+                    .take(nseg)
+                    .collect();
+                let root = match rng.next() % 5 {
+                    0 => base
+                        .parent()
+                        .map_or_else(|| base.clone(), Path::to_path_buf),
+                    1 => PathBuf::from("/other"),
+                    _ => base.clone(),
+                };
+                paths.push(root.join(rel.join("/")));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                paths.push(base.join(std::ffi::OsStr::from_bytes(b"\xff.ts")));
+                paths.push(
+                    base.join("src")
+                        .join(std::ffi::OsStr::from_bytes(b"a\xffb.ts")),
+                );
+            }
+            for path in &paths {
+                let o = old.as_ref().is_some_and(|(_, s)| s.is_match(path));
+                let n = new.as_ref().is_some_and(|(_, s)| s.is_match(path));
+                assert_eq!(
+                    o, n,
+                    "round {round} pats={pats:?} path={path:?}: old={o} new={n}"
+                );
+            }
+        }
     }
 }
