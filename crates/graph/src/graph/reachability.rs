@@ -534,6 +534,14 @@ pub(super) mod tests {
         pub(in crate::graph) is_type_only: bool,
     }
 
+    fn synthetic_file(id: u32) -> DiscoveredFile {
+        DiscoveredFile::new(
+            FileId(id),
+            PathBuf::from(format!("/project/file{id}.ts")),
+            100,
+        )
+    }
+
     #[expect(
         clippy::cast_possible_truncation,
         reason = "test file counts are trivially small"
@@ -545,14 +553,8 @@ pub(super) mod tests {
         test_eps: &[u32],
         replacements: &[ResolvedReplacedModuleTarget],
     ) -> ModuleGraph {
-        let files: Vec<DiscoveredFile> = (0..file_count)
-            .map(|i| DiscoveredFile {
-                id: FileId(i as u32),
-                path: PathBuf::from(format!("/project/file{i}.ts")),
-                size_bytes: 100,
-                metadata: None,
-            })
-            .collect();
+        let files: Vec<DiscoveredFile> =
+            (0..file_count).map(|i| synthetic_file(i as u32)).collect();
 
         let resolved_modules: Vec<ResolvedModule> = (0..file_count)
             .map(|i| {
@@ -623,14 +625,7 @@ pub(super) mod tests {
         commonjs_to_barrel: bool,
         commonjs_to_target: bool,
     ) -> ModuleGraph {
-        let files: Vec<_> = (0..3)
-            .map(|id| DiscoveredFile {
-                id: FileId(id),
-                path: PathBuf::from(format!("/project/file{id}.ts")),
-                size_bytes: 100,
-                metadata: None,
-            })
-            .collect();
+        let files: Vec<_> = (0..3).map(synthetic_file).collect();
         let mut test_imports = vec![intermediate_import(
             "./barrel",
             FileId(1),
@@ -705,14 +700,7 @@ pub(super) mod tests {
     }
 
     fn build_masked_pattern_graph(mechanisms: &[ModuleLoadMechanism]) -> ModuleGraph {
-        let files: Vec<_> = (0..2)
-            .map(|id| DiscoveredFile {
-                id: FileId(id),
-                path: PathBuf::from(format!("/project/file{id}.ts")),
-                size_bytes: 100,
-                metadata: None,
-            })
-            .collect();
+        let files: Vec<_> = (0..2).map(synthetic_file).collect();
         let modules = vec![
             ResolvedModule {
                 file_id: FileId(0),
@@ -865,14 +853,7 @@ pub(super) mod tests {
         include_cycle: bool,
         mask_final_target: bool,
     ) -> ModuleGraph {
-        let files: Vec<_> = (0..4)
-            .map(|id| DiscoveredFile {
-                id: FileId(id),
-                path: PathBuf::from(format!("/project/file{id}.ts")),
-                size_bytes: 100,
-                metadata: None,
-            })
-            .collect();
+        let files: Vec<_> = (0..4).map(synthetic_file).collect();
         let modules = intermediate_modules(&files, commonjs_to_barrel, include_cycle);
         let test_entry_points = vec![EntryPoint {
             path: files[0].path.clone(),
@@ -1773,14 +1754,7 @@ pub(super) mod tests {
     fn no_profile_coverage_omits_unused_reference_provenance() {
         const CHAIN_LENGTH: u32 = 128;
 
-        let files: Vec<_> = (0..=CHAIN_LENGTH)
-            .map(|id| DiscoveredFile {
-                id: FileId(id),
-                path: PathBuf::from(format!("/project/file{id}.ts")),
-                size_bytes: 100,
-                metadata: None,
-            })
-            .collect();
+        let files: Vec<_> = (0..=CHAIN_LENGTH).map(synthetic_file).collect();
         let mut modules = Vec::with_capacity(files.len());
         modules.push(ResolvedModule {
             file_id: FileId(0),
@@ -2034,14 +2008,7 @@ pub(super) mod tests {
 
     #[test]
     fn test_reach_without_a_reference_separates_file_reach() {
-        let files: Vec<_> = (0..3)
-            .map(|id| DiscoveredFile {
-                id: FileId(id),
-                path: PathBuf::from(format!("/project/file{id}.ts")),
-                size_bytes: 100,
-                metadata: None,
-            })
-            .collect();
+        let files: Vec<_> = (0..3).map(synthetic_file).collect();
         let export = || {
             vec![fallow_types::extract::ExportInfo::named(
                 "value".to_string(),

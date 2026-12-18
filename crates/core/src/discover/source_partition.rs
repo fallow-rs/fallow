@@ -24,6 +24,39 @@ pub(super) struct WalkedFile {
     pub(super) metadata: Option<DiscoveredFileMetadata>,
 }
 
+impl WalkedFile {
+    pub(super) const fn new(
+        path: PathBuf,
+        size_bytes: u64,
+        metadata: Option<DiscoveredFileMetadata>,
+    ) -> Self {
+        Self {
+            path,
+            size_bytes,
+            metadata,
+        }
+    }
+
+    pub(super) fn into_discovered(
+        self,
+        id: fallow_types::discover::FileId,
+    ) -> fallow_types::discover::DiscoveredFile {
+        fallow_types::discover::DiscoveredFile {
+            id,
+            path: self.path,
+            size_bytes: self.size_bytes,
+            metadata: self.metadata,
+        }
+    }
+}
+
+pub(super) fn to_sized_files(files: Vec<WalkedFile>) -> Vec<SizedFile> {
+    files
+        .into_iter()
+        .map(|file| (file.path, file.size_bytes))
+        .collect()
+}
+
 /// Path and byte size access shared by `SizedFile` and `WalkedFile` for the
 /// size and generated-file filters.
 pub(super) trait HasPathAndSize {

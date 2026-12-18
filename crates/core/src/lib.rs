@@ -1699,18 +1699,16 @@ mod tests {
     fn graph_cache_manifest_still_rejects_a_different_file_set() {
         let dir_a = tempfile::tempdir().expect("create temp dir a");
         let mode = crate::graph_cache::GraphCacheMode::new(1, 2, 3);
-        let files_a = [crate::discover::DiscoveredFile {
-            id: crate::discover::FileId(0),
-            path: dir_a.path().join("src/a.ts"),
-            size_bytes: 1,
-            metadata: None,
-        }];
-        let files_b = [crate::discover::DiscoveredFile {
-            id: crate::discover::FileId(0),
-            path: dir_a.path().join("src/b.ts"),
-            size_bytes: 1,
-            metadata: None,
-        }];
+        let files_a = [crate::discover::DiscoveredFile::new(
+            crate::discover::FileId(0),
+            dir_a.path().join("src/a.ts"),
+            1,
+        )];
+        let files_b = [crate::discover::DiscoveredFile::new(
+            crate::discover::FileId(0),
+            dir_a.path().join("src/b.ts"),
+            1,
+        )];
 
         let manifest_a = crate::graph_cache::GraphCacheManifest::from_discovered_files(
             dir_a.path(),

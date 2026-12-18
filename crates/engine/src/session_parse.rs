@@ -26,7 +26,78 @@ pub(super) fn parse_files_with_config(
     parse_files_observed(config, files, need_complexity, cancellation, None)
 }
 
+fn reconcile_files_for_session_parse<'a>(
+    files: &'a [DiscoveredFile],
+    fresh_fingerprints: Option<&[SourceFingerprint]>,
+) -> std::borrow::Cow<'a, [DiscoveredFile]> {
+    let Some(fps) = fresh_fingerprints.filter(|fps| fps.len() == files.len()) else {
+        if files.iter().all(|file| file.metadata.is_none()) {
+            return std::borrow::Cow::Borrowed(files);
+        }
+        let mut owned = files.to_vec();
+        for file in &mut owned {
+            file.metadata = None;
+        }
+        return std::borrow::Cow::Owned(owned);
+    };
+
+    let all_match = files.iter().zip(fps).all(|(file, fresh)| {
+        file.size_bytes == fresh.file_size
+            && file
+                .trusted_discovery_fingerprint()
+                .is_none_or(|discovered| discovered == *fresh)
+    });
+    if all_match {
+        return std::borrow::Cow::Borrowed(files);
+    }
+
+    let mut owned = files.to_vec();
+    for (file, fresh) in owned.iter_mut().zip(fps) {
+        if file.size_bytes != fresh.file_size
+            || file
+                .trusted_discovery_fingerprint()
+                .is_some_and(|discovered| discovered != *fresh)
+        {
+            file.size_bytes = fresh.file_size;
+            file.metadata = None;
+        }
+    }
+    std::borrow::Cow::Owned(owned)
+}
+
 impl AnalysisSession {
+    /// Parse session files after reconciling retained discovery metadata
+    /// against newly-statted session fingerprints.
+    pub(super) fn parse_files_reconciled(
+        &self,
+        fresh_fingerprints: Option<&[SourceFingerprint]>,
+        need_complexity: bool,
+        cancellation: Option<&AtomicBool>,
+    ) -> ParsedModules {
+        let reconciled = reconcile_files_for_session_parse(self.files(), fresh_fingerprints);
+        parse_files_observed(
+            &self.config,
+            &reconciled,
+            need_complexity,
+            cancellation,
+            None,
+        )
+    }
+
+    /// Parse session files for an uncached parts request, reconciling against
+    /// `fresh_fingerprints` when a warm-parse store is attached.
+    pub(super) fn parse_files_for_parts(
+        &self,
+        fresh_fingerprints: Option<&[SourceFingerprint]>,
+        need_complexity: bool,
+    ) -> ParsedModules {
+        if self.warm_parse.is_some() {
+            self.parse_files_reconciled(fresh_fingerprints, need_complexity, None)
+        } else {
+            parse_files_with_config(&self.config, self.files(), need_complexity, None)
+        }
+    }
+
     /// Drop cached parsed modules so an in-memory base replay can mutate its
     /// `Arc<[ModuleInfo]>` in place without waiting for background session drop.
     pub(crate) fn clear_parsed_cache(&self) {

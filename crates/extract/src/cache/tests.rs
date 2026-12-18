@@ -860,18 +860,8 @@ fn retain_paths_removes_stale_entries() {
     assert_eq!(store.len(), 3);
 
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/a.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/c.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/a.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/c.ts"), 50),
     ];
 
     assert!(store.retain_paths(&files));
@@ -1867,12 +1857,7 @@ fn eviction_removes_out_of_scope_entries_before_stable_in_scope_entries() {
         // Parsed long ago and unchanged since: the oldest write stamps.
         let path = source_dir.join(format!("stable{i}.ts"));
         store.insert(&path, synthetic_module(u64::from(i), 1 + u64::from(i), 1));
-        in_scope.push(DiscoveredFile {
-            id: FileId(i),
-            path,
-            size_bytes: 1,
-            metadata: None,
-        });
+        in_scope.push(DiscoveredFile::new(FileId(i), path, 1));
     }
     let mut out_of_scope = Vec::new();
     for i in 0..25u64 {
@@ -1950,12 +1935,7 @@ fn warm_runs_converge_when_the_working_set_is_a_little_over_the_cap() {
         .map(|i| {
             let path = root.join(format!("file{i:03}.ts"));
             std::fs::write(&path, "").unwrap();
-            DiscoveredFile {
-                id: FileId(i),
-                path,
-                size_bytes: 1,
-                metadata: None,
-            }
+            DiscoveredFile::new(FileId(i), path, 1)
         })
         .collect();
 

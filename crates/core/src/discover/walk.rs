@@ -17,7 +17,7 @@ use super::bin_scripts::BinScripts;
 use super::hidden_dir_scope::HiddenDirScope;
 use super::source_partition::{
     ProductionExcludeProbe, SizedFile, WalkedFile, is_declaration_file, partition_by_size,
-    partition_minified_generated_js,
+    partition_minified_generated_js, to_sized_files,
 };
 use super::walk_types::{walk_file_types, walk_skips_file};
 use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST, should_emit_note_once};
@@ -885,11 +885,8 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
                 symlink_info,
                 &mut self.local_symlinks,
             );
-            self.local.push(WalkedFile {
-                path: entry.into_path(),
-                size_bytes,
-                metadata,
-            });
+            self.local
+                .push(WalkedFile::new(entry.into_path(), size_bytes, metadata));
         } else if self.config_shared.is_some() {
             // Plugin config reads have their own size and containment checks.
             self.config_local.push(entry.into_path());
@@ -1306,12 +1303,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let files: Vec<DiscoveredFile> = kept
         .into_iter()
         .enumerate()
-        .map(|(idx, file)| DiscoveredFile {
-            id: FileId(idx as u32),
-            path: file.path,
-            size_bytes: file.size_bytes,
-            metadata: file.metadata,
-        })
+        .map(|(idx, file)| file.into_discovered(FileId(idx as u32)))
         .collect();
 
     note_largest_files(config, &files);
@@ -1322,13 +1314,6 @@ pub fn discover_files_config_candidates_and_diagnostics(
         diagnostics,
         symlinks,
     }
-}
-
-fn to_sized_files(files: Vec<WalkedFile>) -> Vec<SizedFile> {
-    files
-        .into_iter()
-        .map(|file| (file.path, file.size_bytes))
-        .collect()
 }
 
 #[cfg(test)]
@@ -1694,12 +1679,7 @@ mod tests {
     }
 
     fn disco(path: &str, size_bytes: u64) -> DiscoveredFile {
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from(path),
-            size_bytes,
-            metadata: None,
-        }
+        DiscoveredFile::new(FileId(0), PathBuf::from(path), size_bytes)
     }
 
     #[test]

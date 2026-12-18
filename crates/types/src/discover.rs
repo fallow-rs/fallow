@@ -1,82 +1,73 @@
 //! File discovery types: discovered files, file IDs, and entry points.
 
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use crate::source_fingerprint::SourceFingerprint;
 
-/// Filesystem metadata captured from a regular, non-symlink source file during
-/// discovery.
+/// Trusted `lstat` timestamps captured from a regular, non-symlink,
+/// world-readable source file during discovery.
 ///
-/// Warm parse validation compares this fingerprint against the cached entry
-/// without reopening the file when the entry is settled and the Unix mode bits
-/// grant read access. Symlinks, non-regular files, unreadable files, and
-/// callers that construct [`DiscoveredFile`] without a walk omit this metadata
-/// and fall back to opening the file.
+/// Present only when discovery observed a regular, non-symlink file whose Unix
+/// mode bits grant universal read access (`0o444`) and whose `mtime` and
+/// `ctime` are both non-zero. Symlinks, non-regular files, restricted-mode
+/// files, non-Unix platforms, and callers that construct [`DiscoveredFile`]
+/// without a walk omit this metadata (`None`) and fall back to opening the
+/// file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiscoveredFileMetadata {
-    /// Modification time in nanoseconds since the Unix epoch (`0` if unknown).
-    pub mtime_ns: u64,
-    /// Inode change time in nanoseconds since the Unix epoch (`0` on non-Unix).
-    pub ctime_ns: u64,
-    /// Unix file mode bits (`st_mode`), or `0` on non-Unix.
-    pub mode: u32,
-    /// Whether the entry was a regular file (not a symlink, directory, or special file).
-    pub is_regular_file: bool,
+    /// Modification time in nanoseconds since the Unix epoch.
+    pub mtime_ns: NonZeroU64,
+    /// Inode change time in nanoseconds since the Unix epoch.
+    pub ctime_ns: NonZeroU64,
 }
 
 impl DiscoveredFileMetadata {
-    /// Capture discovery metadata from a non-symlink `lstat` metadata record.
+    /// Build discovery metadata from explicit non-zero timestamps.
+    #[must_use]
+    pub const fn from_timestamps(mtime_ns: u64, ctime_ns: u64) -> Option<Self> {
+        let (Some(mtime_ns), Some(ctime_ns)) =
+            (NonZeroU64::new(mtime_ns), NonZeroU64::new(ctime_ns))
+        else {
+            return None;
+        };
+        Some(Self { mtime_ns, ctime_ns })
+    }
+
+    /// Capture trusted discovery metadata from a non-symlink `lstat` record.
     ///
-    /// Returns `None` for symlinks and non-regular files so callers always fall
-    /// back to opening those paths directly.
+    /// Returns `None` for symlinks, non-regular files, files without universal
+    /// read bits (`0o444`), zero timestamps, and non-Unix platforms so callers
+    /// always fall back to opening those paths directly.
+    #[cfg(unix)]
     #[must_use]
     #[expect(
         clippy::filetype_is_file,
         reason = "only regular files qualify for metadata-only validation; symlinks, FIFOs, sockets, and devices must fall back to open"
     )]
     pub fn from_discovery_metadata(metadata: &std::fs::Metadata) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+
         let file_type = metadata.file_type();
         if file_type.is_symlink() || !file_type.is_file() {
             return None;
         }
+        // Requiring all three read bits avoids querying process credentials
+        // while failing closed on owner-denied (0o044), owner-only (0o600),
+        // and unreadable (0o000) files.
+        if (metadata.mode() & 0o444) != 0o444 {
+            return None;
+        }
         let fingerprint = SourceFingerprint::from_metadata(metadata);
-        Some(Self {
-            mtime_ns: fingerprint.mtime_ns,
-            ctime_ns: fingerprint.ctime_ns,
-            mode: metadata_mode(metadata),
-            is_regular_file: true,
-        })
+        Self::from_timestamps(fingerprint.mtime_ns, fingerprint.ctime_ns)
     }
 
-    /// Returns true when the Unix mode bits grant read access to owner, group,
-    /// and other (`0o444`).
-    ///
-    /// Requiring all three read bits avoids querying process credentials while
-    /// failing closed on owner-denied (`0o044`), owner-only (`0o400`/`0o600`),
-    /// and unreadable (`0o000`) files.
-    #[cfg(unix)]
-    #[must_use]
-    pub const fn is_world_readable(self) -> bool {
-        (self.mode & 0o444) == 0o444
-    }
-
-    /// Non-Unix platforms do not expose Unix mode bits; always fall back.
+    /// Non-Unix platforms do not expose Unix mode bits or ctime; always fall back.
     #[cfg(not(unix))]
     #[must_use]
-    pub const fn is_world_readable(self) -> bool {
-        false
+    pub fn from_discovery_metadata(_metadata: &std::fs::Metadata) -> Option<Self> {
+        None
     }
-}
-
-#[cfg(unix)]
-fn metadata_mode(metadata: &std::fs::Metadata) -> u32 {
-    use std::os::unix::fs::MetadataExt;
-    metadata.mode()
-}
-
-#[cfg(not(unix))]
-const fn metadata_mode(_metadata: &std::fs::Metadata) -> u32 {
-    0
 }
 
 /// A discovered source file on disk.
@@ -87,12 +78,7 @@ const fn metadata_mode(_metadata: &std::fs::Metadata) -> u32 {
 /// use fallow_types::discover::{DiscoveredFile, FileId};
 /// use std::path::PathBuf;
 ///
-/// let file = DiscoveredFile {
-///     id: FileId(0),
-///     path: PathBuf::from("/project/src/index.ts"),
-///     size_bytes: 2048,
-///     metadata: None,
-/// };
+/// let file = DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/index.ts"), 2048);
 /// assert_eq!(file.id, FileId(0));
 /// assert_eq!(file.size_bytes, 2048);
 /// ```
@@ -104,33 +90,36 @@ pub struct DiscoveredFile {
     pub path: PathBuf,
     /// File size in bytes (for sorting largest-first).
     pub size_bytes: u64,
-    /// Discovery `lstat` metadata for regular, non-symlink files, when available.
+    /// Discovery `lstat` timestamps for regular, non-symlink, world-readable files.
     pub metadata: Option<DiscoveredFileMetadata>,
 }
 
 impl DiscoveredFile {
-    /// Returns a content-trustworthy [`SourceFingerprint`] captured during
-    /// discovery when the file was a regular, non-symlink, readable file.
+    /// Construct a discovered file without discovery metadata.
     ///
-    /// Returns `None` when discovery metadata is absent, the file is not a
-    /// regular file, the mode bits do not grant universal read access, or
-    /// either timestamp is missing. Callers fall back to opening the file when
-    /// this returns `None`.
+    /// Warm parse validation falls back to opening the file on disk.
+    #[must_use]
+    pub const fn new(id: FileId, path: PathBuf, size_bytes: u64) -> Self {
+        Self {
+            id,
+            path,
+            size_bytes,
+            metadata: None,
+        }
+    }
+
+    /// Returns a content-trustworthy [`SourceFingerprint`] captured during
+    /// discovery when the file was a regular, non-symlink, world-readable file.
     #[must_use]
     pub const fn trusted_discovery_fingerprint(&self) -> Option<SourceFingerprint> {
         let Some(meta) = self.metadata else {
             return None;
         };
-        if !meta.is_regular_file || !meta.is_world_readable() {
-            return None;
-        }
-        let fingerprint =
-            SourceFingerprint::with_ctime(meta.mtime_ns, meta.ctime_ns, self.size_bytes);
-        if fingerprint.is_trustworthy_without_content() {
-            Some(fingerprint)
-        } else {
-            None
-        }
+        Some(SourceFingerprint::with_ctime(
+            meta.mtime_ns.get(),
+            meta.ctime_ns.get(),
+            self.size_bytes,
+        ))
     }
 }
 
@@ -208,10 +197,10 @@ impl DiscoveredSymlinks {
 pub struct FileId(pub u32);
 
 const _: () = assert!(std::mem::size_of::<FileId>() == 4);
-const _: () = assert!(std::mem::size_of::<DiscoveredFileMetadata>() == 24);
-const _: () = assert!(std::mem::size_of::<Option<DiscoveredFileMetadata>>() == 24);
+const _: () = assert!(std::mem::size_of::<DiscoveredFileMetadata>() == 16);
+const _: () = assert!(std::mem::size_of::<Option<DiscoveredFileMetadata>>() == 16);
 #[cfg(all(target_pointer_width = "64", unix))]
-const _: () = assert!(std::mem::size_of::<DiscoveredFile>() == 64);
+const _: () = assert!(std::mem::size_of::<DiscoveredFile>() == 56);
 
 /// Persistable file identity for cache entries that need to survive `FileId`
 /// churn across runs.
@@ -478,56 +467,67 @@ mod tests {
         assert_eq!(marked, DiscoveredSymlinks::Unknown);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn trusted_discovery_fingerprint_requires_regular_world_readable_and_timestamps() {
+    fn trusted_discovery_fingerprint_requires_non_zero_timestamps() {
         let base = DiscoveredFile {
             id: FileId(0),
             path: PathBuf::from("/project/src/index.ts"),
             size_bytes: 42,
-            metadata: Some(DiscoveredFileMetadata {
-                mtime_ns: 1_000,
-                ctime_ns: 2_000,
-                mode: 0o100_644,
-                is_regular_file: true,
-            }),
+            metadata: DiscoveredFileMetadata::from_timestamps(1_000, 2_000),
         };
         assert_eq!(
             base.trusted_discovery_fingerprint(),
             Some(SourceFingerprint::with_ctime(1_000, 2_000, 42))
         );
 
-        // Missing metadata falls back.
-        let mut no_meta = base.clone();
-        no_meta.metadata = None;
+        let no_meta = DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/index.ts"), 42);
         assert_eq!(no_meta.trusted_discovery_fingerprint(), None);
 
-        // Non-regular file falls back.
-        let mut non_regular = base.clone();
-        non_regular.metadata.as_mut().unwrap().is_regular_file = false;
-        assert_eq!(non_regular.trusted_discovery_fingerprint(), None);
+        assert_eq!(DiscoveredFileMetadata::from_timestamps(0, 2_000), None);
+        assert_eq!(DiscoveredFileMetadata::from_timestamps(1_000, 0), None);
+    }
 
-        // Restricted modes fail closed to open().
-        for mode in [
-            0o100_000, 0o100_200, 0o100_400, 0o100_600, 0o100_640, 0o100_044,
-        ] {
-            let mut restricted = base.clone();
-            restricted.metadata.as_mut().unwrap().mode = mode;
+    #[cfg(unix)]
+    #[test]
+    #[cfg_attr(miri, ignore = "filesystem metadata is blocked by Miri isolation")]
+    fn from_discovery_metadata_rejects_restricted_modes_and_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("fallow-types-discover-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let file = dir.join("sample.ts");
+        std::fs::write(&file, "export const x = 1;\n").expect("write");
+
+        // World-readable regular file qualifies.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod 644");
+        let meta = std::fs::symlink_metadata(&file).expect("lstat");
+        assert!(DiscoveredFileMetadata::from_discovery_metadata(&meta).is_some());
+
+        // Restricted modes fail closed.
+        for mode in [0o000, 0o200, 0o400, 0o600, 0o640, 0o044] {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode))
+                .expect("chmod restricted");
+            let meta = std::fs::symlink_metadata(&file).expect("lstat");
             assert_eq!(
-                restricted.trusted_discovery_fingerprint(),
+                DiscoveredFileMetadata::from_discovery_metadata(&meta),
                 None,
                 "mode {mode:#o} must fail closed"
             );
         }
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))
+            .expect("restore 644");
 
-        // Zero mtime or ctime is not content-trustworthy.
-        let mut zero_mtime = base.clone();
-        zero_mtime.metadata.as_mut().unwrap().mtime_ns = 0;
-        assert_eq!(zero_mtime.trusted_discovery_fingerprint(), None);
-
-        let mut zero_ctime = base;
-        zero_ctime.metadata.as_mut().unwrap().ctime_ns = 0;
-        assert_eq!(zero_ctime.trusted_discovery_fingerprint(), None);
+        // Symlink fails closed.
+        let link = dir.join("alias.ts");
+        std::os::unix::fs::symlink(&file, &link).expect("symlink");
+        let link_meta = std::fs::symlink_metadata(&link).expect("lstat symlink");
+        assert_eq!(
+            DiscoveredFileMetadata::from_discovery_metadata(&link_meta),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

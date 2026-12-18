@@ -648,12 +648,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn discovered_file(id: u32, path: &str, size: u64) -> DiscoveredFile {
-        DiscoveredFile {
-            id: FileId(id),
-            path: PathBuf::from(path),
-            size_bytes: size,
-            metadata: None,
-        }
+        DiscoveredFile::new(FileId(id), PathBuf::from(path), size)
     }
 
     fn named_export(name: &str) -> ExportInfo {

@@ -1148,12 +1148,7 @@ mod tests {
     use super::*;
 
     fn file(id: u32, path: &str) -> DiscoveredFile {
-        DiscoveredFile {
-            id: FileId(id),
-            path: PathBuf::from(path),
-            size_bytes: 1,
-            metadata: None,
-        }
+        DiscoveredFile::new(FileId(id), PathBuf::from(path), 1)
     }
 
     fn mode() -> GraphCacheMode {
@@ -1447,12 +1442,7 @@ mod tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(temp.path().join("outside.txt"), "x").unwrap();
         let app = root.join("src/app.ts");
-        let files = vec![DiscoveredFile {
-            id: FileId(0),
-            path: app.clone(),
-            size_bytes: 1,
-            metadata: None,
-        }];
+        let files = vec![DiscoveredFile::new(FileId(0), app.clone(), 1)];
         let module = ModuleInfo::empty(FileId(0));
         let resolved = ResolvedProject {
             modules: vec![ResolvedModule {
@@ -1523,12 +1513,7 @@ mod tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/data.json"), "{}\n").unwrap();
         let app = root.join("src/app.ts");
-        let files = vec![DiscoveredFile {
-            id: FileId(0),
-            path: app.clone(),
-            size_bytes: 1,
-            metadata: None,
-        }];
+        let files = vec![DiscoveredFile::new(FileId(0), app.clone(), 1)];
         let module = ModuleInfo {
             imports: vec![import_info("./data")],
             ..ModuleInfo::empty(FileId(0))

@@ -1841,18 +1841,16 @@ mod tests {
     #[test]
     fn star_re_export_does_not_create_named_export_symbol() {
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: std::path::PathBuf::from("/project/barrel.ts"),
-                size_bytes: 50,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: std::path::PathBuf::from("/project/source.ts"),
-                size_bytes: 50,
-                metadata: None,
-            },
+            DiscoveredFile::new(
+                FileId(0),
+                std::path::PathBuf::from("/project/barrel.ts"),
+                50,
+            ),
+            DiscoveredFile::new(
+                FileId(1),
+                std::path::PathBuf::from("/project/source.ts"),
+                50,
+            ),
         ];
         let entry_points = vec![fallow_types::discover::EntryPoint {
             path: std::path::PathBuf::from("/project/barrel.ts"),
@@ -1901,12 +1899,11 @@ mod tests {
 
     #[test]
     fn re_export_skips_duplicate_export_name() {
-        let files = vec![DiscoveredFile {
-            id: FileId(0),
-            path: std::path::PathBuf::from("/project/barrel.ts"),
-            size_bytes: 50,
-            metadata: None,
-        }];
+        let files = vec![DiscoveredFile::new(
+            FileId(0),
+            std::path::PathBuf::from("/project/barrel.ts"),
+            50,
+        )];
         let entry_points = vec![fallow_types::discover::EntryPoint {
             path: std::path::PathBuf::from("/project/barrel.ts"),
             source: fallow_types::discover::EntryPointSource::PackageJsonMain,

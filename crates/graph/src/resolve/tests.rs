@@ -762,24 +762,17 @@ fn dynamic_patterns_matches_files_in_dir() {
         PathBuf::from("/project/src/utils.ts"),
     ];
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/src/locales/en.json"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/src/locales/fr.json"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/src/utils.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
+        DiscoveredFile::new(
+            FileId(0),
+            PathBuf::from("/project/src/locales/en.json"),
+            100,
+        ),
+        DiscoveredFile::new(
+            FileId(1),
+            PathBuf::from("/project/src/locales/fr.json"),
+            100,
+        ),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/src/utils.ts"), 100),
     ];
 
     let result = resolve_dynamic_patterns(
@@ -819,12 +812,11 @@ fn dynamic_patterns_no_matches_preserves_empty_target_row() {
         },
     ];
     let canonical_paths = vec![PathBuf::from("/project/src/utils.ts")];
-    let files = vec![DiscoveredFile {
-        id: FileId(0),
-        path: PathBuf::from("/project/src/utils.ts"),
-        size_bytes: 100,
-        metadata: None,
-    }];
+    let files = vec![DiscoveredFile::new(
+        FileId(0),
+        PathBuf::from("/project/src/utils.ts"),
+        100,
+    )];
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
@@ -844,12 +836,11 @@ fn dynamic_patterns_no_matches_preserves_empty_target_row() {
 fn dynamic_patterns_empty_patterns_list() {
     let from_dir = Path::new("/project/src");
     let canonical_paths = vec![PathBuf::from("/project/src/utils.ts")];
-    let files = vec![DiscoveredFile {
-        id: FileId(0),
-        path: PathBuf::from("/project/src/utils.ts"),
-        size_bytes: 100,
-        metadata: None,
-    }];
+    let files = vec![DiscoveredFile::new(
+        FileId(0),
+        PathBuf::from("/project/src/utils.ts"),
+        100,
+    )];
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
@@ -875,11 +866,12 @@ fn dynamic_patterns_apply_excludes_and_escaped_literals() {
     let files: Vec<DiscoveredFile> = paths
         .iter()
         .enumerate()
-        .map(|(index, path)| DiscoveredFile {
-            id: FileId(u32::try_from(index).expect("small index")),
-            path: PathBuf::from(path),
-            size_bytes: 100,
-            metadata: None,
+        .map(|(index, path)| {
+            DiscoveredFile::new(
+                FileId(u32::try_from(index).expect("small index")),
+                PathBuf::from(path),
+                100,
+            )
         })
         .collect();
     let patterns = vec![
@@ -930,18 +922,8 @@ fn dynamic_patterns_glob_prefix_passthrough() {
         PathBuf::from("/project/src/deep/nested.ts"),
     ];
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/src/utils.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/src/deep/nested.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/utils.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/deep/nested.ts"), 100),
     ];
 
     let result = resolve_dynamic_patterns(
@@ -1077,24 +1059,13 @@ fn dynamic_patterns_prefix_without_suffix() {
         PathBuf::from("/project/src/utils.ts"),
     ];
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/src/pages/Home.tsx"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/src/pages/About.tsx"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/src/utils.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/pages/Home.tsx"), 100),
+        DiscoveredFile::new(
+            FileId(1),
+            PathBuf::from("/project/src/pages/About.tsx"),
+            100,
+        ),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/src/utils.ts"), 100),
     ];
 
     let result = resolve_dynamic_patterns(
@@ -1140,11 +1111,12 @@ fn parent_pattern_files(paths: &[&str]) -> Vec<DiscoveredFile> {
     paths
         .iter()
         .enumerate()
-        .map(|(idx, path)| DiscoveredFile {
-            id: FileId(u32::try_from(idx).expect("small fixture")),
-            path: PathBuf::from(path),
-            size_bytes: 100,
-            metadata: None,
+        .map(|(idx, path)| {
+            DiscoveredFile::new(
+                FileId(u32::try_from(idx).expect("small fixture")),
+                PathBuf::from(path),
+                100,
+            )
         })
         .collect()
 }

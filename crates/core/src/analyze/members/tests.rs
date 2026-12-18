@@ -63,12 +63,7 @@ fn build_graph(file_specs: &[(&str, bool)]) -> TestGraphFixture {
     let files: Vec<DiscoveredFile> = file_specs
         .iter()
         .enumerate()
-        .map(|(i, (path, _))| DiscoveredFile {
-            id: FileId(i as u32),
-            path: PathBuf::from(path),
-            size_bytes: 0,
-            metadata: None,
-        })
+        .map(|(i, (path, _))| DiscoveredFile::new(FileId(i as u32), PathBuf::from(path), 0))
         .collect();
 
     let entry_points: Vec<EntryPoint> = file_specs

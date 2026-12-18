@@ -129,12 +129,7 @@ fn a_hit_from_discovery_metadata_skips_opening_the_file() {
         id: FileId(0),
         path: virtual_path,
         size_bytes: real_file.size_bytes,
-        metadata: Some(DiscoveredFileMetadata {
-            mtime_ns: stored_fp.mtime_ns,
-            ctime_ns: stored_fp.ctime_ns,
-            mode: 0o100_644,
-            is_regular_file: true,
-        }),
+        metadata: DiscoveredFileMetadata::from_timestamps(stored_fp.mtime_ns, stored_fp.ctime_ns),
     }];
     let second = parse_all_files_with_mode(
         &discovered,
@@ -154,9 +149,7 @@ fn a_hit_from_discovery_metadata_skips_opening_the_file() {
 
 #[cfg(unix)]
 #[test]
-fn discovery_metadata_with_restricted_mode_falls_back_to_open() {
-    use fallow_types::discover::DiscoveredFileMetadata;
-
+fn missing_discovery_metadata_falls_back_to_open() {
     let project = tempfile::tempdir().expect("create project");
     let source = "export const alpha = 1;\n";
     let real_file = source_file(project.path(), "api.ts", source);
@@ -168,17 +161,11 @@ fn discovery_metadata_with_restricted_mode_falls_back_to_open() {
     let mut store = CacheStore::new(project.path());
     store.record_module(&missing_path, module, stored_fp, NO_FACTS);
 
-    let discovered = [DiscoveredFile {
-        id: FileId(0),
-        path: missing_path,
-        size_bytes: real_file.size_bytes,
-        metadata: Some(DiscoveredFileMetadata {
-            mtime_ns: stored_fp.mtime_ns,
-            ctime_ns: stored_fp.ctime_ns,
-            mode: 0o100_000,
-            is_regular_file: true,
-        }),
-    }];
+    let discovered = [DiscoveredFile::new(
+        FileId(0),
+        missing_path,
+        real_file.size_bytes,
+    )];
     let second = parse_all_files_with_mode(
         &discovered,
         Some(&store),
@@ -220,12 +207,7 @@ fn unsettled_cached_entry_with_discovery_metadata_verifies_content_hash() {
         id: FileId(0),
         path: file.path.clone(),
         size_bytes: file.size_bytes,
-        metadata: Some(DiscoveredFileMetadata {
-            mtime_ns: full_fp.mtime_ns,
-            ctime_ns: full_fp.ctime_ns,
-            mode: 0o100_644,
-            is_regular_file: true,
-        }),
+        metadata: DiscoveredFileMetadata::from_timestamps(full_fp.mtime_ns, full_fp.ctime_ns),
     }];
 
     let second = parse_all_files_with_mode(

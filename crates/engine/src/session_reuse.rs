@@ -599,4 +599,57 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn long_lived_session_detects_edit_between_load_and_first_parse_with_settled_disk_cache() {
+        let project = tempfile::tempdir().expect("project");
+        write_project(project.path());
+
+        // Let the initial files age past the settle window so the disk cache
+        // stores settled fingerprints with non-zero ctime_ns.
+        let settle = std::time::Duration::from_nanos(
+            fallow_types::source_fingerprint::TIMESTAMP_SETTLE_WINDOW_NS + 200_000_000,
+        );
+        std::thread::sleep(settle);
+
+        // Seed the persisted parse cache with the settled pre-edit files.
+        let seeder = crate::session::AnalysisSession::load_default(project.path());
+        let initial = unused_export_names(&seeder);
+        assert!(initial.contains(&"unused1".to_string()), "{initial:?}");
+        drop(seeder);
+
+        // Open a long-lived session whose discovery captures the pre-edit metadata.
+        let mut session = crate::session::AnalysisSession::load_default(project.path());
+
+        // Edit module1.ts AFTER load_default and BEFORE the first parse on this session.
+        std::fs::write(
+            project.path().join("src/module1.ts"),
+            "export const used1 = 1;\nexport const postLoadExport = 99;\n",
+        )
+        .expect("edit module1 after load_default");
+
+        // Let the edit settle so a poisoned parsed_cache entry would stick forever.
+        std::thread::sleep(settle);
+
+        let after_edit = unused_export_names(&session);
+        assert!(
+            after_edit.contains(&"postLoadExport".to_string()),
+            "session must parse post-load edit instead of serving stale disk cache: {after_edit:?}"
+        );
+        assert!(
+            !after_edit.contains(&"unused1".to_string()),
+            "removed export must not persist from stale cache: {after_edit:?}"
+        );
+
+        session.refresh_discovery();
+        let after_refresh = unused_export_names(&session);
+        assert!(
+            after_refresh.contains(&"postLoadExport".to_string()),
+            "refresh_discovery must still see post-load edit: {after_refresh:?}"
+        );
+        assert!(
+            !after_refresh.contains(&"unused1".to_string()),
+            "removed export must remain absent after refresh_discovery: {after_refresh:?}"
+        );
+    }
 }

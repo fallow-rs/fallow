@@ -970,12 +970,11 @@ mod tests {
         for (index, name) in ["a.ts", "b.ts"].into_iter().enumerate() {
             let path = dir.path().join(name);
             std::fs::write(&path, source).expect("write clone");
-            files.push(DiscoveredFile {
-                id: FileId(index as u32),
+            files.push(DiscoveredFile::new(
+                FileId(index as u32),
                 path,
-                size_bytes: source.len() as u64,
-                metadata: None,
-            });
+                source.len() as u64,
+            ));
         }
         let base_config = DuplicationConfig {
             min_tokens: 5,
@@ -997,12 +996,11 @@ mod tests {
 
         let third_path = dir.path().join("c.ts");
         std::fs::write(&third_path, source).expect("write added clone");
-        files.push(DiscoveredFile {
-            id: FileId(2),
-            path: third_path,
-            size_bytes: source.len() as u64,
-            metadata: None,
-        });
+        files.push(DiscoveredFile::new(
+            FileId(2),
+            third_path,
+            source.len() as u64,
+        ));
         let resurfaced = find_duplication(dir.path(), &files, &ignored_config);
         assert!(!resurfaced.clone_groups.is_empty());
         assert_eq!(resurfaced.stats.clone_groups_ignored, 0);
@@ -1018,12 +1016,11 @@ mod tests {
             let path = dir.path().join(name);
             let content = format!("{prefix}{source}");
             std::fs::write(&path, &content).expect("write clone");
-            files.push(DiscoveredFile {
-                id: FileId(index as u32),
+            files.push(DiscoveredFile::new(
+                FileId(index as u32),
                 path,
-                size_bytes: content.len() as u64,
-                metadata: None,
-            });
+                content.len() as u64,
+            ));
         }
         let config = DuplicationConfig {
             min_tokens: 5,
@@ -1056,12 +1053,11 @@ mod tests {
             let content =
                 format!("/* {marker} */ {body}  /* {marker} */ return tripled * 4;\n}}\n");
             std::fs::write(&path, &content).expect("write clone");
-            files.push(DiscoveredFile {
-                id: FileId(index as u32),
-                path: path.clone(),
-                size_bytes: content.len() as u64,
-                metadata: None,
-            });
+            files.push(DiscoveredFile::new(
+                FileId(index as u32),
+                path.clone(),
+                content.len() as u64,
+            ));
             contents.push((path, content));
         }
         let config = DuplicationConfig {
@@ -1171,18 +1167,8 @@ export function repeatedTestHelper(input: string): string {
         std::fs::write(&second, code).expect("write second");
 
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: first,
-                size_bytes: code.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: second,
-                size_bytes: code.len() as u64,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), first, code.len() as u64),
+            DiscoveredFile::new(FileId(1), second, code.len() as u64),
         ];
         let config = DuplicationConfig {
             tests: fallow_config::DuplicationTestsConfig {
@@ -1220,18 +1206,8 @@ export function repeatedTestHelper(input: string): string {
         std::fs::write(&second, code).expect("write second");
 
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: first,
-                size_bytes: code.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: second,
-                size_bytes: code.len() as u64,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), first, code.len() as u64),
+            DiscoveredFile::new(FileId(1), second, code.len() as u64),
         ];
         let config = DuplicationConfig {
             min_tokens: 5,
@@ -1281,18 +1257,8 @@ export function validateInput(data: string): boolean {
             .expect("write package.json");
 
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: src_dir.join("original.ts"),
-                size_bytes: code.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: src_dir.join("copy.ts"),
-                size_bytes: code.len() as u64,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), src_dir.join("original.ts"), code.len() as u64),
+            DiscoveredFile::new(FileId(1), src_dir.join("copy.ts"), code.len() as u64),
         ];
 
         let config = DuplicationConfig {
@@ -1344,24 +1310,9 @@ export function renderInvoice(id: string): string {
         std::fs::write(&unique_path, unique).expect("write unique");
 
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: original_path,
-                size_bytes: duplicated.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: copy_path,
-                size_bytes: duplicated.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(2),
-                path: unique_path,
-                size_bytes: unique.len() as u64,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), original_path, duplicated.len() as u64),
+            DiscoveredFile::new(FileId(1), copy_path, duplicated.len() as u64),
+            DiscoveredFile::new(FileId(2), unique_path, unique.len() as u64),
         ];
         let config = DuplicationConfig {
             min_tokens: 5,
@@ -1390,18 +1341,8 @@ export function renderInvoice(id: string): string {
         std::fs::write(&second, code).expect("write second");
 
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: first,
-                size_bytes: code.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: second,
-                size_bytes: code.len() as u64,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), first, code.len() as u64),
+            DiscoveredFile::new(FileId(1), second, code.len() as u64),
         ];
         let config = DuplicationConfig {
             min_tokens: 5,
@@ -1456,12 +1397,11 @@ export function untouched(input: string): string {
             .enumerate()
             .map(|(index, (path, code))| {
                 std::fs::write(path, code).expect("write source");
-                DiscoveredFile {
-                    id: FileId(u32::try_from(index).expect("small index")),
-                    path: path.clone(),
-                    size_bytes: code.len() as u64,
-                    metadata: None,
-                }
+                DiscoveredFile::new(
+                    FileId(u32::try_from(index).expect("small index")),
+                    path.clone(),
+                    code.len() as u64,
+                )
             })
             .collect();
 
@@ -1527,30 +1467,10 @@ export function untouched(input: string): string {
         std::fs::write(&untouched_b_path, untouched_code).expect("write untouched b");
 
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: changed_path.clone(),
-                size_bytes: focused_code.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: focused_copy_path,
-                size_bytes: focused_code.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(2),
-                path: untouched_a_path,
-                size_bytes: untouched_code.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(3),
-                path: untouched_b_path,
-                size_bytes: untouched_code.len() as u64,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), changed_path.clone(), focused_code.len() as u64),
+            DiscoveredFile::new(FileId(1), focused_copy_path, focused_code.len() as u64),
+            DiscoveredFile::new(FileId(2), untouched_a_path, untouched_code.len() as u64),
+            DiscoveredFile::new(FileId(3), untouched_b_path, untouched_code.len() as u64),
         ];
 
         let config = DuplicationConfig {
@@ -1623,18 +1543,12 @@ export function processData(input: string): string {
                 .expect("write package.json");
 
             let files = vec![
-                DiscoveredFile {
-                    id: FileId(0),
-                    path: src_dir.join("original.ts"),
-                    size_bytes: code.len() as u64,
-                    metadata: None,
-                },
-                DiscoveredFile {
-                    id: FileId(1),
-                    path: src_dir.join("suppressed.ts"),
-                    size_bytes: suppressed_code.len() as u64,
-                    metadata: None,
-                },
+                DiscoveredFile::new(FileId(0), src_dir.join("original.ts"), code.len() as u64),
+                DiscoveredFile::new(
+                    FileId(1),
+                    src_dir.join("suppressed.ts"),
+                    suppressed_code.len() as u64,
+                ),
             ];
 
             let config = DuplicationConfig {
@@ -1652,10 +1566,6 @@ export function processData(input: string): string {
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "test fixture; linear setup/assert, length is not a maintainability concern"
-    )]
     fn min_occurrences_hides_pairs_and_records_count() {
         let dir = tempfile::tempdir().expect("create temp dir");
         let src_dir = dir.path().join("src");
@@ -1699,36 +1609,11 @@ export function blockB(value: number): number {
         std::fs::write(&triple_b3, block_b).expect("write");
 
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: pair_a1,
-                size_bytes: block_a.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: pair_a2,
-                size_bytes: block_a.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(2),
-                path: triple_b1,
-                size_bytes: block_b.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(3),
-                path: triple_b2,
-                size_bytes: block_b.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(4),
-                path: triple_b3,
-                size_bytes: block_b.len() as u64,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), pair_a1, block_a.len() as u64),
+            DiscoveredFile::new(FileId(1), pair_a2, block_a.len() as u64),
+            DiscoveredFile::new(FileId(2), triple_b1, block_b.len() as u64),
+            DiscoveredFile::new(FileId(3), triple_b2, block_b.len() as u64),
+            DiscoveredFile::new(FileId(4), triple_b3, block_b.len() as u64),
         ];
 
         let default_config = DuplicationConfig {
@@ -1811,24 +1696,9 @@ export function shared(input: string): string {
         std::fs::write(&c, &suppressed).expect("write c");
 
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: a,
-                size_bytes: block.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: b,
-                size_bytes: block.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(2),
-                path: c,
-                size_bytes: suppressed.len() as u64,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), a, block.len() as u64),
+            DiscoveredFile::new(FileId(1), b, block.len() as u64),
+            DiscoveredFile::new(FileId(2), c, suppressed.len() as u64),
         ];
 
         let config = DuplicationConfig {
@@ -1879,12 +1749,7 @@ export function shared(input: string): string {
         let mut files = [(0, "a.ts"), (1, "b.ts"), (2, "c.ts")].map(|(id, name)| {
             let path = src_dir.join(name);
             std::fs::write(&path, block).expect("write clone");
-            DiscoveredFile {
-                id: FileId(id),
-                path,
-                size_bytes: block.len() as u64,
-                metadata: None,
-            }
+            DiscoveredFile::new(FileId(id), path, block.len() as u64)
         });
         let mut config = DuplicationConfig {
             min_tokens: 10,
@@ -1964,18 +1829,8 @@ export function renderReceipt(cart, lang) {
         std::fs::write(&b_path, b_src).expect("write b");
 
         let files = vec![
-            DiscoveredFile {
-                id: crate::discover::FileId(0),
-                path: a_path,
-                size_bytes: a_src.len() as u64,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: crate::discover::FileId(1),
-                path: b_path,
-                size_bytes: b_src.len() as u64,
-                metadata: None,
-            },
+            DiscoveredFile::new(crate::discover::FileId(0), a_path, a_src.len() as u64),
+            DiscoveredFile::new(crate::discover::FileId(1), b_path, b_src.len() as u64),
         ];
         let config = DuplicationConfig {
             mode: fallow_config::DetectionMode::Structural,

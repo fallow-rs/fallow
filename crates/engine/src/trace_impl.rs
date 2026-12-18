@@ -1230,24 +1230,9 @@ mod tests {
     fn build_test_graph_at(root: &Path) -> ModuleGraph {
         let src = |name: &str| root.join("src").join(name);
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: src("entry.ts"),
-                size_bytes: 100,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: src("utils.ts"),
-                size_bytes: 50,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(2),
-                path: src("unused.ts"),
-                size_bytes: 30,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), src("entry.ts"), 100),
+            DiscoveredFile::new(FileId(1), src("utils.ts"), 50),
+            DiscoveredFile::new(FileId(2), src("unused.ts"), 30),
         ];
 
         let entry_points = vec![EntryPoint {
@@ -1416,11 +1401,12 @@ mod tests {
         let files: Vec<_> = ["entry", "barrel", "star-source", "explicit-source"]
             .into_iter()
             .enumerate()
-            .map(|(index, name)| DiscoveredFile {
-                id: FileId(index as u32),
-                path: PathBuf::from(format!("/project/src/{name}.ts")),
-                size_bytes: 10,
-                metadata: None,
+            .map(|(index, name)| {
+                DiscoveredFile::new(
+                    FileId(index as u32),
+                    PathBuf::from(format!("/project/src/{name}.ts")),
+                    10,
+                )
             })
             .collect();
         let entry_points = vec![EntryPoint {
@@ -1502,12 +1488,7 @@ mod tests {
         let files: Vec<_> = paths
             .iter()
             .enumerate()
-            .map(|(index, path)| DiscoveredFile {
-                id: FileId(index as u32),
-                path: path.clone(),
-                size_bytes: 20,
-                metadata: None,
-            })
+            .map(|(index, path)| DiscoveredFile::new(FileId(index as u32), path.clone(), 20))
             .collect();
         let named_import =
             |source: &str, name: &str, local: &str, (start, end): (u32, u32), target| {
@@ -1630,11 +1611,12 @@ mod tests {
         let files: Vec<_> = names
             .into_iter()
             .enumerate()
-            .map(|(index, name)| DiscoveredFile {
-                id: FileId(index as u32),
-                path: PathBuf::from(format!("/project/src/{name}.ts")),
-                size_bytes: 10,
-                metadata: None,
+            .map(|(index, name)| {
+                DiscoveredFile::new(
+                    FileId(index as u32),
+                    PathBuf::from(format!("/project/src/{name}.ts")),
+                    10,
+                )
             })
             .collect();
         let re_export = |source: FileId, imported: &str, exported: &str| ResolvedReExport {
@@ -1695,18 +1677,8 @@ mod tests {
     #[test]
     fn trace_prefers_the_value_namespace_independent_of_usage() {
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: PathBuf::from("/project/src/entry.ts"),
-                size_bytes: 10,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: PathBuf::from("/project/src/source.ts"),
-                size_bytes: 10,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/entry.ts"), 10),
+            DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/source.ts"), 10),
         ];
         let export = |is_type_only| {
             ExportInfo::named("Foo".to_string(), is_type_only, oxc_span::Span::new(0, 3))
@@ -1761,18 +1733,8 @@ mod tests {
         semantic_facts: Vec<fallow_types::extract::SemanticFact>,
     ) -> ModuleGraph {
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: PathBuf::from("/project/src/entry.ts"),
-                size_bytes: 10,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: PathBuf::from("/project/src/source.ts"),
-                size_bytes: 10,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/entry.ts"), 10),
+            DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/source.ts"), 10),
         ];
         let classified = if classified_usage {
             vec!["Foo".to_string()]
@@ -1817,24 +1779,9 @@ mod tests {
     /// one effective binding carries a reference in both lanes.
     fn dual_lane_consumer_graph(source_exports: Vec<ExportInfo>) -> ModuleGraph {
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: PathBuf::from("/project/src/entry.ts"),
-                size_bytes: 10,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: PathBuf::from("/project/src/source.ts"),
-                size_bytes: 10,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(2),
-                path: PathBuf::from("/project/src/typed.ts"),
-                size_bytes: 10,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/entry.ts"), 10),
+            DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/source.ts"), 10),
+            DiscoveredFile::new(FileId(2), PathBuf::from("/project/src/typed.ts"), 10),
         ];
         let consumer = |file_id: FileId, path: PathBuf, is_type_only: bool| ResolvedModule {
             file_id,
@@ -2091,11 +2038,12 @@ mod tests {
         let files: Vec<_> = ["entry", "barrel", "types", "values"]
             .into_iter()
             .enumerate()
-            .map(|(index, name)| DiscoveredFile {
-                id: FileId(index as u32),
-                path: PathBuf::from(format!("/project/src/{name}.ts")),
-                size_bytes: 10,
-                metadata: None,
+            .map(|(index, name)| {
+                DiscoveredFile::new(
+                    FileId(index as u32),
+                    PathBuf::from(format!("/project/src/{name}.ts")),
+                    10,
+                )
             })
             .collect();
         let export = |is_type_only| {
@@ -2182,18 +2130,8 @@ mod tests {
 
     fn build_class_member_graph() -> ModuleGraph {
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: PathBuf::from("/project/src/entry.ts"),
-                size_bytes: 100,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: PathBuf::from("/project/src/controller.ts"),
-                size_bytes: 50,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/entry.ts"), 100),
+            DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/controller.ts"), 50),
         ];
         let entry_points = vec![EntryPoint {
             path: PathBuf::from("/project/src/entry.ts"),
@@ -2272,12 +2210,11 @@ mod tests {
         let second = source.rfind("save").unwrap() as u32;
         let run = source.find("run").unwrap() as u32;
         let member = |name: &str, start| class_method(name, start, start + 4);
-        let files = vec![DiscoveredFile {
-            id: FileId(0),
-            path: path.clone(),
-            size_bytes: source.len() as u64,
-            metadata: None,
-        }];
+        let files = vec![DiscoveredFile::new(
+            FileId(0),
+            path.clone(),
+            source.len() as u64,
+        )];
         let resolved_modules = vec![ResolvedModule {
             file_id: FileId(0),
             path,
@@ -2408,18 +2345,8 @@ mod tests {
     /// the entry, so its file is unreachable and every member is dead.
     fn build_unreachable_class_member_graph() -> ModuleGraph {
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: PathBuf::from("/project/src/entry.ts"),
-                size_bytes: 100,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: PathBuf::from("/project/src/controller.ts"),
-                size_bytes: 50,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/entry.ts"), 100),
+            DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/controller.ts"), 50),
         ];
         let entry_points = vec![EntryPoint {
             path: PathBuf::from("/project/src/entry.ts"),
@@ -2475,18 +2402,8 @@ mod tests {
         // reports the reachable class rather than a type-only shadow.
 
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: PathBuf::from("/project/src/entry.ts"),
-                size_bytes: 100,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: PathBuf::from("/project/src/controller.ts"),
-                size_bytes: 50,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/entry.ts"), 100),
+            DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/controller.ts"), 50),
         ];
         let entry_points = vec![EntryPoint {
             path: PathBuf::from("/project/src/entry.ts"),
@@ -2576,18 +2493,8 @@ mod tests {
         let nested = PathBuf::from("/project/packages/x/src/a.ts");
         let root_file = PathBuf::from("/project/src/a.ts");
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: nested.clone(),
-                size_bytes: 20,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: root_file.clone(),
-                size_bytes: 20,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), nested.clone(), 20),
+            DiscoveredFile::new(FileId(1), root_file.clone(), 20),
         ];
         let entry_points = vec![EntryPoint {
             path: root_file.clone(),
@@ -2614,11 +2521,12 @@ mod tests {
         let files: Vec<DiscoveredFile> = paths
             .iter()
             .enumerate()
-            .map(|(index, path)| DiscoveredFile {
-                id: FileId(u32::try_from(index).expect("small fixture")),
-                path: path.clone(),
-                size_bytes: 1,
-                metadata: None,
+            .map(|(index, path)| {
+                DiscoveredFile::new(
+                    FileId(u32::try_from(index).expect("small fixture")),
+                    path.clone(),
+                    1,
+                )
             })
             .collect();
         let resolved_modules: Vec<ResolvedModule> = files
@@ -3007,12 +2915,7 @@ mod tests {
     /// both sides to forward slashes before comparing.
     fn single_module_graph(path: &str) -> ModuleGraph {
         let path = PathBuf::from(path);
-        let files = vec![DiscoveredFile {
-            id: FileId(0),
-            path: path.clone(),
-            size_bytes: 10,
-            metadata: None,
-        }];
+        let files = vec![DiscoveredFile::new(FileId(0), path.clone(), 10)];
         let resolved_modules = vec![ResolvedModule {
             file_id: FileId(0),
             path,

@@ -1246,24 +1246,9 @@ mod tests {
         );
 
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: root.join("src/runtime.ts"),
-                size_bytes: 1,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: root.join("src/setup.ts"),
-                size_bytes: 1,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(2),
-                path: root.join("tests/app.test.ts"),
-                size_bytes: 1,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), root.join("src/runtime.ts"), 1),
+            DiscoveredFile::new(FileId(1), root.join("src/setup.ts"), 1),
+            DiscoveredFile::new(FileId(2), root.join("tests/app.test.ts"), 1),
         ];
 
         let mut plugin_result = crate::plugins::AggregatedPluginResult::default();
@@ -1377,18 +1362,8 @@ mod tests {
         );
 
         let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: root.join("app/pages/index.tsx"),
-                size_bytes: 1,
-                metadata: None,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: root.join("app/pages/-helper.ts"),
-                size_bytes: 1,
-                metadata: None,
-            },
+            DiscoveredFile::new(FileId(0), root.join("app/pages/index.tsx"), 1),
+            DiscoveredFile::new(FileId(1), root.join("app/pages/-helper.ts"), 1),
         ];
 
         let mut plugin_result = crate::plugins::AggregatedPluginResult::default();
@@ -1841,12 +1816,7 @@ mod tests {
             let index_path = src.join("index.ts");
             std::fs::write(&index_path, "export const a = 1;").unwrap();
 
-            let files = vec![DiscoveredFile {
-                id: FileId(0),
-                path: index_path.clone(),
-                size_bytes: 20,
-                metadata: None,
-            }];
+            let files = vec![DiscoveredFile::new(FileId(0), index_path.clone(), 20)];
 
             let entries = apply_default_fallback(&files, dir.path(), None);
             assert_eq!(entries.len(), 1);
@@ -1859,12 +1829,7 @@ mod tests {
             let dir = tempfile::tempdir().expect("create temp dir");
             let other_path = dir.path().join("src").join("utils.ts");
 
-            let files = vec![DiscoveredFile {
-                id: FileId(0),
-                path: other_path,
-                size_bytes: 10,
-                metadata: None,
-            }];
+            let files = vec![DiscoveredFile::new(FileId(0), other_path, 10)];
 
             let entries = apply_default_fallback(&files, dir.path(), None);
             assert!(
@@ -1885,18 +1850,8 @@ mod tests {
             let index_b = ws_b.join("index.ts");
 
             let files = vec![
-                DiscoveredFile {
-                    id: FileId(0),
-                    path: index_a.clone(),
-                    size_bytes: 10,
-                    metadata: None,
-                },
-                DiscoveredFile {
-                    id: FileId(1),
-                    path: index_b,
-                    size_bytes: 10,
-                    metadata: None,
-                },
+                DiscoveredFile::new(FileId(0), index_a.clone(), 10),
+                DiscoveredFile::new(FileId(1), index_b, 10),
             ];
 
             let ws_root = dir.path().join("packages").join("a");
@@ -1918,12 +1873,7 @@ mod tests {
     }
 
     fn discovered(root: &Path, rel: &str, id: u32) -> DiscoveredFile {
-        DiscoveredFile {
-            id: FileId(id),
-            path: root.join(rel),
-            size_bytes: 1,
-            metadata: None,
-        }
+        DiscoveredFile::new(FileId(id), root.join(rel), 1)
     }
 
     /// The root discovery of a project without workspace packages.

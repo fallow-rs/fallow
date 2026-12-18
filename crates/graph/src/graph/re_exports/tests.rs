@@ -33,24 +33,9 @@ fn plain_re_export(source: &str, name: &str, target: ResolveResult) -> ResolvedR
 #[test]
 fn graph_re_export_chain_propagates_references() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/entry.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/barrel.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/entry.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/barrel.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/source.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -121,24 +106,9 @@ fn graph_re_export_chain_propagates_references() {
 #[test]
 fn barrel_re_export_creates_export_symbol() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/entry.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/barrel.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/entry.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/barrel.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/source.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -211,30 +181,11 @@ fn barrel_re_export_creates_export_symbol() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "test fixture; linear setup/assert, length is not a maintainability concern"
-)]
 fn barrel_unused_re_export_has_no_references() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/entry.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/barrel.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/entry.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/barrel.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/source.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -339,24 +290,9 @@ fn barrel_unused_re_export_has_no_references() {
 )]
 fn type_only_re_export_creates_type_only_export_symbol() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/entry.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/barrel.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/entry.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/barrel.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/source.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -465,24 +401,9 @@ fn type_only_re_export_creates_type_only_export_symbol() {
 #[test]
 fn default_re_export_creates_default_export_symbol() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/entry.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/barrel.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/entry.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/barrel.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/source.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -568,30 +489,10 @@ fn default_re_export_creates_default_export_symbol() {
 )]
 fn multi_level_re_export_chain_propagation() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/entry.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/barrel1.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/barrel2.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(3),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/entry.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/barrel1.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/barrel2.ts"), 50),
+        DiscoveredFile::new(FileId(3), PathBuf::from("/project/source.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -703,18 +604,8 @@ fn multi_level_re_export_chain_propagation() {
 #[test]
 fn entry_point_star_re_export_propagates_to_source() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/src/index.js"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/src/utils.js"),
-            size_bytes: 200,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/index.js"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/utils.js"), 200),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -842,18 +733,8 @@ fn entry_point_type_star_credits_value_backed_type_binding() {
 #[test]
 fn entry_point_star_re_export_does_not_mark_default_as_used() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/src/index.js"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/src/utils.js"),
-            size_bytes: 200,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/index.js"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/utils.js"), 200),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -928,24 +809,9 @@ fn entry_point_star_re_export_does_not_mark_default_as_used() {
 #[test]
 fn entry_point_multi_level_named_re_export_chain() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/src/index.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/src/barrel.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/src/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/index.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/barrel.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/src/source.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -1031,30 +897,10 @@ fn entry_point_multi_level_named_re_export_chain() {
 )]
 fn star_re_export_through_multiple_barrel_layers() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/consumer.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/barrel_a.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/barrel_b.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(3),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/consumer.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/barrel_a.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/barrel_b.ts"), 50),
+        DiscoveredFile::new(FileId(3), PathBuf::from("/project/source.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -1161,30 +1007,10 @@ fn star_re_export_through_multiple_barrel_layers() {
 #[test]
 fn entry_point_star_re_export_through_multiple_barrel_layers() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/barrel_a.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/barrel_b.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/barrel_c.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(3),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/barrel_a.ts"), 50),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/barrel_b.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/barrel_c.ts"), 50),
+        DiscoveredFile::new(FileId(3), PathBuf::from("/project/source.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -1252,24 +1078,9 @@ fn entry_point_star_re_export_through_multiple_barrel_layers() {
 #[test]
 fn named_re_export_with_rename() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/consumer.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/barrel.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/consumer.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/barrel.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/source.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -1350,18 +1161,8 @@ fn named_re_export_with_rename() {
 #[test]
 fn entry_point_star_re_export_source_has_only_default() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/src/index.js"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/src/source.js"),
-            size_bytes: 200,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/index.js"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/source.js"), 200),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -1420,24 +1221,9 @@ fn entry_point_star_re_export_source_has_only_default() {
 #[test]
 fn star_re_export_cycle_terminates() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/a.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/b.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/consumer.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/a.ts"), 50),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/b.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/consumer.ts"), 100),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -1521,24 +1307,9 @@ fn star_re_export_cycle_terminates() {
 )]
 fn mixed_star_and_named_re_exports_from_same_source() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/consumer.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/barrel.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/consumer.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/barrel.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/source.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -1651,24 +1422,10 @@ fn mixed_star_and_named_re_exports_from_same_source() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "test fixture; linear setup/assert, length is not a maintainability concern"
-)]
 fn entry_point_named_re_export_no_in_graph_consumers_multiple_exports() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/src/index.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/src/lib.ts"),
-            size_bytes: 200,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/src/index.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/src/lib.ts"), 200),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -1789,18 +1546,8 @@ fn star_fan_out_graph(packages: u32) -> ModuleGraph {
     let barrel = |package: u32| FileId(2 + package * 2);
     let leaf = |package: u32| FileId(3 + package * 2);
     let mut files = vec![
-        DiscoveredFile {
-            id: entry,
-            path: PathBuf::from("/project/main.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: root,
-            path: PathBuf::from("/project/packages/index.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(entry, PathBuf::from("/project/main.ts"), 50),
+        DiscoveredFile::new(root, PathBuf::from("/project/packages/index.ts"), 50),
     ];
     let mut resolved_modules = vec![
         ResolvedModule {
@@ -1832,18 +1579,12 @@ fn star_fan_out_graph(packages: u32) -> ModuleGraph {
     for package in 0..packages {
         let barrel_path = PathBuf::from(format!("/project/packages/p{package}/index.ts"));
         let leaf_path = PathBuf::from(format!("/project/packages/p{package}/leaf.ts"));
-        files.push(DiscoveredFile {
-            id: barrel(package),
-            path: barrel_path.clone(),
-            size_bytes: 50,
-            metadata: None,
-        });
-        files.push(DiscoveredFile {
-            id: leaf(package),
-            path: leaf_path.clone(),
-            size_bytes: 50,
-            metadata: None,
-        });
+        files.push(DiscoveredFile::new(
+            barrel(package),
+            barrel_path.clone(),
+            50,
+        ));
+        files.push(DiscoveredFile::new(leaf(package), leaf_path.clone(), 50));
         resolved_modules.push(ResolvedModule {
             file_id: barrel(package),
             path: barrel_path,
@@ -1921,25 +1662,24 @@ fn star_re_export_many_consumers_no_quadratic_blowup() {
     let source_id = FileId(consumer_count as u32 + 1);
 
     let mut files: Vec<DiscoveredFile> = (0..consumer_count)
-        .map(|i| DiscoveredFile {
-            id: FileId(i as u32),
-            path: PathBuf::from(format!("/project/consumer{i}.ts")),
-            size_bytes: 50,
-            metadata: None,
+        .map(|i| {
+            DiscoveredFile::new(
+                FileId(i as u32),
+                PathBuf::from(format!("/project/consumer{i}.ts")),
+                50,
+            )
         })
         .collect();
-    files.push(DiscoveredFile {
-        id: barrel_id,
-        path: PathBuf::from("/project/barrel.ts"),
-        size_bytes: 50,
-        metadata: None,
-    });
-    files.push(DiscoveredFile {
-        id: source_id,
-        path: PathBuf::from("/project/source.ts"),
-        size_bytes: 50,
-        metadata: None,
-    });
+    files.push(DiscoveredFile::new(
+        barrel_id,
+        PathBuf::from("/project/barrel.ts"),
+        50,
+    ));
+    files.push(DiscoveredFile::new(
+        source_id,
+        PathBuf::from("/project/source.ts"),
+        50,
+    ));
 
     let entry_points = vec![EntryPoint {
         path: PathBuf::from("/project/consumer0.ts"),
@@ -2548,36 +2288,11 @@ fn graph_for_parallel_named_re_exports(reverse: bool) -> ModuleGraph {
 #[test]
 fn re_export_cycle_terminates_and_does_not_block_unrelated_propagation() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/a.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/b.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/c.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(3),
-            path: PathBuf::from("/project/outside.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(4),
-            path: PathBuf::from("/project/consumer.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/a.ts"), 50),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/b.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/c.ts"), 50),
+        DiscoveredFile::new(FileId(3), PathBuf::from("/project/outside.ts"), 50),
+        DiscoveredFile::new(FileId(4), PathBuf::from("/project/consumer.ts"), 100),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -2729,24 +2444,9 @@ fn re_export_cycle_terminates_and_does_not_block_unrelated_propagation() {
 #[test]
 fn type_only_star_chain_synthesizes_type_only_stub() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/barrel.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/leaf.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/barrel.ts"), 50),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/source.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/leaf.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -2830,36 +2530,12 @@ fn type_only_star_chain_synthesizes_type_only_stub() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "test fixture; linear setup/assert, length is not a maintainability concern"
-)]
 fn type_only_star_chain_named_consumer_synthesizes_type_only_stub() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/consumer.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/barrel.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(3),
-            path: PathBuf::from("/project/leaf.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/consumer.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/barrel.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/source.ts"), 50),
+        DiscoveredFile::new(FileId(3), PathBuf::from("/project/leaf.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -2956,42 +2632,12 @@ fn type_only_star_chain_named_consumer_synthesizes_type_only_stub() {
 )]
 fn value_star_path_does_not_invent_a_value_binding_for_a_type_export() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/consumer_type.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/consumer_val.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/barrel_type.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(3),
-            path: PathBuf::from("/project/barrel_val.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(4),
-            path: PathBuf::from("/project/source.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(5),
-            path: PathBuf::from("/project/leaf.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/consumer_type.ts"), 100),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/consumer_val.ts"), 100),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/barrel_type.ts"), 50),
+        DiscoveredFile::new(FileId(3), PathBuf::from("/project/barrel_val.ts"), 50),
+        DiscoveredFile::new(FileId(4), PathBuf::from("/project/source.ts"), 50),
+        DiscoveredFile::new(FileId(5), PathBuf::from("/project/leaf.ts"), 50),
     ];
 
     let entry_points = vec![
@@ -3126,36 +2772,12 @@ fn value_star_path_does_not_invent_a_value_binding_for_a_type_export() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "test fixture; linear setup/assert, length is not a maintainability concern"
-)]
 fn re_export_cycle_payload_lists_member_paths() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/cycle_a.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/cycle_b.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(2),
-            path: PathBuf::from("/project/cycle_c.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(3),
-            path: PathBuf::from("/project/consumer.ts"),
-            size_bytes: 100,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/cycle_a.ts"), 50),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/cycle_b.ts"), 50),
+        DiscoveredFile::new(FileId(2), PathBuf::from("/project/cycle_c.ts"), 50),
+        DiscoveredFile::new(FileId(3), PathBuf::from("/project/consumer.ts"), 100),
     ];
 
     let entry_points = vec![EntryPoint {
@@ -3258,12 +2880,11 @@ fn re_export_cycle_payload_lists_member_paths() {
 
 #[test]
 fn self_re_export_payload_names_file() {
-    let files = vec![DiscoveredFile {
-        id: FileId(0),
-        path: PathBuf::from("/project/self_barrel.ts"),
-        size_bytes: 50,
-        metadata: None,
-    }];
+    let files = vec![DiscoveredFile::new(
+        FileId(0),
+        PathBuf::from("/project/self_barrel.ts"),
+        50,
+    )];
 
     let entry_points = vec![EntryPoint {
         path: PathBuf::from("/project/self_barrel.ts"),
@@ -3853,12 +3474,7 @@ fn graph_for_merged_star_chain_import(
 }
 
 fn discovered_file(id: u32, path: &str) -> DiscoveredFile {
-    DiscoveredFile {
-        id: FileId(id),
-        path: PathBuf::from(path),
-        size_bytes: 100,
-        metadata: None,
-    }
+    DiscoveredFile::new(FileId(id), PathBuf::from(path), 100)
 }
 
 fn named_import(imported_name: &str, local_name: &str, is_type_only: bool) -> ResolvedImport {
@@ -4104,12 +3720,11 @@ fn tarjan_scc_acyclic_chain_has_no_components() {
 /// so it cannot loop chain propagation. See issue #4722.
 #[test]
 fn self_namespace_re_export_is_not_a_cycle() {
-    let files = vec![DiscoveredFile {
-        id: FileId(0),
-        path: PathBuf::from("/project/process_signal.ts"),
-        size_bytes: 50,
-        metadata: None,
-    }];
+    let files = vec![DiscoveredFile::new(
+        FileId(0),
+        PathBuf::from("/project/process_signal.ts"),
+        50,
+    )];
 
     let entry_points = vec![EntryPoint {
         path: PathBuf::from("/project/process_signal.ts"),
@@ -4150,18 +3765,8 @@ fn self_namespace_re_export_is_not_a_cycle() {
 #[test]
 fn namespace_re_export_does_not_close_a_cycle() {
     let files = vec![
-        DiscoveredFile {
-            id: FileId(0),
-            path: PathBuf::from("/project/a.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
-        DiscoveredFile {
-            id: FileId(1),
-            path: PathBuf::from("/project/b.ts"),
-            size_bytes: 50,
-            metadata: None,
-        },
+        DiscoveredFile::new(FileId(0), PathBuf::from("/project/a.ts"), 50),
+        DiscoveredFile::new(FileId(1), PathBuf::from("/project/b.ts"), 50),
     ];
 
     let entry_points = vec![EntryPoint {

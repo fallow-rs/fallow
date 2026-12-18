@@ -801,3 +801,87 @@ fn warm_cache_verifies_content_on_unsettled_same_second_edit() {
         vec![("lib.ts".to_string(), "charl".to_string())]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn warm_cache_settled_discovery_metadata_hits_unchanged_and_misses_on_edit() {
+    use fallow_core::cache::{CacheStore, module_to_cached};
+    use fallow_types::source_fingerprint::SourceFingerprint;
+
+    let (_temp, root, _cache) = setup_invalidation_project();
+    let config = create_config(root.clone());
+    let discovered = fallow_core::discover::discover_files(&config);
+    let lib_path = root.join("src/lib.ts");
+    let lib_before = discovered
+        .iter()
+        .find(|f| f.path == lib_path)
+        .expect("lib.ts discovered");
+    let before_fp = lib_before
+        .trusted_discovery_fingerprint()
+        .expect("regular world-readable file carries trusted discovery metadata");
+
+    // Seed a settled cache store with real non-zero (mtime, ctime, size) fingerprints.
+    let cold = fallow_core::extract::parse_all_files(&discovered, None, false);
+    let mut store = CacheStore::new(&root);
+    let needs = fallow_types::flag_set!(fallow_extract::ParseNeeds {
+        CALL_FACTS: true,
+        FLAGS: true,
+        COMPONENT_CONTRACTS: true,
+        SECURITY: true,
+    });
+    for module in &cold.modules {
+        let file = &discovered[module.file_id.0 as usize];
+        let fp = file.trusted_discovery_fingerprint().unwrap_or_else(|| {
+            SourceFingerprint::from_metadata(&std::fs::metadata(&file.path).expect("stat"))
+        });
+        store.insert(&file.path, module_to_cached(module, fp, needs));
+    }
+
+    // Unchanged warm parse hits via discovery metadata without reading files.
+    let warm_unchanged = fallow_core::extract::parse_all_files(&discovered, Some(&store), false);
+    assert_eq!(warm_unchanged.cache_hits, discovered.len());
+    assert_eq!(warm_unchanged.cache_misses, 0);
+    assert_eq!(warm_unchanged.files_read, 0);
+    assert!(fallow_extract::is_metadata_hit(
+        &warm_unchanged.metadata_hits,
+        lib_before.id
+    ));
+
+    // Same-size edit on disk followed by a real discovery walk whose lstat sees
+    // the moved timestamp.
+    let after = "export const used = 1;\nexport const bravo = 2;\n";
+    let meta_before = std::fs::metadata(&lib_path).expect("meta before");
+    let accessed = meta_before
+        .accessed()
+        .unwrap_or_else(|_| meta_before.modified().expect("mtime"));
+    let modified = meta_before.modified().expect("mtime");
+    std::fs::write(&lib_path, after).expect("write same-size edit");
+    restore_mtime_once_ctime_moves(&lib_path, accessed, modified, before_fp.ctime_ns);
+
+    let rediscovered = fallow_core::discover::discover_files(&config);
+    let warm_after_edit = fallow_core::extract::parse_all_files(&rediscovered, Some(&store), false);
+    assert_eq!(warm_after_edit.cache_misses, 1);
+    assert_eq!(warm_after_edit.files_read, 1);
+    let lib_after = rediscovered
+        .iter()
+        .find(|f| f.path == lib_path)
+        .expect("lib.ts rediscovered");
+    let lib_module = warm_after_edit
+        .modules
+        .iter()
+        .find(|m| m.file_id == lib_after.id)
+        .expect("lib.ts module");
+    let export_names: Vec<String> = lib_module
+        .exports
+        .iter()
+        .map(|e| e.name.to_string())
+        .collect();
+    assert!(
+        export_names.contains(&"bravo".to_string()),
+        "{export_names:?}"
+    );
+    assert!(
+        !export_names.contains(&"alpha".to_string()),
+        "{export_names:?}"
+    );
+}
