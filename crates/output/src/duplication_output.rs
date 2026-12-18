@@ -798,15 +798,63 @@ fn build_clone_family_finding<M: CloneMetadata>(
     }
 }
 
-/// Build a single [`CloneFamilyFinding`] directly from borrowed report slices
-/// without materializing `Vec<CloneGroupFinding<M>>` in memory.
-pub(crate) fn build_clone_family_finding_for_stream<M: CloneMetadata>(
-    family: &CloneFamily,
-    raw_groups: &[CloneGroup],
-    ordered_fingerprints: &[String],
+/// Borrowed wire-shape serializer for a [`CloneGroup`] finding used on the
+/// streaming combined JSON path to avoid cloning `CloneGroup` and recomputing
+/// `dominant_identifier`.
+#[derive(Serialize)]
+pub(crate) struct BorrowedCloneGroupFinding<'a> {
+    #[serde(flatten)]
+    pub(crate) group: &'a CloneGroup,
+    pub(crate) fingerprint: std::borrow::Cow<'a, str>,
+    pub(crate) spread: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) suggested_name: Option<std::borrow::Cow<'a, str>>,
+    pub(crate) actions: Vec<CloneGroupAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) effective_severity: Option<fallow_types::output_dead_code::EffectiveSeverity>,
+}
+
+impl<'a> BorrowedCloneGroupFinding<'a> {
+    pub(crate) fn new(
+        group: &'a CloneGroup,
+        fingerprint: std::borrow::Cow<'a, str>,
+        suggested_name: Option<std::borrow::Cow<'a, str>>,
+    ) -> Self {
+        Self {
+            spread: group.spread(),
+            actions: clone_group_actions(group.line_count, group.instances.len()),
+            effective_severity: group.effective_severity,
+            group,
+            fingerprint,
+            suggested_name,
+        }
+    }
+}
+
+/// Borrowed wire-shape serializer for a [`CloneFamily`] finding used on the
+/// streaming combined JSON path.
+#[derive(Serialize)]
+pub(crate) struct BorrowedCloneFamilyFinding<'a> {
+    #[serde(serialize_with = "serde_path::serialize_vec")]
+    pub(crate) files: &'a [PathBuf],
+    pub(crate) groups: Vec<BorrowedCloneGroupFinding<'a>>,
+    pub(crate) total_duplicated_lines: usize,
+    pub(crate) total_duplicated_tokens: usize,
+    pub(crate) suggestions: &'a [RefactoringSuggestion],
+    pub(crate) actions: Vec<CloneFamilyAction>,
+}
+
+/// Build a single [`BorrowedCloneFamilyFinding`] directly from borrowed report
+/// slices without cloning `CloneGroup`, `files`, or `suggestions` or
+/// recomputing `dominant_identifier`.
+pub(crate) fn build_clone_family_finding_for_stream<'a, M: CloneMetadata>(
+    family: &'a CloneFamily,
+    raw_groups: &'a [CloneGroup],
+    ordered_fingerprints: &'a [String],
+    suggested_names: &'a [Option<String>],
     group_index: &FxHashMap<CloneGroupIndexKey<'_>, Vec<usize>>,
     fingerprints: &M::Fingerprints,
-) -> CloneFamilyFinding<M> {
+) -> BorrowedCloneFamilyFinding<'a> {
     let actions = build_clone_family_actions(
         &family.groups,
         family.total_duplicated_lines,
@@ -821,22 +869,29 @@ pub(crate) fn build_clone_family_finding_for_stream<M: CloneMetadata>(
                     .iter()
                     .find(|&&idx| clone_groups_equal(&raw_groups[idx], group))
             {
-                return build_clone_group_finding(
+                return BorrowedCloneGroupFinding::new(
                     &raw_groups[idx],
-                    ordered_fingerprints[idx].clone(),
-                    true,
+                    std::borrow::Cow::Borrowed(ordered_fingerprints[idx].as_str()),
+                    suggested_names[idx]
+                        .as_deref()
+                        .map(std::borrow::Cow::Borrowed),
                 );
             }
             let fingerprint = M::fingerprint_for_group(fingerprints, group);
-            build_clone_group_finding(group, fingerprint, true)
+            let suggested_name = M::dominant_identifier(group).map(std::borrow::Cow::Owned);
+            BorrowedCloneGroupFinding::new(
+                group,
+                std::borrow::Cow::Owned(fingerprint),
+                suggested_name,
+            )
         })
         .collect();
-    CloneFamilyFinding {
-        files: family.files.clone(),
+    BorrowedCloneFamilyFinding {
+        files: &family.files,
         groups,
         total_duplicated_lines: family.total_duplicated_lines,
         total_duplicated_tokens: family.total_duplicated_tokens,
-        suggestions: family.suggestions.clone(),
+        suggestions: &family.suggestions,
         actions,
     }
 }

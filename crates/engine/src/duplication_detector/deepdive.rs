@@ -450,39 +450,55 @@ pub fn dominant_identifier(group: &CloneGroup) -> Option<String> {
         *counts.entry(word).or_insert(0) += 1;
     }
 
-    let mut candidates: Vec<_> = counts
-        .into_iter()
-        .map(|(word, count)| IdentifierCandidate {
+    let mut best: Option<IdentifierCandidate<'_>> = None;
+    let mut runner_up: Option<IdentifierCandidate<'_>> = None;
+    for (word, count) in counts {
+        let candidate = IdentifierCandidate {
             word,
             count,
             score: identifier_score(word, count),
-        })
-        .collect();
-    candidates.sort_by(|a, b| {
-        b.score
-            .cmp(&a.score)
-            .then_with(|| b.count.cmp(&a.count))
-            .then_with(|| a.word.cmp(b.word))
-    });
+        };
+        if best
+            .as_ref()
+            .is_none_or(|cur| candidate_ranks_ahead(&candidate, cur))
+        {
+            runner_up = best.replace(candidate);
+        } else if runner_up
+            .as_ref()
+            .is_none_or(|cur| candidate_ranks_ahead(&candidate, cur))
+        {
+            runner_up = Some(candidate);
+        }
+    }
 
-    let best = candidates.first()?;
+    let best = best?;
     if best.count < 2 {
         return None;
     }
 
-    let runner_up = candidates.get(1);
-    if runner_up.is_some_and(|next| best.score.saturating_sub(next.score) < 2) {
+    if runner_up
+        .as_ref()
+        .is_some_and(|next| best.score.saturating_sub(next.score) < 2)
+    {
         return None;
     }
 
     if is_plain_single_token(best.word) {
-        let next_count = runner_up.map_or(0, |candidate| candidate.count);
+        let next_count = runner_up.as_ref().map_or(0, |candidate| candidate.count);
         if best.count < 3 || best.count < next_count + 2 {
             return None;
         }
     }
 
     Some(best.word.to_string())
+}
+
+fn candidate_ranks_ahead(a: &IdentifierCandidate<'_>, b: &IdentifierCandidate<'_>) -> bool {
+    b.score
+        .cmp(&a.score)
+        .then_with(|| b.count.cmp(&a.count))
+        .then_with(|| a.word.cmp(b.word))
+        .is_lt()
 }
 
 #[derive(Debug)]
