@@ -394,6 +394,25 @@ fn a_given_package_baselines_wins_over_the_environment() {
 }
 
 #[test]
+fn a_run_sees_a_checkout_created_after_a_failed_run() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let checkout = dunce::canonicalize(dir.path()).expect("canonical root");
+    let root = checkout.join("app");
+    std::fs::create_dir(&root).expect("app dir");
+    std::fs::write(root.join("package.json"), r#"{"name":"app"}"#).expect("package.json");
+    std::fs::write(checkout.join("CODEOWNERS"), "* @team\n").expect("CODEOWNERS");
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"codeowners":"../CODEOWNERS"}"#,
+    )
+    .expect("config");
+
+    resolve_run(&combined(&root)).expect_err("the path leaves the project");
+    std::fs::create_dir(checkout.join(".git")).expect("git marker");
+    resolve_run(&combined(&root)).expect("the path is inside the checkout");
+}
+
+#[test]
 fn a_selection_error_does_not_fall_back() {
     let (_dir, root) = project(None);
     let mut inputs = combined(&root);

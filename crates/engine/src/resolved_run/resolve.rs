@@ -423,6 +423,10 @@ fn resolve_with(
     rule_pack_root: Option<&Path>,
     load: impl FnOnce(&Context<'_>, Option<&Given<PathBuf>>) -> Result<Loaded, ResolveError>,
 ) -> Result<ResolvedRun, ResolveError> {
+    // The config load reads manifests and checks paths against the scope base
+    // of the project. In a long-lived process these must not come from the
+    // run before.
+    let _read_scopes = crate::core_backend::begin_analysis_read_scopes();
     let surface = inputs.surface();
     let env = inputs
         .env()

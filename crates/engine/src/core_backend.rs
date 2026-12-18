@@ -68,15 +68,22 @@ pub struct AnalysisReadScopes {
 ///
 /// Inside a CLI snapshot pass this joins the active scopes. Outside a
 /// snapshot pass it opens a fresh epoch so overlapping runs see fresh
-/// listings and fresh symlink targets.
+/// listings and fresh symlink targets. It also clears the project scope
+/// bases, and with them each path that a thread resolved for an earlier run.
+///
+/// A scope base comes from canonical directories, and a listing comes from a
+/// scope base. So the caches start in that order, and no new entry holds a
+/// result of an earlier run.
 pub fn begin_analysis_read_scopes() -> AnalysisReadScopes {
+    let canonical_dirs = fallow_config::begin_analysis_canonical_dirs();
     let listings = if fallow_config::is_snapshot_manifest_read_pass_active() {
         ListingScope::enter()
     } else {
+        fallow_config::clear_project_scope_bases();
         ListingScope::open()
     };
     AnalysisReadScopes {
-        _canonical_dirs: fallow_config::begin_analysis_canonical_dirs(),
+        _canonical_dirs: canonical_dirs,
         _listings: listings,
         _manifests: fallow_config::begin_manifest_read_pass(),
     }

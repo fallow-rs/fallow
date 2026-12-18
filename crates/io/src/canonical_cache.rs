@@ -419,7 +419,7 @@ mod tests {
         }
         // Other systems resolve each path in full and keep no entry.
         assert_eq!(cache.is_empty(), !cfg!(target_os = "linux"));
-        cache.start_epoch();
+        cache.clear();
         assert!(cache.is_empty());
     }
 
