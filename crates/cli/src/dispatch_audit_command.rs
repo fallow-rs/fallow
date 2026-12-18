@@ -51,7 +51,7 @@ pub(super) fn dispatch_audit_command(
     // graph-snapshot pin are brief-path data).
     let brief = brief || walkthrough_guide || walkthrough || walkthrough_file.is_some();
 
-    let critical_entries = match critical_entry_selectors(&critical_entry, brief, dispatch.output) {
+    let critical_entries = match critical_entry_selectors(&critical_entry, dispatch.output) {
         Ok(selectors) => selectors,
         Err(code) => return code,
     };
@@ -110,21 +110,13 @@ pub(super) fn dispatch_audit_command(
 ///
 /// # Errors
 ///
-/// Gives exit code 2 for a selector outside the review brief, and for an
-/// empty selector.
+/// Gives exit code 2 for an empty selector.
 fn critical_entry_selectors(
     raw: &[String],
-    brief: bool,
     output: fallow_config::OutputFormat,
 ) -> Result<Vec<String>, ExitCode> {
     if raw.is_empty() {
         return Ok(Vec::new());
-    }
-    if !brief {
-        return Err(crate::error::emit_input_error(
-            "--critical-entry needs the review brief: add --brief",
-            output,
-        ));
     }
     let mut selectors = Vec::with_capacity(raw.len());
     for selector in raw {

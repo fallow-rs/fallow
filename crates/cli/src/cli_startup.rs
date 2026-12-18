@@ -436,6 +436,12 @@ fn filter_replacement(command: &str, words: &mut Vec<&str>) -> Result<(), String
     Ok(())
 }
 
+/// The new command can already contain an option that the old one has.
+fn keeps_argument(view: &crate::migrate::v4::paths::Row, arg: &str) -> bool {
+    let repeated = arg.starts_with("--") && view.new.split(' ').any(|word| word == arg);
+    !repeated && crate::migrate::v4::paths::keep_argument(view, arg)
+}
+
 /// The optional root path would otherwise accept an old command as a file.
 fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Option<String> {
     use crate::migrate::v4::paths::{self, Kind};
@@ -487,7 +493,7 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
                 .take_while(|word| !help || !word.starts_with('-')),
         );
         for (index, arg) in tail.iter().enumerate() {
-            if index >= options.len() || paths::keep_argument(view, arg) {
+            if index >= options.len() || keeps_argument(view, arg) {
                 words.push(if Some(index) == child_index {
                     row.child(arg).unwrap_or(arg)
                 } else {
@@ -1283,6 +1289,10 @@ fn flag_scope_error(cli: &Cli, root: &Path) -> Option<String> {
     }
     sarif_file_without_sarif_error(cli)
         .or_else(|| json_file_without_report_error(cli))
+        .or_else(|| match cli.command.as_ref() {
+            Some(Command::Audit(args)) => args.brief_option_error(),
+            _ => None,
+        })
         .map(str::to_owned)
         .or_else(|| regression_flag_without_baseline_error(cli))
         .or_else(|| analysis_flag_without_analysis_error(cli))
@@ -1766,6 +1776,7 @@ mod tests {
                 "project info --affected-tests --base HEAD --workspace app",
             ),
             ("dupes --type-aware-require complete", "duplication"),
+            ("review --brief --base HEAD", "audit --brief --base HEAD"),
             ("workspaces --no-findings-gate", "project workspaces"),
             (
                 "config --resolved --for dead-code --type-aware --production",

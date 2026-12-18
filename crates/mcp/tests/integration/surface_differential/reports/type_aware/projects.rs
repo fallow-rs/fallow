@@ -152,7 +152,7 @@ fn explicit_type_aware_inputs_need_a_reader_in_the_selected_passes() {
 }
 
 #[test]
-fn brief_keeps_its_semantic_pass_even_with_a_duplication_selector() {
+fn brief_keeps_its_semantic_pass_and_gate() {
     let run = project(&json!({"enabled":true}));
     let report = cli(
         &run.root,
@@ -161,8 +161,6 @@ fn brief_keeps_its_semantic_pass_even_with_a_duplication_selector() {
             "--brief",
             "--base",
             &run.base,
-            "--only-analyses",
-            "duplication",
             "--type-aware-require",
             "complete",
         ],

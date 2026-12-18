@@ -1443,7 +1443,7 @@ bare run (`load_run_plan` in `crates/cli/src/cli_production.rs`) and the API
 runtime load the config only when it does.
 
 `AnalysisSelection::off_by` tells which key turned an analysis off. The
-`--duplication-baseline` flag uses it:
+`--duplication-baseline` flag of `fallow audit` uses it:
 
 - When `duplication.enabled` alone turned duplication off, the flag gives a
   note and the exit code does not change.
@@ -1808,9 +1808,9 @@ rejects the global `--duplication-*` options, a bare run without the health
 analysis rejects `--churn-file`, and a bare run without the dead-code and the
 health analysis rejects `--type-aware-project`. With `duplication.enabled:
 false` in the config, a global `--duplication-*` option gives an inert-flag notice
-and keeps the exit code, as `--duplication-baseline` does. The options of the
-bare run that are not global (`--only-analyses`, `--score`, `--duplication-baseline` and the
-others) are not in the table. `doctor` and `similar-code` reject them through
+and keeps the exit code, as `--duplication-baseline` does on `fallow audit`.
+The options of the bare run that are not global (`--only-analyses`,
+`--skip-analyses` and the others) are not in the table. `doctor` and `similar-code` reject them through
 `first_bare_run_option`.
 
 Tests guard the table. A unit test walks `Cli::command()` and fails for a

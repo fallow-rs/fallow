@@ -90,6 +90,13 @@ impl Plan {
         self.edits.iter().any(|e| e.path == path)
     }
 
+    /// Whether an edit adds `text` to a file that did not contain it.
+    pub(super) fn introduces(&self, text: &str) -> bool {
+        self.edits
+            .iter()
+            .any(|edit| edit.after.contains(text) && !edit.before.contains(text))
+    }
+
     pub(in crate::migrate) fn add(&mut self, edit: Edit) -> Result<(), String> {
         if let Some(existing) = self.edits.iter().find(|e| e.path == edit.path) {
             // Several analyses can use one baseline file.

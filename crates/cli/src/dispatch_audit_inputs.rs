@@ -284,29 +284,6 @@ pub(super) fn audit_css_deep_enabled(
         }
 }
 
-/// Name the flags that the review brief ignores, and `--mutation-report`,
-/// which only the review brief reads.
-pub(super) fn note_brief_flags(args: &AuditDispatchArgs) {
-    let brief = audit_renders_brief(args);
-    if brief && (!args.only.is_empty() || !args.skip.is_empty()) {
-        eprintln!(
-            "Note: --only-analyses and --skip-analyses have no effect on the review brief, which keeps every \
-             sub-analysis."
-        );
-    }
-    if brief && args.fail_on_weakening.is_some() {
-        eprintln!(
-            "Note: --fail-on-weakening has no effect on the review brief, which never fails a run."
-        );
-    }
-    if !brief && args.mutation_report.is_some() {
-        eprintln!(
-            "Note: --mutation-report has no effect without --brief: only the review brief \
-             reads it."
-        );
-    }
-}
-
 /// Name the health-only flags that a skipped health sub-analysis leaves without
 /// effect, so a CI job that skips health does not lose a gate in silence.
 pub(super) fn note_inert_health_flags(
