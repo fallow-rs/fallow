@@ -1,8 +1,10 @@
 //! Binary name → npm package name resolution.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use dashmap::DashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use super::bin_paths::{NodeModulesBinPath, NodeModulesPath};
 
@@ -182,6 +184,67 @@ impl<'de> serde::Deserialize<'de> for PackageJsonBin {
     }
 }
 
+type BinFields = DashMap<PathBuf, Option<PackageBinField>, FxBuildHasher>;
+
+/// Retain the current scan across a second snapshot without control over thread scheduling.
+pub struct BinScanGuard {
+    _fields: Option<Arc<BinFields>>,
+}
+
+impl Default for BinScanGuard {
+    fn default() -> Self {
+        Self {
+            _fields: shared_bin_fields(),
+        }
+    }
+}
+
+/// Concurrent workspace scans read the same hoisted packages. Only scans in
+/// the same immutable CLI snapshot can share results. The last scan drops
+/// the fields, even if the process stays alive.
+fn shared_bin_fields() -> Option<Arc<BinFields>> {
+    static SCANS: Mutex<(u64, Weak<BinFields>)> = Mutex::new((0, Weak::new()));
+
+    if !fallow_config::is_snapshot_manifest_read_pass_active() {
+        return None;
+    }
+    let epoch = crate::discover::project_read::active_listing_epoch()?;
+    let mut scans = SCANS.lock().ok()?;
+    if scans.0 == epoch
+        && let Some(fields) = scans.1.upgrade()
+    {
+        return Some(fields);
+    }
+    let fields = Arc::new(BinFields::with_hasher(FxBuildHasher));
+    *scans = (epoch, Arc::downgrade(&fields));
+    drop(scans);
+    Some(fields)
+}
+
+fn package_bin_field(path: PathBuf, fields: Option<&BinFields>) -> Option<PackageBinField> {
+    let fields = fields.filter(|_| path.is_absolute());
+    if let Some(fields) = fields
+        && let Some(hit) = fields.get(&path)
+    {
+        return hit.clone();
+    }
+
+    let content = fallow_io::read_guard::read_to_string_bounded(
+        &path,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
+    let bin = if content.contains("\"bin\"") {
+        serde_json::from_str::<PackageJsonBin>(&content).ok()?.bin
+    } else {
+        None
+    };
+    if let Some(fields) = fields {
+        fields.insert(path, bin.clone());
+    }
+    bin
+}
+
 /// Build a reverse map from binary names to package names by reading each
 /// dependency's `package.json` from `node_modules/` and extracting `bin`.
 ///
@@ -195,6 +258,7 @@ pub fn build_bin_to_package_map(
     node_modules_roots: &[&Path],
     dep_names: &[String],
 ) -> FxHashMap<String, String> {
+    let fields = shared_bin_fields();
     let existing_nm_dirs: Vec<(PathBuf, Option<FxHashSet<std::ffi::OsString>>)> =
         node_modules_roots
             .iter()
@@ -234,17 +298,10 @@ pub fn build_bin_to_package_map(
                 {
                     return None;
                 }
-                let pkg_path = nm_dir.join(dep_name).join("package.json");
-                let content = fallow_io::read_guard::read_to_string_bounded(
-                    &pkg_path,
-                    fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+                package_bin_field(
+                    nm_dir.join(dep_name).join("package.json"),
+                    fields.as_deref(),
                 )
-                .ok()?;
-                if !content.contains("\"bin\"") {
-                    return None;
-                }
-                let pkg = serde_json::from_str::<PackageJsonBin>(&content).ok()?;
-                pkg.bin
             })
         });
         let Some(bin) = bin.as_ref() else {
@@ -1171,6 +1228,26 @@ mod tests {
             map.get("my-tool").map(String::as_str),
             Some("installed-tool")
         );
+    }
+
+    #[test]
+    fn bin_fields_distinguish_absent_and_null_within_one_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package.json");
+        let fields = BinFields::with_hasher(FxBuildHasher);
+        assert!(package_bin_field(path.clone(), Some(&fields)).is_none());
+        assert!(fields.is_empty(), "a read error must allow a retry");
+
+        std::fs::write(&path, "{}").unwrap();
+        assert!(package_bin_field(path.clone(), Some(&fields)).is_none());
+        std::fs::write(&path, r#"{"bin":null}"#).unwrap();
+        assert!(package_bin_field(path.clone(), Some(&fields)).is_none());
+
+        let fresh = BinFields::with_hasher(FxBuildHasher);
+        assert!(matches!(
+            package_bin_field(path, Some(&fresh)),
+            Some(PackageBinField::Other)
+        ));
     }
 
     #[test]
