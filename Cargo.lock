@@ -1463,6 +1463,8 @@ dependencies = [
 name = "fallow-io"
 version = "3.59.0"
 dependencies = [
+ "dashmap",
+ "dunce",
  "rustc-hash",
  "rustix",
  "tempfile",

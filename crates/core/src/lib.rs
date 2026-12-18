@@ -186,6 +186,7 @@ pub struct DeadCodeBackendPrelude<'a> {
     plugin_result: plugins::AggregatedPluginResult,
     plugins_ms: f64,
     scripts_ms: f64,
+    _canonical_dir_pass: fallow_io::canonical_cache::CanonicalDirPass,
 }
 
 impl DeadCodeBackendPrelude<'_> {
@@ -505,6 +506,7 @@ fn build_analysis_graph_timed(
     });
     let bins = &input.plugin_result.dependency_binaries;
     credit_runtime_binary_uses(&mut graph, modules, bins, input.workspaces, &excluded);
+    graph.set_no_discovered_symlinks(!input.discovered_symlinks.has_symlinks());
     TimedGraph {
         graph,
         elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,

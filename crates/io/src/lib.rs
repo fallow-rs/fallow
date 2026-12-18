@@ -15,6 +15,8 @@
 pub mod atomic_file;
 /// The base snapshots of `fallow audit` and the lookups above a project.
 pub mod audit_snapshot;
+/// Run-scoped directory cache for path canonicalization.
+pub mod canonical_cache;
 mod link_walk;
 /// Refuse cache writes through a symlink that leaves the project.
 pub mod path_guard;

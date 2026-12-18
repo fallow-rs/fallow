@@ -2072,7 +2072,8 @@ fn add_source_package_manifests(
 ) {
     let loaded: FxHashSet<PathBuf> = manifests.iter().map(|owner| owner.root.clone()).collect();
     let mut visited = FxHashSet::default();
-    let canonical_root = dunce::canonicalize(&config.root).unwrap_or_else(|_| config.root.clone());
+    let canonical_root = fallow_io::canonical_cache::canonicalize_dir(&config.root)
+        .unwrap_or_else(|_| config.root.clone());
 
     for module in graph.modules() {
         let source = normalize_lexically(&module.path);
@@ -2102,7 +2103,9 @@ fn add_source_package_manifests(
             if !metadata.is_file() {
                 continue;
             }
-            let Ok(canonical) = dunce::canonicalize(&path) else {
+            let Ok(canonical) =
+                fallow_io::canonical_cache::canonicalize_with_meta(&path, &metadata)
+            else {
                 continue;
             };
             if !canonical.starts_with(&canonical_root) {

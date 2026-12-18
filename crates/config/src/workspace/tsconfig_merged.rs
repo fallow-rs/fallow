@@ -547,8 +547,8 @@ impl ExtendsWalk<'_> {
             }
             return issue(TsconfigExtendsFinding::Limit);
         }
-        let identity =
-            dunce::canonicalize(config_path).unwrap_or_else(|_| config_path.to_path_buf());
+        let identity = fallow_io::canonical_cache::canonicalize(config_path)
+            .unwrap_or_else(|_| config_path.to_path_buf());
         if !self.in_progress.insert(identity.clone()) {
             return issue(TsconfigExtendsFinding::Cycle);
         }
@@ -709,7 +709,7 @@ impl ExtendsWalk<'_> {
         }
         let target = resolve_extends_path(config_path, specifier).and_then(|path| {
             if self.real_package_paths && !is_local_extends(specifier) {
-                dunce::canonicalize(path).ok()
+                fallow_io::canonical_cache::canonicalize(&path).ok()
             } else {
                 Some(path)
             }

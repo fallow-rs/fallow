@@ -121,20 +121,41 @@ fn realpath(path: &Path) -> io::Result<PathBuf> {
 /// [`canonicalize`] for a path that resolution only probes, which often does
 /// not exist. `realpath` makes one system call for each path component
 /// before it reaches a missing leaf. One `lstat` finds the miss in a single
-/// system call.
-pub(crate) fn canonicalize_probe(path: &Path) -> io::Result<PathBuf> {
-    if let Err(error) = std::fs::symlink_metadata(path)
-        && matches!(
-            error.kind(),
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-        )
-    {
-        note(path, ReadKind::File);
-        let result = Err(error);
-        missed_probes::note_if_missing(path, &result);
-        return result;
+/// system call, and a plain non-symlink file resolves through the run-scoped
+/// directory cache without calling `realpath`.
+///
+/// Uses `fallback_cache` when no global
+/// [`fallow_io::canonical_cache::CanonicalDirPass`] is active.
+pub(crate) fn canonicalize_probe_with_cache(
+    path: &Path,
+    fallback_cache: Option<&fallow_io::canonical_cache::CanonicalDirCache>,
+) -> io::Result<PathBuf> {
+    match std::fs::symlink_metadata(path) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            note(path, ReadKind::File);
+            let result = Err(error);
+            missed_probes::note_if_missing(path, &result);
+            result
+        }
+        Ok(meta) => {
+            note(path, ReadKind::File);
+            let result = if fallow_io::canonical_cache::is_pass_active() {
+                fallow_io::canonical_cache::canonicalize_with_meta(path, &meta)
+            } else if let Some(cache) = fallback_cache {
+                cache.canonicalize_with_meta(path, &meta)
+            } else {
+                realpath(path)
+            };
+            missed_probes::note_if_missing(path, &result);
+            result
+        }
+        Err(_) => canonicalize(path),
     }
-    canonicalize(path)
 }
 
 /// Record that a step learned that `path` exists, as a [`ReadKind::File`]

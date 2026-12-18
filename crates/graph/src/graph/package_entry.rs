@@ -51,8 +51,18 @@ impl PackageEntryResolver<'_> {
         lookup: impl Fn(&Path) -> Option<FileId>,
     ) -> Option<FileId> {
         lookup(entry_path).or_else(|| {
-            let canonical = dunce::canonicalize(entry_path).ok()?;
+            let canonical = fallow_io::canonical_cache::canonicalize(entry_path).ok()?;
             lookup(&canonical).or_else(|| {
+                if self.graph.no_discovered_symlinks() {
+                    let canonical_pkg_root =
+                        fallow_io::canonical_cache::canonicalize_dir(self.package_root).ok()?;
+                    if canonical_pkg_root != self.package_root
+                        && let Ok(relative) = canonical.strip_prefix(&canonical_pkg_root)
+                    {
+                        return lookup(&self.package_root.join(relative));
+                    }
+                    return None;
+                }
                 self.canonical_modules
                     .get_or_init(|| {
                         canonical_module_index(
@@ -105,7 +115,7 @@ fn canonical_module_path(
     }
     canonical_dirs
         .entry(parent.to_path_buf())
-        .or_insert_with(|| dunce::canonicalize(parent).ok())
+        .or_insert_with(|| fallow_io::canonical_cache::canonicalize_dir(parent).ok())
         .as_ref()
         .map(|dir| dir.join(name))
 }
@@ -267,5 +277,40 @@ mod tests {
             canonical_module_path(&dir.path().join("a/none.ts"), &mut canonical_dirs),
             None
         );
+    }
+
+    #[cfg_attr(miri, ignore)]
+    #[test]
+    fn no_discovered_symlinks_skips_canonical_module_index_and_maps_non_canonical_pkg_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_pkg = dir.path().join("real-pkg");
+        let src_dir = real_pkg.join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let real_file = src_dir.join("index.ts");
+        std::fs::write(&real_file, "export const x = 1;\n").unwrap();
+        let unmapped = real_pkg.join("bin.js");
+        std::fs::write(&unmapped, "").unwrap();
+
+        let alias_pkg = dir.path().join("alias-pkg");
+        std::os::unix::fs::symlink(&real_pkg, &alias_pkg).unwrap();
+
+        let mut graph = graph_of(&[alias_pkg.join("src/index.ts")]);
+        graph.set_no_discovered_symlinks(true);
+
+        let by_path: FxHashMap<PathBuf, FileId> = graph
+            .modules
+            .iter()
+            .map(|module| (module.path.clone(), module.file_id))
+            .collect();
+        let lookup = |path: &Path| by_path.get(path).copied();
+        let resolver = graph.package_entry_resolver(&alias_pkg);
+
+        // Unmapped build entry misses without building the canonical module index.
+        assert_eq!(resolver.file_id(&unmapped, lookup), None);
+        assert!(resolver.canonical_modules.get().is_none());
+
+        // Canonical entry path still resolves through the symlinked package root.
+        assert_eq!(resolver.file_id(&real_file, lookup), Some(FileId(0)));
+        assert!(resolver.canonical_modules.get().is_none());
     }
 }

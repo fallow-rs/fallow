@@ -160,6 +160,7 @@ impl OwnedDeadCodePreludeParts {
             plugin_result: self.plugin_result,
             plugins_ms: self.plugins_ms,
             scripts_ms: self.scripts_ms,
+            _canonical_dir_pass: fallow_io::canonical_cache::begin_canonical_dir_pass(),
         }
     }
 }

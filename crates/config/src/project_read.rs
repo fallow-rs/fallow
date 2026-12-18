@@ -354,7 +354,7 @@ pub fn project_path_entry(
         return ProjectEntry::Outside;
     }
     let Some((existing, resolved)) = path.ancestors().find_map(|dir| {
-        dunce::canonicalize(dir)
+        fallow_io::canonical_cache::canonicalize(dir)
             .ok()
             .map(|resolved| (dir, resolved))
     }) else {
@@ -470,7 +470,7 @@ fn probe_scope(root: &Path) -> Option<ProbeScope> {
 }
 
 fn uncached_probe_scope(root: &Path) -> Option<ProbeScope> {
-    let canonical_root = dunce::canonicalize(root).ok()?;
+    let canonical_root = fallow_io::canonical_cache::canonicalize_dir(root).ok()?;
     let canonical_base = project_scope_base(root);
     let base_as_given = base_as_given(root, &canonical_root, &canonical_base);
     Some(ProbeScope {
