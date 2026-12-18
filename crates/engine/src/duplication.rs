@@ -380,17 +380,48 @@ pub fn find_duplication_with_defaults(
     detector::detect_duplication(root, files, config, None, cache_dir)
 }
 
+/// Like [`find_duplication_with_defaults`], reusing discovery symlink facts.
+#[must_use]
+pub(crate) fn find_duplication_with_defaults_and_symlinks(
+    root: &Path,
+    files: &[DiscoveredFile],
+    discovered_symlinks: Option<&fallow_types::discover::DiscoveredSymlinks>,
+    config: &DuplicationConfig,
+    cache_dir: Option<&Path>,
+) -> DuplicationAnalysis {
+    detector::detect_duplication_sharing_parse_with_delta(&detector::SharedParseDuplicateInput {
+        root,
+        files,
+        config,
+        focus_files: None,
+        cache_root: cache_dir,
+        shared_parse: None,
+        delta_slot: None,
+        discovered_symlinks,
+    })
+}
+
 /// Run focused duplication detection and include metadata about built-in ignored files.
 #[must_use]
 pub(crate) fn find_duplication_touching_files_with_defaults(
     root: &Path,
     files: &[DiscoveredFile],
+    discovered_symlinks: Option<&fallow_types::discover::DiscoveredSymlinks>,
     config: &DuplicationConfig,
     changed_files: &[PathBuf],
     cache_dir: Option<&Path>,
 ) -> DuplicationAnalysis {
     let changed_files = changed_files.iter().cloned().collect::<FxHashSet<_>>();
-    detector::detect_duplication(root, files, config, Some(&changed_files), cache_dir)
+    detector::detect_duplication_sharing_parse_with_delta(&detector::SharedParseDuplicateInput {
+        root,
+        files,
+        config,
+        focus_files: Some(&changed_files),
+        cache_root: cache_dir,
+        shared_parse: None,
+        delta_slot: None,
+        discovered_symlinks,
+    })
 }
 
 pub use detector::{AuditDupeDeltaSlot, AuditDupeDeltaState, SharedParseTokens};
@@ -412,6 +443,7 @@ pub(crate) fn find_duplication_sharing_parse(
     find_duplication_sharing_parse_with_delta(&SharedParseDuplicationRequest {
         root,
         files,
+        discovered_symlinks: None,
         config,
         changed_files,
         cache_dir,
@@ -426,6 +458,8 @@ pub(crate) struct SharedParseDuplicationRequest<'a> {
     pub root: &'a Path,
     /// Discovered files to analyze.
     pub files: &'a [DiscoveredFile],
+    /// Optional symlink facts recorded during file discovery.
+    pub discovered_symlinks: Option<&'a fallow_types::discover::DiscoveredSymlinks>,
     /// Duplication configuration.
     pub config: &'a DuplicationConfig,
     /// Optional changed-file focus list.
@@ -456,6 +490,7 @@ pub(crate) fn find_duplication_sharing_parse_with_delta(
         cache_root: request.cache_dir,
         shared_parse: Some(request.shared_parse),
         delta_slot: request.delta_slot,
+        discovered_symlinks: request.discovered_symlinks,
     })
 }
 

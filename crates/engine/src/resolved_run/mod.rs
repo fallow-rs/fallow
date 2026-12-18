@@ -507,6 +507,12 @@ impl WalkedFiles {
     pub fn files(&self) -> &[fallow_types::discover::DiscoveredFile] {
         self.discovery.files()
     }
+
+    /// Symlink facts recorded during the walk.
+    #[must_use]
+    pub const fn symlinks(&self) -> &fallow_types::discover::DiscoveredSymlinks {
+        self.discovery.symlinks()
+    }
 }
 
 /// The default thread count of a run: the available parallelism of the host,

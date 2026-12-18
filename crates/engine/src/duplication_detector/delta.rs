@@ -307,6 +307,7 @@ export function unrelated(text: string): string {
             cache_root: None,
             shared_parse: None,
             delta_slot: Some(&delta_slot),
+            discovered_symlinks: None,
         });
         let plain_head = detect_duplication(dir.path(), &files, &config, Some(&focus), None);
 

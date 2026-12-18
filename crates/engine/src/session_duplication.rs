@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use fallow_config::{DuplicationConfig, ResolvedConfig};
-use fallow_types::discover::DiscoveredFile;
+use fallow_types::discover::{DiscoveredFile, DiscoveredSymlinks};
 
 use super::AnalysisSession;
 use crate::project_analysis::{
@@ -27,8 +27,8 @@ pub(super) struct DuplicationFiles {
     /// The resolved config of [`DuplicationScope::Own`]. A discovery refresh
     /// keeps it, because the config file did not change.
     config: OnceLock<ResolvedConfig>,
-    /// The walked files of [`DuplicationScope::Own`].
-    files: OnceLock<Vec<DiscoveredFile>>,
+    /// The walked files and symlink facts of [`DuplicationScope::Own`].
+    files: OnceLock<(Vec<DiscoveredFile>, DiscoveredSymlinks)>,
 }
 
 impl DuplicationFiles {
@@ -68,19 +68,20 @@ impl AnalysisSession {
         }))
     }
 
-    /// The files of the production mode of duplication.
-    fn duplication_files(&self) -> &[DiscoveredFile] {
+    /// The files and discovery symlink facts of the production mode of duplication.
+    fn duplication_files_and_symlinks(&self) -> (&[DiscoveredFile], &DiscoveredSymlinks) {
         let Some(resolved) = self.own_duplication_config() else {
-            return self.files();
+            return (self.files(), self.discovery().symlinks());
         };
-        self.duplication.files.get_or_init(|| {
+        let (files, symlinks) = self.duplication.files.get_or_init(|| {
             crate::discover::prepare_analysis_discovery_with_workspaces(
                 resolved,
                 &self.workspaces,
                 0.0,
             )
-            .into_files()
-        })
+            .into_files_and_symlinks()
+        });
+        (files, symlinks)
     }
 
     /// Run dead-code and duplication analysis for this session.
@@ -155,9 +156,11 @@ impl AnalysisSession {
     ) -> DuplicationAnalysis {
         #[cfg(any(test, feature = "testing"))]
         crate::resolved_run::testing::duplication_runs::record(&self.config.root);
-        let mut analysis = duplication::find_duplication_with_defaults(
+        let (files, symlinks) = self.duplication_files_and_symlinks();
+        let mut analysis = duplication::find_duplication_with_defaults_and_symlinks(
             &self.config.root,
-            self.duplication_files(),
+            files,
+            Some(symlinks),
             &duplication::with_stale_marker_check(config, &self.config),
             cache_dir,
         );
@@ -175,9 +178,11 @@ impl AnalysisSession {
     ) -> DuplicationAnalysis {
         #[cfg(any(test, feature = "testing"))]
         crate::resolved_run::testing::duplication_runs::record(&self.config.root);
+        let (files, symlinks) = self.duplication_files_and_symlinks();
         let mut analysis = duplication::find_duplication_touching_files_with_defaults(
             &self.config.root,
-            self.duplication_files(),
+            files,
+            Some(symlinks),
             &duplication::with_stale_marker_check(config, &self.config),
             changed_files,
             cache_dir,

@@ -824,7 +824,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         let Ok(entry) = result else {
             return ignore::WalkState::Continue;
         };
-        if entry.file_type().is_some_and(|ft| ft.is_dir()) {
+        if super::walk_types::record_directory_entry(&entry, &mut self.local_symlinks) {
             return ignore::WalkState::Continue;
         }
         let relative = entry
@@ -851,7 +851,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         {
             return ignore::WalkState::Continue;
         }
-        let symlink_info = if entry.file_type().is_some_and(|ft| ft.is_symlink()) {
+        let symlink_info = if super::walk_types::is_symlink_below_root(&entry) {
             let Some(info) =
                 super::walk_types::contained_symlink_file_size(entry.path(), self.canonical_root)
             else {
@@ -900,7 +900,7 @@ impl Drop for FileVisitor<'_> {
         reason = "poisoned walk collector lock means worker state is unrecoverable"
     )]
     fn drop(&mut self) {
-        if !self.local.is_empty() {
+        if !self.local.is_empty() || self.local_symlinks.has_symlinks() {
             let mut guard = self.shared.lock().expect("walk collector lock poisoned");
             guard.0.append(&mut self.local);
             guard.1.merge(std::mem::take(&mut self.local_symlinks));

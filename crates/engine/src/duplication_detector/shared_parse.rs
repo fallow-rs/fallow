@@ -776,6 +776,7 @@ export function computeSummary(items: number[], offset: number): number {
                 cache_root: None,
                 shared_parse: Some(&store),
                 delta_slot: Some(&delta_slot),
+                discovered_symlinks: None,
             },
         );
         let baseline_report =
@@ -855,6 +856,7 @@ export function computeSummaryVariant(items: number[], offset: number): number {
                 cache_root: None,
                 shared_parse: Some(&store),
                 delta_slot: Some(&delta_slot),
+                discovered_symlinks: None,
             },
         );
         let delta_state = delta_slot

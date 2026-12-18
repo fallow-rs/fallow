@@ -588,6 +588,7 @@ pub fn detect_duplication_sharing_parse(
         cache_root,
         shared_parse,
         delta_slot: None,
+        discovered_symlinks: None,
     })
 }
 
@@ -608,6 +609,8 @@ pub struct SharedParseDuplicateInput<'a> {
     /// Optional slot capturing HEAD's pre-detection corpus for an in-memory
     /// base delta pass.
     pub delta_slot: Option<&'a AuditDupeDeltaSlot>,
+    /// Optional symlink facts recorded during file discovery.
+    pub discovered_symlinks: Option<&'a fallow_types::discover::DiscoveredSymlinks>,
 }
 
 /// Like [`detect_duplication_sharing_parse`], also capturing the pre-detection
@@ -623,6 +626,7 @@ pub fn detect_duplication_sharing_parse_with_delta(
         cache_root,
         shared_parse,
         delta_slot,
+        discovered_symlinks,
     } = input;
     let _span = tracing::info_span!("find_duplication").entered();
 
@@ -636,7 +640,10 @@ pub fn detect_duplication_sharing_parse_with_delta(
         })
         .unwrap_or_default();
 
-    let symlinks = SymlinkMemo::new(root);
+    let symlinks = discovered_symlinks.map_or_else(
+        || SymlinkMemo::new(root),
+        |known| SymlinkMemo::from_discovered(root, known),
+    );
 
     let corpus = tokenize_corpus_for_duplication(TokenizeCorpusInput {
         root,

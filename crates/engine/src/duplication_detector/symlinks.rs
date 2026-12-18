@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
-use rustc_hash::FxHashMap;
+use fallow_types::discover::DiscoveredSymlinks;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::types::DuplicationReport;
 
@@ -17,23 +18,46 @@ enum CacheStep {
     },
 }
 
+enum SymlinkLookup<'a> {
+    /// Discovery proved no symlinks exist below `root`.
+    None,
+    /// Discovery recorded the exact set of symlinked source files below `root`.
+    Known(FxHashSet<&'a Path>),
+    /// Symlink state was not recorded; probe lazily with `symlink_metadata`.
+    Probe(RwLock<FxHashMap<PathBuf, Arc<OnceLock<bool>>>>),
+}
+
 /// Memoizes symlink checks for paths below a project root.
 ///
-/// Ancestor directory components below `root` are cached in `components` using
-/// a per-directory `OnceLock`, so parallel file filtering probes each shared
-/// parent directory at most once without holding the map lock during `lstat`
-/// and avoids taking a write lock for leaf file paths.
+/// When discovery recorded exact symlink facts, lookups check immutable sets
+/// (or return `false` in O(1) when no symlinks exist below `root`) without
+/// `lstat` syscalls or lock contention. When symlink state is unknown, ancestor
+/// directory components below `root` are cached using a per-directory
+/// `OnceLock`, so parallel file filtering probes each shared parent directory
+/// at most once without holding the map lock during `lstat` and avoids taking a
+/// write lock for leaf file paths.
 pub(super) struct SymlinkMemo<'a> {
     root: &'a Path,
-    components: RwLock<FxHashMap<PathBuf, Arc<OnceLock<bool>>>>,
+    lookup: SymlinkLookup<'a>,
 }
 
 impl<'a> SymlinkMemo<'a> {
     pub(super) fn new(root: &'a Path) -> Self {
         Self {
             root,
-            components: RwLock::new(FxHashMap::default()),
+            lookup: SymlinkLookup::Probe(RwLock::new(FxHashMap::default())),
         }
+    }
+
+    pub(super) fn from_discovered(root: &'a Path, discovered: &'a DiscoveredSymlinks) -> Self {
+        let lookup = match discovered {
+            DiscoveredSymlinks::Unknown => SymlinkLookup::Probe(RwLock::new(FxHashMap::default())),
+            DiscoveredSymlinks::Known(targets) if targets.is_empty() => SymlinkLookup::None,
+            DiscoveredSymlinks::Known(targets) => {
+                SymlinkLookup::Known(targets.iter().map(|(link, _)| link.as_path()).collect())
+            }
+        };
+        Self { root, lookup }
     }
 
     /// Whether `path` is a symlink, or lies under a symlinked directory, below
@@ -47,13 +71,16 @@ impl<'a> SymlinkMemo<'a> {
         })
     }
 
+    fn is_known_symlink(&self, path: &Path, files: &FxHashSet<&Path>) -> bool {
+        path != self.root && path.strip_prefix(self.root).is_ok() && files.contains(path)
+    }
+
     fn advance_cached(
-        &self,
+        components_cache: &RwLock<FxHashMap<PathBuf, Arc<OnceLock<bool>>>>,
         current: &mut PathBuf,
         components: &mut std::iter::Peekable<std::path::Components<'_>>,
     ) -> CacheStep {
-        let cache = self
-            .components
+        let cache = components_cache
             .read()
             .unwrap_or_else(PoisonError::into_inner);
         while let Some(component) = components.next() {
@@ -80,6 +107,11 @@ impl<'a> SymlinkMemo<'a> {
     }
 
     fn is_symlinked_with(&self, path: &Path, mut probe: impl FnMut(&Path) -> bool) -> bool {
+        let components_cache = match &self.lookup {
+            SymlinkLookup::None => return false,
+            SymlinkLookup::Known(files) => return self.is_known_symlink(path, files),
+            SymlinkLookup::Probe(cache) => cache,
+        };
         let Ok(relative) = path.strip_prefix(self.root) else {
             return false;
         };
@@ -88,7 +120,7 @@ impl<'a> SymlinkMemo<'a> {
 
         loop {
             let (is_ancestor, existing_cell) =
-                match self.advance_cached(&mut current, &mut components) {
+                match Self::advance_cached(components_cache, &mut current, &mut components) {
                     CacheStep::Done => return false,
                     CacheStep::Symlink => return true,
                     CacheStep::Probe { is_ancestor, cell } => (is_ancestor, cell),
@@ -102,8 +134,7 @@ impl<'a> SymlinkMemo<'a> {
             }
 
             let cell = existing_cell.unwrap_or_else(|| {
-                let mut cache = self
-                    .components
+                let mut cache = components_cache
                     .write()
                     .unwrap_or_else(PoisonError::into_inner);
                 Arc::clone(
@@ -124,6 +155,9 @@ impl<'a> SymlinkMemo<'a> {
 /// The instances of a report share most of their files and directories, so
 /// each file and parent directory below the root is probed at most once.
 pub(super) fn mark_symlinked_instances(report: &mut DuplicationReport, symlinks: &SymlinkMemo<'_>) {
+    if matches!(symlinks.lookup, SymlinkLookup::None) {
+        return;
+    }
     let mut symlinked_files: FxHashMap<PathBuf, bool> = FxHashMap::default();
     for instance in report
         .clone_groups
@@ -502,6 +536,147 @@ export function otherHelper(value: number): number {
         assert_eq!(
             analysis.default_ignore_skips.total, 0,
             "symlink skip runs before default ignore counting"
+        );
+    }
+
+    #[test]
+    fn from_discovered_empty_known_returns_false_without_probing() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let root = dir.path();
+        let discovered = DiscoveredSymlinks::empty_known();
+        let memo = SymlinkMemo::from_discovered(root, &discovered);
+
+        assert!(matches!(memo.lookup, SymlinkLookup::None));
+        for path in [
+            root.join("src/index.ts"),
+            root.join("src/nested/helper.ts"),
+            root.to_path_buf(),
+            PathBuf::from("/outside/root.ts"),
+        ] {
+            let result = memo.is_symlinked_with(&path, |_| {
+                panic!("empty Known symlink state must never probe the filesystem");
+            });
+            assert!(!result, "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn from_discovered_known_matches_direct_file_symlinks_without_probing() {
+        let (dir, files) = fixture();
+        let root = dir.path();
+        let mut discovered = DiscoveredSymlinks::empty_known();
+        discovered.record(root.join("src/link.ts"), root.join("src/real.ts"));
+        let memo = SymlinkMemo::from_discovered(root, &discovered);
+
+        let paths: Vec<PathBuf> = files
+            .into_iter()
+            .map(|file| file.path)
+            .filter(|path| !path.starts_with(root.join("src/linked-dir")))
+            .chain([
+                root.join("src"),
+                root.to_path_buf(),
+                PathBuf::from("/outside/the/root.ts"),
+            ])
+            .collect();
+
+        for path in &paths {
+            let result = memo.is_symlinked_with(path, |_| {
+                panic!("Known symlink state must never probe the filesystem");
+            });
+            assert_eq!(
+                result,
+                is_symlinked_path_direct(root, path),
+                "{}",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn symlinked_project_root_does_not_mark_files_below_root_as_symlinked() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let real_root = dir.path().join("real-project");
+        let linked_root = dir.path().join("linked-project");
+        std::fs::create_dir_all(real_root.join("src")).expect("create src");
+        std::fs::write(real_root.join("src/a.ts"), CODE).expect("write a");
+        std::fs::write(real_root.join("src/b.ts"), CODE).expect("write b");
+        std::os::unix::fs::symlink(&real_root, &linked_root).expect("symlink root");
+
+        let config = fallow_config::FallowConfig::default().resolve(
+            linked_root,
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        let session =
+            crate::session::AnalysisSession::from_resolved_config(config).expect("open session");
+        assert!(
+            !session.discovery().symlinks().has_symlinks(),
+            "a symlinked project root itself must not record symlinks below root"
+        );
+
+        let analysis = session.find_duplication_with_defaults(&super::tests::config(true), None);
+        assert_eq!(analysis.report.stats.total_files, 2);
+        assert_eq!(
+            analysis.report.clone_groups.len(),
+            1,
+            "real files under a symlinked project root must still be analyzed"
+        );
+        for instance in &analysis.report.clone_groups[0].instances {
+            assert!(!instance.is_symlink);
+        }
+    }
+
+    #[test]
+    fn session_duplication_uses_discovered_symlinks_for_file_symlink_filtering_and_marking() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).expect("create src");
+        std::fs::write(src.join("real.ts"), CODE).expect("write real");
+        std::os::unix::fs::symlink(src.join("real.ts"), src.join("link.ts")).expect("file symlink");
+        std::fs::write(src.join("copy.ts"), OTHER).expect("write copy");
+        std::fs::write(src.join("copy2.ts"), OTHER).expect("write copy2");
+
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.clone(),
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        let session =
+            crate::session::AnalysisSession::from_resolved_config(config).expect("open session");
+        assert!(session.discovery().symlinks().has_symlinks());
+
+        let ignored = session.find_duplication_with_defaults(&super::tests::config(true), None);
+        assert_eq!(ignored.report.stats.total_files, 3);
+        assert_eq!(
+            instances(&ignored.report, &root),
+            vec![vec![
+                ("src/copy.ts".to_owned(), false),
+                ("src/copy2.ts".to_owned(), false),
+            ]]
+        );
+
+        let included = session.find_duplication_with_defaults(&super::tests::config(false), None);
+        let mut groups = instances(&included.report, &root);
+        groups.sort();
+        assert_eq!(
+            groups,
+            vec![
+                vec![
+                    ("src/copy.ts".to_owned(), false),
+                    ("src/copy2.ts".to_owned(), false),
+                ],
+                vec![
+                    ("src/link.ts".to_owned(), true),
+                    ("src/real.ts".to_owned(), false),
+                ],
+            ]
         );
     }
 }
