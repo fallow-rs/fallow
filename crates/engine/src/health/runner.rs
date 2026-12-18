@@ -93,23 +93,123 @@ impl UngroupedHealthSession {
     }
 }
 
-/// Parse once for a standalone health run. Dead-code analysis can add workspace
-/// diagnostics, so read them again only when that pass ran.
+/// A scoped detector must form its own clone groups after the scope resolves.
+fn share_duplication_parse(
+    options: &HealthExecutionOptions<'_>,
+    config: &fallow_config::ResolvedConfig,
+) -> bool {
+    config.duplication.runs_by_default()
+        && (options.flags.contains(super::HealthExecutionFlags::SCORE)
+            || options.flags.contains(super::HealthExecutionFlags::TARGETS))
+        && options.changed_since.is_none()
+        && options.changed_files.is_none()
+        && options.workspace.is_none()
+        && options.changed_workspaces.is_none()
+        && options.scope.is_none()
+        && config.health.ignore.is_empty()
+}
+
+/// Collect tokens while each program is live. Release the tokens before the graph build.
+fn parse_with_duplication(
+    options: &HealthExecutionOptions<'_>,
+    session: &AnalysisSession,
+) -> (
+    crate::session::SharedParsedAnalysisSessionParts,
+    Option<Arc<DuplicationReport>>,
+) {
+    use crate::duplication::{
+        SharedParseDuplicationRequest, SharedParseTokens, find_duplication_sharing_parse_with_delta,
+    };
+
+    let config = session.config();
+    let cache_dir = (!options
+        .flags
+        .contains(super::HealthExecutionFlags::NO_CACHE))
+    .then_some(config.cache_dir.as_path());
+    let tokens = if cache_dir.is_none() {
+        SharedParseTokens::new_compact(&config.root, &config.duplication)
+    } else {
+        SharedParseTokens::new(&config.root, &config.duplication)
+    };
+    let parsed = session.parse_modules_sharing_parse(true, None, &tokens);
+    let mut parts = crate::session::SharedParsedAnalysisSessionParts {
+        config: config.clone(),
+        files: session.files().to_vec(),
+        modules: parsed.modules,
+        workspaces: session.workspaces().to_vec(),
+        workspace_diagnostics: session.current_workspace_diagnostics(),
+        parse_ms: parsed.metrics.parse_ms,
+        parse_cpu_ms: parsed.metrics.parse_cpu_ms,
+    };
+    // A cache hit has no live program. Let health read the token cache at its usual stage.
+    if parsed.metrics.cache_misses == 0 {
+        return (parts, None);
+    }
+    let detection_start = Instant::now();
+    let duplication = find_duplication_sharing_parse_with_delta(&SharedParseDuplicationRequest {
+        root: &config.root,
+        files: session.files(),
+        discovered_symlinks: None,
+        config: &config.duplication,
+        changed_files: None,
+        cache_dir,
+        shared_parse: &tokens,
+        delta_slot: None,
+    });
+    parts.parse_ms = detection_start
+        .elapsed()
+        .as_secs_f64()
+        .mul_add(1000.0, parts.parse_ms);
+    (parts, Some(Arc::new(duplication.report)))
+}
+
+/// Prepare the inputs for a standalone health run without a second copy of the modules.
 pub fn prepare_uncached_health(
     options: &HealthExecutionOptions<'_>,
     session: &AnalysisSession,
-) -> crate::EngineResult<(
-    crate::session::ParsedAnalysisSessionParts,
-    Option<DeadCodeAnalysisArtifacts>,
-)> {
-    let mut parts = session.parsed_parts_uncached(true);
-    let analysis = super::should_precompute_dead_code_analysis(options, session.config())
-        .then(|| session.analyze_dead_code_with_parsed_modules(&parts.modules))
-        .transpose()?;
-    if analysis.is_some() {
-        parts.workspace_diagnostics = session.current_workspace_diagnostics();
-    }
-    Ok((parts, analysis))
+) -> crate::EngineResult<super::HealthPipelineInputs> {
+    let (parts, pre_computed_duplication) = if share_duplication_parse(options, session.config()) {
+        parse_with_duplication(options, session)
+    } else {
+        let parts = session.parsed_parts_uncached(true);
+        (
+            crate::session::SharedParsedAnalysisSessionParts {
+                config: parts.config,
+                files: parts.files,
+                modules: parts.modules.into(),
+                workspaces: parts.workspaces,
+                workspace_diagnostics: parts.workspace_diagnostics,
+                parse_ms: parts.parse_ms,
+                parse_cpu_ms: parts.parse_cpu_ms,
+            },
+            None,
+        )
+    };
+    let pre_computed_analysis =
+        super::should_precompute_dead_code_analysis(options, session.config())
+            .then(|| session.analyze_dead_code_with_parsed_modules(&parts.modules))
+            .transpose()?;
+    let workspace_diagnostics = if pre_computed_analysis.is_some() {
+        session.current_workspace_diagnostics()
+    } else {
+        parts.workspace_diagnostics
+    };
+    Ok(super::HealthPipelineInputs {
+        config: parts.config,
+        files: parts.files,
+        modules: parts.modules,
+        config_ms: 0.0,
+        discover_ms: 0.0,
+        parse_ms: parts.parse_ms,
+        parse_cpu_ms: parts.parse_cpu_ms,
+        shared_parse: false,
+        dead_code_results: None,
+        styling_artifacts: None,
+        pre_computed_analysis,
+        pre_computed_duplication,
+        workspaces: parts.workspaces,
+        workspace_diagnostics,
+    })
 }
 
 fn run_ungrouped_health_on_session(
@@ -122,7 +222,7 @@ fn run_ungrouped_health_on_session(
     let changed_files = options
         .changed_since
         .and_then(|git_ref| session.changed_files_since(git_ref).ok());
-    let (parts, pre_computed_analysis) = prepare_uncached_health(options, session)
+    let parts = prepare_uncached_health(options, session)
         .map_err(|_| HealthError::message("analysis failed", 2))?;
     let workspace_diagnostics = parts.workspace_diagnostics;
 
@@ -141,8 +241,8 @@ fn run_ungrouped_health_on_session(
             changed_files,
             config_ms,
             shared_parse: false,
-            pre_computed_analysis,
-            pre_computed_duplication: None,
+            pre_computed_analysis: parts.pre_computed_analysis,
+            pre_computed_duplication: parts.pre_computed_duplication,
             styling_artifacts: None,
         },
         provider,

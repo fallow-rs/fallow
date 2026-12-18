@@ -1016,6 +1016,31 @@ mod tests {
     }
 
     #[test]
+    fn standalone_health_shares_clone_groups_only_for_the_whole_project() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        let source = "export function total(a: number, b: number) {\n  return a + b;\n}\n";
+        for name in ["a.ts", "b.ts"] {
+            std::fs::write(root.join(name), source).expect("write clone");
+        }
+        let session = crate::session::AnalysisSession::load_default_with_config(root, |config| {
+            config.duplication.min_tokens = 5;
+            config.duplication.min_lines = 2;
+        });
+        let fixture = HealthExecutionOptionsFixture::new();
+        let mut options = fixture.options(root);
+        options.flags = options.flags.with(HealthExecutionFlags::SCORE);
+        let full = prepare_uncached_health(&options, &session).expect("whole project");
+        let report = full.pre_computed_duplication.expect("shared clone report");
+        assert_eq!(report.clone_groups.len(), 1);
+        assert_eq!(report.clone_groups[0].instances.len(), 2);
+
+        options.scope = Some(root.join("a.ts"));
+        let scoped = prepare_uncached_health(&options, &session).expect("one file");
+        assert!(scoped.pre_computed_duplication.is_none());
+    }
+
+    #[test]
     fn health_run_options_ownership_requires_hotspots() {
         let mut input = health_run_input();
         input.flags = input.flags.with(HealthRunOptionsInputFlags::COMPLEXITY);
