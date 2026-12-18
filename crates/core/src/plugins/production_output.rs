@@ -158,8 +158,6 @@ const ASTRO_CONFIG_FILES: &[&str] = &[
     "astro.config.cts",
 ];
 
-const NITRO_CONFIG_FILES: &[&str] = &["nitro.config.ts", "nitro.config.js"];
-
 /// Maximum top-level `const` hops when resolving a strict static config object.
 const MAX_STRICT_BINDING_HOPS: u8 = 4;
 
@@ -308,9 +306,9 @@ pub(super) fn sveltekit_package_bundling(
 
 /// Nitro compiles production builds into a self-contained `.output` directory.
 /// Requires Nitro config or server directories at `root` so a monorepo root
-/// hoisting `nitropack` makes no claim.
+/// hoisting `nitro` or `nitropack` makes no claim.
 pub(super) fn nitro_package_bundling(root: &Path) -> ProductionOutputBundling {
-    let owns_app = NITRO_CONFIG_FILES
+    let owns_app = super::nitro::CONFIG_FILES
         .iter()
         .any(|name| project_read::probed_exists(&root.join(name)))
         || ["routes", "api", "server"]

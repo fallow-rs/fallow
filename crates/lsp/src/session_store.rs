@@ -30,39 +30,7 @@ pub fn session_reuse_allowed(value: Option<&str>) -> bool {
     })
 }
 
-/// The fixed file names, other than the config file names of
-/// [`fallow_config::config_file_name`], that can change the resolved config
-/// or the workspace set of a session. The server asks the client to watch
-/// each of them.
-pub const SESSION_INPUT_FILE_NAMES: &[&str] = &[
-    "package.json",
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    "yarn.lock",
-    "bun.lock",
-    "bun.lockb",
-    "deno.json",
-    "deno.jsonc",
-];
-
-/// Whether a change to `path` can change the resolved config or the
-/// workspace set of a session. Source files do not: a run parses them again.
-#[must_use]
-pub fn session_input_file(path: &Path) -> bool {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    if name.ends_with(".d.ts") {
-        return false;
-    }
-    name.starts_with("tsconfig")
-        || name.starts_with("jsconfig")
-        || SESSION_INPUT_FILE_NAMES.contains(&name)
-        || fallow_config::config_file_name(name)
-        || fallow_config::is_default_external_plugin_file(path)
-}
+pub use fallow_config::{SESSION_INPUT_FILE_NAMES, is_session_input_file as session_input_file};
 
 /// The run inputs that shape the config of a session, without the
 /// environment snapshot. A run reuses a session only for the same key.

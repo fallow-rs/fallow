@@ -64,6 +64,8 @@ fn static_string(expr: &Expression<'_>) -> Option<(String, u32)> {
         }
         Expression::ParenthesizedExpression(paren) => static_string(&paren.expression),
         Expression::TSAsExpression(ts_as) => static_string(&ts_as.expression),
+        Expression::TSSatisfiesExpression(sat) => static_string(&sat.expression),
+        Expression::TSNonNullExpression(nn) => static_string(&nn.expression),
         _ => None,
     }
 }
@@ -156,11 +158,15 @@ impl ModuleInfoExtractor {
         };
         let invocation = match api {
             // `$("cmd", args)` of execa runs a program like `execa("cmd", args)`.
-            CommandApi::Program | CommandApi::Template => static_string(first)
-                .map(|(command, span_start)| program_invocation(command, span_start)),
+            CommandApi::Program | CommandApi::Template => {
+                let second = expr.arguments.get(1).and_then(Argument::as_expression);
+                static_string(first)
+                    .map(|(command, span_start)| program_invocation(command, second, span_start))
+            }
             CommandApi::Shell => {
                 static_string(first).map(|(command, span_start)| CommandInvocation {
                     command,
+                    args: Vec::new(),
                     shell: true,
                     span_start,
                 })
@@ -190,27 +196,78 @@ impl ModuleInfoExtractor {
         let Some(head) = template_head(&expr.quasi) else {
             return;
         };
-        // `` $`tool${suffix}` `` builds the program name at runtime, so a head
-        // that ends inside the first word names no binary.
-        let ends_inside_first_word =
-            !expr.quasi.expressions.is_empty() && !head.trim_start().contains(char::is_whitespace);
-        if head.trim().is_empty() || ends_inside_first_word {
+        // `` $`tool${suffix}` `` builds the program name at runtime, and
+        // `` $`tsx src/${x}` `` / `` $`node scripts/build${sfx}.js` `` end
+        // mid-word on an interpolated argument. Drop any trailing partial word
+        // before the first interpolation so only complete tokens are recorded.
+        let head = if !expr.quasi.expressions.is_empty() && !head.ends_with(char::is_whitespace) {
+            let Some(last_ws) = head.rfind(char::is_whitespace) else {
+                return;
+            };
+            head[..=last_ws].to_string()
+        } else {
+            head
+        };
+        if head.trim().is_empty() {
             return;
         }
         self.command_invocations.push(CommandInvocation {
             command: head,
+            args: Vec::new(),
             shell: true,
             span_start: expr.quasi.span.start,
         });
     }
 }
 
+/// Unwrap parenthesized and TypeScript type-assertion wrappers around an array
+/// expression (`['scripts/build.js'] as const`).
+fn unwrap_array_expression<'a>(expr: &'a Expression<'a>) -> Option<&'a ArrayExpression<'a>> {
+    match expr {
+        Expression::ArrayExpression(array) => Some(array),
+        Expression::ParenthesizedExpression(paren) => unwrap_array_expression(&paren.expression),
+        Expression::TSAsExpression(ts_as) => unwrap_array_expression(&ts_as.expression),
+        Expression::TSSatisfiesExpression(sat) => unwrap_array_expression(&sat.expression),
+        _ => None,
+    }
+}
+
+/// Collect leading static string literal elements from `elements`, stopping
+/// before the first spread or non-static expression so downstream flag parsing
+/// cannot associate a later argument with an earlier flag.
+fn static_string_prefix(elements: &[ArrayExpressionElement<'_>]) -> Vec<String> {
+    let mut out = Vec::new();
+    for element in elements {
+        let Some(expr) = element.as_expression() else {
+            break;
+        };
+        let Some((value, _)) = static_string(expr) else {
+            break;
+        };
+        out.push(value);
+    }
+    out
+}
+
 /// A program call. A program name with whitespace runs through a shell
 /// (`spawn("git status", { shell: true })`), so the shell parser reads it.
-fn program_invocation(command: String, span_start: u32) -> CommandInvocation {
+fn program_invocation(
+    command: String,
+    args_expr: Option<&Expression<'_>>,
+    span_start: u32,
+) -> CommandInvocation {
     let shell = command.trim().contains(char::is_whitespace);
+    let args = if shell {
+        Vec::new()
+    } else {
+        args_expr
+            .and_then(unwrap_array_expression)
+            .map(|array| static_string_prefix(&array.elements))
+            .unwrap_or_default()
+    };
     CommandInvocation {
         command,
+        args,
         shell,
         span_start,
     }
@@ -227,17 +284,20 @@ fn bun_spawn_program(first: &Expression<'_>) -> Option<CommandInvocation> {
             if prop.key.static_name().is_none_or(|name| name != "cmd") {
                 return None;
             }
-            match &prop.value {
-                Expression::ArrayExpression(array) => Some(array),
-                _ => None,
-            }
+            unwrap_array_expression(&prop.value)
         })?,
-        _ => return None,
+        _ => unwrap_array_expression(first)?,
     };
     let element = array.elements.first()?.as_expression()?;
     let (command, span_start) = static_string(element)?;
+    let args = if array.elements.len() > 1 {
+        static_string_prefix(&array.elements[1..])
+    } else {
+        Vec::new()
+    };
     Some(CommandInvocation {
         command,
+        args,
         shell: false,
         span_start,
     })

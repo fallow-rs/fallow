@@ -74,7 +74,21 @@ pub(super) fn package_manager_exec_binary(
             npm_include_workspace_root(&tokens[idx + 1..next], &mut location);
             next
         }
-        ("yarn", "exec" | "dlx") => subcmd_idx + 1,
+        ("yarn", "exec") => subcmd_idx + 1,
+        ("yarn", "dlx") => {
+            let mut next = subcmd_idx + 1;
+            while let Some(&flag) = tokens.get(next) {
+                if flag == "--" || !flag.starts_with('-') {
+                    break;
+                }
+                next += if matches!(flag, "-p" | "--package") {
+                    2
+                } else {
+                    1
+                };
+            }
+            next.min(tokens.len())
+        }
         // `yarn node <file>` runs Node.js with the yarn environment.
         ("yarn", "node") => return Some((subcmd_idx, location)),
         _ => return None,

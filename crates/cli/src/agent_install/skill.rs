@@ -106,7 +106,9 @@ pub fn roots(user: bool) -> impl Iterator<Item = (Option<Harness>, &'static str)
         .chain((!user).then_some((Some(Harness::Grok), ".grok")))
 }
 
-/// Where one skill goes for a set of harnesses.
+/// Where one skill goes for a set of harnesses. Codex, Grok Build, OpenCode,
+/// Gemini CLI, and GitHub Copilot share the cross-harness `.agents/skills/`
+/// root; Claude Code reads `.claude/skills/`.
 #[derive(Clone, Debug)]
 pub struct Target {
     pub skill: &'static ReleasedSkill,
@@ -116,13 +118,21 @@ pub struct Target {
     pub covers: Vec<Harness>,
 }
 
+/// True when `harness` discovers skills from the cross-harness `.agents/skills/` root.
+pub(super) const fn uses_neutral_skills_root(harness: Harness) -> bool {
+    matches!(
+        harness,
+        Harness::Codex | Harness::Grok | Harness::Opencode | Harness::Gemini | Harness::Copilot
+    )
+}
+
 pub fn targets(ctx: &Ctx, harnesses: &[Harness]) -> Result<Vec<Target>, String> {
     let base = ctx.scope_base()?;
     let mut targets: Vec<Target> = Vec::new();
     let neutral: Vec<Harness> = harnesses
         .iter()
         .copied()
-        .filter(|h| matches!(h, Harness::Codex | Harness::Grok))
+        .filter(|h| uses_neutral_skills_root(*h))
         .collect();
     for (harness, host) in roots(ctx.flags.contains(CtxFlags::USER)) {
         let covers = match harness {
@@ -209,17 +219,57 @@ fn install_resolved(ctx: &Ctx, target: &Target) -> StepReport {
     }
 }
 
+#[cfg(test)]
 pub fn uninstall(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
+    uninstall_with_remaining(ctx, harnesses, &[])
+}
+
+/// Remove skills for `harnesses`. When `remaining_neutral` is non-empty (a
+/// selective `--harness` uninstall while another harness in the same scope
+/// still reads `.agents/skills/`), leave `.agents/skills/` untouched.
+pub fn uninstall_with_remaining(
+    ctx: &Ctx,
+    harnesses: &[Harness],
+    remaining_neutral: &[Harness],
+) -> Vec<StepReport> {
     let targets = match targets(ctx, harnesses) {
         Ok(targets) => targets,
         Err(message) => {
             return vec![StepReport::failed(None, Step::Skill, Scope::Local, message)];
         }
     };
+    let names = remaining_neutral
+        .iter()
+        .map(|h| h.display_name())
+        .collect::<Vec<_>>()
+        .join(", ");
     targets
         .into_iter()
-        .map(|target| uninstall_one(ctx, &target))
+        .map(|target| {
+            if !remaining_neutral.is_empty() && target.harness.is_none() {
+                StepReport::new(None, Step::Skill, StepStatus::Unchanged, target.scope)
+                    .path(ctx, &target.dir)
+                    .detail(format!("kept because {names} still uses .agents/skills/"))
+            } else {
+                uninstall_one(ctx, &target)
+            }
+        })
         .collect()
+}
+
+/// True when every released skill is already installed on disk in the root
+/// that `harness` reads (`.claude/skills/` for Claude Code, `.agents/skills/`
+/// for neutral harnesses).
+pub(super) fn all_installed_on_disk(base: &Path, harness: Harness) -> bool {
+    let host_dir = if uses_neutral_skills_root(harness) {
+        ".agents"
+    } else {
+        ".claude"
+    };
+    RELEASED_SKILLS.iter().all(|skill| {
+        let dir = base.join(host_dir).join("skills").join(skill.name);
+        matches!(inspect(&dir), SkillState::Managed { .. })
+    })
 }
 
 enum Source {

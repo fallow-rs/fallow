@@ -1,3 +1,0 @@
-### Fixed
-
-- **`banned-effect` no longer classifies standard browser and WebExtension `.query()` calls as `database` access.** The catalogue `*.query` / `*.execute` matcher now excludes known browser and extension API paths (`chrome.tabs.query`, `chrome.tabGroups.query`, `browser.tabs.query`, `browser.tabGroups.query`, `navigator.permissions.query`, `navigator.locks.query`, plus `webextension-polyfill` and `wxt/browser` imports and `globalThis.`, `window.`, and `self.` prefixes), while database calls such as `db.query("SELECT 1")` and `browser.query("SELECT 1")` remain flagged. (Closes [#6607](https://github.com/fallow-rs/fallow/issues/6607))

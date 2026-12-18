@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 
 import { startCompanion } from "./companion-process.mjs";
@@ -26,6 +28,57 @@ export const childRunnerSuite = ({
   hasThreadClock = true,
   skip = false,
 }) => {
+  test(runner + " selects only the test with a NUL in its name", { skip }, async (t) => {
+    const project = createFixtureProject({ fixture });
+    t.after(project.cleanup);
+    const log = join(project.root, "ran.txt");
+    writeFileSync(
+      join(project.root, FILE),
+      [
+        'import { test } from "' + (runner === "bun-test" ? "bun" : "node") + ':test";',
+        'import { appendFileSync } from "node:fs";',
+        "const log = " + JSON.stringify(log) + ";",
+        'test("c\\u0001\\u001bd", () => appendFileSync(log, "control"));',
+        'test("a12", () => appendFileSync(log, "other"));',
+        'test("a\\u000012", () => appendFileSync(log, "selected:" + process.env.AGENT));',
+      ].join("\n"),
+    );
+    const companion = startCompanion({ runtime });
+    t.after(() => companion.stop());
+    const ready = await companion.request({
+      id: 1,
+      type: "init",
+      root: project.root,
+      runner,
+      config_path: null,
+      run_dir: project.runDir,
+      path_map: project.pathMap,
+      options: { env: { AGENT: "1" } },
+    });
+    assert.equal(ready.type, "ready", JSON.stringify(ready));
+    const dry = await companion.request({ id: 2, type: "dry_run", test_files: [FILE] });
+    assert.equal(dry.type, "dry_run_result", JSON.stringify(dry));
+    assert.equal(dry.tests[0].test_id, id("c\u0001\u001bd"));
+    assert.equal(dry.tests[2].test_id, id("a\u000012"));
+    assert.equal(readFileSync(log, "utf8"), "controlotherselected:1");
+    for (const [requestId, entry, marker] of [
+      [3, dry.tests[2], "selected:1"],
+      [4, dry.tests[0], "control"],
+    ]) {
+      writeFileSync(log, "");
+      const result = await companion.request({
+        id: requestId,
+        type: "run",
+        mutant_id: "m1",
+        test_ids: [entry.test_id],
+        timeout_ms: 10_000,
+        bail: false,
+      });
+      assert.equal(result.status, "survived", JSON.stringify(result));
+      assert.equal(readFileSync(log, "utf8"), marker);
+    }
+  });
+
   describe(`${runner} adapter`, { skip }, () => {
     let project;
     let companion;

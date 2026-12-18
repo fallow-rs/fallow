@@ -175,7 +175,8 @@ impl Plugin for PlaywrightPlugin {
 
 /// The reporters that Playwright ships. Any other name is a package.
 const BUILTIN_REPORTERS: &[&str] = &[
-    "blob", "dot", "github", "html", "json", "junit", "line", "list", "null",
+    "blob", "coverage", "dot", "failures", "github", "html", "json", "junit", "line", "list",
+    "null", "perfetto",
 ];
 
 /// Whether a reporter value is a file path, not a package name: a relative

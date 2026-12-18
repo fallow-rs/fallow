@@ -28,7 +28,7 @@ impl ModuleInfoExtractor {
     pub(super) fn record_program_namespace_import_locals(&mut self, program: &Program<'_>) {
         for statement in &program.body {
             match statement {
-                Statement::ImportDeclaration(decl) => {
+                Statement::ImportDeclaration(decl) if decl.phase != Some(ImportPhase::Source) => {
                     let Some(specifiers) = &decl.specifiers else {
                         continue;
                     };

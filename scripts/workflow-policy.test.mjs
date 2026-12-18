@@ -1624,8 +1624,8 @@ test("release stages the fallow npm root for maintainer approval", () => {
     "the staged branch must end by skipping the direct publish",
   );
   assert.match(npmPublish, /grep -q '\^npm error code E409\$'/u);
-  assert.match(npmPublish, /node-version: '26\.13\.0'/u);
-  assert.match(npmPublish, /run: test "\$\(npm --version\)" = 11\.20\.0/u);
+  assert.match(npmPublish, /node-version: '26\.15\.1'/u);
+  assert.match(npmPublish, /run: test "\$\(npm --version\)" = 11\.21\.3/u);
   assert.doesNotMatch(npmPublish, /npm install -g/u);
   assert.match(security, /Stage the `fallow` npm root, never publish it from the workflow/u);
   assert.match(security, /exactly one `npm stage publish` call/u);
@@ -2287,6 +2287,44 @@ test("coverage runs with read-only permissions on every push to main", () => {
   assert.match(coverageJob, /badge_color: \$\{\{ steps\.badge\.outputs\.color \}\}/);
   assert.doesNotMatch(coverageJob, /name: Store coverage metrics/);
   assert.doesNotMatch(coverageJob, /name: Update coverage badge/);
+});
+
+test("coverage workflows pool raw profiles without per-PID files", () => {
+  for (const [file, jobName] of [
+    ["coverage.yml", "coverage"],
+    ["branch-coverage.yml", "branch-coverage"],
+  ]) {
+    const job = indentedBlock(readWorkflow(`.github/workflows/${file}`), jobName, 2);
+    const covSteps = workflowSteps(job).filter((step) =>
+      /\bcargo\s+(?:\+\S+\s+)?llvm-cov\b/u.test(step),
+    );
+    assert.equal(covSteps.length, 1, `${file} must have one cargo llvm-cov step`);
+    const envBlock = indentedBlock(covSteps[0], "env", 8);
+    const match = envBlock.match(/^ {10}LLVM_PROFILE_FILE_NAME:\s*(\S+)$/mu);
+    assert.ok(match, `${file} cargo llvm-cov step must set LLVM_PROFILE_FILE_NAME`);
+    const template = match[1].replace(/^['"]|['"]$/gu, "");
+    assert.doesNotMatch(
+      template,
+      /[/\\]/u,
+      `${file} LLVM_PROFILE_FILE_NAME must be a basename so cargo-llvm-cov merges target_dir/*.profraw`,
+    );
+    assert.match(
+      template,
+      /\.profraw$/u,
+      `${file} LLVM_PROFILE_FILE_NAME must end with .profraw for cargo-llvm-cov`,
+    );
+    const mergeTokens = template.match(/%[1-9]?m/gu) ?? [];
+    assert.equal(
+      mergeTokens.length,
+      1,
+      `${file} LLVM_PROFILE_FILE_NAME must contain exactly one LLVM %Nm merge-pool token`,
+    );
+    assert.doesNotMatch(
+      template,
+      /%p/u,
+      `${file} LLVM_PROFILE_FILE_NAME must omit %p so spawned processes do not exhaust disk space`,
+    );
+  }
 });
 
 test("coverage publication is isolated to trusted events and write permissions", () => {

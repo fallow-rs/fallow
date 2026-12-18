@@ -2,7 +2,7 @@
   "protocol_version": 1,
   "schema_version": 2,
   "name": "fallow",
-  "version": "3.58.0",
+  "version": "3.59.0",
   "about": "Keep TypeScript and JavaScript codebases clean: dead code, duplication, architecture rules, import cycles, complexity hotspots, styling drift, and PR gates",
   "usage": "fallow [OPTIONS] [PATH] [COMMAND]",
   "root_command": {
@@ -14462,8 +14462,8 @@
               "path": "setup agent install",
               "aliases": [],
               "help_group": null,
-              "about": "Set up fallow for the coding agents used in this project: the `AGENTS.md` guide (plus a `CLAUDE.md` import for Claude Code), fallow skills, MCP server registration, and the commit gate",
-              "long_about": "Set up fallow for the coding agents used in this project: the `AGENTS.md` guide (plus a `CLAUDE.md` import for Claude Code), fallow skills, MCP server registration, and the commit gate.\n\nFallow marks each managed file or block so `status` can report it, `uninstall` removes only managed content, and re-running produces identical output. Without `--harness`, fallow detects coding agents from the project, home directory, and session environment, and writes only shared files if none are detected.",
+              "about": "Set up fallow for the coding agents used in this project: the `AGENTS.md` guide (plus `CLAUDE.md` and `GEMINI.md` imports), fallow skills, MCP server registration, and the commit gate",
+              "long_about": "Set up fallow for the coding agents used in this project: the `AGENTS.md` guide (plus `CLAUDE.md` and `GEMINI.md` imports), fallow skills, MCP server registration, and the commit gate.\n\nFallow marks each managed file or block so `status` can report it, `uninstall` removes only managed content, and re-running produces identical output. Without `--harness`, fallow detects coding agents from the project, home directory, and session environment, and writes only shared files if none are detected.",
               "hidden": false,
               "usage": "fallow setup agent install [OPTIONS]",
               "always_json": false,
@@ -14506,6 +14506,24 @@
                       "name": "grok",
                       "aliases": [],
                       "help": "Grok Build",
+                      "hidden": false
+                    },
+                    {
+                      "name": "opencode",
+                      "aliases": [],
+                      "help": "OpenCode",
+                      "hidden": false
+                    },
+                    {
+                      "name": "gemini",
+                      "aliases": [],
+                      "help": "Gemini CLI",
+                      "hidden": false
+                    },
+                    {
+                      "name": "copilot",
+                      "aliases": [],
+                      "help": "GitHub Copilot",
                       "hidden": false
                     }
                   ],
@@ -14818,6 +14836,24 @@
                       "name": "grok",
                       "aliases": [],
                       "help": "Grok Build",
+                      "hidden": false
+                    },
+                    {
+                      "name": "opencode",
+                      "aliases": [],
+                      "help": "OpenCode",
+                      "hidden": false
+                    },
+                    {
+                      "name": "gemini",
+                      "aliases": [],
+                      "help": "Gemini CLI",
+                      "hidden": false
+                    },
+                    {
+                      "name": "copilot",
+                      "aliases": [],
+                      "help": "GitHub Copilot",
                       "hidden": false
                     }
                   ],

@@ -4,10 +4,10 @@ Fallow supports multiple agent hosts through one canonical knowledge model.
 
 ## Canonical layers
 
-- `AGENTS.md` is the compact Codex router.
+- `AGENTS.md` is the compact host-neutral router (consumed by Codex, OpenCode, Gemini CLI, Antigravity, Grok Build, GitHub Copilot, and other Agent Skills hosts).
 - `CLAUDE.md` is the compact Claude router.
 - `docs/` contains durable, host-neutral knowledge.
-- `.agents/skills/<name>/SKILL.md` contains the authored maintainer workflow.
+- `.agents/skills/<name>/SKILL.md` contains the authored maintainer workflow, consumed directly by Codex and every other Agent Skills host.
 - `.claude/skills/<name>/SKILL.md` is a generated Claude adapter.
 - `.agents/agents/<name>.md` contains the authored reviewer agent definitions.
 - `.claude/agents/<name>.md` is a generated Claude adapter.
@@ -19,7 +19,10 @@ Fallow supports multiple agent hosts through one canonical knowledge model.
   runtime rules.
 - Nested `AGENTS.md` files add subsystem-specific instructions.
 
-Codex reads `.agents/skills` directly. Codex loads custom agents only from
+Codex, OpenCode, Gemini CLI, Antigravity, Grok Build, and GitHub Copilot read
+`.agents/skills` directly. Generated adapters exist only for surfaces that a
+host does not discover from `.agents/`: `.claude/skills`, `.claude/agents`, and
+`.codex/agents/*.toml`. Codex loads custom agents only from
 `.codex/agents/*.toml`, so the generator writes one TOML file for each agent
 in `.agents/agents`. The TOML file has the `name`, `description`, and
 `developer_instructions` keys. The Claude `tools` and `model` keys have no
@@ -120,7 +123,7 @@ payloads, read-only workspace snapshots, and output-derived facts.
 - `npm run check:skill-evals` verifies every case's reference sequence and
   negative controls offline against the built `fallow` binary.
 - `node scripts/skill-eval.mjs --runner codex --compare --format markdown`
-  (or `--runner claude`, or `--runner command --runner-cmd <cmd>`) runs each
+  (or `--runner claude`, `--runner opencode`, `--runner gemini`, or `--runner command --runner-cmd <cmd>`) runs each
   case without the skill (`baseline`) and with an isolated copy of the released
   skill (`treatment`), then reports pass-rate and safety deltas.
 
