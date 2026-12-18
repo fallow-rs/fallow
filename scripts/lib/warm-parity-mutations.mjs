@@ -197,6 +197,26 @@ const toggleFlag = (context, flags) => {
   return flags.join(" ");
 };
 
+const sourceDir = (context, other) => {
+  const path = pickPath(
+    context,
+    context.files.sources.filter((source) => parentOf(source) && parentOf(source) !== other),
+  );
+  return path ? parentOf(path) : null;
+};
+
+/**
+ * Run warm on settled files, so the caches hold the resolutions through the
+ * link at `path`. Then remove the link or point it at `other`.
+ */
+const changeLink = async (context, path, other) => {
+  await context.settleAfterChange();
+  await context.warm();
+  if (context.rng.chance(40)) return context.tree.remove(path) ? `remove ${path}` : null;
+  const target = posix.relative(parentOf(path) || ".", other) || ".";
+  return context.tree.link(path, target) ? `${path} -> ${target}` : null;
+};
+
 /** Every mutation, by name. The value applies it and returns a description. */
 export const MUTATIONS = {
   "edit-body": (context) =>
@@ -743,6 +763,59 @@ export const MUTATIONS = {
     if (!dir) return null;
     const link = `${dir}-${context.rng.pick(NAMES)}`;
     return context.tree.link(link, basename(dir)) ? `${link} -> ${basename(dir)}` : null;
+  },
+  "linked-import": async (context) => {
+    const path = pickPath(
+      context,
+      context.files.sources.filter((source) => parentOf(source)),
+    );
+    const dir = path && parentOf(path);
+    const other = dir && sourceDir(context, dir);
+    if (!other) return null;
+    const link = `${dir}-wplink`;
+    const ignored = context.rng.chance(30);
+    const ready = ignored
+      ? context.tree.write(".ignore", `${context.tree.read(".ignore") ?? ""}\n*-wplink\n`) &&
+        context.tree.write(`${link}/${basename(path)}`, context.tree.read(path) ?? "")
+      : context.tree.link(link, basename(dir));
+    const importer = `${dir}/wp-linked.ts`;
+    const line = `import "../${basename(link)}/${basename(path)}";\n`;
+    if (!ready || !context.tree.write(importer, line)) return null;
+    return changeLink(context, link, ignored && context.rng.chance(50) ? dir : other);
+  },
+  "linked-tsconfig-file": async (context) => {
+    const { tree } = context;
+    if (tree.exists("wp-src") || tree.exists("../tsconfig.json")) return null;
+    const ready =
+      writeJson(tree, "../tsconfig.json", {
+        compilerOptions: { paths: { "@wp-linked/*": [`./${tree.name}/wp-shared/*`] } },
+      }) &&
+      writeJson(tree, "tsconfig.json", { files: ["./wp-linked/index.ts"] }) &&
+      tree.write("wp-src/index.ts", 'import "@wp-linked/a";\n') &&
+      tree.write("wp-shared/a.ts", "export {};\n") &&
+      tree.write("wp-other/a.ts", "export {};\n") &&
+      tree.link("wp-linked", "wp-src");
+    return ready ? changeLink(context, "wp-linked", "wp-other") : null;
+  },
+  "linked-package": async (context) => {
+    const { files, rng, tree } = context;
+    const dirs = files.packageDirs.filter(Boolean);
+    const dir = rng.pick(dirs);
+    const user = rng.pick(dirs.filter((other) => other !== dir));
+    const name = dir && readJson(tree, `${dir}/package.json`)?.name;
+    const manifest = user && readJson(tree, `${user}/package.json`);
+    if (!manifest || typeof name !== "string") return null;
+    const main = "wp-linked.ts";
+    const link = `node_modules/${name}`;
+    const ready =
+      writeJson(tree, `${user}/package.json`, {
+        ...manifest,
+        dependencies: { ...manifest.dependencies, [name]: "*" },
+        main,
+      }) &&
+      tree.write(`${user}/${main}`, `import "${name}";\n`) &&
+      tree.link(link, posix.relative(parentOf(link), dir));
+    return ready ? changeLink(context, link, user) : null;
   },
   mode: (context) => {
     const path = pickPath(context, [
