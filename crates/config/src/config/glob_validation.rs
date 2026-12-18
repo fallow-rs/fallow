@@ -977,6 +977,11 @@ pub fn expand_disk_glob(
     pattern: &str,
 ) -> Option<impl Iterator<Item = glob::GlobResult> + use<>> {
     let pattern = pattern_below_root(pattern)?;
+    match try_expand_cached_disk_glob(root, &pattern) {
+        CachedGlobOutcome::Matched(paths) => return Some(paths),
+        CachedGlobOutcome::InvalidPattern => return None,
+        CachedGlobOutcome::Fallback => {}
+    }
     if pattern.split(['/', '\\']).any(|segment| segment == "**") {
         let walk = disk_walk::walk_recursive_glob(root, &pattern)?;
         return Some(DiskGlobPaths::Walk(walk));
@@ -985,11 +990,140 @@ pub fn expand_disk_glob(
     glob::glob(&full).ok().map(DiskGlobPaths::Glob)
 }
 
-/// The matches of [`expand_disk_glob`]: from the `glob` crate, or from the
-/// bounded walk for a pattern with a `**` segment.
+enum CachedGlobOutcome {
+    Matched(DiskGlobPaths),
+    InvalidPattern,
+    Fallback,
+}
+
+/// Answer simple root and one-level disk globs from pass-cached directory
+/// listings.
+fn try_expand_cached_disk_glob(root: &Path, pattern: &str) -> CachedGlobOutcome {
+    if !crate::manifest_pass::is_active() {
+        return CachedGlobOutcome::Fallback;
+    }
+    let trailing_sep = pattern.ends_with('/') || pattern.ends_with('\\');
+    let segments: Vec<&str> = pattern
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect();
+    match segments.as_slice() {
+        [only] if !trailing_sep && is_single_wildcard(only) => {
+            expand_cached_single_segment(root, only)
+        }
+        [first, rest @ ..] if !rest.is_empty() && is_literal_segment(first) => {
+            expand_cached_prefixed_glob(root, pattern, first, rest, trailing_sep)
+        }
+        _ => CachedGlobOutcome::Fallback,
+    }
+}
+
+fn is_single_wildcard(segment: &str) -> bool {
+    segment != "**" && segment.contains(['*', '?', '['])
+}
+
+fn is_literal_segment(segment: &str) -> bool {
+    segment != "**" && !segment.contains(['*', '?', '['])
+}
+
+fn expand_cached_single_segment(dir: &Path, segment: &str) -> CachedGlobOutcome {
+    let rewritten = disk_glob_pattern(segment);
+    let Ok(matcher) = glob::Pattern::new(&rewritten) else {
+        return CachedGlobOutcome::InvalidPattern;
+    };
+    let Some((_, entries)) = crate::manifest_pass::cached_dir_entries(dir) else {
+        return CachedGlobOutcome::Fallback;
+    };
+    CachedGlobOutcome::Matched(DiskGlobPaths::Cached(CachedGlobIter::new(
+        dir.to_path_buf(),
+        entries,
+        matcher,
+    )))
+}
+
+fn expand_cached_prefixed_glob(
+    root: &Path,
+    pattern: &str,
+    first: &str,
+    rest: &[&str],
+    trailing_sep: bool,
+) -> CachedGlobOutcome {
+    let Some((all_ascii, root_entries)) = crate::manifest_pass::cached_dir_entries(root) else {
+        return CachedGlobOutcome::Fallback;
+    };
+    let first_missing = all_ascii
+        && first.is_ascii()
+        && !root_entries
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(first));
+    if first_missing {
+        if glob::Pattern::new(&disk_glob_pattern(pattern)).is_err() {
+            return CachedGlobOutcome::InvalidPattern;
+        }
+        return CachedGlobOutcome::Matched(DiskGlobPaths::Cached(CachedGlobIter::empty()));
+    }
+    if let [second] = rest
+        && !trailing_sep
+        && is_single_wildcard(second)
+    {
+        return expand_cached_single_segment(&root.join(first), second);
+    }
+    CachedGlobOutcome::Fallback
+}
+
+struct CachedGlobIter {
+    dir: std::path::PathBuf,
+    entries: std::sync::Arc<[Box<str>]>,
+    index: usize,
+    matcher: Option<glob::Pattern>,
+}
+
+impl CachedGlobIter {
+    const fn new(
+        dir: std::path::PathBuf,
+        entries: std::sync::Arc<[Box<str>]>,
+        matcher: glob::Pattern,
+    ) -> Self {
+        Self {
+            dir,
+            entries,
+            index: 0,
+            matcher: Some(matcher),
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            dir: std::path::PathBuf::new(),
+            entries: std::sync::Arc::from([]),
+            index: 0,
+            matcher: None,
+        }
+    }
+}
+
+impl Iterator for CachedGlobIter {
+    type Item = std::path::PathBuf;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let matcher = self.matcher.as_ref()?;
+        while let Some(name) = self.entries.get(self.index) {
+            self.index += 1;
+            if matcher.matches(name) {
+                return Some(self.dir.join(&**name));
+            }
+        }
+        None
+    }
+}
+
+/// The matches of [`expand_disk_glob`]: from the `glob` crate, from the
+/// bounded walk for a pattern with a `**` segment, or from cached directory
+/// listings during an active manifest pass.
 enum DiskGlobPaths {
     Glob(glob::Paths),
     Walk(disk_walk::RecursiveGlobWalk),
+    Cached(CachedGlobIter),
 }
 
 impl Iterator for DiskGlobPaths {
@@ -999,6 +1133,7 @@ impl Iterator for DiskGlobPaths {
         match self {
             Self::Glob(paths) => paths.next(),
             Self::Walk(paths) => paths.next().map(Ok),
+            Self::Cached(paths) => paths.next().map(Ok),
         }
     }
 }
@@ -1242,6 +1377,27 @@ mod tests {
                 .collect();
             assert_eq!(matches, vec![root.join("src").join("a.ts")]);
         }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn expand_disk_glob_matches_identically_inside_manifest_pass() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("packages/a")).expect("mkdir");
+        std::fs::write(root.join("vite.config.ts"), "").expect("write");
+        std::fs::write(root.join("packages/a.json"), "").expect("write");
+        let patterns = ["*.ts", "packages/*", "missing/*", "packages/[bad"];
+        let uncached: Vec<Option<Vec<std::path::PathBuf>>> = patterns
+            .iter()
+            .map(|p| expand_disk_glob(root, p).map(|it| it.filter_map(Result::ok).collect()))
+            .collect();
+        let _pass = crate::begin_manifest_read_pass();
+        let cached: Vec<Option<Vec<std::path::PathBuf>>> = patterns
+            .iter()
+            .map(|p| expand_disk_glob(root, p).map(|it| it.filter_map(Result::ok).collect()))
+            .collect();
+        assert_eq!(cached, uncached);
     }
 
     #[test]

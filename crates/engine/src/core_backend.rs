@@ -42,7 +42,21 @@ pub use fallow_core::discover::SOURCE_EXTENSIONS;
 pub use fallow_core::test_side::TestSideMatcher;
 
 pub use fallow_core::ProgressReporter;
+pub use fallow_core::discover::ListingScope;
 pub use fallow_core::set_progress_factory;
+
+/// Join an active directory-listing scope, or open a new one.
+pub fn enter_listing_scope() -> ListingScope {
+    ListingScope::enter()
+}
+
+/// Begin a manifest read pass and join or open a directory-listing scope.
+pub fn begin_analysis_read_scopes() -> (fallow_config::ManifestReadPass, ListingScope) {
+    (
+        fallow_config::begin_manifest_read_pass(),
+        ListingScope::enter(),
+    )
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct ParseMetrics {

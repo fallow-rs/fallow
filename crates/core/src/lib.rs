@@ -961,7 +961,7 @@ fn analyze_one_workspace_scripts(
 fn discover_all_entry_points(
     input: DiscoverAllEntryPointsInput<'_>,
 ) -> (discover::CategorizedEntryPoints, EntryPointSpans) {
-    let _listings = discover::project_read::ListingScope::open();
+    let _listings = discover::project_read::ListingScope::enter();
     let mut spans = EntryPointSpans::default();
     let mut mark = Instant::now();
     let mut entry_points = discover::CategorizedEntryPoints::default();

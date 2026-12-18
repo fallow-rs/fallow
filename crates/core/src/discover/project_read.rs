@@ -10,7 +10,7 @@
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use fallow_config::PackageJson;
 use fallow_io::read_guard::{
@@ -322,6 +322,32 @@ pub fn is_listed_absent(path: &Path) -> bool {
     let Some(name) = name.to_str().filter(|name| name.is_ascii()) else {
         return false;
     };
+    get_or_read_listing(dir).is_some_and(|listing| listing.lacks(name))
+}
+
+/// Inspect cached directory entries for `dir` while a [`ListingScope`] is open.
+///
+/// Returns `None` when no scope is open, `dir` is relative, or the directory
+/// listing failed or contained non-UTF-8 names so callers can fall back.
+pub fn with_listed_dir_entries<R>(
+    dir: &Path,
+    visit: impl FnOnce(&[DirListingEntry]) -> R,
+) -> Option<R> {
+    if !dir.is_absolute() || OPEN_LISTING_SCOPES.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    let listing = get_or_read_listing(dir)?;
+    match listing.as_ref() {
+        DirListing::Missing => Some(visit(&[])),
+        DirListing::Entries { entries, .. } => Some(visit(entries)),
+        DirListing::Unknown => None,
+    }
+}
+
+fn get_or_read_listing(dir: &Path) -> Option<Arc<DirListing>> {
+    if OPEN_LISTING_SCOPES.load(Ordering::Acquire) == 0 {
+        return None;
+    }
     let generation = LISTING_EPOCH.load(Ordering::Acquire);
     let local_hit = DIR_LISTINGS
         .try_with(|listings| {
@@ -330,12 +356,12 @@ pub fn is_listed_absent(path: &Path) -> bool {
                 listings.1.clear();
                 listings.0 = generation;
             }
-            listings.1.get(dir).map(|listing| listing.lacks(name))
+            listings.1.get(dir).map(Arc::clone)
         })
         .ok()
         .flatten();
-    if let Some(absent) = local_hit {
-        return absent;
+    if let Some(listing) = local_hit {
+        return Some(listing);
     }
     let shared = SHARED_DIR_LISTINGS.get_or_init(RwLock::default);
     let from_shared = shared.read().ok().and_then(|cache| {
@@ -363,7 +389,6 @@ pub fn is_listed_absent(path: &Path) -> bool {
             listing
         }
     };
-    let absent = listing.lacks(name);
     if OPEN_LISTING_SCOPES.load(Ordering::Acquire) > 0
         && LISTING_EPOCH.load(Ordering::Acquire) == generation
     {
@@ -373,58 +398,95 @@ pub fn is_listed_absent(path: &Path) -> bool {
                 listings.1.clear();
                 listings.0 = generation;
             }
-            listings.1.insert(dir.to_path_buf(), listing);
+            listings.1.insert(dir.to_path_buf(), Arc::clone(&listing));
         });
     }
-    absent
+    Some(listing)
 }
 
-/// The names in one directory, with the ASCII letters in lower case.
+/// One UTF-8 directory entry recorded by [`DirListing::read`].
+pub struct DirListingEntry {
+    pub name: Box<str>,
+    pub is_non_dir: bool,
+}
+
+/// The entries of one directory.
 enum DirListing {
     /// The directory does not exist, so no entry exists below it.
     Missing,
-    /// The directory holds only names in ASCII.
-    Names(rustc_hash::FxHashSet<Box<str>>),
-    /// The listing failed, or a name is not ASCII. The listing answers no
+    /// The directory holds only UTF-8 names. `ascii_lower` is `Some` when all
+    /// names are ASCII, enabling case-insensitive absence answers.
+    Entries {
+        ascii_lower: Option<rustc_hash::FxHashSet<Box<str>>>,
+        entries: Box<[DirListingEntry]>,
+    },
+    /// The listing failed, or a name is not UTF-8. The listing answers no
     /// probe.
     Unknown,
 }
 
 impl DirListing {
     fn read(dir: &Path) -> Self {
-        let entries = match std::fs::read_dir(dir) {
+        let read_dir = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::Missing,
             Err(_) => return Self::Unknown,
         };
-        let mut names = rustc_hash::FxHashSet::default();
-        for entry in entries {
+        let mut all_ascii = true;
+        let mut ascii_lower = rustc_hash::FxHashSet::default();
+        let mut entries = Vec::new();
+        for entry in read_dir {
             let Ok(entry) = entry else {
                 return Self::Unknown;
             };
             let file_name = entry.file_name();
-            let Some(name) = file_name.to_str().filter(|name| name.is_ascii()) else {
+            let Some(name) = file_name.to_str() else {
                 return Self::Unknown;
             };
-            names.insert(name.to_ascii_lowercase().into_boxed_str());
+            let is_non_dir = entry.file_type().is_ok_and(|kind| !kind.is_dir());
+            if name.is_ascii() {
+                if all_ascii {
+                    ascii_lower.insert(name.to_ascii_lowercase().into_boxed_str());
+                }
+            } else {
+                all_ascii = false;
+                ascii_lower.clear();
+            }
+            entries.push(DirListingEntry {
+                name: name.into(),
+                is_non_dir,
+            });
         }
-        Self::Names(names)
+        Self::Entries {
+            ascii_lower: all_ascii.then_some(ascii_lower),
+            entries: entries.into_boxed_slice(),
+        }
     }
 
     fn lacks(&self, name: &str) -> bool {
         match self {
             Self::Missing => true,
-            Self::Names(names) => {
+            Self::Entries {
+                ascii_lower: Some(names),
+                ..
+            } => {
                 if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
                     !names.contains(name.to_ascii_lowercase().as_str())
                 } else {
                     !names.contains(name)
                 }
             }
-            Self::Unknown => false,
+            Self::Entries {
+                ascii_lower: None, ..
+            }
+            | Self::Unknown => false,
         }
     }
 }
+
+/// Serializes scope open and close transitions so epoch bumps and counter
+/// updates stay atomic relative to each other.
+static SCOPE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The count of open [`ListingScope`]s.
 static OPEN_LISTING_SCOPES: AtomicUsize = AtomicUsize::new(0);
@@ -450,17 +512,31 @@ pub fn active_listing_epoch() -> Option<u64> {
         .then_some(epoch)
 }
 
-/// A stage of the analysis that may answer probes from directory listings
-/// (see [`is_listed_absent`]). Each scope starts a new epoch, so no listing
-/// of an earlier stage applies. Outside of all scopes, each probe asks the
-/// file system.
+/// A stage of the analysis that may answer probes from cached directory
+/// listings. Outside of all scopes, each probe asks the file system.
 #[must_use = "the scope closes when the value drops"]
 pub struct ListingScope(());
 
 impl ListingScope {
-    /// Open a scope until the returned value drops.
+    /// Open a fresh scope with a new epoch until the returned value drops.
+    #[cfg(test)]
     pub fn open() -> Self {
+        let _guard = SCOPE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         LISTING_EPOCH.fetch_add(1, Ordering::AcqRel);
+        OPEN_LISTING_SCOPES.fetch_add(1, Ordering::AcqRel);
+        Self(())
+    }
+
+    /// Join the active listing scope if one is open, or open a fresh scope.
+    ///
+    /// Nested pipeline stages use this so directory listings and parsed
+    /// tsconfigs stay shared across `discover`, `plugins`, `scripts`,
+    /// `entry_points`, `graph_build`, and `analyze`.
+    pub fn enter() -> Self {
+        let _guard = SCOPE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        if OPEN_LISTING_SCOPES.load(Ordering::Acquire) == 0 {
+            LISTING_EPOCH.fetch_add(1, Ordering::AcqRel);
+        }
         OPEN_LISTING_SCOPES.fetch_add(1, Ordering::AcqRel);
         Self(())
     }
@@ -468,11 +544,12 @@ impl ListingScope {
 
 impl Drop for ListingScope {
     fn drop(&mut self) {
+        let _guard = SCOPE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         // Close the scope before bumping the epoch so concurrent readers never
         // cache entries under the closed epoch.
         let prev = OPEN_LISTING_SCOPES.fetch_sub(1, Ordering::AcqRel);
-        let dropped_epoch = LISTING_EPOCH.fetch_add(1, Ordering::AcqRel);
         if prev == 1 {
+            let dropped_epoch = LISTING_EPOCH.fetch_add(1, Ordering::AcqRel);
             if let Some(shared) = SHARED_DIR_LISTINGS.get()
                 && let Ok(mut cache) = shared.write()
                 && cache.0 <= dropped_epoch
@@ -526,6 +603,50 @@ pub fn is_inside_scope(root: &Path, path: &Path) -> bool {
 /// `root`.
 pub fn is_project_file(root: &Path, path: &Path) -> bool {
     !is_listed_absent(path) && path.is_file() && is_inside_scope(root, path)
+}
+
+/// [`Path::is_file`] that answers from an already-cached directory listing
+/// without triggering a fresh `read_dir` on uncached directories.
+pub fn is_probed_file_if_cached(path: &Path) -> bool {
+    !is_listed_absent_if_cached(path) && path.is_file()
+}
+
+fn is_listed_absent_if_cached(path: &Path) -> bool {
+    if !path.is_absolute() || OPEN_LISTING_SCOPES.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let (Some(dir), Some(Component::Normal(name))) = (path.parent(), path.components().next_back())
+    else {
+        return false;
+    };
+    let Some(name) = name.to_str().filter(|name| name.is_ascii()) else {
+        return false;
+    };
+    let generation = LISTING_EPOCH.load(Ordering::Acquire);
+    let local_hit = DIR_LISTINGS
+        .try_with(|listings| {
+            let listings = listings.borrow();
+            (listings.0 == generation)
+                .then(|| listings.1.get(dir).map(|listing| listing.lacks(name)))
+                .flatten()
+        })
+        .ok()
+        .flatten();
+    if let Some(absent) = local_hit {
+        return absent;
+    }
+    let Some(shared) = SHARED_DIR_LISTINGS.get() else {
+        return false;
+    };
+    shared
+        .read()
+        .ok()
+        .and_then(|cache| {
+            (cache.0 == generation)
+                .then(|| cache.1.get(dir).map(|listing| listing.lacks(name)))
+                .flatten()
+        })
+        .unwrap_or(false)
 }
 
 /// [`Path::is_file`] for a probe of a config name that most projects do not
@@ -1031,5 +1152,30 @@ mod tests {
         .join()
         .expect("worker thread");
         assert!(absent_on_worker);
+    }
+
+    #[test]
+    fn enter_reuses_active_scope_epoch_and_lists_entries() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        std::fs::write(root.join("tsconfig.json"), "{}").expect("write");
+        std::fs::create_dir(root.join("src")).expect("mkdir");
+
+        let _outer = ListingScope::open();
+        let outer_epoch = active_listing_epoch().expect("outer epoch");
+        let inner = ListingScope::enter();
+        assert_eq!(active_listing_epoch(), Some(outer_epoch));
+        drop(inner);
+        assert_eq!(active_listing_epoch(), Some(outer_epoch));
+
+        let non_dir_names = with_listed_dir_entries(&root, |entries| {
+            entries
+                .iter()
+                .filter(|entry| entry.is_non_dir)
+                .map(|entry| entry.name.to_string())
+                .collect::<Vec<_>>()
+        })
+        .expect("cached listing");
+        assert_eq!(non_dir_names, vec!["tsconfig.json".to_string()]);
     }
 }

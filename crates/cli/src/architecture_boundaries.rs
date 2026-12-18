@@ -1077,6 +1077,7 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         "fallow_core::discover::ALLOWED_HIDDEN_DIRS",
         "fallow_core::discover::PRODUCTION_EXCLUDE_PATTERNS",
         "fallow_core::discover::SOURCE_EXTENSIONS",
+        "fallow_core::discover::ListingScope",
         // Test importers and the test-only-export rule use the same test file matcher.
         "fallow_core::test_side::TestSideMatcher",
         // The built-in module list has one source, in fallow-core, so the

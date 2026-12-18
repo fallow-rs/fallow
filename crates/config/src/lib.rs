@@ -82,7 +82,9 @@ pub use ignore_files::{
     IgnoreFileSources, WalkKind, checked_global_gitignore, checked_walk_builder,
     readable_ignore_file,
 };
-pub use manifest_pass::{ManifestReadPass, begin_manifest_read_pass};
+pub use manifest_pass::{
+    ManifestReadPass, begin_manifest_read_pass, begin_snapshot_manifest_read_pass,
+};
 pub use package_manager::PackageManager;
 #[doc(hidden)]
 pub use permutation::{PermutationSite, sort_permuted};
