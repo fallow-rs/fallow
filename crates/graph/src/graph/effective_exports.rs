@@ -305,16 +305,27 @@ impl NamespaceResolutions {
     }
 
     fn effective(self, namespace: ExportNamespace) -> EffectiveExportResolution {
-        self.get(self.effective_lane(namespace))
-    }
-
-    /// The lane that answers a `namespace` query.
-    const fn effective_lane(self, namespace: ExportNamespace) -> ResolutionLane {
         match namespace {
-            ExportNamespace::Value => ResolutionLane::Value,
+            ExportNamespace::Value => self.value,
             // Where the fallback lane is not seeded it is also not needed: the
             // value lane then carries the same seeds over the same edges, so
             // it answers the type query unchanged.
+            ExportNamespace::Type => match (self.r#type, self.type_fallback) {
+                (EffectiveExportResolution::Missing, EffectiveExportResolution::Missing) => {
+                    self.value
+                }
+                (EffectiveExportResolution::Missing, fallback) => fallback,
+                (resolution, _) => resolution,
+            },
+        }
+    }
+
+    /// The lane that [`Self::effective`] reads for a `namespace` query. The
+    /// two functions stay separate because `effective` is on the query hot
+    /// path and the lane is needed only by the star shadow check.
+    const fn effective_lane(self, namespace: ExportNamespace) -> ResolutionLane {
+        match namespace {
+            ExportNamespace::Value => ResolutionLane::Value,
             ExportNamespace::Type => match (self.r#type, self.type_fallback) {
                 (EffectiveExportResolution::Missing, EffectiveExportResolution::Missing) => {
                     ResolutionLane::Value
