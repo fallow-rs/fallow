@@ -22,6 +22,7 @@ if [ \"$1\" = \"--version\" ]; then echo 'fallow 9.0.0'; \
 if [ -n \"$FALLOW_STUB_VERSION_TAIL\" ]; then echo \"$FALLOW_STUB_VERSION_TAIL\"; fi; exit 0; fi\n\
 pwd -P >> \"$FALLOW_STUB_LOG\"\n\
 if [ -f .stub-error ]; then echo '{\"error\":true,\"message\":\"stub\"}'; exit 2; fi\n\
+if [ -f .stub-empty ]; then exit 0; fi\n\
 if [ -f .stub-report ]; then cat .stub-report; exit 1; fi\n\
 if [ -f .stub-fail ]; then echo '{\"verdict\":\"fail\"}'; else echo '{\"verdict\":\"pass\"}'; fi\n";
 
@@ -30,6 +31,9 @@ const STUB_FAIL_MARKER: &str = ".stub-fail";
 
 /// A file that makes the stub report a runtime error in its directory.
 const STUB_ERROR_MARKER: &str = ".stub-error";
+
+/// A file that makes the stub print no report, with exit 0.
+const STUB_EMPTY_MARKER: &str = ".stub-empty";
 
 /// A file whose content the stub prints as the audit report, with exit 1.
 const STUB_REPORT_FILE: &str = ".stub-report";
@@ -2443,5 +2447,66 @@ fn gate_keeps_the_subshell_directory_rule_for_a_long_command() {
             "{shell}: stderr={}",
             String::from_utf8_lossy(&run.output.stderr)
         );
+    }
+}
+
+/// Homebrew bash crashes at random when it restores the locale in a forked
+/// child, and the gate then skipped the audit without a message (issue #6949).
+/// So no function that sets `LC_ALL` runs in `$(...)`, `<(...)` or a pipeline.
+#[test]
+fn gate_sets_the_locale_only_in_the_main_shell() {
+    let script = rendered_gate_script();
+    let mut current = "";
+    let mut functions = Vec::new();
+    for line in script.lines() {
+        if let Some(name) = line.strip_suffix("() {") {
+            current = name;
+        } else if line.trim_start().starts_with("local LC_ALL=") {
+            functions.push(current);
+        }
+    }
+    assert!(functions.contains(&"gate_replace"), "{functions:?}");
+    for name in functions {
+        for prefix in ["$(", "<(", "| "] {
+            let call = format!("{prefix}{name} ");
+            assert!(!script.contains(&call), "`{call}` runs in a forked child");
+        }
+    }
+}
+
+/// An empty hook input or an empty audit report is a failed read. The gate
+/// then names the skipped audit instead of a silent pass.
+#[test]
+fn gate_names_a_skipped_audit_after_an_empty_read() {
+    if skip_without_tools() {
+        return;
+    }
+    let (_tmp, root) = spaced_root();
+    let repo = root.join("repo");
+    init_repo(&repo);
+    let gate = install_gate(&repo, ".claude");
+
+    let output = Command::new("bash")
+        .arg(&gate)
+        .current_dir(&repo)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run bash");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("cannot read the hook input"), "{stderr}");
+
+    std::fs::write(repo.join(STUB_EMPTY_MARKER), "").unwrap();
+    for (strict, code) in [("0", 0), ("1", 2)] {
+        let run = run_gate_with_env(
+            &gate,
+            &repo,
+            &root.join("home"),
+            &commit_payload(&repo),
+            &[("FALLOW_GATE_STRICT", strict)],
+        );
+        let stderr = String::from_utf8_lossy(&run.output.stderr);
+        assert_eq!(run.output.status.code(), Some(code), "{stderr}");
+        assert!(stderr.contains("cannot read audit report"), "{stderr}");
     }
 }

@@ -84,6 +84,12 @@ GATE_STRICT='@@FALLOW_GATE_STRICT@@'
 # `${var//pattern/text}` on a long text, so the function works on chunks of
 # 128 bytes. A chunk that ends in a backslash takes one more byte, so a
 # pattern of a backslash and the next character stays in one chunk.
+#
+# Call this function, and each function that sets LC_ALL, only in the main
+# shell, not in `$(...)`, `<(...)` or a pipeline. At the return, bash restores
+# the locale. Homebrew bash links GNU libintl, which then calls CoreFoundation
+# when the environment sets no locale. macOS does not support that call in a
+# forked child: the child can crash, and its output is lost (issue #6949).
 gate_replace() {
   local LC_ALL=C s="$1" out="" chunk i=0 n len
   n="${#1}"
@@ -97,6 +103,16 @@ gate_replace() {
     i=$((i + len))
   done
   GATE_OUT="$out"
+}
+
+# Sets GATE_LINES to the lines of $1 that are not empty. The function starts
+# no child process and no here-string, so no failure can hide a line of the
+# command. The caller turns off globbing.
+gate_split_lines() {
+  local IFS="$GATE_NL"
+  # Intentional word splitting at new lines.
+  # shellcheck disable=SC2206
+  GATE_LINES=($1)
 }
 
 # Ends the gate when it cannot run the audit of a git write. $1 names the
@@ -207,6 +223,12 @@ case "${OSTYPE:-}" in
     fi
     ;;
 esac
+# A harness always sends a JSON object, so an empty hook input is a failed
+# read. The command can be any command, so strict mode does not block.
+if [ -z "$INPUT" ]; then
+  echo "fallow-gate: cannot read the hook input, skipping audit." >&2
+  exit 0
+fi
 if [ "${#INPUT}" -le "$GATE_SMALL_INPUT_LIMIT" ] && ! gate_input_can_write "$INPUT"; then
   gate_skip_not_git_write
 fi
@@ -1130,7 +1152,7 @@ gate_join() {
   esac
 }
 
-# Prints $1 with each `(` and `)` of a subshell or a command substitution on
+# Sets GATE_OUT to $1 with each `(` and `)` of a subshell or a command substitution on
 # its own line as $2 or $3. A parenthesis inside single or double quotes, or
 # after a backslash, stays text. A `$(` inside double quotes starts a command
 # substitution, and its `)` returns to the double quotes.
@@ -1177,7 +1199,7 @@ gate_mark_subshells() {
     i=$((i + 1))
   done
   parts+=("${s:start}")
-  printf '%s' "${parts[@]}"
+  printf -v GATE_OUT '%s' "${parts[@]}"
 }
 
 # Returns 0 when the word $1 runs git: `git` in any letter case, with or
@@ -1220,14 +1242,20 @@ is_git_write_command() {
     *"\$'"* | *'#'* | *case* | *'<<'*) track=0 ;;
   esac
   if [ "$track" -eq 1 ]; then
-    cmd="$(gate_mark_subshells "$cmd" "$open_mark" "$close_mark")"
-    [ -z "$joined" ] || joined="$(gate_mark_subshells "$joined" "$open_mark" "$close_mark")"
+    gate_mark_subshells "$cmd" "$open_mark" "$close_mark"
+    cmd="$GATE_OUT"
+    if [ -n "$joined" ]; then
+      gate_mark_subshells "$joined" "$open_mark" "$close_mark"
+      joined="$GATE_OUT"
+    fi
   else
     separators=';|&()'
   fi
   [ -z "$joined" ] || cmd="$cmd$GATE_NL$reset_mark$GATE_NL$joined"
   # Control operators separate simple commands; each becomes its own line.
-  while IFS= read -r segment; do
+  gate_replace "$cmd" "[$separators]" "$GATE_NL"
+  gate_split_lines "$GATE_OUT"
+  for segment in ${GATE_LINES[@]+"${GATE_LINES[@]}"}; do
     if [ "$segment" = "$reset_mark" ]; then
       cd_dir=""
       cd_steps=0
@@ -1328,7 +1356,7 @@ is_git_write_command() {
       done
       [ "$#" -gt 0 ] && shift
     done
-  done < <(gate_replace "$cmd" "[$separators]" "$GATE_NL" && printf '%s\n' "$GATE_OUT")
+  done
   return "$found"
 }
 
@@ -1349,8 +1377,8 @@ gate_loose_write() {
   gate_replace "$GATE_OUT" "[\\'\"\\\\]" ""
   gate_replace "$GATE_OUT" "[;|&\\\`]" "$GATE_NL"
   gate_replace "$GATE_OUT" "[()]" " "
-  text="$GATE_OUT"
-  while IFS= read -r segment; do
+  gate_split_lines "$GATE_OUT"
+  for segment in ${GATE_LINES[@]+"${GATE_LINES[@]}"}; do
     seen_git=0
     # Intentional word splitting; globbing is disabled below.
     # shellcheck disable=SC2086
@@ -1366,7 +1394,7 @@ gate_loose_write() {
         return 0
       fi
     done
-  done <<<"$text"
+  done
   return 1
 }
 
@@ -2837,6 +2865,11 @@ run_audit() {
       gate_skip_audit "fallow audit exited $STATUS ($ERR_LINE)" "run fallow audit to see the error and fix it."
     fi
     gate_skip_audit "fallow audit exited $STATUS" "run fallow audit to see the error and fix it."
+  fi
+
+  # Every audit report has a verdict, so an empty one is a failed read.
+  if [ -z "$VERDICT" ]; then
+    gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."
   fi
 }
 
