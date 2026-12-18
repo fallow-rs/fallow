@@ -12,7 +12,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use fallow_config::ExternalPluginDef;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::helpers::{
     ConfigCandidateIndex, expand_brace_pattern, is_external_plugin_active, pattern_needs_filesystem,
@@ -53,6 +53,7 @@ pub(super) fn record_plugin_tooling(
         return;
     };
     let manifest = read_manifest(package_root);
+    let mut dir_exists: FxHashMap<PathBuf, bool> = FxHashMap::default();
 
     for plugin in input.active {
         let dependencies = plugin.tooling_dependencies();
@@ -72,6 +73,7 @@ pub(super) fn record_plugin_tooling(
                         .chain(plugin.always_used())
                         .copied(),
                     input,
+                    &mut dir_exists,
                 )
             });
         result.plugin_tooling.push(PluginToolingDependencies {
@@ -99,6 +101,7 @@ pub(super) fn record_plugin_tooling(
                         .chain(&ext.always_used)
                         .map(String::as_str),
                     input,
+                    &mut dir_exists,
                 )
             });
         result.plugin_tooling.push(PluginToolingDependencies {
@@ -171,6 +174,7 @@ pub fn find_config_file<'a>(
 fn find_own_file<'a>(
     patterns: impl Iterator<Item = &'a str>,
     input: &ToolingEvidenceInput<'_>,
+    dir_exists: &mut FxHashMap<PathBuf, bool>,
 ) -> Option<PathBuf> {
     let patterns: Vec<&str> = patterns.collect();
     find_file_in_roots(
@@ -178,7 +182,7 @@ fn find_own_file<'a>(
         input.roots,
         input.discovered_files,
     )
-    .or_else(|| find_file_in_extra_roots(&patterns, input))
+    .or_else(|| find_file_in_extra_roots(&patterns, input, dir_exists))
 }
 
 /// The first file under one of the `extra_roots` that one of the root-anchored
@@ -192,6 +196,7 @@ fn find_own_file<'a>(
 fn find_file_in_extra_roots(
     patterns: &[&str],
     input: &ToolingEvidenceInput<'_>,
+    dir_exists: &mut FxHashMap<PathBuf, bool>,
 ) -> Option<PathBuf> {
     let probes: Vec<ExtraRootProbe> = patterns
         .iter()
@@ -212,18 +217,20 @@ fn find_file_in_extra_roots(
                 .and_then(|index| index.names_in_dir(root));
             probes
                 .iter()
-                .find_map(|probe| probe.find(root, root_names, input.candidate_index))
+                .find_map(|probe| probe.find(root, root_names, input.candidate_index, dir_exists))
         })
 }
 
-/// The leading directory components of a glob pattern before the first glob
-/// component, such as `.hooks` for `.hooks/**/*`. `None` for a pattern without
-/// glob syntax, or with a glob in its first component.
-fn literal_glob_dir(pattern: &str) -> Option<PathBuf> {
-    if !has_glob_syntax(pattern) {
+/// The leading literal directory components of `pattern` before either the
+/// basename or the first glob component (such as `.storybook` for
+/// `.storybook/main.ts` or `.hooks` for `.hooks/**/*`). `None` when `pattern`
+/// has no leading literal directory component.
+fn literal_dir_prefix(pattern: &str) -> Option<PathBuf> {
+    if fallow_config::glob_validation::escapes_project_root(pattern) {
         return None;
     }
-    let literal: Vec<&str> = pattern
+    let (parent, _) = pattern.rsplit_once('/')?;
+    let literal: Vec<&str> = parent
         .split('/')
         .take_while(|component| !has_glob_syntax(component))
         .collect();
@@ -243,9 +250,9 @@ enum ExtraRootProbe {
         dir: Option<PathBuf>,
         matcher: fallow_config::PathMatcher,
     },
-    /// A pattern that only the filesystem can answer. `dir` is the literal
-    /// directory prefix of a glob pattern. One `is_dir` check on it skips a
-    /// root before the glob runs.
+    /// A pattern that only the filesystem can answer. `dir` is the leading
+    /// literal directory prefix of the pattern. One cached `is_dir` check on
+    /// it skips a root before probing files or expanding globs.
     Filesystem {
         pattern: String,
         dir: Option<PathBuf>,
@@ -258,7 +265,7 @@ impl ExtraRootProbe {
     /// fast path of plugin config discovery does not match either.
     fn new(pattern: String, has_index: bool) -> Option<Self> {
         if !has_index || pattern_needs_filesystem(&pattern) {
-            let dir = literal_glob_dir(&pattern);
+            let dir = literal_dir_prefix(&pattern);
             return Some(Self::Filesystem { pattern, dir });
         }
         let (dir, name) = match pattern.rsplit_once('/') {
@@ -284,6 +291,7 @@ impl ExtraRootProbe {
         root: &Path,
         root_names: Option<&FxHashSet<OsString>>,
         index: Option<&ConfigCandidateIndex>,
+        dir_exists: &mut FxHashMap<PathBuf, bool>,
     ) -> Option<PathBuf> {
         match (self, index) {
             (Self::IndexedName { dir: None, name }, _) => {
@@ -315,10 +323,16 @@ impl ExtraRootProbe {
                 .into_iter()
                 .min(),
             (Self::Filesystem { pattern, dir }, _) => {
-                if dir.as_ref().is_some_and(|dir| !root.join(dir).is_dir()) {
-                    return None;
+                if let Some(dir) = dir {
+                    let target_dir = root.join(dir);
+                    let exists = *dir_exists
+                        .entry(target_dir)
+                        .or_insert_with_key(|path| path.is_dir());
+                    if !exists {
+                        return None;
+                    }
                 }
-                first_file_match(root, pattern)
+                first_expanded_file_match(root, pattern)
             }
             (Self::IndexedName { .. } | Self::IndexedGlob { .. }, None) => None,
         }
@@ -413,20 +427,22 @@ fn is_file_inside(root: &Path, path: &Path) -> bool {
 fn first_file_match(root: &Path, pattern: &str) -> Option<PathBuf> {
     expand_brace_pattern(pattern)
         .into_iter()
-        .find_map(|expanded| {
-            // A pattern that can lead above the root never matches.
-            if fallow_config::glob_validation::escapes_project_root(&expanded) {
-                return None;
-            }
-            if !has_glob_syntax(&expanded) {
-                let path = root.join(&expanded);
-                return is_file_inside(root, &path).then_some(path);
-            }
-            // A match through a link that leaves the read scope is skipped.
-            fallow_config::glob_validation::expand_disk_glob(root, &expanded)?
-                .filter_map(Result::ok)
-                .find(|path| is_file_inside(root, path))
-        })
+        .find_map(|expanded| first_expanded_file_match(root, &expanded))
+}
+
+fn first_expanded_file_match(root: &Path, expanded: &str) -> Option<PathBuf> {
+    // A pattern that can lead above the root never matches.
+    if fallow_config::glob_validation::escapes_project_root(expanded) {
+        return None;
+    }
+    if !has_glob_syntax(expanded) {
+        let path = root.join(expanded);
+        return is_file_inside(root, &path).then_some(path);
+    }
+    // A match through a link that leaves the read scope is skipped.
+    fallow_config::glob_validation::expand_disk_glob(root, expanded)?
+        .filter_map(Result::ok)
+        .find(|path| is_file_inside(root, path))
 }
 
 #[cfg(test)]
@@ -595,11 +611,15 @@ mod tests {
 
         // The index holds the file, so the probe does not read the disk.
         let input = extra_roots_input(&roots, &extra_roots, Some(&index));
+        let mut dir_exists = FxHashMap::default();
         assert_eq!(
-            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input),
+            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input, &mut dir_exists),
             Some(indexed)
         );
-        assert_eq!(find_own_file(["tool.config.js"].into_iter(), &input), None);
+        assert_eq!(
+            find_own_file(["tool.config.js"].into_iter(), &input, &mut dir_exists),
+            None
+        );
     }
 
     #[test]
@@ -613,8 +633,9 @@ mod tests {
         let extra_roots = [root, package.as_path()];
 
         let input = extra_roots_input(&roots, &extra_roots, None);
+        let mut dir_exists = FxHashMap::default();
         assert_eq!(
-            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input),
+            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input, &mut dir_exists),
             Some(package.join(".toolrc.json"))
         );
 
@@ -622,7 +643,7 @@ mod tests {
         let empty = ConfigCandidateIndex::build(std::iter::empty::<&Path>());
         let input = extra_roots_input(&roots, &extra_roots, Some(&empty));
         assert_eq!(
-            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input),
+            find_own_file([".toolrc.{yaml,json}"].into_iter(), &input, &mut dir_exists),
             None
         );
     }
@@ -641,24 +662,32 @@ mod tests {
         // `.hooks` is a hidden directory that the walk does not enter, so the
         // probe reads the disk even when an index exists.
         let input = extra_roots_input(&roots, &extra_roots, Some(&empty));
+        let mut dir_exists = FxHashMap::default();
         assert_eq!(
-            find_own_file([".hooks/**/*"].into_iter(), &input),
+            find_own_file([".hooks/**/*"].into_iter(), &input, &mut dir_exists),
             Some(package.join(".hooks/inner/pre-commit"))
         );
-        assert_eq!(find_own_file([".other/**/*"].into_iter(), &input), None);
+        assert_eq!(
+            find_own_file([".other/**/*"].into_iter(), &input, &mut dir_exists),
+            None
+        );
     }
 
     #[test]
-    fn literal_glob_dir_keeps_the_components_before_the_first_glob() {
+    fn literal_dir_prefix_keeps_the_components_before_the_first_glob() {
         assert_eq!(
-            literal_glob_dir(".hooks/**/*"),
+            literal_dir_prefix(".hooks/**/*"),
             Some(PathBuf::from(".hooks"))
         );
         assert_eq!(
-            literal_glob_dir(".config/tool/*.json"),
+            literal_dir_prefix(".config/tool/*.json"),
             Some(PathBuf::from(".config/tool"))
         );
-        assert_eq!(literal_glob_dir("tool.config.*"), None);
-        assert_eq!(literal_glob_dir(".toolrc.json"), None);
+        assert_eq!(
+            literal_dir_prefix(".storybook/main.ts"),
+            Some(PathBuf::from(".storybook"))
+        );
+        assert_eq!(literal_dir_prefix("tool.config.*"), None);
+        assert_eq!(literal_dir_prefix(".toolrc.json"), None);
     }
 }

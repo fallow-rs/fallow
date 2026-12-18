@@ -45,9 +45,20 @@ pub struct UnusedFileScan {
 ///
 /// The scan also keeps the files that an inline suppression removed from the
 /// report, for the cascade filter.
-pub fn find_unused_file_scan(
+#[cfg(test)]
+fn find_unused_file_scan(
     graph: &ModuleGraph,
     suppressions: &SuppressionContext<'_>,
+) -> UnusedFileScan {
+    find_unused_file_scan_with_exists_check(graph, suppressions, true)
+}
+
+/// Find unused files, optionally skipping the per-file `exists()` check when
+/// the graph comes from a fresh one-shot discovery walk.
+pub(super) fn find_unused_file_scan_with_exists_check(
+    graph: &ModuleGraph,
+    suppressions: &SuppressionContext<'_>,
+    verify_exists: bool,
 ) -> UnusedFileScan {
     let (suppressed, reported): (Vec<_>, Vec<_>) = graph
         .modules()
@@ -57,7 +68,7 @@ pub fn find_unused_file_scan(
         .filter(|m| !is_html_file(&m.path))
         .filter(|m| !has_reachable_importer(m.file_id, graph))
         .filter(|m| !has_reachable_export_reference(m.file_id, graph))
-        .filter(|m| m.path.exists())
+        .filter(|m| !verify_exists || m.path.exists())
         .partition(|m| suppressions.is_file_suppressed(m.file_id, Rule::UnusedFile));
     UnusedFileScan {
         files: reported

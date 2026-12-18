@@ -28,6 +28,8 @@ fallow_types::flag_set! {
         QUIET,
         /// Use human output for the visualization session.
         HUMAN_OUTPUT,
+        /// Mark this session as a single-run CLI pass backed by a fresh walk.
+        FRESH_DISCOVERY,
     }
 }
 
@@ -108,6 +110,9 @@ impl SessionAdjustments {
                     .flags
                     .contains(SessionAdjustmentsFlags::FAIL_ON_PARSE_ERROR),
                 QUIET: self.flags.contains(SessionAdjustmentsFlags::QUIET),
+                FRESH_DISCOVERY: self
+                    .flags
+                    .contains(SessionAdjustmentsFlags::FRESH_DISCOVERY),
             }));
         if self.flags.contains(SessionAdjustmentsFlags::HUMAN_OUTPUT) {
             config.output = fallow_config::OutputFormat::Human;

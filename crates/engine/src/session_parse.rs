@@ -27,6 +27,29 @@ pub(super) fn parse_files_with_config(
 }
 
 impl AnalysisSession {
+    /// Clear the one-shot fresh-discovery flag when a session refreshes.
+    pub(super) fn clear_fresh_discovery(&mut self) {
+        self.config.runtime = self
+            .config
+            .runtime
+            .without(fallow_config::ResolvedConfigFlags::FRESH_DISCOVERY);
+    }
+
+    /// Collect per-file metadata fingerprints when this session needs them for
+    /// incremental reparses or cross-session warm reuse.
+    pub(super) fn parse_fingerprints(&self) -> Option<Vec<SourceFingerprint>> {
+        let retain_in_session_cache = !self
+            .config
+            .runtime
+            .contains(fallow_config::ResolvedConfigFlags::FRESH_DISCOVERY);
+        let need_fingerprints = retain_in_session_cache
+            || self.warm_parse.is_some()
+            || self.parsed_cache.lock().is_ok_and(|cache| cache.is_some());
+        need_fingerprints
+            .then(|| source_fingerprints_for_files(self.files()))
+            .flatten()
+    }
+
     /// Drop cached parsed modules so an in-memory base replay can mutate its
     /// `Arc<[ModuleInfo]>` in place without waiting for background session drop.
     pub(crate) fn clear_parsed_cache(&self) {
@@ -121,6 +144,20 @@ impl AnalysisSession {
             metrics,
         }
     }
+}
+
+pub(super) fn source_fingerprints_for_files(
+    files: &[DiscoveredFile],
+) -> Option<Vec<SourceFingerprint>> {
+    files
+        .iter()
+        .map(|file| {
+            std::fs::metadata(&file.path)
+                .ok()
+                .map(|metadata| SourceFingerprint::from_metadata(&metadata))
+                .filter(|fingerprint| fingerprint.has_known_mtime())
+        })
+        .collect()
 }
 
 fn parse_files_observed(

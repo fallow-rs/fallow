@@ -414,8 +414,11 @@ fn check_data_from_shared_artifacts(
 
 fn open_check_session(
     opts: &CheckOptions<'_>,
-    adjustments: fallow_engine::resolved_run::SessionAdjustments,
+    mut adjustments: fallow_engine::resolved_run::SessionAdjustments,
 ) -> fallow_engine::programmatic::AnalysisSession {
+    adjustments
+        .flags
+        .insert(fallow_engine::resolved_run::SessionAdjustmentsFlags::FRESH_DISCOVERY);
     let walked = opts
         .handover
         .walked_files

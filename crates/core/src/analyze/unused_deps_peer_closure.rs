@@ -28,7 +28,7 @@ pub(super) struct PeerDependencyResolver {
     /// The lookups of each folder that a lookup visited, or `None` when
     /// `<dir>/node_modules` is not a directory. A closure reads this map one
     /// time for each ancestor of its root, not for each package.
-    bases: RwLock<FxHashMap<PathBuf, Option<Arc<NodeModulesLookups>>>>,
+    bases: RwLock<FxHashMap<PathBuf, Option<Arc<NodeModulesDir>>>>,
     /// The project scope base that an installed manifest must resolve in.
     scope: PathBuf,
 }
@@ -37,6 +37,83 @@ pub(super) struct PeerDependencyResolver {
 /// `node_modules` folder. The map is sharded, so the parallel workspace
 /// closures do not wait for one lock.
 type NodeModulesLookups = DashMap<String, InstalledManifest, FxBuildHasher>;
+
+/// Indexed view of one `node_modules` directory and its cached peer lookups.
+struct NodeModulesDir {
+    /// Top-level entries read once from `node_modules` (unscoped package names
+    /// and `@scope` directory names). `None` when directory listing failed and
+    /// callers must probe directly.
+    top_level: Option<FxHashSet<String>>,
+    /// Lazily indexed package basenames inside a `@scope` directory, populated
+    /// only when a lookup queries a `@scope` that exists in `top_level`.
+    scoped: DashMap<String, Option<FxHashSet<String>>, FxBuildHasher>,
+    lookups: NodeModulesLookups,
+}
+
+impl NodeModulesDir {
+    fn index(node_modules: &Path) -> Option<Arc<Self>> {
+        match std::fs::read_dir(node_modules) {
+            Ok(entries) => Some(Arc::new(Self {
+                top_level: Some(collect_dir_names(entries)),
+                scoped: DashMap::default(),
+                lookups: NodeModulesLookups::default(),
+            })),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                None
+            }
+            Err(_) => node_modules.is_dir().then(|| {
+                Arc::new(Self {
+                    top_level: None,
+                    scoped: DashMap::default(),
+                    lookups: NodeModulesLookups::default(),
+                })
+            }),
+        }
+    }
+
+    fn may_contain(&self, base: &Path, package_name: &str) -> bool {
+        let Some(top_level) = &self.top_level else {
+            return true;
+        };
+        let Some((scope, rest)) = package_name.split_once('/') else {
+            return top_level.contains(package_name);
+        };
+        if !scope.starts_with('@') || rest.contains('/') {
+            return true;
+        }
+        if !top_level.contains(scope) {
+            return false;
+        }
+        if let Some(cached) = self.scoped.get(scope) {
+            return cached.as_ref().is_none_or(|names| names.contains(rest));
+        }
+        let scope_dir = base.join("node_modules").join(scope);
+        let names = std::fs::read_dir(&scope_dir).ok().map(collect_dir_names);
+        let present = names.as_ref().is_none_or(|set| set.contains(rest));
+        self.scoped.insert(scope.to_string(), names);
+        present
+    }
+}
+
+fn collect_dir_names(entries: std::fs::ReadDir) -> FxHashSet<String> {
+    let mut names = FxHashSet::default();
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        names.insert(name.to_string());
+    }
+    names
+}
 
 /// The result of one package name in one `node_modules` folder.
 #[derive(Clone)]
@@ -117,7 +194,7 @@ impl PeerDependencyResolver {
     fn node_modules_chain<'p>(
         &self,
         package_root: &'p Path,
-    ) -> Vec<(&'p Path, Arc<NodeModulesLookups>)> {
+    ) -> Vec<(&'p Path, Arc<NodeModulesDir>)> {
         fallow_io::audit_snapshot::lookup_ancestors(package_root)
             .filter_map(|base| {
                 let known = self
@@ -126,11 +203,8 @@ impl PeerDependencyResolver {
                     .unwrap_or_else(PoisonError::into_inner)
                     .get(base)
                     .cloned();
-                let lookups = known.unwrap_or_else(|| {
-                    let found = base
-                        .join("node_modules")
-                        .is_dir()
-                        .then(|| Arc::new(NodeModulesLookups::default()));
+                let dir = known.unwrap_or_else(|| {
+                    let found = NodeModulesDir::index(&base.join("node_modules"));
                     self.bases
                         .write()
                         .unwrap_or_else(PoisonError::into_inner)
@@ -138,7 +212,7 @@ impl PeerDependencyResolver {
                         .or_insert(found)
                         .clone()
                 })?;
-                Some((base, lookups))
+                Some((base, dir))
             })
             .collect()
     }
@@ -147,14 +221,17 @@ impl PeerDependencyResolver {
     /// holds for `package_name`, or none when no folder holds one.
     fn peer_dependencies_for(
         &self,
-        chain: &[(&Path, Arc<NodeModulesLookups>)],
+        chain: &[(&Path, Arc<NodeModulesDir>)],
         package_name: &str,
     ) -> Arc<[InstalledPeer]> {
-        for (base, lookups) in chain {
-            let cached = lookups.get(package_name).map(|found| found.clone());
+        for (base, dir) in chain {
+            if !dir.may_contain(base, package_name) {
+                continue;
+            }
+            let cached = dir.lookups.get(package_name).map(|found| found.clone());
             let found = cached.unwrap_or_else(|| {
                 let found = self.load_installed_manifest(base, package_name);
-                lookups.insert(package_name.to_string(), found.clone());
+                dir.lookups.insert(package_name.to_string(), found.clone());
                 found
             });
             if let InstalledManifest::Peers(peers) = found {
