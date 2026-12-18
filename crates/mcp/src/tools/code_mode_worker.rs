@@ -109,7 +109,8 @@ struct WorkerStart {
     root: Option<String>,
     timeout_ms: Option<u64>,
     max_output_bytes: Option<usize>,
-    allowed_tools: Vec<String>,
+    #[serde(default)]
+    allowed_tools: Option<Vec<String>>,
 }
 
 /// A message from a snippet process to the server.
@@ -267,12 +268,14 @@ fn execute_isolated_in(
         root: params.root,
         timeout_ms: params.timeout_ms,
         max_output_bytes: params.max_output_bytes,
-        allowed_tools: access
-            .tools
-            .enabled_tools()
-            .iter()
-            .map(|tool| (*tool).to_owned())
-            .collect(),
+        allowed_tools: Some(
+            access
+                .tools
+                .enabled_tools()
+                .iter()
+                .map(|tool| (*tool).to_owned())
+                .collect(),
+        ),
     };
     let mut host = ServerHost {
         binary,
@@ -659,10 +662,14 @@ pub fn run_code_mode_worker() -> ExitCode {
         };
         watchdog.busy_for(SnippetLimits::new(&params).timeout_ms);
         CountingAllocator::reset_peak();
+        let tools = start
+            .allowed_tools
+            .as_deref()
+            .map_or_else(ServerScope::all, ServerScope::from_enabled_names);
         let result = execute_code_mode_with(
             HostDispatch::Server(ServerLink {
                 input: std::io::stdin(),
-                tools: ServerScope::from_enabled_names(&start.allowed_tools),
+                tools,
             }),
             params,
             None,

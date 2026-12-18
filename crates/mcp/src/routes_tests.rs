@@ -540,7 +540,7 @@ fn published_schemas_compact_formats_and_inline_nullable_enums() {
     let analyze = Value::Object(group("analyze").unwrap().schema());
     assert_eq!(
         analyze["properties"]["max_cyclomatic"],
-        json!({"type": ["integer", "null"], "minimum": 0}),
+        json!({"type": ["integer", "null"], "minimum": 0, "maximum": 65535}),
         "optional numeric properties keep explicit null acceptance for strict JSON Schema clients"
     );
 }
