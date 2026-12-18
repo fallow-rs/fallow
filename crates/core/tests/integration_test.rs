@@ -20,6 +20,8 @@ mod fixture_file_exports;
 mod ag_ui_agent_hooks;
 #[path = "integration_test/alchemy_plugin.rs"]
 mod alchemy_plugin;
+#[path = "integration_test/analog.rs"]
+mod analog;
 #[path = "integration_test/angular_ng_package.rs"]
 mod angular_ng_package;
 #[path = "integration_test/angular_unrendered_component.rs"]
@@ -292,6 +294,8 @@ mod skipped_file_reachability_caveat;
 mod solid_start;
 #[path = "integration_test/ssr_load_module.rs"]
 mod ssr_load_module;
+#[path = "integration_test/strapi_plugin.rs"]
+mod strapi_plugin;
 #[path = "integration_test/stylelint_config_strings.rs"]
 mod stylelint_config_strings;
 #[path = "integration_test/svelte_dead_event.rs"]
