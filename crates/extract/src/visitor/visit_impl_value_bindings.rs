@@ -825,13 +825,14 @@ impl ModuleInfoExtractor {
             let Some(element) = array_element_type_from_type(&property_type.type_annotation) else {
                 continue;
             };
+            let key = crate::visitor::join_dot(binding, &property_name);
             self.record_binding_iteration_proof(
-                &format!("{binding}.{property_name}"),
+                &key,
                 &element,
                 Self::array_type_origin(&property_type.type_annotation),
                 false,
             );
-            self.record_array_binding_element_type(format!("{binding}.{property_name}"), element);
+            self.record_array_binding_element_type(key, element);
         }
     }
 
@@ -841,9 +842,8 @@ impl ModuleInfoExtractor {
         source: &str,
         imported_name: &str,
     ) -> bool {
-        self.imports.iter().any(|import| {
+        self.imports_for_local(local_name).any(|import| {
             import.source == source
-                && import.local_name() == local_name
                 && matches!(import.imported_name(), ImportedName::Named(name) if name == imported_name)
         })
     }

@@ -94,7 +94,7 @@ impl ModuleInfoExtractor {
         let value_end = value.start + u32::try_from(value.value.len()).unwrap_or(0);
         let source_span = Span::new(value.start, value_end);
         for binding in JSX_RUNTIME_BINDINGS {
-            self.imports.push(
+            self.push_import(
                 ImportInfo::new(
                     source.clone(),
                     ImportedName::Named(binding.to_string()),

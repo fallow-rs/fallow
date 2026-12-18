@@ -15,6 +15,9 @@ impl ModuleInfoExtractor {
     /// The Svelte API returns its type argument directly. Other generic
     /// functions can return a wrapper or an unrelated value.
     pub(super) fn svelte_context_type(&self, init: &Expression<'_>) -> Option<String> {
+        if !self.has_import_flag(crate::visitor::ImportPresenceFlags::HAS_SVELTE) {
+            return None;
+        }
         let Expression::CallExpression(call) = init else {
             return None;
         };
@@ -28,9 +31,8 @@ impl ModuleInfoExtractor {
             return None;
         };
         let name = callee.name.as_str();
-        if !self.imports.iter().any(|import| {
+        if !self.imports_for_local(name).any(|import| {
             !import.is_type_only
-                && import.local_name() == name
                 && import.source == "svelte"
                 && matches!(import.imported_name(), super::ImportedName::Named(api) if api == "getContext")
         }) {
@@ -46,6 +48,9 @@ impl ModuleInfoExtractor {
     fn classify_di_call_site(&self, expr: &CallExpression<'_>) -> Option<(DiFramework, DiRole)> {
         match &expr.callee {
             Expression::Identifier(callee) => {
+                if !self.import_index.has_di_import() {
+                    return None;
+                }
                 let name = callee.name.as_str();
                 if self.nested_scope_shadows(name) {
                     None
@@ -201,6 +206,9 @@ impl ModuleInfoExtractor {
     /// as a project-wide provide abstain: both build an opaque provider bundle
     /// that can supply any token.
     pub(super) fn record_angular_dynamic_providers(&mut self, expr: &CallExpression<'_>) {
+        if !self.has_import_flag(crate::visitor::ImportPresenceFlags::HAS_ANGULAR) {
+            return;
+        }
         let Expression::Identifier(callee) = &expr.callee else {
             return;
         };

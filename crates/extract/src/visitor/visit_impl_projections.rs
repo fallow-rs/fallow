@@ -415,10 +415,11 @@ impl ModuleInfoExtractor {
             }
             _ => return None,
         };
-        let import = self.imports.iter().find(|import| {
-            import.local_name() == local
-                && !import.is_type_only
-                && matches!(import.source.as_str(), "vue" | "@vue/reactivity")
+        if !self.import_index.has_vue_reactivity_import() {
+            return None;
+        }
+        let import = self.imports_for_local(local).find(|import| {
+            !import.is_type_only && matches!(import.source.as_str(), "vue" | "@vue/reactivity")
         })?;
         let ((ImportedName::Named(helper), None) | (ImportedName::Namespace, Some(helper))) =
             (import.imported_name(), member)
@@ -1043,14 +1044,12 @@ impl ModuleInfoExtractor {
         else {
             return false;
         };
-        self.imports.iter().any(|import| {
-            import.local_name() == proof.target_name
-                && import.span.start <= binding.start
-                && import.span.end >= binding.end
-        }) || self
-            .local_class_exports
-            .get(&proof.target_name)
-            .is_some_and(|class| class.binding_span == *binding)
+        self.imports_for_local(&proof.target_name)
+            .any(|import| import.span.start <= binding.start && import.span.end >= binding.end)
+            || self
+                .local_class_exports
+                .get(&proof.target_name)
+                .is_some_and(|class| class.binding_span == *binding)
             || self
                 .interface_property_types
                 .get(&proof.target_name)

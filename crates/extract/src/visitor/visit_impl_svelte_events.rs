@@ -152,6 +152,9 @@ impl ModuleInfoExtractor {
     /// local binding name (often `dispatch`, but any name) is recorded; a
     /// `<binding>('<name>')` call then records a `DispatchedEvent`.
     pub(super) fn record_event_dispatch_binding(&mut self, local: &str, init: &Expression<'_>) {
+        if !self.has_import_flag(crate::visitor::ImportPresenceFlags::HAS_SVELTE) {
+            return;
+        }
         let Expression::CallExpression(call) = init else {
             return;
         };

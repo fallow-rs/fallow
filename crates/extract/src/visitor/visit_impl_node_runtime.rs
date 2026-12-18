@@ -101,9 +101,8 @@ impl ModuleInfoExtractor {
     }
 
     fn is_pino_factory_binding(&self, local_name: &str) -> bool {
-        let imported = self.imports.iter().any(|import| {
+        let imported = self.imports_for_local(local_name).any(|import| {
             import.source == super::PINO_PACKAGE
-                && import.local_name() == local_name
                 && !import.is_type_only
                 && match import.imported_name() {
                     ImportedName::Default => true,
@@ -327,20 +326,17 @@ impl ModuleInfoExtractor {
         if let Some(binding) = self.current_module_path_bindings.get(name) {
             return Some(*binding);
         }
-        let imported = self
-            .imports
-            .iter()
-            .any(|import| import.local_name() == name)
+        let binding = match name {
+            "__filename" => ModulePathBinding::File,
+            "__dirname" => ModulePathBinding::Directory,
+            _ => return None,
+        };
+        let imported = self.has_imported_local(name)
             || self
                 .require_calls
                 .iter()
                 .any(|require| require.local_name.as_deref() == Some(name));
-        match name {
-            _ if imported => None,
-            "__filename" => Some(ModulePathBinding::File),
-            "__dirname" => Some(ModulePathBinding::Directory),
-            _ => None,
-        }
+        (!imported).then_some(binding)
     }
 
     /// Whether `callee` is `fileURLToPath` from `node:url`, called by its

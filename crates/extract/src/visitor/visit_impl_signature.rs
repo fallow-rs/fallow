@@ -875,7 +875,7 @@ impl ModuleInfoExtractor {
                 .or_else(|| self.store_factory_for_type_name(&type_name))
             {
                 self.insert_class_binding_target(
-                    format!("{binding_name}.{property_path}"),
+                    crate::visitor::join_dot(binding_name, &property_path),
                     factory,
                 );
                 continue;
@@ -883,12 +883,13 @@ impl ModuleInfoExtractor {
             let Some(resolved) = self.resolve_class_type_param(&type_name) else {
                 continue;
             };
+            let key = crate::visitor::join_dot(binding_name, &property_path);
             self.record_binding_class_proof(
-                &format!("{binding_name}.{property_path}"),
+                &key,
                 &resolved,
                 self.resolve_class_type_param_origin(&type_name, origin),
             );
-            self.insert_class_binding_target(format!("{binding_name}.{property_path}"), resolved);
+            self.insert_class_binding_target(key, resolved);
         }
     }
 

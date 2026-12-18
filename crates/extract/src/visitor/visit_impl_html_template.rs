@@ -67,7 +67,7 @@ impl ModuleInfoExtractor {
             };
             let source = normalize_asset_url(&asset.value);
             self.html_template_assets.push((source.clone(), asset.kind));
-            self.imports.push(
+            self.push_import(
                 ImportInfo::new(source, ImportedName::SideEffect, String::new()).with_spans(
                     span,
                     source_span,

@@ -801,7 +801,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         if self.ambient_module_depth > 0 {
             let source = &decl.source;
             if decl.specifiers.is_empty() {
-                self.imports.push(
+                self.push_import(
                     ImportInfo::new(
                         source.value.text().into_owned(),
                         ImportedName::SideEffect,
@@ -812,7 +812,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 );
             } else {
                 for spec in &decl.specifiers {
-                    self.imports.push(
+                    self.push_import(
                         ImportInfo::new(
                             source.value.text().into_owned(),
                             ImportedName::Named(spec.local.name().to_string()),
@@ -831,7 +831,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         // `import {} from './x'`. Without an import record no edge reaches
         // the file, and it is reported as unused (issue #6695).
         if decl.specifiers.is_empty() {
-            self.imports.push(
+            self.push_import(
                 ImportInfo::new(
                     decl.source.value.text().into_owned(),
                     ImportedName::SideEffect,
@@ -1025,14 +1025,14 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         if self.ambient_module_depth > 0 {
             let source = decl.source.value.text().into_owned();
             let is_type_only_star = decl.export_kind.is_type();
-            self.imports.push(
+            self.push_import(
                 ImportInfo::new(source.clone(), ImportedName::Namespace, String::new())
                     .with_spans(decl.span, decl.source.span, decl.span)
                     .with_type_only(true)
                     .with_type_only_star(is_type_only_star),
             );
             if decl.exported.is_some() {
-                self.imports.push(
+                self.push_import(
                     ImportInfo::new(source, ImportedName::Default, String::new())
                         .with_spans(decl.span, decl.source.span, decl.span)
                         .with_type_only(true)
@@ -1352,7 +1352,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             |q| ImportedName::Named(ts_import_type_qualifier_root(q).to_string()),
         );
 
-        self.imports.push(
+        self.push_import(
             ImportInfo::new(source, imported_name, String::new())
                 .with_spans(node.span, source_span, oxc_span::Span::default())
                 .with_type_only(true),

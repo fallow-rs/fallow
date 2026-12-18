@@ -46,10 +46,6 @@ pub(super) struct WorkerEnvBodies {
     /// The untyped `env` parameter of each handler of an `ExportedHandler<E>`
     /// object, as (parameter name, `E`), keyed by the handler body start.
     handler_env_params: FxHashMap<u32, (String, String)>,
-    /// The module imports `cloudflare:workers`.
-    imports_workers: bool,
-    /// The number of imports that `imports_workers` has seen.
-    seen_imports: usize,
 }
 
 /// The type of the global `env` of `cloudflare:workers` (`Cloudflare.Env`),
@@ -105,23 +101,18 @@ fn handler_function<'a, 'b>(
 }
 
 impl ModuleInfoExtractor {
-    /// The module imports `cloudflare:workers`. Each call reads only the
-    /// imports after the previous call.
-    fn imports_cloudflare_workers(&mut self) -> bool {
-        let state = &mut self.worker_env_bodies;
-        if !state.imports_workers {
-            state.imports_workers = self.imports[state.seen_imports.min(self.imports.len())..]
-                .iter()
-                .any(|import| import.source == CLOUDFLARE_WORKERS);
-        }
-        state.seen_imports = self.imports.len();
-        state.imports_workers
+    /// The module imports `cloudflare:workers`.
+    fn imports_cloudflare_workers(&self) -> bool {
+        self.has_import_flag(super::ImportPresenceFlags::HAS_CLOUDFLARE_WORKERS)
     }
 
     /// The name that `local` imports from `cloudflare:workers`.
     fn cloudflare_workers_import(&self, local: &str) -> Option<&str> {
-        self.imports.iter().find_map(|import| {
-            if import.source != CLOUDFLARE_WORKERS || import.local_name() != local {
+        if !self.imports_cloudflare_workers() {
+            return None;
+        }
+        self.imports_for_local(local).find_map(|import| {
+            if import.source != CLOUDFLARE_WORKERS {
                 return None;
             }
             match import.imported_name() {
@@ -229,7 +220,7 @@ impl ModuleInfoExtractor {
     /// function reads the import: the collector of that function also walks
     /// each nested function.
     pub(super) fn implicit_env_receivers(
-        &mut self,
+        &self,
         params: &FormalParameters<'_>,
         body: BodyRef<'_, '_>,
     ) -> Vec<(String, String)> {

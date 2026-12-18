@@ -293,6 +293,11 @@ impl ModuleInfoExtractor {
     /// Whether `callee` is the `FileMigrationProvider` of a Kysely import:
     /// a named import, or a member of a namespace import.
     fn is_file_migration_provider(&self, callee: &Expression<'_>) -> bool {
+        if !self
+            .has_import_flag(super::super::super::ImportPresenceFlags::HAS_FILE_MIGRATION_PROVIDER)
+        {
+            return false;
+        }
         let (local_name, via_namespace) = match callee.get_inner_expression() {
             Expression::Identifier(ident) => (ident.name.as_str(), false),
             Expression::StaticMemberExpression(member)
@@ -305,9 +310,8 @@ impl ModuleInfoExtractor {
             }
             _ => return false,
         };
-        self.imports.iter().any(|import| {
+        self.imports_for_local(local_name).any(|import| {
             FILE_MIGRATION_PROVIDER_SOURCES.contains(&import.source.as_str())
-                && import.local_name() == local_name
                 && if via_namespace {
                     matches!(import.imported_name(), ImportedName::Namespace)
                 } else {

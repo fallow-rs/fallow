@@ -13,6 +13,7 @@ mod callee_uses;
 mod declarations;
 mod decorator_metadata;
 mod helpers;
+mod import_index;
 mod independent_this;
 mod local_class_heritage;
 mod re_export_records;
@@ -70,6 +71,7 @@ use fallow_types::extract::{
 use helpers::LitCustomElementDecorator;
 pub(crate) use helpers::array_element_type_from_type;
 use helpers::finish_package_resolve_sites;
+use import_index::{ImportIndex, ImportPresenceFlags, join_dot};
 use interface_types::InterfaceTypeLinks;
 use worker_env::WorkerEnvBodies;
 mod static_imports;
@@ -739,6 +741,7 @@ fallow_types::flag_set! {
 pub(crate) struct ModuleInfoExtractor {
     pub(crate) exports: Vec<ExportInfo>,
     pub(crate) imports: Vec<ImportInfo>,
+    import_index: ImportIndex,
     pub(crate) re_exports: Vec<ReExportInfo>,
     dynamic_imports: Vec<DynamicImportInfo>,
     dynamic_import_patterns: Vec<DynamicImportPattern>,
