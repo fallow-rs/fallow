@@ -178,8 +178,9 @@ struct SurfaceFinding<'a> {
     name: &'a str,
 }
 
-/// Record one `public-package-candidate` hint for each workspace package that looks
-/// published and that `publicPackages` does not list (issue #5335).
+/// Collect one `public-package-candidate` hint for each workspace package that
+/// looks published and that `publicPackages` does not list (issue #5335),
+/// without recording them into the workspace diagnostic registry.
 ///
 /// A package looks published when its manifest is not `"private": true` and
 /// has an `exports`, `main` or `module` field. It gets the hint only when at
@@ -187,23 +188,33 @@ struct SurfaceFinding<'a> {
 /// its rule is not `off` for its file and `ignoreFindings` does not cover it.
 /// A baseline applies later, so it does not change the count. The engine
 /// narrows the hints to the run scope. The hint changes no finding.
-pub(super) fn record_candidate_diagnostics(
+///
+/// The caller computes these diagnostics on a worker thread and records them
+/// in deterministic order on the main thread.
+pub(super) fn collect_candidate_diagnostics(
     graph: &ModuleGraph,
     config: &ResolvedConfig,
     workspaces: &[WorkspaceInfo],
     results: &AnalysisResults,
-) {
+) -> Vec<WorkspaceDiagnostic> {
     // Base audit snapshots read finding keys only, not workspace diagnostics.
     if config.analysis_snapshot == fallow_config::AnalysisSnapshot::Base {
-        return;
+        return Vec::new();
     }
-    fallow_config::record_workspace_diagnostics(
-        &config.root,
-        candidate_diagnostics(graph, config, workspaces, results),
-    );
+    candidate_diagnostics(graph, config, workspaces, results)
 }
 
-/// The hints that [`record_candidate_diagnostics`] records, sorted by path.
+/// Record precomputed `public-package-candidate` hints on the calling thread.
+pub(super) fn record_candidate_diagnostics(
+    config: &ResolvedConfig,
+    diagnostics: Vec<WorkspaceDiagnostic>,
+) {
+    if !diagnostics.is_empty() {
+        fallow_config::record_workspace_diagnostics(&config.root, diagnostics);
+    }
+}
+
+/// The hints that [`collect_candidate_diagnostics`] collects, sorted by path.
 fn candidate_diagnostics(
     graph: &ModuleGraph,
     config: &ResolvedConfig,

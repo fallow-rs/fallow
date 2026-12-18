@@ -8,6 +8,7 @@ use crate::graph::ModuleGraph;
 use crate::results::DevDependencyInProduction;
 
 use super::super::package_json_utils::{DEV_DEPENDENCIES, dep_line, read_pkg_json_content};
+use super::super::workspace_index::WorkspaceRootIndex;
 use super::{
     own_peer_dependency_names, plugin_tooling_set, production_exclude_globset,
     production_value_importers,
@@ -25,16 +26,14 @@ fn dependency_has_prod_value_import(
     dep: &str,
     graph: &ModuleGraph,
     config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
+    workspace_index: &WorkspaceRootIndex<'_>,
 ) -> bool {
     production_value_importers(dep, graph, config)
         .into_iter()
         .any(|id| {
-            graph.module(id).is_some_and(|module| {
-                !workspaces
-                    .iter()
-                    .any(|ws| module.path.starts_with(&ws.root))
-            })
+            graph
+                .module(id)
+                .is_some_and(|module| !workspace_index.contains_ancestor(&module.path))
         })
 }
 
@@ -115,6 +114,7 @@ pub fn find_dev_dependencies_in_production(
     let root_pkg_path = config.root.join("package.json");
     let root_pkg_content = read_pkg_json_content(&root_pkg_path);
     let workspace_names: FxHashSet<&str> = workspaces.iter().map(|ws| ws.name.as_str()).collect();
+    let workspace_index = WorkspaceRootIndex::from_workspaces(workspaces);
     let ignore_deps = &config.ignore_dependencies;
 
     // Packages resolvable at runtime through another manifest section: a
@@ -153,7 +153,7 @@ pub fn find_dev_dependencies_in_production(
             continue;
         }
 
-        let prod_import = dependency_has_prod_value_import(&dep, graph, config, workspaces);
+        let prod_import = dependency_has_prod_value_import(&dep, graph, config, &workspace_index);
         if prod_import && !ignore_deps.suppresses(&dep) {
             let line = dep_line(root_pkg_content.as_deref(), &dep, DEV_DEPENDENCIES);
             findings.push(DevDependencyInProduction {

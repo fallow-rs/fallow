@@ -56,22 +56,71 @@ const SOURCE_WALK_SOURCES: IgnoreFileSources = IgnoreFileSources {
 /// result.
 #[must_use]
 pub fn source_walked_workspaces(root: &Path, workspaces: &[WorkspaceInfo]) -> Vec<WorkspaceInfo> {
+    source_walked_workspaces_with_paths(root, workspaces, std::iter::empty())
+}
+
+/// Like [`source_walked_workspaces`], skipping the directory walk for every
+/// workspace that already owns a path yielded by source discovery.
+///
+/// Any discovered file proves its ancestor workspace roots were reached by
+/// source discovery under the same ignore rules, so only workspaces without
+/// discovered files need the fallback ignore-aware walk.
+#[must_use]
+pub fn source_walked_workspaces_with_paths<'a>(
+    root: &Path,
+    workspaces: &[WorkspaceInfo],
+    discovered_paths: impl IntoIterator<Item = &'a Path>,
+) -> Vec<WorkspaceInfo> {
+    if workspaces.is_empty() {
+        return Vec::new();
+    }
+    let workspace_roots: rustc_hash::FxHashSet<&Path> =
+        workspaces.iter().map(|ws| ws.root.as_path()).collect();
+    let mut reached_roots: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+    let mut seen_dirs: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+    for path in discovered_paths {
+        let Some(parent) = path.parent() else {
+            continue;
+        };
+        for ancestor in parent.ancestors() {
+            if !seen_dirs.insert(ancestor) {
+                break;
+            }
+            if workspace_roots.contains(ancestor) {
+                reached_roots.insert(ancestor);
+            }
+        }
+        if reached_roots.len() == workspace_roots.len() {
+            return workspaces.to_vec();
+        }
+    }
+
     let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let canonical: Vec<Option<PathBuf>> = workspaces
-        .iter()
-        .map(|workspace| {
-            dunce::canonicalize(&workspace.root)
-                .ok()
-                .filter(|dir| dir.starts_with(&canonical_root))
-        })
-        .collect();
-    let candidates: Vec<PathBuf> = canonical.iter().flatten().cloned().collect();
+    let mut canonical: Vec<Option<PathBuf>> = vec![None; workspaces.len()];
+    let mut candidates = Vec::new();
+    for (index, workspace) in workspaces.iter().enumerate() {
+        if reached_roots.contains(workspace.root.as_path()) {
+            continue;
+        }
+        let dir = dunce::canonicalize(&workspace.root)
+            .ok()
+            .filter(|dir| dir.starts_with(&canonical_root));
+        if let Some(ref dir) = dir {
+            candidates.push(dir.clone());
+        }
+        canonical[index] = dir;
+    }
     let reached = dirs_reached_by_source_walk(&canonical_root, &candidates);
     workspaces
         .iter()
-        .zip(&canonical)
-        .filter(|(_, dir)| dir.as_ref().is_none_or(|dir| reached.contains(dir)))
-        .map(|(workspace, _)| workspace.clone())
+        .enumerate()
+        .filter(|(index, workspace)| {
+            reached_roots.contains(workspace.root.as_path())
+                || canonical[*index]
+                    .as_ref()
+                    .is_none_or(|dir| reached.contains(dir))
+        })
+        .map(|(_, workspace)| workspace.clone())
         .collect()
 }
 

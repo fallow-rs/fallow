@@ -37,6 +37,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use fallow_config::{PackageJson, WorkspaceInfo};
 use fallow_types::trace::{ToolingCredit, TraceProvenance};
 
+use super::workspace_index::WorkspaceRootIndex;
 use crate::discover::DiscoveredFile;
 use crate::extract::ModuleInfo;
 use crate::graph::ModuleGraph;
@@ -96,7 +97,8 @@ pub(super) fn collect_implicit_package_credits<'a>(
     let Some(plugin_result) = plugin_result else {
         return Vec::new();
     };
-    let framework_scopes = automatic_jsx_framework_scopes(plugin_result, root);
+    let framework_scopes = FrameworkScopeIndex::new(plugin_result, root);
+    let tsconfig_jsx = TsconfigJsxIndex::new(plugin_result);
     let has_virtual_module_providers = !plugin_result.virtual_module_providers.is_empty();
     if plugin_result.jsx_package_credits.is_empty()
         && plugin_result.tsconfig_jsx_dirs.is_empty()
@@ -110,7 +112,7 @@ pub(super) fn collect_implicit_package_credits<'a>(
         let mut packages: FxHashSet<&str> = FxHashSet::default();
         if module.jsx_runtime_from_config() {
             for (package, _) in
-                jsx_runtime_selections(plugin_result, &framework_scopes, &rules, path)
+                jsx_runtime_selections(&tsconfig_jsx, &framework_scopes, &rules, path)
             {
                 packages.insert(package);
             }
@@ -166,7 +168,8 @@ pub fn push_jsx_runtime_trace_credits<'a>(
     modules: impl IntoIterator<Item = &'a ModuleInfo>,
     plugin_result: &AggregatedPluginResult,
 ) {
-    let framework_scopes = automatic_jsx_framework_scopes(plugin_result, root);
+    let framework_scopes = FrameworkScopeIndex::new(plugin_result, root);
+    let tsconfig_jsx = TsconfigJsxIndex::new(plugin_result);
     if plugin_result.jsx_package_credits.is_empty()
         && plugin_result.tsconfig_jsx_dirs.is_empty()
         && framework_scopes.is_empty()
@@ -182,7 +185,7 @@ pub fn push_jsx_runtime_trace_credits<'a>(
     paths.sort_unstable();
     let mut manifests = ManifestChain::new(root, workspaces);
     for path in paths {
-        let selections = jsx_runtime_selections(plugin_result, &framework_scopes, &rules, path);
+        let selections = jsx_runtime_selections(&tsconfig_jsx, &framework_scopes, &rules, path);
         if selections.is_empty() {
             continue;
         }
@@ -224,18 +227,18 @@ pub fn push_jsx_runtime_trace_credits<'a>(
 }
 
 fn jsx_runtime_selections<'a>(
-    plugin_result: &'a AggregatedPluginResult,
-    framework_scopes: &'a [(&'a str, PathBuf)],
+    tsconfig_jsx: &'a TsconfigJsxIndex<'a>,
+    framework_scopes: &'a FrameworkScopeIndex<'a>,
     rules: &'a [CompiledJsxCreditRule<'a>],
     path: &Path,
 ) -> Vec<(&'a str, JsxRuntimeSelector<'a>)> {
     let mut selections = Vec::new();
-    if let Some(selector) = default_runtime_selector(plugin_result, framework_scopes, path) {
+    if let Some(selector) = default_runtime_selector(tsconfig_jsx, framework_scopes, path) {
         selections.push((DEFAULT_JSX_IMPORT_SOURCE, selector));
     }
     // A tsconfig JSX setting replaces the default runtime of a bundler
     // config for the TypeScript files below that tsconfig.
-    if !(is_typescript(path) && nearest_tsconfig_depth(plugin_result, path, false).is_some()) {
+    if !(is_typescript(path) && tsconfig_jsx.has_non_automatic(path)) {
         for credit in rules {
             if credit.compiled.iter().any(|rule| rule.matches(path)) {
                 selections.push((
@@ -251,35 +254,104 @@ fn jsx_runtime_selections<'a>(
     selections
 }
 
-/// The `(plugin, package root)` pairs where a framework with the automatic JSX
-/// runtime is active, ordered deepest package root first so nested workspaces
-/// win over ancestor scopes.
-fn automatic_jsx_framework_scopes<'a>(
-    plugin_result: &'a AggregatedPluginResult,
-    root: &Path,
-) -> Vec<(&'a str, PathBuf)> {
-    let mut scopes: Vec<(&'a str, PathBuf)> = plugin_result
-        .active_plugin_scopes
-        .iter()
-        .filter(|(plugin, _)| AUTOMATIC_JSX_FRAMEWORK_PLUGINS.contains(&plugin.as_str()))
-        .map(|(plugin, prefix)| {
+/// Indexed `(package root -> plugin)` map for frameworks with an automatic JSX
+/// runtime, queried by ancestor lookup so nested workspaces win in `O(depth)`.
+struct FrameworkScopeIndex<'a> {
+    by_dir: FxHashMap<PathBuf, &'a str>,
+}
+
+impl<'a> FrameworkScopeIndex<'a> {
+    fn new(plugin_result: &'a AggregatedPluginResult, root: &Path) -> Self {
+        let mut by_dir: FxHashMap<PathBuf, &'a str> = FxHashMap::default();
+        for (plugin, prefix) in &plugin_result.active_plugin_scopes {
+            if !AUTOMATIC_JSX_FRAMEWORK_PLUGINS.contains(&plugin.as_str()) {
+                continue;
+            }
             let dir = if prefix.is_empty() {
                 root.to_path_buf()
             } else {
                 root.join(prefix)
             };
-            (plugin.as_str(), dir)
+            by_dir
+                .entry(dir)
+                .and_modify(|current| {
+                    if plugin.as_str() < *current {
+                        *current = plugin.as_str();
+                    }
+                })
+                .or_insert(plugin.as_str());
+        }
+        Self { by_dir }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.by_dir.is_empty()
+    }
+
+    fn deepest_match(&self, path: &Path) -> Option<(&'a str, &Path)> {
+        if self.by_dir.is_empty() {
+            return None;
+        }
+        path.ancestors().find_map(|ancestor| {
+            self.by_dir
+                .get_key_value(ancestor)
+                .map(|(dir, &plugin)| (plugin, dir.as_path()))
         })
-        .collect();
-    scopes.sort_unstable_by(|a, b| {
-        b.1.components()
-            .count()
-            .cmp(&a.1.components().count())
-            .then_with(|| a.1.cmp(&b.1))
-            .then_with(|| a.0.cmp(b.0))
-    });
-    scopes.dedup();
-    scopes
+    }
+}
+
+/// Indexed `tsconfig_jsx_dirs` lookup by directory ancestor.
+struct TsconfigJsxIndex<'a> {
+    automatic: FxHashMap<&'a Path, &'a TsconfigJsxDir>,
+    non_automatic: FxHashSet<&'a Path>,
+}
+
+impl<'a> TsconfigJsxIndex<'a> {
+    fn new(plugin_result: &'a AggregatedPluginResult) -> Self {
+        let mut automatic: FxHashMap<&'a Path, &'a TsconfigJsxDir> = FxHashMap::default();
+        let mut non_automatic: FxHashSet<&'a Path> = FxHashSet::default();
+        for entry in &plugin_result.tsconfig_jsx_dirs {
+            let dir = entry.dir.as_path();
+            if entry.automatic_react {
+                automatic
+                    .entry(dir)
+                    .and_modify(|current| {
+                        if entry.config_path < current.config_path {
+                            *current = entry;
+                        }
+                    })
+                    .or_insert(entry);
+            } else {
+                non_automatic.insert(dir);
+            }
+        }
+        Self {
+            automatic,
+            non_automatic,
+        }
+    }
+
+    fn has_non_automatic(&self, path: &Path) -> bool {
+        !self.non_automatic.is_empty()
+            && path
+                .ancestors()
+                .any(|ancestor| self.non_automatic.contains(ancestor))
+    }
+
+    fn active_automatic_for(&self, path: &Path, is_ts: bool) -> Option<&'a TsconfigJsxDir> {
+        if self.automatic.is_empty() {
+            return None;
+        }
+        for ancestor in path.ancestors() {
+            if is_ts && self.non_automatic.contains(ancestor) {
+                return None;
+            }
+            if let Some(&entry) = self.automatic.get(ancestor) {
+                return Some(entry);
+            }
+        }
+        None
+    }
 }
 
 /// The setting that selects the automatic runtime with the default `react`
@@ -289,67 +361,25 @@ fn automatic_jsx_framework_scopes<'a>(
 /// deeper tsconfig with `jsxImportSource` or a mode without the automatic
 /// runtime replaces an automatic mode of an ancestor tsconfig.
 fn default_runtime_selector<'a>(
-    plugin_result: &'a AggregatedPluginResult,
-    framework_scopes: &'a [(&'a str, PathBuf)],
+    tsconfig_jsx: &'a TsconfigJsxIndex<'a>,
+    framework_scopes: &'a FrameworkScopeIndex<'a>,
     path: &Path,
 ) -> Option<JsxRuntimeSelector<'a>> {
-    if let Some((plugin, dir)) = framework_scopes
-        .iter()
-        .find(|(_, dir)| path.starts_with(dir))
-    {
-        return Some(JsxRuntimeSelector::Framework {
-            plugin,
-            dir: dir.as_path(),
-        });
+    if let Some((plugin, dir)) = framework_scopes.deepest_match(path) {
+        return Some(JsxRuntimeSelector::Framework { plugin, dir });
     }
-    let entry = nearest_automatic_tsconfig(plugin_result, path)?;
-    let automatic_depth = entry.dir.components().count();
-    let active = !is_typescript(path)
-        || nearest_tsconfig_depth(plugin_result, path, false)
-            .is_none_or(|depth| depth < automatic_depth);
-    active.then_some(JsxRuntimeSelector::Config {
+    let entry = tsconfig_jsx.active_automatic_for(path, is_typescript(path))?;
+    Some(JsxRuntimeSelector::Config {
         plugin: "typescript",
         config_path: entry.config_path.as_path(),
     })
-}
-
-fn nearest_automatic_tsconfig<'a>(
-    plugin_result: &'a AggregatedPluginResult,
-    path: &Path,
-) -> Option<&'a TsconfigJsxDir> {
-    plugin_result
-        .tsconfig_jsx_dirs
-        .iter()
-        .filter(|entry| entry.automatic_react && path.starts_with(&entry.dir))
-        .max_by(|a, b| {
-            a.dir
-                .components()
-                .count()
-                .cmp(&b.dir.components().count())
-                .then_with(|| b.config_path.cmp(&a.config_path))
-        })
-}
-
-/// The path depth of the deepest tsconfig directory that contains `path` and
-/// selects the `react` automatic runtime (`automatic_react`) or not.
-fn nearest_tsconfig_depth(
-    plugin_result: &AggregatedPluginResult,
-    path: &Path,
-    automatic_react: bool,
-) -> Option<usize> {
-    plugin_result
-        .tsconfig_jsx_dirs
-        .iter()
-        .filter(|entry| entry.automatic_react == automatic_react && path.starts_with(&entry.dir))
-        .map(|entry| entry.dir.components().count())
-        .max()
 }
 
 /// The manifests that can own an import of a file, with the declared
 /// dependency names of each manifest read once.
 struct ManifestChain<'a> {
     root: &'a Path,
-    workspaces: &'a [WorkspaceInfo],
+    workspace_index: WorkspaceRootIndex<'a>,
     declared: FxHashMap<PathBuf, FxHashSet<String>>,
     installed: FxHashMap<PathBuf, FxHashSet<String>>,
 }
@@ -358,38 +388,38 @@ impl<'a> ManifestChain<'a> {
     fn new(root: &'a Path, workspaces: &'a [WorkspaceInfo]) -> Self {
         Self {
             root,
-            workspaces,
+            workspace_index: WorkspaceRootIndex::from_workspaces(workspaces),
             declared: FxHashMap::default(),
             installed: FxHashMap::default(),
         }
     }
 
-    fn chain_manifests(&self, path: &Path) -> Vec<PathBuf> {
-        let mut chain: Vec<&Path> = self
-            .workspaces
-            .iter()
-            .map(|workspace| workspace.root.as_path())
-            .filter(|workspace_root| path.starts_with(workspace_root))
-            .collect();
-        // The nearest declaration wins, so deeper workspaces come first.
-        chain.sort_by_key(|workspace_root| std::cmp::Reverse(workspace_root.components().count()));
-        chain.push(self.root);
-        chain.iter().map(|dir| dir.join(PACKAGE_JSON)).collect()
-    }
-
     /// The nearest manifest of `path` that declares `package`. When no
     /// manifest of the chain declares it, the nearest manifest of the chain.
     fn credited_manifest(&mut self, path: &Path, package: &str) -> PathBuf {
-        let manifests = self.chain_manifests(path);
-        let declaring = manifests
-            .iter()
-            .position(|manifest| self.declares(manifest, package))
-            .unwrap_or(0);
-        manifests[declaring].clone()
+        let mut nearest: Option<PathBuf> = None;
+        for dir in self
+            .workspace_index
+            .ancestors_deepest_first(path)
+            .chain(std::iter::once(self.root))
+        {
+            let manifest = dir.join(PACKAGE_JSON);
+            if Self::declares_in(&mut self.declared, &manifest, package) {
+                return manifest;
+            }
+            if nearest.is_none() {
+                nearest = Some(manifest);
+            }
+        }
+        nearest.unwrap_or_else(|| self.root.join(PACKAGE_JSON))
     }
 
-    fn declares(&mut self, manifest: &Path, package: &str) -> bool {
-        self.declared
+    fn declares_in(
+        declared: &mut FxHashMap<PathBuf, FxHashSet<String>>,
+        manifest: &Path,
+        package: &str,
+    ) -> bool {
+        declared
             .entry(manifest.to_path_buf())
             .or_insert_with(|| {
                 PackageJson::load(manifest)
@@ -431,10 +461,17 @@ mod tests {
 
     fn uses_default_runtime(
         plugin_result: &AggregatedPluginResult,
-        framework_scopes: &[(&str, PathBuf)],
+        framework_scopes: &FrameworkScopeIndex<'_>,
         path: &Path,
     ) -> bool {
-        default_runtime_selector(plugin_result, framework_scopes, path).is_some()
+        let tsconfig_jsx = TsconfigJsxIndex::new(plugin_result);
+        default_runtime_selector(&tsconfig_jsx, framework_scopes, path).is_some()
+    }
+
+    fn empty_framework_scopes() -> FrameworkScopeIndex<'static> {
+        FrameworkScopeIndex {
+            by_dir: FxHashMap::default(),
+        }
     }
 
     fn plugin_result(automatic: &[&str], other: &[&str]) -> AggregatedPluginResult {
@@ -458,30 +495,36 @@ mod tests {
     #[test]
     fn automatic_tsconfig_covers_the_files_below_it() {
         let result = plugin_result(&["/p"], &[]);
+        let scopes = empty_framework_scopes();
         assert!(uses_default_runtime(
             &result,
-            &[],
+            &scopes,
             Path::new("/p/src/a.tsx")
         ));
         assert!(uses_default_runtime(
             &result,
-            &[],
+            &scopes,
             Path::new("/p/src/a.jsx")
         ));
-        assert!(!uses_default_runtime(&result, &[], Path::new("/q/a.tsx")));
+        assert!(!uses_default_runtime(
+            &result,
+            &scopes,
+            Path::new("/q/a.tsx")
+        ));
     }
 
     #[test]
     fn deeper_tsconfig_with_other_jsx_setting_wins_for_typescript() {
         let result = plugin_result(&["/p"], &["/p/packages/x"]);
+        let scopes = empty_framework_scopes();
         assert!(!uses_default_runtime(
             &result,
-            &[],
+            &scopes,
             Path::new("/p/packages/x/a.tsx")
         ));
         assert!(uses_default_runtime(
             &result,
-            &[],
+            &scopes,
             Path::new("/p/packages/x/a.jsx")
         ));
     }
@@ -489,12 +532,17 @@ mod tests {
     #[test]
     fn deeper_automatic_tsconfig_wins_over_an_ancestor_setting() {
         let result = plugin_result(&["/p/packages/x"], &["/p"]);
+        let scopes = empty_framework_scopes();
         assert!(uses_default_runtime(
             &result,
-            &[],
+            &scopes,
             Path::new("/p/packages/x/a.tsx")
         ));
-        assert!(!uses_default_runtime(&result, &[], Path::new("/p/a.tsx")));
+        assert!(!uses_default_runtime(
+            &result,
+            &scopes,
+            Path::new("/p/a.tsx")
+        ));
     }
 
     #[test]
@@ -506,8 +554,11 @@ mod tests {
             ],
             ..AggregatedPluginResult::default()
         };
-        let scopes = automatic_jsx_framework_scopes(&result, Path::new("/p"));
-        assert_eq!(scopes, vec![("nextjs", PathBuf::from("/p/apps/web"))]);
+        let scopes = FrameworkScopeIndex::new(&result, Path::new("/p"));
+        assert_eq!(
+            scopes.deepest_match(Path::new("/p/apps/web/app/page.tsx")),
+            Some(("nextjs", Path::new("/p/apps/web")))
+        );
         assert!(uses_default_runtime(
             &result,
             &scopes,

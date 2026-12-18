@@ -23,6 +23,7 @@ use fallow_config::{
 use fallow_graph::resolve::OUTPUT_DIRS;
 use rustc_hash::FxHashSet;
 
+use super::workspace_index::WorkspaceRootIndex;
 use crate::discover::{
     EntryPoint, EntryPointSource, LazyTsconfigOutputMap, is_source_index_fallback,
     resolve_entry_path_with_discovered_and_output_map,
@@ -38,14 +39,16 @@ const REPORT_LIMIT: usize = 5;
 /// extension (a `bin` file) counts as a script too.
 const SCRIPT_EXTENSIONS: &[&str] = &["js", "cjs", "mjs", "jsx", "ts", "cts", "mts", "tsx"];
 
-/// Record one `build-output-entry-unmapped` diagnostic for each unmapped
-/// output entry of the root package and the workspace packages.
-pub(super) fn record_diagnostics(
+/// Collect `build-output-entry-unmapped` diagnostics without recording them.
+///
+/// Used when the caller computes diagnostics on a worker thread and records
+/// them in deterministic order on the main thread.
+pub(super) fn collect_diagnostics(
     graph: &ModuleGraph,
     config: &ResolvedConfig,
     workspaces: &[WorkspaceInfo],
     results: &AnalysisResults,
-) {
+) -> Vec<WorkspaceDiagnostic> {
     // Base audit snapshots read finding keys only, not workspace diagnostics.
     // A project with `entry` patterns already uses the remedy, so the hint
     // would only repeat on each run.
@@ -53,12 +56,17 @@ pub(super) fn record_diagnostics(
         || results.unused_files.is_empty()
         || !config.entry_patterns.is_empty()
     {
-        return;
+        return Vec::new();
     }
-    fallow_config::record_workspace_diagnostics(
-        &config.root,
-        diagnostics(graph, config, workspaces, results),
-    );
+    diagnostics(graph, config, workspaces, results)
+}
+
+/// Record precomputed `build-output-entry-unmapped` diagnostics on the calling
+/// thread.
+pub(super) fn record_diagnostics(config: &ResolvedConfig, diagnostics: Vec<WorkspaceDiagnostic>) {
+    if !diagnostics.is_empty() {
+        fallow_config::record_workspace_diagnostics(&config.root, diagnostics);
+    }
 }
 
 fn diagnostics(
@@ -74,6 +82,7 @@ fn diagnostics(
     package_dirs.sort_unstable();
     package_dirs.dedup();
     package_dirs.insert(0, config.root.as_path());
+    let package_index = WorkspaceRootIndex::from_roots(package_dirs.iter().copied());
 
     // Only a package that owns a reported unused file gets the hint. A file
     // belongs to the deepest package directory that holds it, so an orphan in
@@ -83,13 +92,7 @@ fn diagnostics(
         .iter()
         .map(|finding| finding.file.path.as_path())
         .filter(|path| !config.ignore_findings.is_ignored_path(&config.root, path))
-        .filter_map(|path| {
-            package_dirs
-                .iter()
-                .copied()
-                .filter(|dir| path.starts_with(dir))
-                .max_by_key(|dir| dir.components().count())
-        })
+        .filter_map(|path| package_index.deepest_ancestor(path))
         .collect();
     if owners.is_empty() {
         return Vec::new();
