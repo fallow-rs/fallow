@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use fallow_io::path_guard::outside_link;
+
 use super::files::{Edit, Plan};
 
 /// Text files that can run Fallow, next to the files that the migration edits.
@@ -70,7 +72,10 @@ pub(super) fn note_unconverted<'a>(
                 .into_iter()
                 .flatten()
                 .map(|dir| dir.join(name))
-                .find(|path| path.is_file());
+                // The script can name any path. On Windows, a file check on a
+                // network path connects to its server, so refuse a path
+                // outside the project before the file check.
+                .find(|path| outside_link(&root, path).is_none() && path.is_file());
             let Some(file) = found.and_then(|path| Edit::read(&root, &path).ok()) else {
                 continue;
             };
