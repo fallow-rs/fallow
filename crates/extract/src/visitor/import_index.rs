@@ -59,7 +59,7 @@ pub(super) struct ImportIndex {
 }
 
 impl ImportIndex {
-    pub(super) fn record(&mut self, index: usize, import: &ImportInfo) {
+    fn record(&mut self, index: usize, import: &ImportInfo) {
         let source = import.source.as_str();
         if !source.starts_with('.') {
             self.record_source_flags(source, import.is_type_only);
@@ -137,7 +137,7 @@ impl ImportIndex {
     }
 
     #[inline]
-    pub(super) fn contains_flag(&self, flag: ImportPresenceFlags) -> bool {
+    fn contains_flag(&self, flag: ImportPresenceFlags) -> bool {
         self.flags.contains(flag)
     }
 
@@ -158,12 +158,12 @@ impl ImportIndex {
     }
 
     #[inline]
-    pub(super) fn has_local(&self, name: &str) -> bool {
+    fn has_local(&self, name: &str) -> bool {
         !self.by_local_name.is_empty() && self.by_local_name.contains_key(name)
     }
 
     #[inline]
-    pub(super) fn indices_for_local(&self, name: &str) -> &[u32] {
+    fn indices_for_local(&self, name: &str) -> &[u32] {
         if self.by_local_name.is_empty() {
             return &[];
         }
@@ -235,5 +235,116 @@ impl ModuleInfoExtractor {
     #[inline]
     pub(in crate::visitor) fn has_import_flag(&self, flag: ImportPresenceFlags) -> bool {
         self.import_index.contains_flag(flag)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ImportedName;
+
+    fn record_source(source: &str, is_type_only: bool) -> ImportIndex {
+        let mut index = ImportIndex::default();
+        let import = ImportInfo::new(
+            source.to_string(),
+            ImportedName::Named("x".to_string()),
+            "x".to_string(),
+        )
+        .with_type_only(is_type_only);
+        index.record(0, &import);
+        index
+    }
+
+    #[test]
+    fn import_presence_flags_cover_all_framework_and_runtime_sources() {
+        let cases: &[(&[&str], ImportPresenceFlags, bool)] = &[
+            (&["vue"], ImportPresenceFlags::HAS_VUE, true),
+            (
+                &["@vue/reactivity"],
+                ImportPresenceFlags::HAS_VUE_REACTIVITY,
+                true,
+            ),
+            (
+                &["@vue/runtime-core"],
+                ImportPresenceFlags::HAS_VUE_RUNTIME_CORE,
+                true,
+            ),
+            (&["svelte"], ImportPresenceFlags::HAS_SVELTE, true),
+            (&["@angular/core"], ImportPresenceFlags::HAS_ANGULAR, true),
+            (
+                &["@nestjs/graphql", "type-graphql"],
+                ImportPresenceFlags::HAS_GRAPHQL_REGISTER_ENUM,
+                false,
+            ),
+            (
+                &["typeorm", "@nestjs/typeorm", "@mikro-orm/core"],
+                ImportPresenceFlags::HAS_ORM,
+                true,
+            ),
+            (&["mobx"], ImportPresenceFlags::HAS_MOBX, true),
+            (
+                &["@playwright/test", "playwright/test"],
+                ImportPresenceFlags::HAS_PLAYWRIGHT,
+                true,
+            ),
+            (
+                &["cloudflare:workers"],
+                ImportPresenceFlags::HAS_CLOUDFLARE_WORKERS,
+                true,
+            ),
+            (
+                &["lit/decorators.js", "lit/decorators/custom-element.js"],
+                ImportPresenceFlags::HAS_LIT_DECORATOR,
+                true,
+            ),
+            (
+                &["node:module", "module"],
+                ImportPresenceFlags::HAS_NODE_MODULE,
+                true,
+            ),
+            (
+                &["kysely", "kysely/migration"],
+                ImportPresenceFlags::HAS_FILE_MIGRATION_PROVIDER,
+                true,
+            ),
+            (
+                &["react-router", "react-router-dom", "@remix-run/react"],
+                ImportPresenceFlags::HAS_ROUTE_LOADER_DATA,
+                true,
+            ),
+            (
+                &[
+                    "@nestjs/common",
+                    "@nestjs/common/pipes",
+                    "elysia",
+                    "fastify",
+                    "@trpc/server",
+                    "hono",
+                    "@hono/zod-validator",
+                    "express-validator",
+                ],
+                ImportPresenceFlags::HAS_SECURITY_VALIDATION_PKG,
+                false,
+            ),
+        ];
+
+        for &(sources, flag, sets_for_type_only) in cases {
+            for &source in sources {
+                let value_index = record_source(source, false);
+                assert!(
+                    value_index.contains_flag(flag),
+                    "expected value import {source:?} to set {flag:?}"
+                );
+                let type_index = record_source(source, true);
+                assert_eq!(
+                    type_index.contains_flag(flag),
+                    sets_for_type_only,
+                    "type-only import {source:?} mismatch for {flag:?}"
+                );
+            }
+        }
+
+        let relative = record_source("./vue", false);
+        assert_eq!(relative.flags, ImportPresenceFlags::empty());
     }
 }
