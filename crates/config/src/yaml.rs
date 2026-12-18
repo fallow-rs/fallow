@@ -11,6 +11,10 @@ use deser_value::{Kind, Map, Value};
 
 #[path = "yaml_alias_budget.rs"]
 mod alias_budget;
+#[path = "yaml_pnpm_lock.rs"]
+mod pnpm_lock;
+
+pub use pnpm_lock::{PnpmLockScan, scan_pnpm_lock};
 
 /// A YAML parse error.
 #[derive(Debug, Clone, PartialEq, Eq)]
