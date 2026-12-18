@@ -318,6 +318,10 @@ class Worker {
           rng: new Rng(step.seed),
           run: state,
           settle: () => this.settle(),
+          settleAfterChange: () => {
+            this.lastChange = Date.now();
+            return this.settle();
+          },
           tree: this.tree,
           warm: (other, bin) => this.fallow(state, { args: other, bin, cached: true }),
         });
