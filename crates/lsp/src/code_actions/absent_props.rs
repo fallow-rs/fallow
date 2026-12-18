@@ -1,21 +1,42 @@
 //! Additive declaration-line dismissal of absent optional prop candidates.
 
+use super::line_suppression::{AnchorLine, SavedDocument, Suppression};
 use crate::editor::EditorAnalysisResults as AnalysisResults;
 use crate::{diagnostics::absent_props::absent_prop_diagnostic, position::PositionMapper};
-use ls_types::{
-    CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri, WorkspaceEdit,
-};
+use fallow_types::results::AbsentComponentProp;
+use fallow_types::rules::Rule;
+use ls_types::CodeActionOrCommand;
+#[cfg(test)]
+use ls_types::{Position, Range, Uri};
 use std::path::Path;
 
-/// Offer a declaration-line comment only for a saved, current analysed source.
-///
-/// The request boundary supplies source only when the captured document version
-/// still matches. An unsaved buffer must wait for save and analysis.
-#[expect(
-    clippy::disallowed_types,
-    reason = "ls_types WorkspaceEdit.changes uses std HashMap"
-)]
-#[must_use]
+pub(super) fn absent_prop_actions(
+    results: &AnalysisResults,
+    document: &SavedDocument<'_>,
+) -> Vec<CodeActionOrCommand> {
+    let mut mapper = PositionMapper::default();
+    document.suppress_lines(
+        Rule::AbsentComponentProp,
+        &results.absent_component_props,
+        |finding| (&finding.prop.path, finding.prop.line),
+        |finding, anchor| {
+            let prop = &finding.prop;
+            if !declares_prop(prop, anchor) {
+                return None;
+            }
+            Some(Suppression {
+                title: format!(
+                    "Dismiss optional prop review on this line ({}.{})",
+                    prop.component_name, prop.prop_name
+                ),
+                diagnostic: absent_prop_diagnostic(finding, &mut mapper)?,
+            })
+        },
+    )
+}
+
+/// Open the saved file and build the actions of this rule only.
+#[cfg(test)]
 pub fn build_suppress_absent_prop_actions(
     results: &AnalysisResults,
     file_path: &Path,
@@ -23,69 +44,24 @@ pub fn build_suppress_absent_prop_actions(
     cursor: &Range,
     live_source: &str,
 ) -> Vec<CodeActionOrCommand> {
-    if results.absent_component_props.is_empty() {
-        return Vec::new();
-    }
-    if crate::position::read_document_text(file_path).is_none_or(|saved| saved != live_source) {
-        return Vec::new();
-    }
-    let file_lines: Vec<_> = live_source.lines().collect();
-    let mut mapper = PositionMapper::default();
-    results
-        .absent_component_props
-        .iter()
-        .filter_map(|finding| {
-            let prop = &finding.prop;
-            let line = prop.line.saturating_sub(1);
-            if prop.path != file_path || line < cursor.start.line || line > cursor.end.line {
-                return None;
-            }
-            let content = file_lines.get(line as usize)?;
-            let start = usize::try_from(prop.col).ok()?;
-            let end = start.checked_add(prop.prop_name.len())?;
-            if content.get(start..end)? != prop.prop_name
-                || !code_region(file_path, &file_lines, line as usize)
-            {
-                return None;
-            }
-            // The parser rule, so a combining mark or a joiner next to the
-            // name makes it a different name.
-            let is_ident = oxc_syntax::identifier::is_identifier_part;
-            if content
-                .get(..start)?
-                .chars()
-                .next_back()
-                .is_some_and(is_ident)
-                || content.get(end..)?.chars().next().is_some_and(is_ident)
-            {
-                return None;
-            }
-            let diagnostic = absent_prop_diagnostic(finding, &mut mapper)?;
-            let indent: String = content.chars().take_while(|c| c.is_whitespace()).collect();
-            let position = Position { line, character: 0 };
-            let edit = TextEdit {
-                range: Range {
-                    start: position,
-                    end: position,
-                },
-                new_text: format!("{indent}// fallow-ignore-next-line absent-component-prop\n"),
-            };
-            let changes = std::collections::HashMap::from([(uri.clone(), vec![edit])]);
-            Some(CodeActionOrCommand::CodeAction(CodeAction {
-                title: format!(
-                    "Dismiss optional prop review on this line ({}.{})",
-                    prop.component_name, prop.prop_name
-                ),
-                kind: Some(CodeActionKind::QUICKFIX),
-                diagnostics: Some(vec![diagnostic]),
-                edit: Some(WorkspaceEdit {
-                    changes: Some(changes),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }))
-        })
-        .collect()
+    SavedDocument::open(file_path, uri, cursor, live_source)
+        .map_or_else(Vec::new, |document| absent_prop_actions(results, &document))
+}
+
+/// Whether the anchor has the name of the prop at its column, in script code.
+fn declares_prop(prop: &AbsentComponentProp, anchor: &AnchorLine<'_>) -> bool {
+    let Some((before, rest)) = anchor.content.split_at_checked(prop.col as usize) else {
+        return false;
+    };
+    let Some(after) = rest.strip_prefix(prop.prop_name.as_str()) else {
+        return false;
+    };
+    // The parser rule, so a combining mark or a joiner next to the
+    // name makes it a different name.
+    let is_ident = oxc_syntax::identifier::is_identifier_part;
+    code_region(anchor.path, anchor.lines, anchor.index)
+        && !before.chars().next_back().is_some_and(is_ident)
+        && !after.chars().next().is_some_and(is_ident)
 }
 
 fn code_region(path: &Path, lines: &[&str], anchor: usize) -> bool {

@@ -1,79 +1,59 @@
 //! Line-level dismissal of constant parameter candidates.
 
+use super::line_suppression::{SavedDocument, Suppression};
 use crate::editor::EditorAnalysisResults as AnalysisResults;
 use crate::{
     diagnostics::constant_parameters::constant_parameter_diagnostic, position::PositionMapper,
 };
-use ls_types::{
-    CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri, WorkspaceEdit,
-};
+use fallow_types::rules::Rule;
+use ls_types::CodeActionOrCommand;
+#[cfg(test)]
+use ls_types::{Range, Uri};
+#[cfg(test)]
 use std::path::Path;
 
-/// Offer a comment above the parameter only for a saved, current analysed
-/// source. The request boundary supplies the source only when the captured
-/// document version still matches.
-#[expect(
-    clippy::disallowed_types,
-    reason = "ls_types WorkspaceEdit.changes uses std HashMap"
-)]
-#[must_use]
-pub fn build_suppress_constant_parameter_actions(
+pub(super) fn constant_parameter_actions(
+    results: &AnalysisResults,
+    document: &SavedDocument<'_>,
+) -> Vec<CodeActionOrCommand> {
+    let mut mapper = PositionMapper::default();
+    document.suppress_lines(
+        Rule::ConstantParameter,
+        &results.constant_parameters,
+        |finding| (&finding.parameter.path, finding.parameter.line),
+        |finding, anchor| {
+            let parameter = &finding.parameter;
+            if !anchor
+                .content
+                .get(parameter.col as usize..)?
+                .starts_with(parameter.parameter_name.as_str())
+            {
+                return None;
+            }
+            Some(Suppression {
+                title: format!(
+                    "Keep parameter '{}' of '{}' (suppress on this line)",
+                    parameter.label(),
+                    parameter.function_name
+                ),
+                diagnostic: constant_parameter_diagnostic(finding, &mut mapper)?,
+            })
+        },
+    )
+}
+
+/// Open the saved file and build the actions of this rule only.
+#[cfg(test)]
+fn build_suppress_constant_parameter_actions(
     results: &AnalysisResults,
     file_path: &Path,
     uri: &Uri,
     cursor: &Range,
     live_source: &str,
 ) -> Vec<CodeActionOrCommand> {
-    if results.constant_parameters.is_empty() {
-        return Vec::new();
-    }
-    if crate::position::read_document_text(file_path).is_none_or(|saved| saved != live_source) {
-        return Vec::new();
-    }
-    let file_lines: Vec<_> = live_source.lines().collect();
-    let mut mapper = PositionMapper::default();
-    results
-        .constant_parameters
-        .iter()
-        .filter_map(|finding| {
-            let parameter = &finding.parameter;
-            let line = parameter.line.saturating_sub(1);
-            if parameter.path != file_path || line < cursor.start.line || line > cursor.end.line {
-                return None;
-            }
-            let content = file_lines.get(line as usize)?;
-            let start = usize::try_from(parameter.col).ok()?;
-            let end = start.checked_add(parameter.parameter_name.len())?;
-            if content.get(start..end)? != parameter.parameter_name {
-                return None;
-            }
-            let diagnostic = constant_parameter_diagnostic(finding, &mut mapper)?;
-            let indent: String = content.chars().take_while(|c| c.is_whitespace()).collect();
-            let position = Position { line, character: 0 };
-            let edit = TextEdit {
-                range: Range {
-                    start: position,
-                    end: position,
-                },
-                new_text: format!("{indent}// fallow-ignore-next-line constant-parameter\n"),
-            };
-            let changes = std::collections::HashMap::from([(uri.clone(), vec![edit])]);
-            Some(CodeActionOrCommand::CodeAction(CodeAction {
-                title: format!(
-                    "Keep parameter '{}' of '{}' (suppress on this line)",
-                    parameter.label(),
-                    parameter.function_name
-                ),
-                kind: Some(CodeActionKind::QUICKFIX),
-                diagnostics: Some(vec![diagnostic]),
-                edit: Some(WorkspaceEdit {
-                    changes: Some(changes),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }))
-        })
-        .collect()
+    SavedDocument::open(file_path, uri, cursor, live_source).map_or_else(Vec::new, |document| {
+        constant_parameter_actions(results, &document)
+    })
 }
 
 #[cfg(test)]

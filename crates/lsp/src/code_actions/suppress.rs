@@ -10,11 +10,6 @@
 //! dismisses exactly the candidate the user looked at. A file-level action
 //! follows, clearly labeled, deduped to one per kind.
 
-#[expect(
-    clippy::disallowed_types,
-    reason = "ls_types WorkspaceEdit.changes is a std HashMap"
-)]
-use std::collections::HashMap;
 use std::path::Path;
 
 use ls_types::*;
@@ -23,6 +18,7 @@ use rustc_hash::FxHashSet;
 use crate::editor::EditorAnalysisResults as AnalysisResults;
 use crate::editor::editor_results::SecurityFindingKind;
 
+use super::line_suppression::{Suppression, cursor_covers, insert_comment, suppress_next_line};
 use crate::diagnostics::security::{security_diagnostic, security_label, security_token};
 use crate::position::PositionMapper;
 
@@ -83,7 +79,7 @@ pub fn build_suppress_security_actions(
         }
 
         let finding_line = finding.line.saturating_sub(1);
-        if finding_line < cursor_range.start.line || finding_line > cursor_range.end.line {
+        if !cursor_covers(cursor_range, finding_line) {
             continue;
         }
 
@@ -102,32 +98,29 @@ pub fn build_suppress_security_actions(
         // line-level suppression). Match the anchor's indentation so the
         // inserted comment sits flush with the code it suppresses.
         if matches!(finding.kind, SecurityFindingKind::TaintedSink) {
-            let indent: String = line_content
-                .chars()
-                .take_while(|c| c.is_whitespace())
-                .collect();
-            actions.push(suppress_action(
-                format!("Dismiss this security candidate on this line ({label})"),
+            actions.push(suppress_next_line(
                 uri,
-                insert_before(
-                    finding_line,
-                    format!("{indent}// fallow-ignore-next-line {token}\n"),
-                ),
-                linked.clone(),
+                finding_line,
+                line_content,
+                token,
+                Suppression {
+                    title: format!("Dismiss this security candidate on this line ({label})"),
+                    diagnostic: linked.clone(),
+                },
             ));
         }
 
         // File-level: one per distinct rule, inserted at the top of the file.
         // Both kinds honor file-level suppression.
         if file_level_tokens.insert(token) {
-            actions.push(suppress_action(
-                format!("Dismiss this security candidate type in this file ({label})"),
+            actions.push(insert_comment(
                 uri,
-                insert_before(
-                    file_comment_line(file_lines),
-                    format!("// fallow-ignore-file {token}\n"),
-                ),
-                linked,
+                file_comment_line(file_lines),
+                format!("// fallow-ignore-file {token}\n"),
+                Suppression {
+                    title: format!("Dismiss this security candidate type in this file ({label})"),
+                    diagnostic: linked,
+                },
             ));
         }
     }
@@ -160,42 +153,6 @@ fn file_comment_line(file_lines: &[&str]) -> u32 {
             .first()
             .is_some_and(|line| line.starts_with("#!")),
     )
-}
-
-/// A zero-width insertion `TextEdit` at the start of `line`.
-fn insert_before(line: u32, new_text: String) -> TextEdit {
-    TextEdit {
-        range: Range {
-            start: Position { line, character: 0 },
-            end: Position { line, character: 0 },
-        },
-        new_text,
-    }
-}
-
-/// Wrap a single insertion edit + its linked diagnostic into a quick-fix action.
-#[expect(
-    clippy::disallowed_types,
-    reason = "ls_types WorkspaceEdit.changes is a std HashMap"
-)]
-fn suppress_action(
-    title: String,
-    uri: &Uri,
-    edit: TextEdit,
-    linked: Diagnostic,
-) -> CodeActionOrCommand {
-    let mut changes = HashMap::new();
-    changes.insert(uri.clone(), vec![edit]);
-    CodeActionOrCommand::CodeAction(CodeAction {
-        title,
-        kind: Some(CodeActionKind::QUICKFIX),
-        edit: Some(WorkspaceEdit {
-            changes: Some(changes),
-            ..Default::default()
-        }),
-        diagnostics: Some(vec![linked]),
-        ..Default::default()
-    })
 }
 
 #[cfg(test)]
