@@ -1059,6 +1059,7 @@ mod tests {
             id: FileId(id),
             path,
             size_bytes: content.len() as u64,
+            metadata: None,
         }
     }
 

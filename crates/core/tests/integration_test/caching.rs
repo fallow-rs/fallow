@@ -19,6 +19,7 @@ fn source_read_failure_preserves_sparse_file_ids() {
             id: FileId(u32::try_from(index).expect("test index fits u32")),
             path: path.clone(),
             size_bytes: std::fs::metadata(path).expect("source metadata").len(),
+            metadata: None,
         })
         .collect();
     std::fs::remove_file(&files[1]).expect("remove middle source after discovery");
@@ -56,6 +57,7 @@ fn warm_metadata_cache_reports_source_that_becomes_unreadable() {
         id: FileId(0),
         path: path.clone(),
         size_bytes: metadata.len(),
+        metadata: None,
     }];
 
     let cold = fallow_core::extract::parse_all_files(&discovered, None, false);
@@ -153,6 +155,7 @@ fn warm_metadata_cache_misses_an_equal_length_rewrite_with_a_restored_mtime() {
         id: FileId(0),
         path: path.clone(),
         size_bytes: metadata.len(),
+        metadata: None,
     }];
 
     let cold = fallow_core::extract::parse_all_files(&discovered, None, false);
@@ -439,6 +442,7 @@ fn retain_paths_keeps_entries_for_files_that_still_exist() {
         id: fallow_core::discover::FileId(0),
         path: discovered_path.clone(),
         size_bytes: 1,
+        metadata: None,
     }];
     store.retain_paths(&files);
 
@@ -494,4 +498,306 @@ fn walk_files(dir: &std::path::Path) -> Vec<PathBuf> {
         }
     }
     found
+}
+
+fn unused_export_names(
+    output: &fallow_engine::dead_code::DeadCodeAnalysisArtifacts,
+) -> Vec<(String, String)> {
+    let mut names: Vec<(String, String)> = output
+        .results
+        .unused_exports
+        .iter()
+        .map(|item| {
+            (
+                item.export
+                    .path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                item.export.export_name.clone(),
+            )
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+fn unused_file_names(output: &fallow_engine::dead_code::DeadCodeAnalysisArtifacts) -> Vec<String> {
+    let mut names: Vec<String> = output
+        .results
+        .unused_files
+        .iter()
+        .map(|item| {
+            item.file
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+fn setup_invalidation_project() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let root = dunce::canonicalize(temp.path())
+        .expect("canonical temp root")
+        .join("project");
+    let cache = temp.path().join("cache");
+    std::fs::create_dir_all(root.join("src")).expect("create src dir");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"cache-invalidation-fixture","version":"1.0.0","main":"src/index.ts","dependencies":{"unused-dep":"1.0.0"}}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { used } from './lib';\nconsole.log(used);\n",
+    )
+    .expect("write index.ts");
+    std::fs::write(
+        root.join("src/lib.ts"),
+        "export const used = 1;\nexport const alpha = 2;\n",
+    )
+    .expect("write lib.ts");
+    std::fs::write(root.join("src/orphan.ts"), "export const orphan = 3;\n")
+        .expect("write orphan.ts");
+    (temp, root, cache)
+}
+
+#[test]
+fn warm_cache_invalidates_on_changed_file_different_size_and_same_size() {
+    let (_temp, root, cache) = setup_invalidation_project();
+    let config = create_config_with_cache(root.clone(), cache);
+
+    let initial = crate::common::artifacts(&config, false, true).expect("initial warm run");
+    assert_eq!(
+        unused_export_names(&initial),
+        vec![("lib.ts".to_string(), "alpha".to_string())]
+    );
+
+    // Different-size content edit.
+    std::fs::write(
+        root.join("src/lib.ts"),
+        "export const used = 1;\nexport const longerUnusedExport = 2;\n",
+    )
+    .expect("write different-size edit");
+    let after_diff_size =
+        crate::common::artifacts(&config, false, true).expect("warm run after diff-size edit");
+    let cold_diff_size =
+        crate::common::artifacts(&create_config(root.clone()), false, false).expect("cold run");
+    assert_eq!(
+        unused_export_names(&after_diff_size),
+        unused_export_names(&cold_diff_size)
+    );
+    assert_eq!(
+        unused_export_names(&after_diff_size),
+        vec![("lib.ts".to_string(), "longerUnusedExport".to_string())]
+    );
+
+    // Same-size content edit.
+    let before = "export const used = 1;\nexport const alpha = 2;\n";
+    let after = "export const used = 1;\nexport const bravo = 2;\n";
+    assert_eq!(before.len(), after.len());
+    std::fs::write(root.join("src/lib.ts"), before).expect("write before");
+    let _ = crate::common::artifacts(&config, false, true).expect("warm run before same-size");
+
+    std::fs::write(root.join("src/lib.ts"), after).expect("write same-size edit");
+    let after_same_size =
+        crate::common::artifacts(&config, false, true).expect("warm run after same-size edit");
+    let cold_same_size =
+        crate::common::artifacts(&create_config(root), false, false).expect("cold run");
+    assert_eq!(
+        unused_export_names(&after_same_size),
+        unused_export_names(&cold_same_size)
+    );
+    assert_eq!(
+        unused_export_names(&after_same_size),
+        vec![("lib.ts".to_string(), "bravo".to_string())]
+    );
+}
+
+#[test]
+fn warm_cache_invalidates_on_deleted_file() {
+    let (_temp, root, cache) = setup_invalidation_project();
+    let config = create_config_with_cache(root.clone(), cache);
+
+    let initial = crate::common::artifacts(&config, false, true).expect("initial warm run");
+    assert_eq!(unused_file_names(&initial), vec!["orphan.ts".to_string()]);
+
+    std::fs::remove_file(root.join("src/orphan.ts")).expect("delete orphan file");
+
+    let after_delete =
+        crate::common::artifacts(&config, false, true).expect("warm run after delete");
+    let cold_after_delete =
+        crate::common::artifacts(&create_config(root), false, false).expect("cold run");
+    assert_eq!(
+        unused_file_names(&after_delete),
+        unused_file_names(&cold_after_delete)
+    );
+    assert!(unused_file_names(&after_delete).is_empty());
+}
+
+#[test]
+fn warm_cache_invalidates_on_changed_config_file() {
+    let (_temp, root, cache) = setup_invalidation_project();
+    let resolve_from_disk = |root: &std::path::Path, cache_dir: &std::path::Path| {
+        let mut config = fallow_config::FallowConfig::load(&root.join(".fallowrc.json"))
+            .expect("load config")
+            .resolve(
+                root.to_path_buf(),
+                fallow_config::OutputFormat::Json,
+                1,
+                false,
+                true,
+                None,
+            );
+        config.cache_dir = cache_dir.to_path_buf();
+        config
+    };
+
+    std::fs::write(root.join(".fallowrc.json"), "{}").expect("write initial config");
+    let initial_cfg = resolve_from_disk(&root, &cache);
+    let initial = crate::common::artifacts(&initial_cfg, false, true).expect("initial warm run");
+    assert_eq!(unused_file_names(&initial), vec!["orphan.ts".to_string()]);
+
+    // Update config to ignore src/orphan.ts.
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"ignorePatterns":["src/orphan.ts"]}"#,
+    )
+    .expect("write updated config");
+    let updated_cfg = resolve_from_disk(&root, &cache);
+    let after_cfg =
+        crate::common::artifacts(&updated_cfg, false, true).expect("warm run after config edit");
+    assert!(unused_file_names(&after_cfg).is_empty());
+}
+
+#[test]
+fn warm_cache_invalidates_on_changed_package_json() {
+    let (_temp, root, cache) = setup_invalidation_project();
+    let config = create_config_with_cache(root.clone(), cache);
+
+    let initial = crate::common::artifacts(&config, false, true).expect("initial warm run");
+    assert_eq!(unused_file_names(&initial), vec!["orphan.ts".to_string()]);
+
+    // Change package.json main to point to src/orphan.ts so it becomes an entry point.
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"cache-invalidation-fixture","version":"1.0.0","main":"src/orphan.ts","dependencies":{"unused-dep":"1.0.0"}}"#,
+    )
+    .expect("update package.json");
+
+    let after_pkg =
+        crate::common::artifacts(&config, false, true).expect("warm run after package.json edit");
+    let cold_pkg = crate::common::artifacts(&create_config(root), false, false).expect("cold run");
+    assert_eq!(unused_file_names(&after_pkg), unused_file_names(&cold_pkg));
+    assert!(
+        !unused_file_names(&after_pkg).contains(&"orphan.ts".to_string()),
+        "orphan.ts is now the package.json main entry point"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_cache_invalidates_on_symlink_target_change() {
+    let (_temp, root, cache) = setup_invalidation_project();
+    let target_a = root.join("src/target_a.ts");
+    let target_b = root.join("src/target_b.ts");
+    let link = root.join("src/link.ts");
+
+    let content_a = "export const linkAlpha = 1;\n";
+    let content_b = "export const linkBravo = 1;\n";
+    assert_eq!(content_a.len(), content_b.len());
+    std::fs::write(&target_a, content_a).expect("write target_a");
+    std::fs::write(&target_b, content_b).expect("write target_b");
+    std::os::unix::fs::symlink(&target_a, &link).expect("create symlink");
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import './link';\nimport { used } from './lib';\nconsole.log(used);\n",
+    )
+    .expect("update index.ts");
+
+    let config = create_config_with_cache(root.clone(), cache);
+    // Verify discovery omits trusted metadata for symlinks.
+    let discovered = fallow_core::discover::discover_files(&config);
+    let link_entry = discovered
+        .iter()
+        .find(|f| f.path == link)
+        .expect("symlink discovered");
+    assert!(
+        link_entry.metadata.is_none(),
+        "symlinks must not carry trusted discovery metadata"
+    );
+
+    let initial = crate::common::artifacts(&config, false, true).expect("initial warm run");
+    let cold_initial =
+        crate::common::artifacts(&create_config(root.clone()), false, false).expect("cold initial");
+    assert_eq!(
+        unused_export_names(&initial),
+        unused_export_names(&cold_initial)
+    );
+    assert!(
+        unused_export_names(&initial)
+            .iter()
+            .any(|(_, name)| name == "linkAlpha"),
+        "initial warm run sees linkAlpha through symlink"
+    );
+
+    // Retarget symlink to same-size target_b.
+    std::fs::remove_file(&link).expect("remove old symlink");
+    std::os::unix::fs::symlink(&target_b, &link).expect("retarget symlink");
+
+    let after_retarget =
+        crate::common::artifacts(&config, false, true).expect("warm run after symlink retarget");
+    let cold_after_retarget =
+        crate::common::artifacts(&create_config(root), false, false).expect("cold run");
+    assert_eq!(
+        unused_export_names(&after_retarget),
+        unused_export_names(&cold_after_retarget)
+    );
+    assert!(
+        unused_export_names(&after_retarget)
+            .iter()
+            .any(|(_, name)| name == "linkBravo"),
+        "warm run must detect retargeted symlink content"
+    );
+    assert!(
+        !unused_export_names(&after_retarget)
+            .iter()
+            .any(|(_, name)| name == "linkAlpha"),
+        "stale linkAlpha export from old symlink target must not persist"
+    );
+}
+
+#[test]
+fn warm_cache_verifies_content_on_unsettled_same_second_edit() {
+    let (_temp, root, cache) = setup_invalidation_project();
+    let config = create_config_with_cache(root.clone(), cache);
+
+    // Freshly written file is inside TIMESTAMP_SETTLE_WINDOW_NS, so the first
+    // cache save stores an unsettled fingerprint (ctime_ns = 0).
+    let first = crate::common::artifacts(&config, false, true).expect("initial warm run");
+    assert_eq!(
+        unused_export_names(&first),
+        vec![("lib.ts".to_string(), "alpha".to_string())]
+    );
+
+    // Immediately rewrite with same length inside the same second/settle window.
+    let before = "export const used = 1;\nexport const alpha = 2;\n";
+    let after = "export const used = 1;\nexport const charl = 2;\n";
+    assert_eq!(before.len(), after.len());
+    std::fs::write(root.join("src/lib.ts"), after).expect("immediate same-size rewrite");
+
+    let second =
+        crate::common::artifacts(&config, false, true).expect("warm run after same-second edit");
+    let cold = crate::common::artifacts(&create_config(root), false, false).expect("cold run");
+    assert_eq!(unused_export_names(&second), unused_export_names(&cold));
+    assert_eq!(
+        unused_export_names(&second),
+        vec![("lib.ts".to_string(), "charl".to_string())]
+    );
 }

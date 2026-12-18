@@ -974,6 +974,7 @@ mod tests {
                 id: FileId(index as u32),
                 path,
                 size_bytes: source.len() as u64,
+                metadata: None,
             });
         }
         let base_config = DuplicationConfig {
@@ -1000,6 +1001,7 @@ mod tests {
             id: FileId(2),
             path: third_path,
             size_bytes: source.len() as u64,
+            metadata: None,
         });
         let resurfaced = find_duplication(dir.path(), &files, &ignored_config);
         assert!(!resurfaced.clone_groups.is_empty());
@@ -1020,6 +1022,7 @@ mod tests {
                 id: FileId(index as u32),
                 path,
                 size_bytes: content.len() as u64,
+                metadata: None,
             });
         }
         let config = DuplicationConfig {
@@ -1057,6 +1060,7 @@ mod tests {
                 id: FileId(index as u32),
                 path: path.clone(),
                 size_bytes: content.len() as u64,
+                metadata: None,
             });
             contents.push((path, content));
         }
@@ -1171,11 +1175,13 @@ export function repeatedTestHelper(input: string): string {
                 id: FileId(0),
                 path: first,
                 size_bytes: code.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: second,
                 size_bytes: code.len() as u64,
+                metadata: None,
             },
         ];
         let config = DuplicationConfig {
@@ -1218,11 +1224,13 @@ export function repeatedTestHelper(input: string): string {
                 id: FileId(0),
                 path: first,
                 size_bytes: code.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: second,
                 size_bytes: code.len() as u64,
+                metadata: None,
             },
         ];
         let config = DuplicationConfig {
@@ -1277,11 +1285,13 @@ export function validateInput(data: string): boolean {
                 id: FileId(0),
                 path: src_dir.join("original.ts"),
                 size_bytes: code.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: src_dir.join("copy.ts"),
                 size_bytes: code.len() as u64,
+                metadata: None,
             },
         ];
 
@@ -1338,16 +1348,19 @@ export function renderInvoice(id: string): string {
                 id: FileId(0),
                 path: original_path,
                 size_bytes: duplicated.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: copy_path,
                 size_bytes: duplicated.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(2),
                 path: unique_path,
                 size_bytes: unique.len() as u64,
+                metadata: None,
             },
         ];
         let config = DuplicationConfig {
@@ -1381,11 +1394,13 @@ export function renderInvoice(id: string): string {
                 id: FileId(0),
                 path: first,
                 size_bytes: code.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: second,
                 size_bytes: code.len() as u64,
+                metadata: None,
             },
         ];
         let config = DuplicationConfig {
@@ -1445,6 +1460,7 @@ export function untouched(input: string): string {
                     id: FileId(u32::try_from(index).expect("small index")),
                     path: path.clone(),
                     size_bytes: code.len() as u64,
+                    metadata: None,
                 }
             })
             .collect();
@@ -1515,21 +1531,25 @@ export function untouched(input: string): string {
                 id: FileId(0),
                 path: changed_path.clone(),
                 size_bytes: focused_code.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: focused_copy_path,
                 size_bytes: focused_code.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(2),
                 path: untouched_a_path,
                 size_bytes: untouched_code.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(3),
                 path: untouched_b_path,
                 size_bytes: untouched_code.len() as u64,
+                metadata: None,
             },
         ];
 
@@ -1607,11 +1627,13 @@ export function processData(input: string): string {
                     id: FileId(0),
                     path: src_dir.join("original.ts"),
                     size_bytes: code.len() as u64,
+                    metadata: None,
                 },
                 DiscoveredFile {
                     id: FileId(1),
                     path: src_dir.join("suppressed.ts"),
                     size_bytes: suppressed_code.len() as u64,
+                    metadata: None,
                 },
             ];
 
@@ -1681,26 +1703,31 @@ export function blockB(value: number): number {
                 id: FileId(0),
                 path: pair_a1,
                 size_bytes: block_a.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: pair_a2,
                 size_bytes: block_a.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(2),
                 path: triple_b1,
                 size_bytes: block_b.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(3),
                 path: triple_b2,
                 size_bytes: block_b.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(4),
                 path: triple_b3,
                 size_bytes: block_b.len() as u64,
+                metadata: None,
             },
         ];
 
@@ -1788,16 +1815,19 @@ export function shared(input: string): string {
                 id: FileId(0),
                 path: a,
                 size_bytes: block.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: b,
                 size_bytes: block.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(2),
                 path: c,
                 size_bytes: suppressed.len() as u64,
+                metadata: None,
             },
         ];
 
@@ -1853,6 +1883,7 @@ export function shared(input: string): string {
                 id: FileId(id),
                 path,
                 size_bytes: block.len() as u64,
+                metadata: None,
             }
         });
         let mut config = DuplicationConfig {
@@ -1937,11 +1968,13 @@ export function renderReceipt(cart, lang) {
                 id: crate::discover::FileId(0),
                 path: a_path,
                 size_bytes: a_src.len() as u64,
+                metadata: None,
             },
             DiscoveredFile {
                 id: crate::discover::FileId(1),
                 path: b_path,
                 size_bytes: b_src.len() as u64,
+                metadata: None,
             },
         ];
         let config = DuplicationConfig {

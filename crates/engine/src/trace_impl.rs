@@ -1234,16 +1234,19 @@ mod tests {
                 id: FileId(0),
                 path: src("entry.ts"),
                 size_bytes: 100,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: src("utils.ts"),
                 size_bytes: 50,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(2),
                 path: src("unused.ts"),
                 size_bytes: 30,
+                metadata: None,
             },
         ];
 
@@ -1417,6 +1420,7 @@ mod tests {
                 id: FileId(index as u32),
                 path: PathBuf::from(format!("/project/src/{name}.ts")),
                 size_bytes: 10,
+                metadata: None,
             })
             .collect();
         let entry_points = vec![EntryPoint {
@@ -1502,6 +1506,7 @@ mod tests {
                 id: FileId(index as u32),
                 path: path.clone(),
                 size_bytes: 20,
+                metadata: None,
             })
             .collect();
         let named_import =
@@ -1629,6 +1634,7 @@ mod tests {
                 id: FileId(index as u32),
                 path: PathBuf::from(format!("/project/src/{name}.ts")),
                 size_bytes: 10,
+                metadata: None,
             })
             .collect();
         let re_export = |source: FileId, imported: &str, exported: &str| ResolvedReExport {
@@ -1693,11 +1699,13 @@ mod tests {
                 id: FileId(0),
                 path: PathBuf::from("/project/src/entry.ts"),
                 size_bytes: 10,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: PathBuf::from("/project/src/source.ts"),
                 size_bytes: 10,
+                metadata: None,
             },
         ];
         let export = |is_type_only| {
@@ -1757,11 +1765,13 @@ mod tests {
                 id: FileId(0),
                 path: PathBuf::from("/project/src/entry.ts"),
                 size_bytes: 10,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: PathBuf::from("/project/src/source.ts"),
                 size_bytes: 10,
+                metadata: None,
             },
         ];
         let classified = if classified_usage {
@@ -1811,16 +1821,19 @@ mod tests {
                 id: FileId(0),
                 path: PathBuf::from("/project/src/entry.ts"),
                 size_bytes: 10,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: PathBuf::from("/project/src/source.ts"),
                 size_bytes: 10,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(2),
                 path: PathBuf::from("/project/src/typed.ts"),
                 size_bytes: 10,
+                metadata: None,
             },
         ];
         let consumer = |file_id: FileId, path: PathBuf, is_type_only: bool| ResolvedModule {
@@ -2082,6 +2095,7 @@ mod tests {
                 id: FileId(index as u32),
                 path: PathBuf::from(format!("/project/src/{name}.ts")),
                 size_bytes: 10,
+                metadata: None,
             })
             .collect();
         let export = |is_type_only| {
@@ -2172,11 +2186,13 @@ mod tests {
                 id: FileId(0),
                 path: PathBuf::from("/project/src/entry.ts"),
                 size_bytes: 100,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: PathBuf::from("/project/src/controller.ts"),
                 size_bytes: 50,
+                metadata: None,
             },
         ];
         let entry_points = vec![EntryPoint {
@@ -2260,6 +2276,7 @@ mod tests {
             id: FileId(0),
             path: path.clone(),
             size_bytes: source.len() as u64,
+            metadata: None,
         }];
         let resolved_modules = vec![ResolvedModule {
             file_id: FileId(0),
@@ -2395,11 +2412,13 @@ mod tests {
                 id: FileId(0),
                 path: PathBuf::from("/project/src/entry.ts"),
                 size_bytes: 100,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: PathBuf::from("/project/src/controller.ts"),
                 size_bytes: 50,
+                metadata: None,
             },
         ];
         let entry_points = vec![EntryPoint {
@@ -2460,11 +2479,13 @@ mod tests {
                 id: FileId(0),
                 path: PathBuf::from("/project/src/entry.ts"),
                 size_bytes: 100,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: PathBuf::from("/project/src/controller.ts"),
                 size_bytes: 50,
+                metadata: None,
             },
         ];
         let entry_points = vec![EntryPoint {
@@ -2559,11 +2580,13 @@ mod tests {
                 id: FileId(0),
                 path: nested.clone(),
                 size_bytes: 20,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: root_file.clone(),
                 size_bytes: 20,
+                metadata: None,
             },
         ];
         let entry_points = vec![EntryPoint {
@@ -2595,6 +2618,7 @@ mod tests {
                 id: FileId(u32::try_from(index).expect("small fixture")),
                 path: path.clone(),
                 size_bytes: 1,
+                metadata: None,
             })
             .collect();
         let resolved_modules: Vec<ResolvedModule> = files
@@ -2987,6 +3011,7 @@ mod tests {
             id: FileId(0),
             path: path.clone(),
             size_bytes: 10,
+            metadata: None,
         }];
         let resolved_modules = vec![ResolvedModule {
             file_id: FileId(0),

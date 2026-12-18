@@ -1250,16 +1250,19 @@ mod tests {
                 id: FileId(0),
                 path: root.join("src/runtime.ts"),
                 size_bytes: 1,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: root.join("src/setup.ts"),
                 size_bytes: 1,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(2),
                 path: root.join("tests/app.test.ts"),
                 size_bytes: 1,
+                metadata: None,
             },
         ];
 
@@ -1378,11 +1381,13 @@ mod tests {
                 id: FileId(0),
                 path: root.join("app/pages/index.tsx"),
                 size_bytes: 1,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: root.join("app/pages/-helper.ts"),
                 size_bytes: 1,
+                metadata: None,
             },
         ];
 
@@ -1840,6 +1845,7 @@ mod tests {
                 id: FileId(0),
                 path: index_path.clone(),
                 size_bytes: 20,
+                metadata: None,
             }];
 
             let entries = apply_default_fallback(&files, dir.path(), None);
@@ -1857,6 +1863,7 @@ mod tests {
                 id: FileId(0),
                 path: other_path,
                 size_bytes: 10,
+                metadata: None,
             }];
 
             let entries = apply_default_fallback(&files, dir.path(), None);
@@ -1882,11 +1889,13 @@ mod tests {
                     id: FileId(0),
                     path: index_a.clone(),
                     size_bytes: 10,
+                    metadata: None,
                 },
                 DiscoveredFile {
                     id: FileId(1),
                     path: index_b,
                     size_bytes: 10,
+                    metadata: None,
                 },
             ];
 
@@ -1913,6 +1922,7 @@ mod tests {
             id: FileId(id),
             path: root.join(rel),
             size_bytes: 1,
+            metadata: None,
         }
     }
 

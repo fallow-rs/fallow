@@ -186,6 +186,7 @@ fn run(steps: &[(Step, ParseNeeds)]) {
                 size_bytes: fs::metadata(&path).unwrap().len(),
                 path,
                 id: FileId(0),
+                metadata: None,
             }
         });
         for (name, file) in paths.into_iter().zip(&files) {
@@ -243,6 +244,7 @@ fn retain_paths_keeps_a_distinct_file_that_differs_only_in_case() {
         path: current,
         id: FileId(0),
         size_bytes: 0,
+        metadata: None,
     }]);
     assert!(store.get_by_path_only(&old).is_some());
 }

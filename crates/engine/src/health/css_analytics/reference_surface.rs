@@ -1276,6 +1276,7 @@ mod tests {
                     id: FileId(u32::try_from(index).unwrap()),
                     path,
                     size_bytes: u64::try_from(source.len()).unwrap(),
+                    metadata: None,
                 }
             })
             .collect();
@@ -1500,6 +1501,7 @@ mod tests {
             id: FileId(0),
             path: src_path,
             size_bytes: 72,
+            metadata: None,
         }];
         let config = FallowConfig::default().resolve(
             dir.path().to_path_buf(),

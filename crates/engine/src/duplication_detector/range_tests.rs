@@ -42,6 +42,7 @@ pub(super) fn write_files(root: &Path, files: &[(&str, &str)]) -> Vec<Discovered
                 id: FileId(u32::try_from(index).expect("small index")),
                 path,
                 size_bytes: content.len() as u64,
+                metadata: None,
             }
         })
         .collect()

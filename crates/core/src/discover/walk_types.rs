@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use fallow_types::discover::DiscoveredSymlinks;
+use fallow_types::discover::{DiscoveredFileMetadata, DiscoveredSymlinks};
 use rustc_hash::FxHashSet;
 
 use super::walk::SOURCE_EXTENSIONS;
@@ -23,22 +23,35 @@ pub(super) fn contained_symlink_file_size(
     metadata.is_file().then_some((target, metadata.len()))
 }
 
-/// Record symlink metadata for a discovered source entry and return its byte size.
-pub(super) fn record_source_entry_size(
+/// Record symlink metadata for a discovered source entry and return its byte
+/// size plus discovery `lstat` metadata for regular, non-symlink files.
+pub(super) fn record_source_entry_metadata(
     entry: &ignore::DirEntry,
     symlink_info: Option<(PathBuf, u64)>,
     symlinks: &mut DiscoveredSymlinks,
-) -> u64 {
+) -> (u64, Option<DiscoveredFileMetadata>) {
     match symlink_info {
         Some((target, size)) => {
             symlinks.record(entry.path().to_path_buf(), target);
-            size
+            (size, None)
         }
         None => {
-            if entry.file_type().is_none() {
+            let file_type = entry.file_type();
+            if file_type.is_none() {
                 symlinks.mark_unknown();
             }
-            entry.metadata().map_or(0, |m| m.len())
+            match entry.metadata() {
+                Ok(metadata) => {
+                    let size_bytes = metadata.len();
+                    let discovery_meta = if file_type.is_some_and(|ft| !ft.is_symlink()) {
+                        DiscoveredFileMetadata::from_discovery_metadata(&metadata)
+                    } else {
+                        None
+                    };
+                    (size_bytes, discovery_meta)
+                }
+                Err(_) => (0, None),
+            }
         }
     }
 }

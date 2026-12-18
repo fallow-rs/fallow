@@ -550,6 +550,7 @@ pub(super) mod tests {
                 id: FileId(i as u32),
                 path: PathBuf::from(format!("/project/file{i}.ts")),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
 
@@ -627,6 +628,7 @@ pub(super) mod tests {
                 id: FileId(id),
                 path: PathBuf::from(format!("/project/file{id}.ts")),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
         let mut test_imports = vec![intermediate_import(
@@ -708,6 +710,7 @@ pub(super) mod tests {
                 id: FileId(id),
                 path: PathBuf::from(format!("/project/file{id}.ts")),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
         let modules = vec![
@@ -867,6 +870,7 @@ pub(super) mod tests {
                 id: FileId(id),
                 path: PathBuf::from(format!("/project/file{id}.ts")),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
         let modules = intermediate_modules(&files, commonjs_to_barrel, include_cycle);
@@ -1774,6 +1778,7 @@ pub(super) mod tests {
                 id: FileId(id),
                 path: PathBuf::from(format!("/project/file{id}.ts")),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
         let mut modules = Vec::with_capacity(files.len());
@@ -2034,6 +2039,7 @@ pub(super) mod tests {
                 id: FileId(id),
                 path: PathBuf::from(format!("/project/file{id}.ts")),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
         let export = || {

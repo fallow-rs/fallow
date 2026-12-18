@@ -67,6 +67,7 @@ fn build_graph(file_specs: &[(&str, bool)]) -> TestGraphFixture {
             id: FileId(i as u32),
             path: PathBuf::from(path),
             size_bytes: 0,
+            metadata: None,
         })
         .collect();
 

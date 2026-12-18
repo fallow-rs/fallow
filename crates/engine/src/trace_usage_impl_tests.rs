@@ -81,6 +81,7 @@ impl Project {
                 id: FileId(u32::try_from(index).unwrap()),
                 path: root.join(path),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
         let entry_points = vec![EntryPoint {

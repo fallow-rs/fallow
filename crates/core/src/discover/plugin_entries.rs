@@ -581,6 +581,7 @@ mod tests {
                 id: FileId(ws),
                 path: root.join(format!("packages/p{ws}/src/a.test.ts")),
                 size_bytes: 1,
+                metadata: None,
             });
         }
 
@@ -667,6 +668,7 @@ mod tests {
             id: FileId(0),
             path: root.join("packages/app/src/a.test.ts"),
             size_bytes: 1,
+            metadata: None,
         }];
 
         let entries = discover_plugin_entry_point_sets(&plugin_result, &config, &files);

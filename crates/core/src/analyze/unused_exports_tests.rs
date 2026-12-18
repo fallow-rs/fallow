@@ -23,6 +23,7 @@ fn build_graph(file_specs: &[(&str, bool)]) -> ModuleGraph {
             id: FileId(i as u32),
             path: PathBuf::from(path),
             size_bytes: 0,
+            metadata: None,
         })
         .collect();
 
@@ -254,6 +255,7 @@ fn build_graph_with_referenced_export(
             id: FileId(index as u32),
             path: PathBuf::from(path),
             size_bytes: 0,
+            metadata: None,
         })
         .collect();
     let entry_points: Vec<EntryPoint> = file_specs
@@ -308,6 +310,7 @@ pub(super) fn build_duplicate_graph(
             id: FileId(index as u32),
             path: PathBuf::from(path),
             size_bytes: 0,
+            metadata: None,
         })
         .collect();
     let entry_points: Vec<EntryPoint> = file_specs
@@ -500,6 +503,7 @@ fn duplicate_exports_follow_type_only_star_routes_for_value_backed_exports() {
             id: FileId(index as u32),
             path: PathBuf::from(path),
             size_bytes: 0,
+            metadata: None,
         })
         .collect();
     let entry_points = vec![EntryPoint {
@@ -578,16 +582,19 @@ fn duplicate_exports_preserves_local_export_with_unrelated_re_export() {
             id: FileId(0),
             path: PathBuf::from("/src/entry.ts"),
             size_bytes: 0,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/src/source.ts"),
             size_bytes: 0,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/src/barrel.ts"),
             size_bytes: 0,
+            metadata: None,
         },
     ];
     let entry_points = vec![EntryPoint {
@@ -2037,6 +2044,7 @@ fn partition_direct_import_index_matches_position_scan() {
             id: FileId(file_id),
             path: PathBuf::from(format!("f{file_id}.ts")),
             size_bytes: 0,
+            metadata: None,
         })
         .collect();
     let named_import = |target: FileId| ResolvedImport {

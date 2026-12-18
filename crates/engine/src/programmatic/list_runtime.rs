@@ -746,6 +746,7 @@ mod tests {
                 id: FileId(u32::try_from(index).expect("test file count fits in u32")),
                 path: root.join(relative_path),
                 size_bytes: 0,
+                metadata: None,
             })
             .collect()
     }
@@ -1029,6 +1030,7 @@ mod tests {
             id: FileId(2),
             path: PathBuf::from("outside/index.ts"),
             size_bytes: 0,
+            metadata: None,
         });
 
         let zones = build_boundary_zones(root, &boundaries, Some(&files));

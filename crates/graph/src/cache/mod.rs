@@ -1152,6 +1152,7 @@ mod tests {
             id: FileId(id),
             path: PathBuf::from(path),
             size_bytes: 1,
+            metadata: None,
         }
     }
 
@@ -1450,6 +1451,7 @@ mod tests {
             id: FileId(0),
             path: app.clone(),
             size_bytes: 1,
+            metadata: None,
         }];
         let module = ModuleInfo::empty(FileId(0));
         let resolved = ResolvedProject {
@@ -1525,6 +1527,7 @@ mod tests {
             id: FileId(0),
             path: app.clone(),
             size_bytes: 1,
+            metadata: None,
         }];
         let module = ModuleInfo {
             imports: vec![import_info("./data")],

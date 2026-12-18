@@ -678,6 +678,7 @@ mod tests {
                 id: FileId(i as u32),
                 path: root.join(name),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
 

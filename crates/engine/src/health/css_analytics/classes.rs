@@ -844,6 +844,7 @@ mod tests {
                 id: FileId(idx),
                 path,
                 size_bytes: u64::try_from(body.len()).unwrap(),
+                metadata: None,
             });
         }
         let config = FallowConfig::default().resolve(

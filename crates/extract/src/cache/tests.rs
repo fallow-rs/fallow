@@ -864,11 +864,13 @@ fn retain_paths_removes_stale_entries() {
             id: FileId(0),
             path: PathBuf::from("/project/a.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/c.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -1869,6 +1871,7 @@ fn eviction_removes_out_of_scope_entries_before_stable_in_scope_entries() {
             id: FileId(i),
             path,
             size_bytes: 1,
+            metadata: None,
         });
     }
     let mut out_of_scope = Vec::new();
@@ -1951,6 +1954,7 @@ fn warm_runs_converge_when_the_working_set_is_a_little_over_the_cap() {
                 id: FileId(i),
                 path,
                 size_bytes: 1,
+                metadata: None,
             }
         })
         .collect();

@@ -372,6 +372,7 @@ impl<'a> ExternalStylePackageScanner<'a> {
             id: FileId(0),
             path: canonical.to_path_buf(),
             size_bytes: source.len() as u64,
+            metadata: None,
         };
         let module = parse_from_content(FileId(0), canonical, source);
         let resolved = resolve_all_imports_with_session(

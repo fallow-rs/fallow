@@ -1845,11 +1845,13 @@ mod tests {
                 id: FileId(0),
                 path: std::path::PathBuf::from("/project/barrel.ts"),
                 size_bytes: 50,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: std::path::PathBuf::from("/project/source.ts"),
                 size_bytes: 50,
+                metadata: None,
             },
         ];
         let entry_points = vec![fallow_types::discover::EntryPoint {
@@ -1903,6 +1905,7 @@ mod tests {
             id: FileId(0),
             path: std::path::PathBuf::from("/project/barrel.ts"),
             size_bytes: 50,
+            metadata: None,
         }];
         let entry_points = vec![fallow_types::discover::EntryPoint {
             path: std::path::PathBuf::from("/project/barrel.ts"),

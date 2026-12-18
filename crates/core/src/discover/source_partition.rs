@@ -7,14 +7,49 @@ use fallow_config::{
     BannedDependencyEntry, PathMatcher, ResolvedBoundaryConfig, ResolvedConfig, Severity,
     compile_path_glob, try_compile_matcher,
 };
+use fallow_types::discover::DiscoveredFileMetadata;
 use rustc_hash::FxHashSet;
 
 use super::bin_scripts::BinScripts;
 use super::walk::is_probably_minified_generated_js;
 
-/// A discovered file path paired with its on-disk size in bytes, as collected
-/// by the parallel walker before file ids are assigned.
+/// A discovered file path paired with its on-disk size in bytes.
 pub(super) type SizedFile = (PathBuf, u64);
+
+/// A discovered source entry collected by the parallel walker before `FileId`
+/// assignment, carrying its `lstat` metadata when available.
+pub(super) struct WalkedFile {
+    pub(super) path: PathBuf,
+    pub(super) size_bytes: u64,
+    pub(super) metadata: Option<DiscoveredFileMetadata>,
+}
+
+/// Path and byte size access shared by `SizedFile` and `WalkedFile` for the
+/// size and generated-file filters.
+pub(super) trait HasPathAndSize {
+    fn file_path(&self) -> &Path;
+    fn file_size_bytes(&self) -> u64;
+}
+
+impl HasPathAndSize for SizedFile {
+    fn file_path(&self) -> &Path {
+        &self.0
+    }
+
+    fn file_size_bytes(&self) -> u64 {
+        self.1
+    }
+}
+
+impl HasPathAndSize for WalkedFile {
+    fn file_path(&self) -> &Path {
+        &self.path
+    }
+
+    fn file_size_bytes(&self) -> u64 {
+        self.size_bytes
+    }
+}
 
 /// What source discovery probes on production-excluded source files.
 pub(super) struct ProductionExcludeProbe<'a> {
@@ -131,30 +166,31 @@ pub(super) fn is_declaration_file(path: &Path) -> bool {
     name.ends_with(".d.ts") || name.ends_with(".d.mts") || name.ends_with(".d.cts")
 }
 
-/// Split discovered `(path, size)` pairs into the kept set and the set skipped
-/// for exceeding `max_file_size_bytes`. Declaration files are never skipped.
-pub(super) fn partition_by_size(
-    raw: Vec<SizedFile>,
+/// Split discovered entries into the kept set and the set skipped for
+/// exceeding `max_file_size_bytes`. Declaration files are never skipped.
+pub(super) fn partition_by_size<T: HasPathAndSize>(
+    raw: Vec<T>,
     max_file_size_bytes: Option<u64>,
-) -> (Vec<SizedFile>, Vec<SizedFile>) {
+) -> (Vec<T>, Vec<T>) {
     let Some(limit) = max_file_size_bytes else {
         return (raw, Vec::new());
     };
     raw.into_iter()
-        .partition(|(path, size)| *size <= limit || is_declaration_file(path))
+        .partition(|item| item.file_size_bytes() <= limit || is_declaration_file(item.file_path()))
 }
 
-/// Split discovered `(path, size)` pairs into files kept for parsing and files
-/// skipped because they look like generated minified JavaScript.
-pub(super) fn partition_minified_generated_js(
-    raw: Vec<SizedFile>,
+/// Split discovered entries into files kept for parsing and files skipped
+/// because they look like generated minified JavaScript.
+pub(super) fn partition_minified_generated_js<T: HasPathAndSize>(
+    raw: Vec<T>,
     max_file_size_bytes: Option<u64>,
-) -> (Vec<SizedFile>, Vec<SizedFile>) {
+) -> (Vec<T>, Vec<T>) {
     if max_file_size_bytes.is_none() {
         return (raw, Vec::new());
     }
-    raw.into_iter()
-        .partition(|(path, size)| !is_probably_minified_generated_js(path, *size))
+    raw.into_iter().partition(|item| {
+        !is_probably_minified_generated_js(item.file_path(), item.file_size_bytes())
+    })
 }
 
 fn compile_policy_file_matchers(config: &ResolvedConfig) -> Vec<PathMatcher> {

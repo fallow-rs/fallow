@@ -28,6 +28,7 @@ fn line_ranges(dir: &std::path::Path, files: &[(&str, String)]) -> Vec<Vec<Strin
                 id: FileId(u32::try_from(index).expect("small index")),
                 path,
                 size_bytes: content.len() as u64,
+                metadata: None,
             }
         })
         .collect();
@@ -144,6 +145,7 @@ fn functions_differing_only_in_regex_literal_are_not_clones() {
                 id: FileId(id),
                 path,
                 size_bytes: content.len() as u64,
+                metadata: None,
             }
         })
         .collect()

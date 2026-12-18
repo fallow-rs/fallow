@@ -310,6 +310,7 @@ mod tests {
                 id: FileId(id),
                 path: module_path(id),
                 size_bytes: 10,
+                metadata: None,
             })
             .collect();
         let entry_points = vec![EntryPoint {

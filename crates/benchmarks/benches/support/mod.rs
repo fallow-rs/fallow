@@ -88,6 +88,7 @@ fn discovered_source_files(root: &Path) -> Vec<DiscoveredFile> {
                 .expect("benchmark fixture metadata is readable")
                 .len(),
             path,
+            metadata: None,
         })
         .collect()
 }

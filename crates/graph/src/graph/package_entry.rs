@@ -124,6 +124,7 @@ mod tests {
                 id: FileId(id),
                 path: path.clone(),
                 size_bytes: 1,
+                metadata: None,
             })
             .collect();
         let resolved: Vec<ResolvedModule> = files

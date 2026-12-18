@@ -37,16 +37,19 @@ fn graph_re_export_chain_propagates_references() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/barrel.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -122,16 +125,19 @@ fn barrel_re_export_creates_export_symbol() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/barrel.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -215,16 +221,19 @@ fn barrel_unused_re_export_has_no_references() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/barrel.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -334,16 +343,19 @@ fn type_only_re_export_creates_type_only_export_symbol() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/barrel.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -457,16 +469,19 @@ fn default_re_export_creates_default_export_symbol() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/barrel.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -557,21 +572,25 @@ fn multi_level_re_export_chain_propagation() {
             id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/barrel1.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/barrel2.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(3),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -688,11 +707,13 @@ fn entry_point_star_re_export_propagates_to_source() {
             id: FileId(0),
             path: PathBuf::from("/project/src/index.js"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/src/utils.js"),
             size_bytes: 200,
+            metadata: None,
         },
     ];
 
@@ -825,11 +846,13 @@ fn entry_point_star_re_export_does_not_mark_default_as_used() {
             id: FileId(0),
             path: PathBuf::from("/project/src/index.js"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/src/utils.js"),
             size_bytes: 200,
+            metadata: None,
         },
     ];
 
@@ -909,16 +932,19 @@ fn entry_point_multi_level_named_re_export_chain() {
             id: FileId(0),
             path: PathBuf::from("/project/src/index.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/src/barrel.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/src/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -1009,21 +1035,25 @@ fn star_re_export_through_multiple_barrel_layers() {
             id: FileId(0),
             path: PathBuf::from("/project/consumer.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/barrel_a.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/barrel_b.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(3),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -1135,21 +1165,25 @@ fn entry_point_star_re_export_through_multiple_barrel_layers() {
             id: FileId(0),
             path: PathBuf::from("/project/barrel_a.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/barrel_b.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/barrel_c.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(3),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -1222,16 +1256,19 @@ fn named_re_export_with_rename() {
             id: FileId(0),
             path: PathBuf::from("/project/consumer.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/barrel.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -1317,11 +1354,13 @@ fn entry_point_star_re_export_source_has_only_default() {
             id: FileId(0),
             path: PathBuf::from("/project/src/index.js"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/src/source.js"),
             size_bytes: 200,
+            metadata: None,
         },
     ];
 
@@ -1385,16 +1424,19 @@ fn star_re_export_cycle_terminates() {
             id: FileId(0),
             path: PathBuf::from("/project/a.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/b.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/consumer.ts"),
             size_bytes: 100,
+            metadata: None,
         },
     ];
 
@@ -1483,16 +1525,19 @@ fn mixed_star_and_named_re_exports_from_same_source() {
             id: FileId(0),
             path: PathBuf::from("/project/consumer.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/barrel.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -1616,11 +1661,13 @@ fn entry_point_named_re_export_no_in_graph_consumers_multiple_exports() {
             id: FileId(0),
             path: PathBuf::from("/project/src/index.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/src/lib.ts"),
             size_bytes: 200,
+            metadata: None,
         },
     ];
 
@@ -1746,11 +1793,13 @@ fn star_fan_out_graph(packages: u32) -> ModuleGraph {
             id: entry,
             path: PathBuf::from("/project/main.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: root,
             path: PathBuf::from("/project/packages/index.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
     let mut resolved_modules = vec![
@@ -1787,11 +1836,13 @@ fn star_fan_out_graph(packages: u32) -> ModuleGraph {
             id: barrel(package),
             path: barrel_path.clone(),
             size_bytes: 50,
+            metadata: None,
         });
         files.push(DiscoveredFile {
             id: leaf(package),
             path: leaf_path.clone(),
             size_bytes: 50,
+            metadata: None,
         });
         resolved_modules.push(ResolvedModule {
             file_id: barrel(package),
@@ -1874,17 +1925,20 @@ fn star_re_export_many_consumers_no_quadratic_blowup() {
             id: FileId(i as u32),
             path: PathBuf::from(format!("/project/consumer{i}.ts")),
             size_bytes: 50,
+            metadata: None,
         })
         .collect();
     files.push(DiscoveredFile {
         id: barrel_id,
         path: PathBuf::from("/project/barrel.ts"),
         size_bytes: 50,
+        metadata: None,
     });
     files.push(DiscoveredFile {
         id: source_id,
         path: PathBuf::from("/project/source.ts"),
         size_bytes: 50,
+        metadata: None,
     });
 
     let entry_points = vec![EntryPoint {
@@ -2004,6 +2058,7 @@ fn deep_named_re_export_chain_propagates_25_hops() {
                     PathBuf::from(format!("/project/barrel_{i}.ts"))
                 },
                 size_bytes: 50,
+                metadata: None,
             })
             .collect();
 
@@ -2497,26 +2552,31 @@ fn re_export_cycle_terminates_and_does_not_block_unrelated_propagation() {
             id: FileId(0),
             path: PathBuf::from("/project/a.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/b.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/c.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(3),
             path: PathBuf::from("/project/outside.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(4),
             path: PathBuf::from("/project/consumer.ts"),
             size_bytes: 100,
+            metadata: None,
         },
     ];
 
@@ -2673,16 +2733,19 @@ fn type_only_star_chain_synthesizes_type_only_stub() {
             id: FileId(0),
             path: PathBuf::from("/project/barrel.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/leaf.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -2777,21 +2840,25 @@ fn type_only_star_chain_named_consumer_synthesizes_type_only_stub() {
             id: FileId(0),
             path: PathBuf::from("/project/consumer.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/barrel.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(3),
             path: PathBuf::from("/project/leaf.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -2893,31 +2960,37 @@ fn value_star_path_does_not_invent_a_value_binding_for_a_type_export() {
             id: FileId(0),
             path: PathBuf::from("/project/consumer_type.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/consumer_val.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/barrel_type.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(3),
             path: PathBuf::from("/project/barrel_val.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(4),
             path: PathBuf::from("/project/source.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(5),
             path: PathBuf::from("/project/leaf.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 
@@ -3063,21 +3136,25 @@ fn re_export_cycle_payload_lists_member_paths() {
             id: FileId(0),
             path: PathBuf::from("/project/cycle_a.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/cycle_b.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(2),
             path: PathBuf::from("/project/cycle_c.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(3),
             path: PathBuf::from("/project/consumer.ts"),
             size_bytes: 100,
+            metadata: None,
         },
     ];
 
@@ -3185,6 +3262,7 @@ fn self_re_export_payload_names_file() {
         id: FileId(0),
         path: PathBuf::from("/project/self_barrel.ts"),
         size_bytes: 50,
+        metadata: None,
     }];
 
     let entry_points = vec![EntryPoint {
@@ -3779,6 +3857,7 @@ fn discovered_file(id: u32, path: &str) -> DiscoveredFile {
         id: FileId(id),
         path: PathBuf::from(path),
         size_bytes: 100,
+        metadata: None,
     }
 }
 
@@ -4029,6 +4108,7 @@ fn self_namespace_re_export_is_not_a_cycle() {
         id: FileId(0),
         path: PathBuf::from("/project/process_signal.ts"),
         size_bytes: 50,
+        metadata: None,
     }];
 
     let entry_points = vec![EntryPoint {
@@ -4074,11 +4154,13 @@ fn namespace_re_export_does_not_close_a_cycle() {
             id: FileId(0),
             path: PathBuf::from("/project/a.ts"),
             size_bytes: 50,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/b.ts"),
             size_bytes: 50,
+            metadata: None,
         },
     ];
 

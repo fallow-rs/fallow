@@ -837,6 +837,7 @@ mod tests {
                     id: FileId(u32::try_from(index).expect("small index")),
                     path,
                     size_bytes: content.len() as u64,
+                    metadata: None,
                 }
             })
             .collect();

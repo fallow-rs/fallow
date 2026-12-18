@@ -127,6 +127,7 @@ export type ZodParsedType = string;
         id: FileId(0),
         size_bytes: std::fs::metadata(&file_path).unwrap().len(),
         path: file_path,
+        metadata: None,
     };
 
     RealSourceInput {

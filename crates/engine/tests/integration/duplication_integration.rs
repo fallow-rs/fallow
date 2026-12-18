@@ -240,11 +240,13 @@ fn ignore_imports_removes_import_only_clones() {
             id: FileId(0),
             path: src.join("file1.ts"),
             size_bytes: file1.len() as u64,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: src.join("file2.ts"),
             size_bytes: file2.len() as u64,
+            metadata: None,
         },
     ];
 
@@ -315,6 +317,7 @@ fn ignore_imports_removes_module_wiring_clones() {
             id: FileId(idx as u32),
             path: dir.path().join(rel),
             size_bytes: source.len() as u64,
+            metadata: None,
         })
         .collect();
 
@@ -359,6 +362,7 @@ fn default_ignore_fixture_files(root: &std::path::Path) -> Vec<DiscoveredFile> {
                 id: FileId(idx as u32),
                 path,
                 size_bytes,
+                metadata: None,
             }
         })
         .collect()

@@ -882,6 +882,7 @@ fn compute_file_scores_single_file_with_function() {
         id: crate::discover::FileId(0),
         path: path_a.clone(),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
@@ -964,6 +965,7 @@ fn compute_file_scores_excludes_barrel_files() {
         id: crate::discover::FileId(0),
         path: path_a.clone(),
         size_bytes: 50,
+        metadata: None,
     }];
 
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
@@ -1007,18 +1009,13 @@ fn compute_file_scores_excludes_barrel_files() {
 fn compute_file_scores_changed_since_filter() {
     let path_a = std::path::PathBuf::from("/src/a.ts");
     let path_b = std::path::PathBuf::from("/src/b.ts");
-    let files = vec![
-        crate::discover::DiscoveredFile {
-            id: crate::discover::FileId(0),
-            path: path_a.clone(),
-            size_bytes: 100,
-        },
-        crate::discover::DiscoveredFile {
-            id: crate::discover::FileId(1),
-            path: path_b.clone(),
-            size_bytes: 100,
-        },
-    ];
+    let make = |id, path| crate::discover::DiscoveredFile {
+        id: crate::discover::FileId(id),
+        path,
+        size_bytes: 100,
+        metadata: None,
+    };
+    let files = vec![make(0, path_a.clone()), make(1, path_b.clone())];
 
     let resolved_modules = vec![
         fallow_graph::resolve::ResolvedModule {
@@ -1117,18 +1114,13 @@ fn compute_file_scores_changed_since_filter() {
 fn compute_file_scores_sorted_by_triage_concern() {
     let path_a = std::path::PathBuf::from("/src/a.ts");
     let path_b = std::path::PathBuf::from("/src/b.ts");
-    let files = vec![
-        crate::discover::DiscoveredFile {
-            id: crate::discover::FileId(0),
-            path: path_a.clone(),
-            size_bytes: 100,
-        },
-        crate::discover::DiscoveredFile {
-            id: crate::discover::FileId(1),
-            path: path_b.clone(),
-            size_bytes: 100,
-        },
-    ];
+    let make = |id, path| crate::discover::DiscoveredFile {
+        id: crate::discover::FileId(id),
+        path,
+        size_bytes: 100,
+        metadata: None,
+    };
+    let files = vec![make(0, path_a.clone()), make(1, path_b.clone())];
 
     let resolved_modules = vec![
         fallow_graph::resolve::ResolvedModule {
@@ -1227,6 +1219,7 @@ fn compute_file_scores_with_unused_file_populates_evidence() {
         id: crate::discover::FileId(0),
         path: path_a.clone(),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
@@ -1317,6 +1310,7 @@ fn compute_file_scores_tracks_top_complex_functions() {
         id: crate::discover::FileId(0),
         path: path_a.clone(),
         size_bytes: 500,
+        metadata: None,
     }];
 
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
@@ -1445,18 +1439,13 @@ fn compute_file_scores_tracks_top_complex_functions() {
 fn compute_file_scores_with_circular_deps() {
     let path_a = std::path::PathBuf::from("/src/a.ts");
     let path_b = std::path::PathBuf::from("/src/b.ts");
-    let files = vec![
-        crate::discover::DiscoveredFile {
-            id: crate::discover::FileId(0),
-            path: path_a.clone(),
-            size_bytes: 100,
-        },
-        crate::discover::DiscoveredFile {
-            id: crate::discover::FileId(1),
-            path: path_b.clone(),
-            size_bytes: 100,
-        },
-    ];
+    let make = |id, path| crate::discover::DiscoveredFile {
+        id: crate::discover::FileId(id),
+        path,
+        size_bytes: 100,
+        metadata: None,
+    };
+    let files = vec![make(0, path_a.clone()), make(1, path_b.clone())];
 
     let resolved_modules = vec![
         fallow_graph::resolve::ResolvedModule {
@@ -1577,6 +1566,7 @@ fn compute_file_scores_analysis_counts_unused_exports_and_types() {
         id: crate::discover::FileId(0),
         path: path_a.clone(),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
@@ -1721,6 +1711,7 @@ fn total_exports_counts_graph_modules_not_extraction_modules() {
         id: crate::discover::FileId(0),
         path: path_a.clone(),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
@@ -1839,6 +1830,7 @@ fn compute_file_scores_module_not_in_file_paths_skipped() {
         id: crate::discover::FileId(0),
         path: path_a.clone(),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
@@ -1904,6 +1896,7 @@ fn compute_file_scores_value_export_counts_tracked() {
         id: crate::discover::FileId(0),
         path: path_a.clone(),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
@@ -1988,6 +1981,7 @@ fn compute_file_scores_top_complex_fns_zero_cognitive_excluded() {
         id: crate::discover::FileId(0),
         path: path_a.clone(),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
@@ -2223,6 +2217,7 @@ fn compute_file_scores_discloses_override_exemption_on_row() {
         id: crate::discover::FileId(0),
         path: path_a.clone(),
         size_bytes: 100,
+        metadata: None,
     }];
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
         file_id: crate::discover::FileId(0),
@@ -2293,6 +2288,7 @@ fn compute_file_scores_raised_global_omits_row_threshold() {
         id: crate::discover::FileId(0),
         path: path_a.clone(),
         size_bytes: 100,
+        metadata: None,
     }];
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
         file_id: crate::discover::FileId(0),

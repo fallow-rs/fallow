@@ -518,6 +518,7 @@ mod tests {
             id: FileId(id),
             path: std::path::PathBuf::from(path),
             size_bytes: 0,
+            metadata: None,
         }
     }
 

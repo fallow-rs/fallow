@@ -20,6 +20,7 @@ fn lib_export_public_entries(with_lib_on_disk: bool) -> Vec<std::path::PathBuf> 
         id: FileId(0),
         path: root.join("src/index.ts"),
         size_bytes: 0,
+        metadata: None,
     }];
     let resolved_modules = vec![crate::resolve::ResolvedModule {
         file_id: FileId(0),
@@ -267,6 +268,7 @@ mod orchestration {
                 id: FileId(u32::try_from(idx).unwrap()),
                 path: path.clone(),
                 size_bytes: 100,
+                metadata: None,
             })
             .collect();
         let entry_points = vec![EntryPoint {
@@ -352,6 +354,7 @@ mod orchestration {
             id: FileId(0),
             path: PathBuf::from("/tmp/orchestration-test/src/index.ts"),
             size_bytes: 100,
+            metadata: None,
         }];
         let entry_points = vec![EntryPoint {
             path: PathBuf::from("/tmp/orchestration-test/src/index.ts"),
@@ -440,11 +443,13 @@ mod orchestration {
                 id: FileId(0),
                 path: PathBuf::from("/tmp/orchestration-test/src/entry.ts"),
                 size_bytes: 100,
+                metadata: None,
             },
             DiscoveredFile {
                 id: FileId(1),
                 path: PathBuf::from("/tmp/orchestration-test/src/utils.ts"),
                 size_bytes: 100,
+                metadata: None,
             },
         ];
         let entry_points = vec![EntryPoint {

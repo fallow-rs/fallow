@@ -1703,11 +1703,13 @@ mod tests {
             id: crate::discover::FileId(0),
             path: dir_a.path().join("src/a.ts"),
             size_bytes: 1,
+            metadata: None,
         }];
         let files_b = [crate::discover::DiscoveredFile {
             id: crate::discover::FileId(0),
             path: dir_a.path().join("src/b.ts"),
             size_bytes: 1,
+            metadata: None,
         }];
 
         let manifest_a = crate::graph_cache::GraphCacheManifest::from_discovered_files(

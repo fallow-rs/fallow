@@ -17,6 +17,7 @@ fn trace_dependency_used() {
         id: FileId(0),
         path: PathBuf::from("/project/src/app.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
     let entry_points = vec![EntryPoint {
         path: PathBuf::from("/project/src/app.ts"),
@@ -62,6 +63,7 @@ fn trace_dependency_unused() {
         id: FileId(0),
         path: PathBuf::from("/project/src/app.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
     let entry_points = vec![EntryPoint {
         path: PathBuf::from("/project/src/app.ts"),
@@ -99,6 +101,7 @@ fn trace_dependency_used_only_in_scripts() {
         id: FileId(0),
         path: PathBuf::from("/project/src/app.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
     let entry_points = vec![EntryPoint {
         path: PathBuf::from("/project/src/app.ts"),

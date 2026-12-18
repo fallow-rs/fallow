@@ -321,6 +321,7 @@ mod tests {
             id: FileId(0),
             path: path.clone(),
             size_bytes: STORED.file_size,
+            metadata: None,
         }];
         let read_started_ns = now_ns();
         let changed = update_parse_cache(
@@ -533,6 +534,7 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
                 id: FileId(u32::try_from(index).expect("test index fits u32")),
                 path: path.clone(),
                 size_bytes: std::fs::metadata(path).expect("source metadata").len(),
+                metadata: None,
             })
             .collect();
         std::fs::remove_file(&paths[1]).expect("remove source after discovery");
@@ -577,6 +579,7 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
             id: FileId(0),
             path: path.clone(),
             size_bytes: u64::try_from(before.len()).expect("source length fits u64"),
+            metadata: None,
         }];
 
         let read_started_ns = fallow_types::source_fingerprint::now_ns();

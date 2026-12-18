@@ -809,6 +809,7 @@ mod tests {
             id: FileId(42),
             path: test_file.clone(),
             size_bytes: 0,
+            metadata: None,
         }];
         let fallback = CanonicalFallback::new(&files);
 
@@ -831,6 +832,7 @@ mod tests {
             id: FileId(1),
             path: test_file,
             size_bytes: 0,
+            metadata: None,
         }];
         let fallback = CanonicalFallback::new(&files);
         assert!(fallback.get(Path::new("/nonexistent/file.ts")).is_none());

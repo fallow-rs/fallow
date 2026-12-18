@@ -285,6 +285,7 @@ export function unrelated(text: string): string {
                     id: FileId(u32::try_from(index).expect("small index")),
                     path: (*path).clone(),
                     size_bytes: content.len() as u64,
+                    metadata: None,
                 }
             })
             .collect();
@@ -368,6 +369,7 @@ export function unrelated(text: string): string {
                     id: FileId(u32::try_from(index).expect("small index")),
                     path: (*path).clone(),
                     size_bytes: content.len() as u64,
+                    metadata: None,
                 }
             })
             .collect();

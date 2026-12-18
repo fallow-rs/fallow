@@ -7,6 +7,7 @@ fn test_only_dep_from_root_test_file() {
         id: FileId(0),
         path: PathBuf::from("/project/src/app.test.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let entry_points = vec![EntryPoint {
@@ -65,6 +66,7 @@ fn test_only_dep_from_root_config_file() {
         id: FileId(0),
         path: PathBuf::from("/project/vitest.config.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let entry_points = vec![EntryPoint {
@@ -125,6 +127,7 @@ fn test_only_dep_from_workspace_config_file() {
         id: FileId(0),
         path: PathBuf::from("/project/packages/foo/vitest.config.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let entry_points = vec![EntryPoint {
@@ -184,6 +187,7 @@ fn not_test_only_when_imported_from_app_config() {
         id: FileId(0),
         path: PathBuf::from("/project/src/app/app.config.ts"),
         size_bytes: 100,
+        metadata: None,
     }];
 
     let entry_points = vec![EntryPoint {
@@ -244,11 +248,13 @@ fn not_test_only_when_also_imported_from_source() {
             id: FileId(0),
             path: PathBuf::from("/project/packages/foo/vitest.config.ts"),
             size_bytes: 100,
+            metadata: None,
         },
         DiscoveredFile {
             id: FileId(1),
             path: PathBuf::from("/project/src/app.ts"),
             size_bytes: 100,
+            metadata: None,
         },
     ];
 
@@ -330,6 +336,7 @@ fn graph_with_importers(importers: &[(&str, &[&str])]) -> ModuleGraph {
             id: FileId(i as u32),
             path: PathBuf::from(path),
             size_bytes: 100,
+            metadata: None,
         })
         .collect();
     let entry_points: Vec<EntryPoint> = importers

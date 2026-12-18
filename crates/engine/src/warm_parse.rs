@@ -379,6 +379,7 @@ mod tests {
                 id: FileId(u32::try_from(index).expect("small index")),
                 path: PathBuf::from(path),
                 size_bytes: 1,
+                metadata: None,
             })
             .collect()
     }
