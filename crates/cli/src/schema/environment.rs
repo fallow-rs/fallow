@@ -417,6 +417,18 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow setup agent install sets this to off when it installs the skills on disk.",
     ),
     var(
+        "FALLOW_MCP_READ_ONLY",
+        MCP,
+        None,
+        "MCP server: set to 1 or true to hide non-read-only tools (fix_apply and feedback) from tools/list, instructions, and tool execution. Overridden by --read-only.",
+    ),
+    var(
+        "FALLOW_MCP_TOOLSETS",
+        MCP,
+        None,
+        "MCP server: comma-separated list of toolsets (all, analysis, trace, fix, introspection, mutation, similar, coverage, composition, feedback) or individual tool names to expose. Overridden by --toolsets.",
+    ),
+    var(
         "FALLOW_INTEGRATION_SURFACE",
         TELEMETRY,
         None,

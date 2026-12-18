@@ -804,6 +804,25 @@ pass `0`); validation refusals, root-scope refusals, and retired v3 tool names
 for its own outcome and truncation state; host calls inside a snippet emit no
 separate events.
 
+## Tool scoping
+
+`crates/mcp/src/scope.rs` narrows the tool set of one server process at startup
+through CLI flags or environment variables (for both `fallow-mcp` and
+`fallow mcp-server`):
+
+- `--read-only` or `FALLOW_MCP_READ_ONLY` (`1`/`true`) removes every tool whose
+  manifest entry has `read_only: false` (`fix_apply` and `feedback`).
+- `--toolsets <csv>` or `FALLOW_MCP_TOOLSETS` keeps only the named toolsets
+  (`all`, `analysis`, `trace`, `fix`, `introspection`, `mutation`, `similar`,
+  `coverage`, `composition`, `feedback`) and individual tool names. A CLI flag
+  overrides its environment variable, and `--read-only` applies on top of
+  `--toolsets`.
+- Unknown arguments, unknown toolset names, invalid boolean values, or a
+  combination that enables zero tools exit with code 2 before serving stdio.
+- Disabled tools are removed from the tool router (`tools/list`), omitted from
+  dynamically generated `instructions`, rejected in `call_tool` before root
+  checks, and refused inside `code_execute` host calls in the server process.
+
 ## Lean response metadata
 
 MCP tool responses and Code Mode host calls strip the four static documentation
