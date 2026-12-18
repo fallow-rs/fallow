@@ -23,6 +23,7 @@ mod markup_extensions;
 mod mutation;
 mod outside_root;
 mod outside_values;
+mod path_base;
 #[cfg(all(test, unix))]
 pub use outside_root::test_tracked_link_probe;
 pub use outside_root::{OutsideKeys, TrackedLinkProbe, set_tracked_link_probe};
@@ -138,6 +139,7 @@ pub use type_aware::{TypeAwareConfig, TypeAwareRequire};
 pub use used_class_members::{ScopedUsedClassMemberRule, UsedClassMemberRule};
 pub use v4_names::{
     V4_KEY_NAMES, V4KeyName, accept_v4_duplication_mode, accept_v4_key_names, has_v4_key_names,
+    ignore_v4_settings,
 };
 pub use workspace_settings::ResolvedWorkspaceSettings;
 

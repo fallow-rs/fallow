@@ -100,6 +100,29 @@ fn security_override_error_fails_the_run_while_top_level_is_warn() {
 }
 
 #[test]
+fn v359_security_advisory_reports_errors_without_enforcing_them() {
+    let dir = tempfile::tempdir().unwrap();
+    write_project(
+        dir.path(),
+        r#"[{ "files": ["src/generated/**"], "rules": { "security-sink": "error" } }]"#,
+    );
+    let output = crate::common::run_fallow_raw(&[
+        "security",
+        "--no-findings-gate",
+        "--format",
+        "json",
+        "--quiet",
+        "--root",
+        dir.path().to_str().unwrap(),
+    ]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let json = crate::common::parse_json(&output);
+    let advisory = &json["gate_outcomes"]["security-advisory"];
+    assert_eq!(advisory["status"], "fail");
+    assert_eq!(advisory["enforced"], false);
+}
+
+#[test]
 fn security_override_does_not_change_files_outside_its_glob() {
     let dir = tempfile::tempdir().expect("tempdir");
     write_project(

@@ -1,0 +1,19 @@
+{
+  "files": {
+    ".fallowrc.json": "{\"rules\":{\"unused-files\":\"error\",\"unused-file\":\"warn\"}}\n"
+  },
+  "default": {
+    "exit": 2,
+    "output": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
+      "error": true,
+      "message": "rules.unused-files conflicts with unused-file. Choose one severity.",
+      "exit_code": 2
+    }
+  }
+}

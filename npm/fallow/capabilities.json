@@ -1,6 +1,6 @@
 {
   "name": "fallow",
-  "version": "3.58.0",
+  "version": "3.59.0",
   "manifest_version": "1",
   "description": "Keep TypeScript and JavaScript codebases clean: dead code, duplication, architecture rules, import cycles, complexity hotspots, styling drift, and PR gates",
   "global_flags": [
@@ -1188,7 +1188,301 @@
       "name": "--fail-on-issues",
       "type": "bool",
       "required": false,
-      "description": "Exit with code 1 if findings are reported, including commands that normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate, GitHub, comment, and review formats). `--fail-on-findings` is the v4 name of this flag",
+      "description": "Exit with code 1 if findings are reported, including commands that normally exit 0 (`dupes`, and bare `fallow` in JSON, SARIF, CodeClimate, GitHub, comment, and review formats)",
+      "possible_values": [
+        "true",
+        "false"
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "init"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-check"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "rule-pack-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "explain"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci-template"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "list"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "trace"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "migrate"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "license"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "cloud"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "coverage"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "setup-hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "audit-cache"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow flags`. Use `--ci` and `--fail-on-issues` with dead-code, architecture, dupes, health, security, or bare invocation.",
+            "command": "flags"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "impact statusline"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
+    },
+    {
+      "name": "--fail-on-findings",
+      "type": "bool",
+      "required": false,
+      "description": "Fail audit on counted warnings. On other analyses, this is equivalent to --fail-on-issues",
+      "possible_values": [
+        "true",
+        "false"
+      ],
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "init"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "plugin-check"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "rule-pack-schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "schema"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "explain"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci-template"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "config"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "ci"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "list"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "trace"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "migrate"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "license"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "cloud"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "coverage"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "setup-hooks"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "audit-cache"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow flags`. Use `--ci` and `--fail-on-issues` with dead-code, architecture, dupes, health, security, or bare invocation.",
+            "command": "flags"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation",
+            "command": "impact statusline"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security survivors"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow <command>`.",
+            "command": "security blind-spots"
+          }
+        ]
+      }
+    },
+    {
+      "name": "--no-findings-gate",
+      "type": "bool",
+      "required": false,
+      "description": "Disable default findings gates. Explicit thresholds and other gates still apply",
       "possible_values": [
         "true",
         "false"
@@ -12479,6 +12773,7 @@
       "browser-extension",
       "github-action",
       "wxt",
+      "analog",
       "angular",
       "react-router",
       "redwoodsdk",

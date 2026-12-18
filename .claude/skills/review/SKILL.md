@@ -25,20 +25,24 @@ change" in `AGENTS.md`), but it still runs the gates.
 5. Check each open item of the PR body against the two groups in
    `CONTRIBUTING.md`. A defect or an unfinished part of the task under
    "Known limits" is a `BLOCK`.
-6. When runtime behavior changed, run the behavior comparison on public
+6. For a fix of a wrong result, find its reach and check the exemptions (see
+   "Reach evidence for a wrong result" in
+   `docs/development/quality-gates.md`). A fix with constructed reach that
+   no exemption covers is a `BLOCK`.
+7. When runtime behavior changed, run the behavior comparison on public
    projects from `docs/development/quality-gates.md` and explain every
    difference. When the change rejects input that was accepted before, also
    run the full analysis on a rejected input and read every finding, not
    only the diagnostic.
-7. Filter reviewer findings before you act on them:
+8. Filter reviewer findings before you act on them:
    - trace the call site before you accept a bug claim;
    - drop style preferences and "a different design would also work";
    - check the diff or output that a reviewer cites, not its summary;
    - mark each accepted claim with its proof level.
    Record dismissed findings with a one-line reason in the verification notes.
    More than about five blocks usually means the filter is too weak.
-8. Mark each accepted finding as `BLOCK` or not a block. A `BLOCK` stops the
+9. Mark each accepted finding as `BLOCK` or not a block. A `BLOCK` stops the
    merge. Other findings go in the verification notes.
-9. Fix every block and show the fix with a command or a test. Start a
-   reviewer again only when the fix changed the design. Update the
-   verification notes.
+10. Fix every block and show the fix with a command or a test. Start a
+    reviewer again only when the fix changed the design. Update the
+    verification notes.

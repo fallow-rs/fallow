@@ -345,6 +345,67 @@ fn a_missing_file_fails_alone_and_the_others_are_pruned() {
 }
 
 #[test]
+fn prune_notices_and_replay_follow_the_baselines_that_exist() {
+    let dir = project();
+    save_all(&dir);
+    fix_one_of_each(&dir);
+    for args in [
+        &[][..],
+        &["--only", "dupes", "--only", "health"],
+        &["--dupes-baseline", "baselines/dupes.json"],
+    ] {
+        let config = if args.contains(&"--dupes-baseline") {
+            "{}"
+        } else {
+            r#"{"baselines":{"duplication":"baselines/dupes.json"}}"#
+        };
+        write(dir.path(), ".fallowrc.json", config);
+        let mut inputs = vec![
+            "baselines",
+            "prune",
+            "--check",
+            "--root",
+            root_arg(&dir),
+            "--format",
+            "json",
+        ];
+        inputs.extend_from_slice(args);
+        let control = run_fallow_raw(&inputs);
+        assert_eq!(control.code, 1, "{}", control.stdout);
+        let expected = parse_json(&control)["actions"][0]["command"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        inputs.push("--no-type-aware");
+        let output = run_fallow_raw(&inputs);
+        assert_eq!(output.code, 1, "{}", output.stdout);
+        assert_eq!(
+            output
+                .stderr
+                .matches("this prune runs only the duplication analysis")
+                .count(),
+            1,
+            "{}",
+            output.stderr
+        );
+        assert_eq!(parse_json(&output)["actions"][0]["command"], expected);
+    }
+}
+
+#[test]
+fn prune_replay_keeps_type_aware_flags_for_readers() {
+    let dir = project();
+    save_all(&dir);
+    fix_one_of_each(&dir);
+    for kind in ["dead-code", "health"] {
+        let (output, report) = prune(&dir, &["--check", "--only", kind, "--no-type-aware"]);
+        assert_eq!(output.code, 1, "{report}");
+        let command = report["actions"][0]["command"].as_str().unwrap();
+        assert!(command.contains(" --no-type-aware "), "{command}");
+    }
+}
+
+#[test]
 fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
     let dir = project();
     save_all(&dir);

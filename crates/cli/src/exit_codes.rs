@@ -100,10 +100,10 @@ impl From<ErrorExitCode> for ExitCode {
 /// exits 8. A pass, a warning (the audit `warn` tier) and a gate that stood
 /// down exit 0.
 #[must_use]
-pub const fn gate_exit_code(
-    gate: fallow_output::GateName,
-    status: fallow_output::GateStatus,
-) -> u8 {
+pub fn gate_exit_code(gate: fallow_output::GateName, status: fallow_output::GateStatus) -> u8 {
+    if crate::gates::disabled(gate) {
+        return EXIT_OK;
+    }
     match status {
         fallow_output::GateStatus::Fail => match gate {
             fallow_output::GateName::Security => SECURITY_GATE_EXIT_CODE,
@@ -115,7 +115,7 @@ pub const fn gate_exit_code(
 
 /// [`gate_exit_code`] for a gate with a pass or fail verdict.
 #[must_use]
-pub const fn gate_failed_exit_code(gate: fallow_output::GateName, failed: bool) -> u8 {
+pub fn gate_failed_exit_code(gate: fallow_output::GateName, failed: bool) -> u8 {
     gate_exit_code(gate, crate::gates::status_of(failed))
 }
 

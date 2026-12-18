@@ -354,8 +354,20 @@ fn surfaces(root: &Path, home: Option<&Path>) -> Vec<SurfaceStatus> {
 
     let agents = root.join("AGENTS.md");
     rows.push(guide_row(root, home, &agents, None));
-    let claude_md = root.join("CLAUDE.md");
-    rows.push(claude_import_row(root, home, &claude_md));
+    rows.push(import_row(
+        root,
+        home,
+        &root.join("CLAUDE.md"),
+        Harness::Claude,
+        "CLAUDE.md",
+    ));
+    rows.push(import_row(
+        root,
+        home,
+        &root.join("GEMINI.md"),
+        Harness::Gemini,
+        "GEMINI.md",
+    ));
 
     for (harness, name, dir) in skill_dirs(root) {
         rows.push(skill_row(root, home, harness, name, &dir));
@@ -383,15 +395,30 @@ fn surfaces(root: &Path, home: Option<&Path>) -> Vec<SurfaceStatus> {
         Harness::Codex,
         &root.join(mcp::codex_file()),
     ));
-    if let Some(home) = home {
-        rows.extend(user_mcp_rows(root, home));
-    }
     rows.push(mcp_row(
         root,
         home,
         Harness::Cursor,
         &root.join(mcp::cursor_file()),
     ));
+    rows.push(opencode_project_mcp_row(root, home));
+    rows.push(mcp_row(
+        root,
+        home,
+        Harness::Gemini,
+        &root.join(mcp::gemini_file()),
+    ));
+    if hosts::has_copilot_project_marker(root) {
+        rows.push(mcp_row(
+            root,
+            home,
+            Harness::Copilot,
+            &root.join(mcp::claude_project_file()),
+        ));
+    }
+    if let Some(home) = home {
+        rows.extend(user_mcp_rows(root, home));
+    }
 
     if let Some(home) = home.filter(|home| *home != root) {
         rows.extend(user_gate_rows(root, home));
@@ -434,20 +461,64 @@ fn linked_out_row(
     }
 }
 
-/// Rows for the user-level MCP entries in `home`. An entry that starts a
-/// package runner runs the fallow-mcp of each project, so it is stale.
+/// Rows for the user-level MCP entries in `home` (and validated override env
+/// directories such as `CODEX_HOME`, `XDG_CONFIG_HOME`, and `COPILOT_HOME`).
+/// An entry that starts a package runner runs the fallow-mcp of each project,
+/// so it is stale.
 fn user_mcp_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
+    let env_get = |key: &str| std::env::var_os(key);
+    let codex_path = hosts::codex_user_dir(Some(home), env_get).map_or_else(
+        || home.join(mcp::codex_file()),
+        |(dir, _)| dir.join("config.toml"),
+    );
+    let opencode_dir = hosts::opencode_user_dir(Some(home), env_get)
+        .map_or_else(|| home.join(".config").join("opencode"), |(dir, _)| dir);
+    let opencode_json = opencode_dir.join(mcp::opencode_file());
+    let opencode_jsonc = opencode_dir.join(mcp::opencode_jsonc_file());
+    let opencode_path = if !opencode_json.is_file() && opencode_jsonc.is_file() {
+        opencode_jsonc
+    } else {
+        opencode_json
+    };
+    let copilot_path = hosts::copilot_user_dir(Some(home), env_get).map_or_else(
+        || home.join(".copilot").join(mcp::copilot_user_file()),
+        |(dir, _)| dir.join(mcp::copilot_user_file()),
+    );
     let mut rows = Vec::new();
     // `~/.claude.json` holds the user-level Claude servers. Status only reads
     // it; fallow never edits it.
-    for (harness, file) in [
-        (Harness::Claude, ".claude.json"),
-        (Harness::Codex, mcp::codex_file()),
-        (Harness::Cursor, mcp::cursor_file()),
-    ] {
-        let path = home.join(file);
-        // The project row already covers a home directory that is the root.
-        if harness == Harness::Cursor && home == root {
+    let candidates: [(Harness, PathBuf, PathBuf); 6] = [
+        (
+            Harness::Claude,
+            home.join(".claude.json"),
+            root.join(mcp::claude_project_file()),
+        ),
+        (Harness::Codex, codex_path, root.join(mcp::codex_file())),
+        (
+            Harness::Cursor,
+            home.join(mcp::cursor_file()),
+            root.join(mcp::cursor_file()),
+        ),
+        (
+            Harness::Opencode,
+            opencode_path,
+            root.join(mcp::opencode_file()),
+        ),
+        (
+            Harness::Gemini,
+            home.join(mcp::gemini_file()),
+            root.join(mcp::gemini_file()),
+        ),
+        (
+            Harness::Copilot,
+            copilot_path,
+            root.join(mcp::claude_project_file()),
+        ),
+    ];
+    for (harness, path, project_path) in candidates {
+        // The project row already covers a user path that coincides with the
+        // project path (for example when `home == root`).
+        if same_target_path(&path, &project_path) {
             continue;
         }
         if linked_out_of_root(root, &path) {
@@ -457,9 +528,8 @@ fn user_mcp_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
             continue;
         };
         let mut row = mcp_row(root, Some(home), harness, &path);
-        row.user_scope = home != root;
-        if row.user_scope && row.state == SurfaceState::Installed && runs_a_package_runner(&command)
-        {
+        row.user_scope = true;
+        if row.state == SurfaceState::Installed && runs_a_package_runner(&command) {
             let fix = if harness == Harness::Claude {
                 "run the claude mcp add command that agent install --user prints"
             } else {
@@ -474,6 +544,34 @@ fn user_mcp_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
         rows.push(row);
     }
     rows
+}
+
+fn same_target_path(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    let left_canon = dunce::canonicalize(left).ok();
+    let right_canon = dunce::canonicalize(right).ok();
+    left_canon.is_some() && left_canon == right_canon
+}
+
+fn opencode_project_mcp_row(root: &Path, home: Option<&Path>) -> SurfaceStatus {
+    let json_path = root.join(mcp::opencode_file());
+    if !json_path.is_file() {
+        let jsonc_path = root.join(mcp::opencode_jsonc_file());
+        if !linked_out_of_root(root, &jsonc_path) && jsonc_path.is_file() {
+            let mut row = mcp_row(root, home, Harness::Opencode, &jsonc_path);
+            if row.state == SurfaceState::Absent && row.detail.as_deref() == Some("no fallow entry")
+            {
+                row.detail = Some(
+                    "no fallow entry; opencode.jsonc is not edited to preserve comments, run opencode mcp add"
+                        .to_string(),
+                );
+            }
+            return row;
+        }
+    }
+    mcp_row(root, home, Harness::Opencode, &json_path)
 }
 
 /// True when an MCP entry starts a package runner that resolves `fallow-mcp`
@@ -582,14 +680,31 @@ fn guide_row(
     }
 }
 
-fn claude_import_row(root: &Path, home: Option<&Path>, path: &Path) -> SurfaceStatus {
+fn import_row(
+    root: &Path,
+    home: Option<&Path>,
+    path: &Path,
+    harness: Harness,
+    file: &str,
+) -> SurfaceStatus {
     if linked_out_of_root(root, path) {
-        return linked_out_row(root, home, path, Some(Harness::Claude), Step::Guide);
+        return linked_out_row(root, home, path, Some(harness), Step::Guide);
+    }
+    if super::guide::file_links_to_agents(root, file) {
+        return SurfaceStatus {
+            harness: Some(harness),
+            step: Step::Guide,
+            state: SurfaceState::Installed,
+            path: display_path(root, home, path),
+            detail: Some("links to AGENTS.md".to_string()),
+            blocker: None,
+            user_scope: false,
+        };
     }
     let text = read_optional_text(path).ok().flatten();
     let (state, detail) = match text.as_deref() {
         None => (SurfaceState::Absent, None),
-        Some(text) if text.lines().any(|line| line.trim() == "@AGENTS.md") => (
+        Some(text) if super::guide::has_import_line(text) => (
             SurfaceState::Installed,
             Some("imports AGENTS.md".to_string()),
         ),
@@ -599,7 +714,7 @@ fn claude_import_row(root: &Path, home: Option<&Path>, path: &Path) -> SurfaceSt
         ),
     };
     SurfaceStatus {
-        harness: Some(Harness::Claude),
+        harness: Some(harness),
         step: Step::Guide,
         state,
         path: display_path(root, home, path),
@@ -882,7 +997,7 @@ fn render_human(report: &StatusReport) -> String {
             let _ = writeln!(
                 out,
                 "  detected: {} ({})",
-                detection.harness.as_str(),
+                detection.harness.report_name(true),
                 detection.evidence.join(", ")
             );
         }
@@ -890,7 +1005,10 @@ fn render_human(report: &StatusReport) -> String {
     out.push('\n');
     for row in &report.surfaces {
         let label = match row.harness {
-            Some(harness) => format!("{} ({})", row.step.as_str(), harness.as_str()),
+            Some(harness) => {
+                let first = !report.evidence.iter().any(|d| d.harness == harness);
+                format!("{} ({})", row.step.as_str(), harness.report_name(first))
+            }
             None => row.step.as_str().to_string(),
         };
         let state = match row.state {
@@ -1362,7 +1480,13 @@ mod tests {
         .unwrap();
 
         let mcp = mcp_row(dir.path(), None, Harness::Claude, &mcp_path);
-        let import = claude_import_row(dir.path(), None, &dir.path().join("CLAUDE.md"));
+        let import = import_row(
+            dir.path(),
+            None,
+            &dir.path().join("CLAUDE.md"),
+            Harness::Claude,
+            "CLAUDE.md",
+        );
 
         assert_eq!(mcp.state, SurfaceState::Absent);
         let detail = mcp.detail.unwrap_or_default();
@@ -1401,7 +1525,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink("AGENTS.md", dir.path().join("CLAUDE.md")).unwrap();
 
-        let row = claude_import_row(dir.path(), None, &dir.path().join("CLAUDE.md"));
+        let row = import_row(
+            dir.path(),
+            None,
+            &dir.path().join("CLAUDE.md"),
+            Harness::Claude,
+            "CLAUDE.md",
+        );
 
         assert_eq!(row.state, SurfaceState::Absent);
         assert_eq!(row.detail, None);

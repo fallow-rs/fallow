@@ -46,11 +46,11 @@ pub(super) fn resolve_audit_inputs(
     let config = run.config();
     let cache_dir = run.settings().cache_dir.value().clone();
     let plan = crate::cli_production::run_plan(&run);
-    let duplicates_off_in_config = !config.duplicates.runs_by_default();
+    crate::cli_startup::warn_type_aware_selection(dispatch, fallow_config::RunCommand::Audit, plan);
     let audit_cfg = config.audit.clone();
     let file_lines_check = config.health.file_lines_check_enabled();
     let production = run.production_modes();
-    let analyses = audit_selection(plan, args, duplicates_off_in_config);
+    let analyses = audit_selection(plan, args, !config.duplicates.runs_by_default());
     // A skipped sub-analysis reads no baseline. An explicit flag for one is a
     // mistake; a configured one is dropped so the baseline gates do not see it.
     let keys = crate::config_baselines::BaselineConfigKeys {
@@ -182,9 +182,12 @@ pub(super) fn audit_css_enabled(
 pub(super) fn audit_fail_on_warnings(
     config: &fallow_config::AuditConfig,
     args: &AuditDispatchArgs,
+    fail_on_findings: bool,
 ) -> audit::FailOnWarnings {
     if args.no_fail_on_warnings {
         audit::FailOnWarnings::Off
+    } else if fail_on_findings {
+        audit::FailOnWarnings::FindingsFlag
     } else if args.fail_on_warnings {
         audit::FailOnWarnings::Flag
     } else if config.fail_on_warnings == Some(true) {

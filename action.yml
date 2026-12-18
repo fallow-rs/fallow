@@ -46,8 +46,11 @@ inputs:
     description: 'Exit with code 1 if fallow reports findings that fail the run. This gates on the finding count only. For dead-code, check, architecture and the dead-code part of the combined run, only findings whose rule is error count, the same as the CLI exit code. A finding whose rule is warn stays in the `issues` output and in a warning, and does not fail the job. Every other gate fails the job independently of it, through the input that owns it: fail-on-regression, threshold, min-severity, min-score, security-gate, fail-on-stale-baseline, type-aware-require and fail-on-empty-analysis. Audit is the exception: command: audit gates on its verdict through this input, so audit with fail-on-issues: false stays a reporting configuration.'
     required: false
     default: 'true'
+  findings-gate:
+    description: 'Enable default findings gates. Disabling them requires Fallow 3.59 or later. When set, this replaces fail-on-issues.'
+    required: false
   fail-on-findings:
-    description: 'Version 4 name of fail-on-issues. When set, it replaces fail-on-issues.'
+    description: 'Pass --fail-on-findings with Fallow 3.59 or later. Enable the findings gate even when fail-on-issues is false. Audit fails on counted warnings. This input does not apply to fix.'
     required: false
   changed-since:
     description: 'Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files that changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. A shallow checkout works: the action fetches the base commit when it needs it.'
@@ -681,6 +684,7 @@ runs:
         INPUT_MIN_SCORE: ${{ inputs.min-score }}
         INPUT_FAIL_ON_EMPTY_ANALYSIS: ${{ inputs.fail-on-empty-analysis }}
         INPUT_FAIL_ON_ISSUES: ${{ inputs.fail-on-issues }}
+        INPUT_FINDINGS_GATE: ${{ inputs.findings-gate }}
         INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         INPUT_SAVE_SNAPSHOT: ${{ inputs.save-snapshot }}
         INPUT_TREND: ${{ inputs.trend }}
@@ -735,7 +739,7 @@ runs:
         steps.analyze.outputs.sarif != '' &&
         steps.ghas-check.outputs.available == 'true' &&
         always()
-      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+      uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
       with:
         sarif_file: ${{ steps.analyze.outputs.sarif }}
         category: fallow

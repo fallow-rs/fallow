@@ -2,6 +2,7 @@
 //! callbacks and destructured names from an expression.
 
 use super::*;
+use oxc_ast::ast::ImportPhase;
 
 /// The statically named keys of a destructuring pattern, or `None` when the pattern
 /// can expose properties it does not name: a rest element captures every remaining
@@ -105,16 +106,31 @@ pub(super) fn extract_promise_all_elements<'a, 'b>(
     Some(&array.elements)
 }
 
+/// Only ordinary and deferred imports produce a namespace. Source objects
+/// have their own properties, which must never count as module exports.
 #[must_use]
-/// Recursively unwrap an expression until it reaches an import expression.
+pub(super) fn namespace_import<'a, 'b>(
+    expr: &'b Expression<'a>,
+) -> Option<&'b ImportExpression<'a>> {
+    match expr {
+        Expression::ImportExpression(imp)
+            if matches!(imp.phase, None | Some(ImportPhase::Defer)) =>
+        {
+            Some(imp)
+        }
+        _ => None,
+    }
+}
+
+/// Unwrap an awaited or parenthesized namespace import.
+#[must_use]
 pub(super) fn extract_import_expression<'a, 'b>(
     expr: &'b Expression<'a>,
 ) -> Option<&'b ImportExpression<'a>> {
     match expr {
         Expression::AwaitExpression(await_expr) => extract_import_expression(&await_expr.argument),
-        Expression::ImportExpression(imp) => Some(imp),
         Expression::ParenthesizedExpression(paren) => extract_import_expression(&paren.expression),
-        _ => None,
+        _ => namespace_import(expr),
     }
 }
 
@@ -264,9 +280,7 @@ pub(super) fn try_extract_import_then_callback(
         return None;
     }
 
-    let Expression::ImportExpression(import_expr) = &member.object else {
-        return None;
-    };
+    let import_expr = namespace_import(&member.object)?;
     let mut sources = Vec::new();
     collect_static_import_specifiers(&import_expr.source, &mut sources);
     if sources.is_empty() {

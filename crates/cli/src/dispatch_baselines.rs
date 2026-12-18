@@ -69,7 +69,7 @@ pub(super) fn dispatch_baselines_command(
     if targets.dead_code.is_none() && targets.health.is_none() && targets.dupes.is_none() {
         return emit_input_error(&missing_targets_message(&only_kinds), output);
     }
-    let replay = build_replay_flags(cli, subcommand);
+    let replay = build_replay_flags(dispatch, subcommand, &targets);
     let coverage_inputs = match resolve_coverage_inputs(
         coverage.as_deref(),
         coverage_root.as_deref(),
@@ -106,9 +106,11 @@ pub(super) fn dispatch_baselines_command(
 }
 
 fn build_replay_flags<'a>(
-    cli: &'a Cli,
+    dispatch: &DispatchContext<'a>,
     subcommand: &'a BaselinesCli,
+    targets: &baselines::BaselineTargets,
 ) -> baselines::PruneReplayFlags<'a> {
+    let cli = dispatch.cli;
     let BaselinesCli::Prune {
         dead_code_baseline,
         health_baseline,
@@ -117,7 +119,7 @@ fn build_replay_flags<'a>(
         coverage_root,
         ..
     } = subcommand;
-    baselines::PruneReplayFlags {
+    let mut replay = baselines::PruneReplayFlags {
         root: cli.root.as_deref(),
         config: cli.config.as_deref(),
         allow_remote_extends: cli.allow_remote_extends,
@@ -133,7 +135,17 @@ fn build_replay_flags<'a>(
         dupes_baseline: dupes_baseline.as_deref(),
         coverage: coverage.as_deref(),
         coverage_root: coverage_root.as_deref(),
+    };
+    if targets.dead_code.is_none() && targets.health.is_none() {
+        if !dispatch.quiet {
+            crate::cli_startup::warn_duplication_prune(cli);
+        }
+        // Keep the suggested command usable after an upgrade, even in quiet mode.
+        replay.type_aware = None;
+        replay.type_aware_projects = &[];
+        replay.type_aware_require = None;
     }
+    replay
 }
 
 /// Deduplicate `--only` kinds in canonical `dead-code`, `health`, `dupes` order.

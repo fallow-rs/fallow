@@ -850,7 +850,7 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert!(
         preview
             .stdout
-            .contains("audit.dupesBaseline moves to baselines.duplication. This changes reports: `fallow dupes`"),
+            .contains("audit.dupesBaseline moves to baselines.duplication. Both `fallow duplication` and bare `fallow` will compare against dup.json and hide matching findings, as `fallow audit` does."),
         "{}",
         preview.stdout
     );
@@ -879,7 +879,7 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert_eq!(config["audit"], serde_json::json!({"duplication":true}));
     assert_eq!(config["rules"]["unused-export"], "off");
     assert_eq!(config["rules"]["unused-file"], "error");
-    assert_eq!(config["rules"]["coverage-gaps"], "off");
+    assert!(config["rules"].get("coverage-gaps").is_none());
     assert_eq!(config["rules"]["high-cyclomatic-complexity"], "error");
     assert_eq!(config["rules"]["high-cognitive-complexity"], "error");
     assert_eq!(config["rules"]["high-crap-score"], "error");
@@ -1103,6 +1103,42 @@ fn migrate_v4_does_not_follow_external_baseline_links() {
         fs::read_to_string(root.join(".fallowrc.json")).unwrap(),
         config
     );
+}
+
+#[test]
+#[cfg(unix)]
+fn migrate_v4_reads_absolute_paths_below_a_linked_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    fs::create_dir(&real).unwrap();
+    let root = dir.path().join("linked");
+    std::os::unix::fs::symlink(&real, &root).unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-exports":"warn"}}"#,
+    )
+    .unwrap();
+    let counts = r#"{"schema_version":2,"fallow_version":"3.58.0","timestamp":"t","check":{"total_issues":1}}"#;
+    fs::write(root.join("counts.json"), counts).unwrap();
+    let config = root.join(".fallowrc.json");
+    let baseline = root.join("counts.json");
+    for (flag, path) in [("--config", &config), ("--regression-baseline", &baseline)] {
+        let output = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--root",
+            root.to_str().unwrap(),
+            flag,
+            path.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(output.code, 0, "{flag}: {}", output.stdout);
+        let changes = parse_json(&output)["changes"].to_string();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(changes.contains(name), "{flag}: {changes}");
+    }
 }
 
 #[test]
@@ -1498,7 +1534,7 @@ fn migrate_v4_stops_when_removing_top_level_security_off_exposes_inherited_rule(
     assert_eq!(output.code, 2, "{}\n{}", output.stdout, output.stderr);
     let message = parse_json(&output)["message"].as_str().unwrap().to_owned();
     assert!(
-        message.contains("Cannot remove rules.security-sink: \"off\""),
+        message.contains("Removing rules.security-sink would expose an inherited value"),
         "{message}"
     );
 }
@@ -1555,7 +1591,7 @@ fn migrate_v4_preserve_v3_defaults_creates_config_when_missing_and_is_idempotent
     assert!(created["rules"].get("server-leaks").is_none());
     assert!(created["rules"].get("private-type-leak").is_none());
     assert_eq!(created["rules"]["high-cyclomatic-complexity"], "error");
-    assert_eq!(created["rules"]["coverage-gaps"], "off");
+    assert!(created["rules"].get("coverage-gaps").is_none());
 
     let again = run_fallow_raw(&[
         "migrate",

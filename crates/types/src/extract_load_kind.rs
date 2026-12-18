@@ -32,7 +32,8 @@ pub enum ImportLoadKind {
     /// `require()`, `require.context` and `import.meta.glob(..., { eager: true })`.
     #[default]
     Static = 0,
-    /// The target loads on demand through `import('./literal')`.
+    /// The target can run on demand through `import('./literal')`, a
+    /// deferred namespace read, or instantiation of an imported module source.
     Dynamic = 1,
     /// The target is one match of an on-demand pattern: a template `import()`
     /// or a lazy `import.meta.glob`.

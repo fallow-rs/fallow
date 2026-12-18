@@ -8,6 +8,8 @@ pub enum FailOnWarnings {
     Off,
     /// The `--fail-on-warnings` flag.
     Flag,
+    /// The `--fail-on-findings` flag.
+    FindingsFlag,
     /// The `audit.failOnWarnings` config key.
     Config,
 }
@@ -24,6 +26,7 @@ impl FailOnWarnings {
     pub const fn switch(self) -> Option<&'static str> {
         match self {
             Self::Off => None,
+            Self::FindingsFlag => Some("--fail-on-findings"),
             Self::Flag => Some("--fail-on-warnings"),
             Self::Config => Some("audit.failOnWarnings"),
         }

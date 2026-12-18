@@ -70,6 +70,11 @@ const NAME_OWNERS: &[NameOwner] = &[
         why: "the error of a type-aware layer that the caller did not request names the variable",
     },
     NameOwner {
+        path: "crates/cli/src/migrate/v4/wrapper_args.rs",
+        names: 1,
+        why: "the migration matches a GitLab YAML key without reading the process environment",
+    },
+    NameOwner {
         path: "crates/cli/src/schema/environment.rs",
         names: 17,
         why: "the schema of the environment variables names each one",

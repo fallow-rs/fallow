@@ -1,0 +1,20 @@
+{
+  "files": {
+    ".fallowrc.json": "{\"rules\":{\"private-type-leaks\":\"off\"}}\n",
+    "package.json": "{\"scripts\":{\"lint\":\"fallow dead-code --private-type-leaks\"}}\n"
+  },
+  "default": {
+    "exit": 2,
+    "output": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
+      "error": true,
+      "message": "package.json selects private-type-leak but rules.private-type-leak is off. Remove the selection or remove the off setting before migration.",
+      "exit_code": 2
+    }
+  }
+}

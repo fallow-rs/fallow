@@ -29,6 +29,7 @@ fn detection_reads_project_home_and_session_signals() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".cursor")).unwrap();
     std::fs::create_dir_all(home.path().join(".codex")).unwrap();
+    std::fs::create_dir_all(home.path().join(".grok")).unwrap();
     let found = hosts::detect_with(dir.path(), Some(home.path()), |key| key == "CLAUDECODE");
     let names: Vec<Harness> = found.iter().map(|d| d.harness).collect();
     assert_eq!(
@@ -37,7 +38,7 @@ fn detection_reads_project_home_and_session_signals() {
     );
     assert_eq!(found[0].evidence, vec!["$CLAUDECODE".to_string()]);
     assert_eq!(found[1].evidence, vec!["~/.codex".to_string()]);
-    assert_eq!(found[2].evidence, vec![".cursor".to_string()]);
+    assert_eq!(found[2].evidence, [".cursor", "~/.grok"]);
 }
 
 #[test]
@@ -104,7 +105,7 @@ fn managed_agents_block_states_the_gate_and_points_to_the_skill() {
 
 /// The managed block states the runtime-error behavior of the gates that the
 /// same install writes, and names the config file of the project (issue
-/// #6234). Cursor gets no gate, so `--strict` does not change its block.
+/// #6234). Grok Build (formerly Cursor) gets no gate, so `--strict` does not change its block.
 #[test]
 fn managed_agents_block_follows_strict_mode_and_config_format() {
     for (harness, gate) in [
@@ -145,7 +146,7 @@ fn managed_agents_block_follows_strict_mode_and_config_format() {
 }
 
 /// Without `--strict` or `--no-strict`, the block keeps the strict mode of an
-/// installed gate, as the gate script does. A Cursor install with `--strict`
+/// installed gate, as the gate script does. A Grok Build install with `--strict`
 /// keeps a non-strict gate of another harness non-strict in the block.
 #[test]
 fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
@@ -168,7 +169,7 @@ fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
         let after = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
         assert_eq!(
             after, agents,
-            "a Cursor install must not change the gate facts"
+            "a Grok Build install must not change the gate facts"
         );
     }
 }
@@ -691,7 +692,7 @@ fn mcp_uninstall_deletes_a_file_it_emptied_and_keeps_others() {
         mcp::FileOutcome::Deleted
     );
     assert!(!dir.path().join(".cursor").exists());
-    assert!(!mcp::mcp_json_has_servers(&cursor));
+    assert!(!mcp::mcp_json_has_non_fallow_servers(&cursor));
 }
 
 #[test]
@@ -1450,4 +1451,252 @@ fn codex_entry_turns_server_skills_off_and_stays_managed() {
         "the entry with the switch is fallow-managed"
     );
     assert!(!std::fs::read_to_string(&path).unwrap().contains("env"));
+}
+
+#[test]
+fn detection_handles_opencode_gemini_and_copilot_without_false_positives() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    // Bare `.vscode/` and `.github/` plus `GEMINI_API_KEY` must not trigger detection.
+    std::fs::create_dir_all(dir.path().join(".vscode")).unwrap();
+    std::fs::create_dir_all(dir.path().join(".github")).unwrap();
+    let none = hosts::detect_with_env(dir.path(), Some(home.path()), |key| {
+        if key == "GEMINI_API_KEY" {
+            Some(std::ffi::OsString::from("secret"))
+        } else if key == "XDG_CONFIG_HOME" || key == "COPILOT_HOME" {
+            // Relative override paths are ignored.
+            Some(std::ffi::OsString::from("relative/path"))
+        } else {
+            None
+        }
+    });
+    assert!(none.is_empty(), "{none:?}");
+
+    // Copilot-only project with shared `.mcp.json` must not falsely detect Claude.
+    std::fs::write(
+        dir.path().join(".github/copilot-instructions.md"),
+        "# Copilot\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join(".mcp.json"),
+        r#"{"mcpServers":{"fallow":{"type":"stdio","command":"npx","args":["--no","fallow-mcp"]}}}"#,
+    )
+    .unwrap();
+    let copilot_only = hosts::detect_with_env(dir.path(), Some(home.path()), |_| None);
+    let names: Vec<Harness> = copilot_only.iter().map(|d| d.harness).collect();
+    assert_eq!(names, vec![Harness::Copilot], "{copilot_only:?}");
+
+    // Valid absolute XDG_CONFIG_HOME and project GEMINI.md detect OpenCode + Gemini.
+    let xdg = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(xdg.path().join("opencode")).unwrap();
+    std::fs::write(dir.path().join("GEMINI.md"), "# Gemini\n").unwrap();
+    let found = hosts::detect_with_env(dir.path(), Some(home.path()), |key| {
+        if key == "XDG_CONFIG_HOME" {
+            Some(xdg.path().as_os_str().to_os_string())
+        } else {
+            None
+        }
+    });
+    let names: Vec<Harness> = found.iter().map(|d| d.harness).collect();
+    assert_eq!(
+        names,
+        vec![Harness::Opencode, Harness::Gemini, Harness::Copilot],
+        "{found:?}"
+    );
+}
+
+#[test]
+fn gemini_guide_import_round_trips_and_preserves_edited_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = ctx(dir.path(), Mode::Install);
+    let steps = guide::install(&install, &[Harness::Gemini]);
+    assert!(
+        steps.iter().all(|s| s.status == StepStatus::Written),
+        "{steps:?}"
+    );
+    let gemini = std::fs::read_to_string(dir.path().join("GEMINI.md")).unwrap();
+    assert!(gemini.contains("gemini-import:start"));
+    assert!(gemini.contains("@AGENTS.md"));
+
+    // Idempotent second install.
+    let again = guide::install(&install, &[Harness::Gemini]);
+    assert!(
+        again.iter().all(|s| s.status == StepStatus::Unchanged),
+        "{again:?}"
+    );
+
+    // Uninstall removes authored GEMINI.md completely.
+    let uninstall = ctx(dir.path(), Mode::Uninstall);
+    let removed = guide::uninstall(&uninstall, &[Harness::Gemini]);
+    assert!(
+        removed.iter().all(|s| s.status == StepStatus::Removed),
+        "{removed:?}"
+    );
+    assert!(!dir.path().join("GEMINI.md").exists());
+
+    // Existing user-authored GEMINI.md keeps user content on uninstall.
+    std::fs::write(dir.path().join("GEMINI.md"), "# Team Gemini notes\n").unwrap();
+    guide::install(&install, &[Harness::Gemini]);
+    guide::uninstall(&uninstall, &[Harness::Gemini]);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("GEMINI.md")).unwrap(),
+        "# Team Gemini notes\n"
+    );
+}
+
+#[test]
+fn opencode_mcp_handles_v2_v1_migration_mixed_refusal_and_jsonc() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opencode.json");
+    let command = npx_fallow_command();
+
+    // Fresh v2 install writes mcp.servers.fallow with type=local, array command, environment.
+    assert_eq!(
+        mcp::merge_opencode_server(&path, Some(&command), true, false, false).unwrap(),
+        mcp::FileOutcome::Changed
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        value["mcp"]["servers"]["fallow"],
+        serde_json::json!({
+            "type": "local",
+            "command": ["npx", "--no", "fallow-mcp"],
+            "environment": { "FALLOW_MCP_SKILLS": "off" }
+        })
+    );
+    assert_eq!(
+        mcp::merge_opencode_server(&path, Some(&command), true, false, false).unwrap(),
+        mcp::FileOutcome::Unchanged
+    );
+
+    // Uninstall empties and deletes opencode.json.
+    assert_eq!(
+        mcp::merge_opencode_server(&path, None, false, false, false).unwrap(),
+        mcp::FileOutcome::Deleted
+    );
+    assert!(!path.exists());
+
+    // Legacy v1 fallow-shaped entry migrates cleanly to mcp.servers.fallow while keeping siblings.
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "model": "anthropic/claude-opus-5-5",
+            "mcp": {
+                "fallow": { "type": "local", "command": ["npx", "--no", "fallow-mcp"] },
+                "other": { "type": "remote", "url": "https://example.com/mcp" }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        mcp::merge_opencode_server(&path, Some(&command), false, false, false).unwrap(),
+        mcp::FileOutcome::Changed
+    );
+    let migrated: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(migrated["mcp"].get("fallow").is_none());
+    assert!(migrated["mcp"]["servers"].get("fallow").is_some());
+    assert!(migrated["mcp"].get("other").is_some());
+    assert_eq!(migrated["model"], "anthropic/claude-opus-5-5");
+
+    // Mixed layout (both legacy mcp.fallow and mcp.servers.fallow) is refused without --force.
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "mcp": {
+                "fallow": { "type": "local", "command": ["npx", "--no", "fallow-mcp"] },
+                "servers": {
+                    "fallow": { "type": "local", "command": ["npx", "--no", "fallow-mcp"] }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        mcp::merge_opencode_server(&path, Some(&command), false, false, false).unwrap(),
+        mcp::FileOutcome::Foreign
+    );
+
+    // opencode.jsonc without opencode.json always emits ManualCommand even with --force.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(dir.path().join("opencode.jsonc"), "// keep me\n{}\n").unwrap();
+    let mut forced = ctx(dir.path(), Mode::Install);
+    forced.force = true;
+    let steps = mcp::install(&forced, &[Harness::Opencode], Some(&command), true);
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].status, StepStatus::Skipped);
+    assert_eq!(steps[0].reason, Some(Reason::ManualCommand));
+    assert!(
+        steps[0]
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.contains("opencode mcp add") && d.contains("FALLOW_MCP_SKILLS=off")),
+        "{:?}",
+        steps[0].detail
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("opencode.jsonc")).unwrap(),
+        "// keep me\n{}\n"
+    );
+}
+
+#[test]
+fn non_string_mcp_args_are_treated_as_foreign() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".mcp.json");
+    std::fs::write(
+        &path,
+        r#"{"mcpServers":{"fallow":{"command":"npx","args":["--no","fallow-mcp",123]}}}"#,
+    )
+    .unwrap();
+    let entry = serde_json::json!({ "command": "npx", "args": ["--no", "fallow-mcp"] });
+    assert_eq!(
+        mcp::merge_json_server(&path, "mcpServers", Some(&entry), false, false).unwrap(),
+        mcp::FileOutcome::Foreign
+    );
+}
+
+#[test]
+fn claude_and_copilot_deduplicate_shared_mcp_json_on_dry_run_and_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let command = npx_fallow_command();
+    let mut dry = ctx(dir.path(), Mode::Install);
+    dry.dry_run = true;
+    let dry_steps = mcp::install(
+        &dry,
+        &[Harness::Claude, Harness::Copilot],
+        Some(&command),
+        true,
+    );
+    let claude_mcp = dry_steps
+        .iter()
+        .find(|s| s.harness == Some(Harness::Claude) && s.path.as_deref() == Some(".mcp.json"))
+        .unwrap();
+    let copilot_mcp = dry_steps
+        .iter()
+        .find(|s| s.harness == Some(Harness::Copilot))
+        .unwrap();
+    assert_eq!(claude_mcp.status, StepStatus::Written);
+    assert_eq!(copilot_mcp.status, StepStatus::Unchanged);
+}
+
+#[test]
+fn skills_ready_check_stays_false_when_skill_step_is_refused() {
+    let refused = vec![
+        StepReport::new(
+            Some(Harness::Claude),
+            Step::Skill,
+            StepStatus::Refused,
+            Scope::Shared,
+        ),
+        StepReport::new(None, Step::Skill, StepStatus::Written, Scope::Shared),
+    ];
+    assert!(!skills_ready_for_harness(&refused, Harness::Claude));
+    assert!(skills_ready_for_harness(&refused, Harness::Opencode));
+    assert!(skills_ready_for_harness(&refused, Harness::Gemini));
+    assert!(skills_ready_for_harness(&refused, Harness::Copilot));
 }

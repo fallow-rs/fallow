@@ -59,8 +59,51 @@ fn run_agent(root: &Path, home: &Path, args: &[&str]) -> crate::common::CommandO
             ("CLAUDECODE", ""),
             ("CODEX_THREAD_ID", ""),
             ("CURSOR_AGENT", ""),
+            ("OPENCODE", ""),
+            ("GEMINI_CLI", ""),
+            ("COPILOT_CLI", ""),
+            ("XDG_CONFIG_HOME", ""),
+            ("COPILOT_HOME", ""),
+            ("CODEX_HOME", ""),
         ],
     )
+}
+
+#[test]
+fn grok_alias_and_detection_keep_cursor_reports_and_paths() {
+    let dir = agent_temp_dir("grok");
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir(dir.join(".grok")).unwrap();
+    let status = run_agent(&dir, &home, &["status"]);
+    let json = crate::common::parse_json(&status);
+    assert_eq!(
+        json["evidence"],
+        serde_json::json!([{"harness":"cursor","evidence":[".grok"]}])
+    );
+    assert!(
+        json["surfaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["harness"] == "cursor")
+    );
+
+    let install = run_agent(&dir, &home, &["install", "--harness=grok"]);
+    assert_eq!(install.code, 0, "{}", install.stderr);
+    assert_eq!(
+        crate::common::parse_json(&install)["harnesses"],
+        serde_json::json!(["cursor"])
+    );
+    assert!(dir.join(".cursor/mcp.json").is_file());
+    assert!(dir.join("AGENTS.md").is_file());
+    assert!(!dir.join(".grok/mcp.json").exists());
+    let remove = run_agent(&dir, &home, &["uninstall", "--harness", "grok,cursor"]);
+    assert_eq!(
+        crate::common::parse_json(&remove)["harnesses"],
+        serde_json::json!(["cursor"])
+    );
+    let _ = fs::remove_dir_all(dir);
 }
 
 /// The hooks that `fallow agent install` writes run the local `fallow`
@@ -953,5 +996,161 @@ fn install_and_status_warn_for_a_codex_gate_in_a_nested_repository() {
         "{}",
         linked_install.stderr
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn opencode_gemini_and_copilot_install_status_and_selective_uninstall() {
+    let dir = agent_temp_dir("multi-harness");
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir(dir.join(".opencode")).unwrap();
+    fs::create_dir(dir.join(".gemini")).unwrap();
+    fs::create_dir_all(dir.join(".github")).unwrap();
+    fs::write(dir.join(".github/copilot-instructions.md"), "# Copilot\n").unwrap();
+
+    let install = run_agent(&dir, &home, &["install"]);
+    assert_eq!(install.code, 0, "{}", install.stderr);
+    let json = crate::common::parse_json(&install);
+    assert_eq!(json["schema_version"], 3);
+    assert_eq!(
+        json["harnesses"],
+        serde_json::json!(["opencode", "gemini", "copilot"])
+    );
+    assert!(dir.join("opencode.json").is_file());
+    assert!(dir.join(".gemini/settings.json").is_file());
+    assert!(dir.join(".mcp.json").is_file());
+    assert!(dir.join("GEMINI.md").is_file());
+    assert!(dir.join(".agents/skills/fallow/SKILL.md").is_file());
+
+    // Copilot `.mcp.json` must not fabricate Claude detection on subsequent status.
+    let status = run_agent(&dir, &home, &["status"]);
+    assert_eq!(status.code, 0, "{}", status.stderr);
+    let status_json = crate::common::parse_json(&status);
+    assert_eq!(status_json["schema_version"], 3);
+    let detected: Vec<&str> = status_json["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["harness"].as_str())
+        .collect();
+    assert_eq!(detected, vec!["opencode", "gemini", "copilot"]);
+
+    // Selective uninstall of opencode removes opencode.json while keeping shared AGENTS.md & skills.
+    let partial = run_agent(&dir, &home, &["uninstall", "--harness", "opencode"]);
+    assert_eq!(partial.code, 0, "{}", partial.stderr);
+    assert!(!dir.join("opencode.json").exists());
+    assert!(dir.join("AGENTS.md").is_file());
+    assert!(dir.join(".agents/skills/fallow/SKILL.md").is_file());
+    assert!(dir.join(".gemini/settings.json").is_file());
+    assert!(dir.join(".mcp.json").is_file());
+
+    // Full uninstall removes remaining managed files cleanly.
+    let full = run_agent(&dir, &home, &["uninstall"]);
+    assert_eq!(full.code, 0, "{}", full.stderr);
+    assert!(!dir.join("GEMINI.md").exists());
+    assert!(!dir.join(".gemini/settings.json").exists());
+    assert!(!dir.join(".mcp.json").exists());
+    assert!(!dir.join(".agents/skills/fallow").exists());
+    assert!(!dir.join("AGENTS.md").exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn explicit_copilot_install_in_empty_repo_does_not_detect_claude() {
+    let dir = agent_temp_dir("copilot-empty");
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+
+    let install = run_agent(&dir, &home, &["install", "--harness", "copilot"]);
+    assert_eq!(install.code, 0, "{}", install.stderr);
+    assert!(dir.join(".mcp.json").is_file());
+
+    let status = run_agent(&dir, &home, &["status"]);
+    assert_eq!(status.code, 0, "{}", status.stderr);
+    let status_json = crate::common::parse_json(&status);
+    assert_eq!(status_json["evidence"], serde_json::json!([]));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn selective_project_uninstall_ignores_home_harness_and_shared_mcp_checks_sibling_skills() {
+    let dir = agent_temp_dir("selective-scope");
+    let home = dir.join("home");
+    // Unrelated home harness must not block project uninstall of Codex.
+    fs::create_dir_all(home.join(".gemini")).unwrap();
+    fs::create_dir_all(dir.join(".codex")).unwrap();
+
+    let install = run_agent(&dir, &home, &["install", "--harness", "codex"]);
+    assert_eq!(install.code, 0, "{}", install.stderr);
+    let uninstall = run_agent(&dir, &home, &["uninstall", "--harness", "codex"]);
+    assert_eq!(uninstall.code, 0, "{}", uninstall.stderr);
+    assert!(!dir.join("AGENTS.md").exists());
+    assert!(!dir.join(".agents/skills/fallow").exists());
+
+    // When Claude has `.claude/` without disk skills, installing Copilot must
+    // not turn FALLOW_MCP_SKILLS=off on the shared `.mcp.json`.
+    fs::create_dir_all(dir.join(".claude")).unwrap();
+    let claude_no_skill = run_agent(
+        &dir,
+        &home,
+        &[
+            "install",
+            "--harness",
+            "claude",
+            "--without",
+            "skill",
+            "--without",
+            "hooks",
+        ],
+    );
+    assert_eq!(claude_no_skill.code, 0, "{}", claude_no_skill.stderr);
+    let copilot_after = run_agent(&dir, &home, &["install", "--harness", "copilot"]);
+    assert_eq!(copilot_after.code, 0, "{}", copilot_after.stderr);
+    let mcp: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join(".mcp.json")).unwrap()).unwrap();
+    assert!(
+        mcp["mcpServers"]["fallow"].get("env").is_none(),
+        "shared .mcp.json must keep MCP skills enabled while Claude lacks disk skills: {mcp}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn opencode_jsonc_with_managed_entry_reports_installed_and_install_is_unchanged() {
+    let dir = agent_temp_dir("opencode-jsonc");
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(
+        dir.join("opencode.jsonc"),
+        "// Project config\n{\n  \"mcp\": {\n    \"servers\": {\n      \"fallow\": {\n        \"type\": \"local\",\n        \"command\": [\"npx\", \"--no\", \"fallow-mcp\"],\n      },\n    },\n  },\n}\n",
+    )
+    .unwrap();
+
+    let status = run_agent(&dir, &home, &["status"]);
+    assert_eq!(status.code, 0, "{}", status.stderr);
+    let status_json = crate::common::parse_json(&status);
+    let oc_row = status_json["surfaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["harness"] == "opencode" && row["step"] == "mcp")
+        .unwrap();
+    assert_eq!(oc_row["state"], "installed", "{oc_row}");
+
+    let install = run_agent(&dir, &home, &["install", "--harness", "opencode"]);
+    assert_eq!(install.code, 0, "{}", install.stderr);
+    let install_json = crate::common::parse_json(&install);
+    let oc_step = install_json["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["harness"] == "opencode" && step["step"] == "mcp")
+        .unwrap();
+    assert_eq!(oc_step["status"], "unchanged", "{oc_step}");
+
     let _ = fs::remove_dir_all(&dir);
 }

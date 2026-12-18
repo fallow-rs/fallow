@@ -1,35 +1,47 @@
+mod action_outputs;
+mod analysis_selection;
 mod config;
 mod config_names;
-mod files;
+mod config_paths;
+pub(super) mod files;
+mod gitlab_includes;
+mod health_gates;
 mod invocation_files;
 pub mod invocations;
+#[cfg(test)]
+mod parity_cases;
+#[cfg(test)]
+mod parity_tests;
+#[cfg(test)]
+mod path_tests;
+pub mod paths;
+mod promoted;
 mod rule_codes;
 mod security;
 mod suppression_tokens;
 mod suppressions;
+pub mod unread;
 mod yaml_commands;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use fallow_config::{ConfigFormat, FallowConfig, OutputFormat, render_config_edits};
-use fallow_engine::baseline::{
-    BaselineConfigKeys, BaselineKind, configured_baseline,
-    upgrade::{CloneKeys, upgrade_baseline},
-};
+use super::v4_support as support;
 use serde_json::{Value, json};
+use support::{ConfigFormat, FallowConfig, OutputFormat, render_config_edits};
 
 use crate::DispatchContext;
 use files::{Edit, Plan};
 
 #[derive(Clone, Copy, clap::Subcommand)]
 pub enum Upgrade {
-    /// Preview the v4 upgrade of the Fallow config and its baseline files.
+    /// Preview the v4 upgrade of project files and baselines.
     ///
-    /// Check the diff before you use --write. The new files work on v3.59 and v4.
+    /// Check the diff before you use --write. Use --regression-baseline
+    /// to select a count baseline outside the default location.
     /// Use --config to select a config in the project.
     V4 {
-        /// Apply the changes to the config and baseline files.
+        /// Apply the changes in the preview.
         #[arg(long, conflicts_with = "dry_run")]
         write: bool,
 
@@ -37,7 +49,7 @@ pub enum Upgrade {
         #[arg(long)]
         dry_run: bool,
 
-        /// Pin implicit rule severities and security candidates to v3 defaults.
+        /// Keep v3 rule severities, security detection scope and audit warning behavior.
         #[arg(long)]
         preserve_v3_defaults: bool,
     },
@@ -67,11 +79,13 @@ pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
     }
 }
 
+fn json_plan(plan: &Plan, write: bool) -> Value {
+    json!({"kind":"migrate-v4","dry_run":!write,"changes":plan.changes(),"notes":plan.notes})
+}
+
 fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<(), String> {
-    let changes = plan.changes();
     if matches!(dispatch.output, OutputFormat::Json) {
-        let output =
-            json!({"kind":"migrate-v4","dry_run":!write,"changes":changes,"notes":plan.notes});
+        let output = json_plan(plan, write);
         println!(
             "{}",
             dispatch
@@ -80,6 +94,7 @@ fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<()
                 .map_err(|e| e.to_string())?
         );
     } else {
+        let changes = plan.changes();
         for note in &plan.notes {
             println!("Note: {note}");
         }
@@ -99,61 +114,170 @@ fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<()
     Ok(())
 }
 
+fn config_format(path: &Path) -> ConfigFormat {
+    if path.extension().is_some_and(|ext| ext == "toml") {
+        ConfigFormat::Toml
+    } else {
+        ConfigFormat::Json
+    }
+}
+
 fn parse(source: &str, format: ConfigFormat) -> Result<Value, String> {
     let source = source.trim_start_matches('\u{feff}');
     match format {
-        ConfigFormat::Json => {
-            fallow_config::jsonc::parse_to_value(source).map_err(|e| e.to_string())
-        }
+        ConfigFormat::Json => support::jsonc::parse_to_value(source).map_err(|e| e.to_string()),
         ConfigFormat::Toml => {
             let value: toml::Value =
-                fallow_config::toml_input::from_str(source).map_err(|e| e.to_string())?;
+                support::toml_input::from_str(source).map_err(|e| e.to_string())?;
             serde_json::to_value(value).map_err(|e| e.to_string())
         }
     }
 }
 
-fn settings(mut copy: Value) -> Result<FallowConfig, String> {
-    // A repeat run can read v4 names without changing v3 config parsing.
-    if let Some(mode) = copy.get_mut("duplicates").and_then(|v| v.get_mut("mode")) {
-        match mode.as_str() {
-            Some("exact" | "structural") => *mode = "strict".into(),
-            Some("loose") => *mode = "semantic".into(),
-            _ => {}
-        }
+fn effective_config(
+    plan: &mut Plan,
+    path: &Path,
+    before: &Value,
+) -> Result<(Value, Option<String>), String> {
+    if before.get("extends").is_none() {
+        return Ok((before.clone(), None));
     }
-    let top_security_codes = fallow_config::extract_security_codes(copy.get("rules"))?;
-    let override_security_codes: Vec<_> = copy
-        .get("overrides")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .map(|item| fallow_config::extract_security_codes(item.get("rules")))
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
-    let mut config: FallowConfig =
-        serde_json::from_value(copy).map_err(|e| format!("Invalid Fallow config: {e}"))?;
-    config.rules.security_codes = top_security_codes;
-    for (entry, codes) in config.overrides.iter_mut().zip(override_security_codes) {
-        entry.rules.security_codes = codes;
+    let mut disabled_in = Vec::new();
+    let (merged, packages) =
+        support::effective_migration_input(&plan.root, path, |local, parent, source| {
+            promoted::check_inherited(local, parent)?;
+            if parent["rules"]["coverage-gaps"] == "off" {
+                disabled_in.push(
+                    source
+                        .strip_prefix(&plan.root)
+                        .unwrap_or(source)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+            Ok(())
+        })?;
+    let coverage_parent = (!disabled_in.is_empty()
+        && merged["rules"]["coverage-gaps"] == "off"
+        && before["rules"]["coverage-gaps"].is_null())
+    .then(|| disabled_in.join(", "));
+    if let Some(parent) = &coverage_parent {
+        plan.notes.push(format!("Inherited rules.coverage-gaps is off in {parent}. In v4 this also disables --coverage-gaps. Remove the setting in the extended config to keep the v3 flag behavior."));
     }
-    config.rules.security_v4 = config.security.candidates.is_some()
-        || !config.rules.security_codes.is_empty()
-        || config
-            .overrides
-            .iter()
-            .any(|entry| !entry.rules.security_codes.is_empty());
-    let invalid_candidates = config.security.invalid_candidates();
-    if !invalid_candidates.is_empty() {
-        return Err(format!(
-            "security.candidates contains unknown security rule names: {}",
-            invalid_candidates.join(", ")
+    for package in packages {
+        let shown = package
+            .strip_prefix(&plan.root)
+            .unwrap_or(&package)
+            .to_string_lossy()
+            .replace('\\', "/");
+        plan.notes.push(format!(
+            "The extended package config {shown} uses v3 names. V4 refuses it until the package publishes a v4 config."
         ));
     }
-    Ok(config)
+    Ok((merged, coverage_parent))
+}
+
+fn plan_without_config(
+    mut plan: Plan,
+    regression: Option<&Path>,
+    preserve: bool,
+) -> Result<Plan, String> {
+    let mut defaults = json!({});
+    security::upgrade_security(&mut defaults, &Value::Null, preserve, &mut plan.notes)?;
+    if preserve {
+        rule_codes::pin_severities(&mut defaults, &Value::Null)?;
+        plan.notes.push(promoted::DEPRECATED_NOTE.into());
+        let content = serde_json::to_string_pretty(&defaults).map_err(|e| e.to_string())?;
+        plan.create(PathBuf::from(".fallowrc.json"), format!("{content}\n"))?;
+    } else {
+        rule_codes::note_lower_defaults(&Value::Null, &mut plan.notes)?;
+    }
+    add_regressions(&mut plan, regression)?;
+    invocation_files::add(
+        &mut plan,
+        &[],
+        &invocation_files::Disabled::default(),
+        health_gates::HealthGateOptions::from_config(preserve, &defaults),
+    )?;
+    suppressions::add_edits(&mut plan, &FallowConfig::default())?;
+    Ok(plan)
+}
+
+fn ancestor_config_dir(root: &Path, path: &Path) -> Option<PathBuf> {
+    let dir = dunce::canonicalize(path.parent()?).ok()?;
+    (dir != root && root.starts_with(&dir)).then_some(dir)
+}
+
+/// The package owns its saved results even when a parent owns the config.
+/// Derive the settings in memory. A shared key can name a baseline that
+/// only some packages have saved.
+fn add_package_baselines(
+    plan: &mut Plan,
+    dir: &Path,
+    effective: &Value,
+    preserve: bool,
+) -> Result<(), String> {
+    let mut upgraded = effective.clone();
+    let ignored = take_ignored_clones(&mut upgraded)?;
+    config::upgrade(&mut upgraded, effective, preserve, &mut Vec::new())?;
+    config_paths::retain_saved(&plan.root, &mut upgraded);
+    if upgraded["baselines"]
+        .as_object()
+        .is_none_or(serde_json::Map::is_empty)
+    {
+        return Ok(());
+    }
+    let root = plan.root.clone();
+    let mut settings = support::load_package_settings(upgraded, dir, &root)?;
+    let mut clones = support::CloneKeys::new(&root);
+    if let Some(keys) = ignored {
+        support::recover_ignored(&mut clones, &mut settings, &keys)?;
+    }
+    support::add_baselines(plan, &settings, &mut clones)?;
+    Ok(())
+}
+
+fn plan_below_config(
+    mut plan: Plan,
+    dir: &Path,
+    path: &Path,
+    regression: Option<&Path>,
+    preserve: bool,
+) -> Result<Plan, String> {
+    // A package run must neither edit its ancestor nor create a local
+    // config that shadows the shared file under --preserve-v3-defaults.
+    let name = path.file_name().ok_or("Missing config file name")?;
+    let path = dir.join(name);
+    let file = Edit::read(dir, &path)?;
+    let effective = config_paths::merged(dir, &path, &file.before)?;
+    let settings = config_paths::root_sensitive(&effective)?;
+    plan.notes
+        .push(config_paths::owner_note(&plan.root, &path, &settings));
+    plan.shared.remember(path, settings);
+    add_regressions(&mut plan, regression)?;
+    add_package_baselines(&mut plan, dir, &effective, preserve)?;
+    let gates = health_gates::HealthGateOptions::from_config(preserve, &effective);
+    invocation_files::add(
+        &mut plan,
+        &[],
+        &invocation_files::Disabled::default(),
+        gates,
+    )?;
+    Ok(plan)
+}
+
+/// The path of a command-line file below the canonical root. An absolute
+/// path can reach the root through a directory link, so the function
+/// resolves its directory. The path guard still checks the file name.
+fn below_root(root: &Path, path: &Path) -> PathBuf {
+    let path = root.join(path);
+    if path.starts_with(root) {
+        return path;
+    }
+    path.parent()
+        .zip(path.file_name())
+        .and_then(|(dir, name)| dunce::canonicalize(dir).ok().map(|dir| dir.join(name)))
+        .unwrap_or(path)
 }
 
 fn plan(
@@ -163,90 +287,81 @@ fn plan(
     preserve: bool,
 ) -> Result<Plan, String> {
     let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
-    let Some(path) = explicit
-        .map(|path| root.join(path))
-        .or_else(|| fallow_engine::project_config::find_config_file(&root))
-    else {
-        return no_config_plan(&root, regression, preserve);
-    };
     let mut plan = Plan::new(&root);
+    let Some(path) = explicit
+        .map(|path| below_root(&root, path))
+        .or_else(|| support::find_config_file(&root))
+    else {
+        return plan_without_config(plan, regression, preserve);
+    };
+    if let Some(dir) = ancestor_config_dir(&root, &path) {
+        return plan_below_config(plan, &dir, &path, regression, preserve);
+    }
     let mut file = Edit::read(&root, &path)?;
-    let format = if path.extension().is_some_and(|ext| ext == "toml") {
-        ConfigFormat::Toml
-    } else {
-        ConfigFormat::Json
-    };
+    let format = config_format(&path);
     let before = parse(&file.before, format)?;
-    fallow_config::check_mixed_security_config(&before)?;
-    let mut effective = if before.get("extends").is_some() {
-        let (merged, packages) =
-            FallowConfig::migration_input(&root, &path, &rule_codes::needs_upgrade)
-                .map_err(|e| e.to_string())?;
-        for package in packages {
-            let shown = package.strip_prefix(&root).unwrap_or(&package);
-            plan.notes.push(format!(
-                "The extended package config {} uses v3 names. V4 refuses it until the package publishes a v4 config.",
-                shown.display()
-            ));
-        }
-        merged
-    } else {
-        before.clone()
-    };
-    // The migration works on the v3 names, so a repeat run can read a
-    // migrated config. The v4 names replace them before the write.
-    config_names::to_v3(&mut effective)?;
-    rule_codes::to_v3(&mut effective)?;
-    // The loader reads each accepted rule name as the key of its rule.
-    fallow_config::canonicalize_rule_keys(&mut effective)?;
-    let mut settings = settings(effective.clone())?;
+    let (effective, coverage_parent) = effective_config(&mut plan, &path, &before)?;
     let mut after = before.clone();
-    config_names::to_v3(&mut after)?;
-    let extras = rule_codes::to_v3(&mut after)?;
-    config::upgrade(&mut after, &effective, &settings, preserve, &mut plan.notes)?;
-    if let Some(baseline) = settings
-        .regression
-        .as_ref()
-        .and_then(|r| r.baseline.as_ref())
+    // Strict v4 deserialization accepts only full keys. Keep the array in
+    // place so the migration pins the mode even when the key list is empty.
+    let ignored = take_ignored_clones(&mut after)?;
+    config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
+    if let Some(value) = before
+        .pointer("/regression/baseline")
+        .filter(|v| !v.is_null())
     {
+        let baseline = config::embedded_baseline(value.clone())?;
         // The embedded format has no timestamp. Use the config modification
         // time so a preview and a write produce the same file.
         let modified = path
             .metadata()
             .and_then(|m| m.modified())
             .map_err(|e| e.to_string())?;
-        let content = crate::regression::external_baseline(baseline, modified)?;
+        let content = crate::regression::external_baseline(&baseline, modified)?;
         plan.create(PathBuf::from(REGRESSION_FILE), content)?;
+    }
+    add_regressions(&mut plan, regression)?;
+    let mut merged = effective;
+    if merged == before {
+        merged = after.clone();
     } else {
-        let path = root.join(REGRESSION_FILE);
-        if path.try_exists().map_err(|e| e.to_string())? {
-            add_regression(&mut plan, &path)?;
+        if ignored.is_some() {
+            take_ignored_clones(&mut merged)?;
         }
+        let original = merged.clone();
+        config::upgrade(&mut merged, &original, preserve, &mut Vec::new())?;
     }
-    if let Some(path) = regression {
-        add_regression(&mut plan, &root.join(path))?;
+    if !preserve {
+        rule_codes::note_lower_defaults(&merged["rules"], &mut plan.notes)?;
     }
-    if let Some(normalization) = after["duplicates"]["normalization"].as_object() {
-        let mut merged = json!(settings.duplicates.normalization);
-        if let Some(flags) = merged.as_object_mut() {
-            flags.extend(normalization.clone());
+    // The resolver has already applied the parent configs.
+    merged
+        .as_object_mut()
+        .ok_or("Expected a config object")?
+        .remove("extends");
+    let private_leak_off = promoted::private_leak_off(&merged);
+    let health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
+    config_paths::retain_saved(&root, &mut merged);
+    let mut settings = support::load_upgraded_settings(merged)?;
+    let mut clones = support::CloneKeys::new(&root);
+    if let Some(keys) = ignored {
+        let full = support::recover_ignored(&mut clones, &mut settings, &keys)?;
+        if full != keys {
+            plan.notes
+                .push("Check the recovered clone keys against the original revision.".into());
         }
-        settings.duplicates.normalization =
-            serde_json::from_value(merged).map_err(|e| e.to_string())?;
+        after["duplication"]["ignoredClones"] = json!(full);
     }
-    let mut clones = CloneKeys::new(&root);
-    let ignored = clones.ignored(&settings)?;
-    if ignored != settings.duplicates.ignored_clones {
-        after["duplicates"]["ignoredClones"] = json!(ignored);
-        settings.duplicates.ignored_clones = ignored;
-        plan.notes.push(
-            "Check the full clone keys against the source revision used for migration.".into(),
-        );
+    let saved_symlinks = support::add_baselines(&mut plan, &settings, &mut clones)?;
+    // A v4 container records the symlink policy. Keep it when the config
+    // leaves the policy implicit and the upgrade would pin the v3 default.
+    if let Some(ignore) = saved_symlinks
+        && before.pointer("/duplicates/ignoreSymlinks").is_none()
+        && before.pointer("/duplication/ignoreSymlinks").is_none()
+        && let Some(setting) = after.pointer_mut("/duplication/ignoreSymlinks")
+    {
+        *setting = ignore.into();
     }
-    add_baselines(&mut plan, &settings, &after, &mut clones)?;
-    invocation_files::add(&mut plan)?;
-    rule_codes::to_v4(&mut after, extras)?;
-    config_names::to_v4(&mut after)?;
     if before != after {
         file.after = render_config_edits(
             &file.before,
@@ -255,7 +370,8 @@ fn plan(
             after.as_object().ok_or("Expected a config object")?,
             &|key| {
                 config_names::v4_name(key)
-                    .or_else(|| rule_codes::v4_name(key))
+                    .or_else(|| support::replacement_rule_code(key))
+                    .or_else(|| support::closest_rule_name(key))
                     .map(str::to_owned)
             },
         )
@@ -265,55 +381,29 @@ fn plan(
         }
         plan.add(file)?;
     }
+    let patterns = settings
+        .workspaces
+        .as_ref()
+        .map_or(&[][..], |ws| ws.patterns.as_slice());
+    let disabled = invocation_files::Disabled {
+        private_leak_off,
+        coverage_parent,
+    };
+    invocation_files::add(&mut plan, patterns, &disabled, health_gates)?;
     suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
 }
 
-/// Build the `.fallowrc.json` object created when no config file exists and
-/// `--preserve-v3-defaults` is passed.
-fn default_preserved_config() -> Result<Value, String> {
-    let mut config = json!({
-        "rules": {},
-        "security": {
-            "candidates": [
-                fallow_types::security_rules::SECURITY_SINKS_GROUP,
-                fallow_types::security_rules::SERVER_LEAKS_GROUP
-            ]
-        }
-    });
-    let effective = config.clone();
-    config::pin_severities(&mut config, &effective)?;
-    rule_codes::to_v4(&mut config, Vec::new())?;
-    Ok(config)
-}
-
-/// A project without a Fallow config can still have regression files, or create
-/// `.fallowrc.json` when `--preserve-v3-defaults` is passed.
-fn no_config_plan(root: &Path, regression: Option<&Path>, preserve: bool) -> Result<Plan, String> {
-    let mut plan = Plan::new(root);
-    if preserve {
-        let config = default_preserved_config()?;
-        let content = format!(
-            "{}\n",
-            serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?
-        );
-        plan.create(PathBuf::from(".fallowrc.json"), content)?;
-    } else {
-        plan.notes
-            .push("No Fallow config found. Only the regression files are upgraded.".into());
-    }
-    let default = root.join(REGRESSION_FILE);
+fn add_regressions(plan: &mut Plan, named: Option<&Path>) -> Result<(), String> {
+    let default = plan.root.join(REGRESSION_FILE);
     if default.try_exists().map_err(|e| e.to_string())? {
-        add_regression(&mut plan, &default)?;
+        add_regression(plan, &default)?;
     }
-    if let Some(path) = regression {
-        add_regression(&mut plan, &root.join(path))?;
+    if let Some(path) = named {
+        let path = below_root(&plan.root, path);
+        add_regression(plan, &path)?;
     }
-    if preserve {
-        invocation_files::add(&mut plan)?;
-        suppressions::add_edits(&mut plan, &FallowConfig::default())?;
-    }
-    Ok(plan)
+    Ok(())
 }
 
 /// The regression file that the migration writes for embedded counts.
@@ -341,35 +431,16 @@ fn add_regression(plan: &mut Plan, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn add_baselines(
-    plan: &mut Plan,
-    config: &FallowConfig,
-    after: &Value,
-    clones: &mut CloneKeys<'_>,
-) -> Result<(), String> {
-    let keys = BaselineConfigKeys {
-        baselines: &config.baselines,
-        audit: Some(&config.audit),
+fn take_ignored_clones(value: &mut Value) -> Result<Option<Vec<String>>, String> {
+    let pointer = if value.get("duplicates").is_some() {
+        "/duplicates/ignoredClones"
+    } else {
+        "/duplication/ignoredClones"
     };
-    let mode = after["duplicates"]["mode"].as_str().unwrap_or("exact");
-    for kind in [
-        BaselineKind::DeadCode,
-        BaselineKind::Health,
-        BaselineKind::Dupes,
-    ] {
-        let Some(path) = configured_baseline(&plan.root, kind, keys) else {
-            continue;
-        };
-        let mut edit = Edit::read(&plan.root, &path)?;
-        if let Some(content) = upgrade_baseline(&edit.before, kind, config, mode, clones)
-            .map_err(|error| format!("{}: {error}", edit.path.display()))?
-        {
-            edit.after = content;
-            if kind != BaselineKind::DeadCode {
-                plan.notes.push(format!("Check the {} settings. The v3 baseline did not record thresholds or command line overrides.", kind.as_str()));
-            }
-            plan.add(edit)?;
-        }
-    }
-    Ok(())
+    let Some(keys) = value.pointer_mut(pointer) else {
+        return Ok(None);
+    };
+    serde_json::from_value(std::mem::replace(keys, json!([])))
+        .map(Some)
+        .map_err(|e| format!("Invalid duplication.ignoredClones: {e}"))
 }

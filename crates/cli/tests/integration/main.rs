@@ -332,3 +332,9 @@ mod workspace_settings_tests;
 mod yaml_alias_budget_tests;
 
 mod plugin_config_shapes_tests;
+
+const EMITS_V4_ENVELOPE: bool = false;
+#[path = "../../src/migrate/v4/parity_cli_tests.rs"]
+mod parity_cli_tests;
+mod v359;
+mod v359_unread;

@@ -187,6 +187,7 @@ pub fn bare_analyses(
     run: &fallow_engine::resolved_run::ResolvedRun,
 ) -> BareAnalyses {
     let plan = crate::cli_production::run_plan(run);
+    crate::cli_startup::warn_type_aware_selection(dispatch, RunCommand::Combined, plan);
     if plan.duplication.off_by(ConfigKey::DuplicatesEnabled) {
         // `--only` and `--skip` decide at startup. Only the config can turn
         // the analysis off here, which gives a notice and not a failure.
