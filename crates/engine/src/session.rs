@@ -1213,7 +1213,7 @@ fn run_engine_owned_dead_code_pipeline(
         config,
         discovery,
         prelude,
-        modules,
+        mut modules,
         metrics,
         collect_usages,
         graph: retention,
@@ -1242,6 +1242,7 @@ fn run_engine_owned_dead_code_pipeline(
         graph,
         graph_cache_rejection,
     } = discover_entry_points_and_graph(config, &prelude, &modules, retention.traces(), &stopped)?;
+    parsing::release_dead_code_module_payloads(config, retain_modules, &mut modules);
     stopped("the dead-code detectors")?;
     let mut detector = core_backend::run_dead_code_detectors(
         &prelude,
@@ -1261,8 +1262,7 @@ fn run_engine_owned_dead_code_pipeline(
         inventory.complete &= modules.len() == discovery.files().len()
             && crate::shared_state::sources_complete(config, discovery);
     }
-    // Stamp ids on the full set, before any filter removes a finding. The
-    // tiebreak suffix depends on the other findings with the same identity.
+    // Stamp ids on the full set, before any filter removes a finding.
     crate::dead_code::stamp_finding_ids(&mut detector.results, &config.root);
     // Security ids too, so every surface reads the id this pipeline set.
     crate::security::stamp_security_finding_ids(&mut detector.results, &config.root);

@@ -26,6 +26,45 @@ pub(super) fn parse_files_with_config(
     parse_files_observed(config, files, need_complexity, cancellation, None)
 }
 
+/// Drop resolution-only and inactive-detector `ModuleInfo` payloads before
+/// dead-code detectors allocate their working sets.
+pub(super) fn release_dead_code_module_payloads(
+    config: &ResolvedConfig,
+    retain_modules: bool,
+    modules: &mut Arc<[ModuleInfo]>,
+) {
+    if retain_modules {
+        return;
+    }
+    let Some(slice) = Arc::get_mut(modules) else {
+        return;
+    };
+    let keep_policy_fields = (!config.rule_packs.is_empty()
+        || !config.banned_dependencies.is_empty())
+        && (config.rules.policy_violation != fallow_config::Severity::Off
+            || config.overrides.iter().any(|override_config| {
+                override_config
+                    .rules
+                    .policy_violation
+                    .is_some_and(|severity| severity != fallow_config::Severity::Off)
+            }));
+    let keep_complexity = config.rules.thin_wrapper != fallow_config::Severity::Off
+        || config.overrides.iter().any(|override_config| {
+            override_config
+                .rules
+                .thin_wrapper
+                .is_some_and(|severity| severity != fallow_config::Severity::Off)
+        });
+    let keep_security_facts = config.reads_security_facts();
+    for module in slice.iter_mut() {
+        module.release_post_resolution_payload(
+            keep_policy_fields,
+            keep_complexity,
+            keep_security_facts,
+        );
+    }
+}
+
 impl AnalysisSession {
     /// Clear the one-shot fresh-discovery flag when a session refreshes.
     pub(super) fn clear_fresh_discovery(&mut self) {

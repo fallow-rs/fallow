@@ -334,6 +334,56 @@ impl ModuleInfo {
         self.update_resolver_facts(|facts| Self::release_vec(&mut facts.auto_import_candidates));
     }
 
+    /// Release resolution-only and inactive-detector payload before dead-code
+    /// detectors run on an unshared module slice.
+    pub fn release_post_resolution_payload(
+        &mut self,
+        keep_policy_fields: bool,
+        keep_complexity: bool,
+        keep_security_facts: bool,
+    ) {
+        if self.referenced_import_bindings.is_empty() && !self.imports.is_empty() {
+            self.prepare_analysis_facts();
+        } else if !self.whole_object_uses.is_empty() {
+            let page_store = self.has_page_data_store_whole_use()
+                || self
+                    .whole_object_uses
+                    .iter()
+                    .any(|name| name == "page.data" || name == "$page.data");
+            let route_loader = self.has_route_loader_data_whole_use()
+                || self
+                    .whole_object_uses
+                    .iter()
+                    .any(|name| name == "$fallow.routeLoaderData");
+            self.module_flags.set_loader_uses(page_store, route_loader);
+        }
+        if !keep_policy_fields {
+            Self::release_vec(&mut self.dynamic_imports);
+            Self::release_vec(&mut self.require_calls);
+            self.proof_facts = None;
+        }
+        if !keep_complexity {
+            Self::release_vec(&mut self.complexity);
+        }
+        if !keep_security_facts {
+            self.security_facts = None;
+        }
+        Self::release_vec(&mut self.flag_uses);
+        self.flag_registry_facts = None;
+        self.update_package_facts(|facts| {
+            facts.package_path_references = Box::default();
+            facts.type_package_references = Box::default();
+            facts.bin_path_references = Box::default();
+        });
+        Self::release_arc_slice(&mut self.whole_object_uses);
+        Self::release_arc_slice(&mut self.import_binding_references);
+        Self::release_vec(&mut self.unused_import_bindings);
+        Self::release_vec(&mut self.type_referenced_import_bindings);
+        Self::release_vec(&mut self.value_referenced_import_bindings);
+        Self::release_vec(&mut self.namespace_object_aliases);
+        self.update_resolver_facts(|facts| Self::release_vec(&mut facts.auto_import_candidates));
+    }
+
     fn release_vec<T>(values: &mut Vec<T>) {
         *values = Vec::new();
     }
