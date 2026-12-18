@@ -11,8 +11,12 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use dashmap::DashMap;
 use fallow_config::ExternalPluginDef;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rayon::prelude::*;
+use rustc_hash::{FxBuildHasher, FxHashSet};
+
+type DirExistsCache = DashMap<PathBuf, bool, FxBuildHasher>;
 
 use super::helpers::{
     ConfigCandidateIndex, expand_brace_pattern, is_external_plugin_active, pattern_needs_filesystem,
@@ -49,71 +53,133 @@ pub(super) fn record_plugin_tooling(
     input: &ToolingEvidenceInput<'_>,
     result: &mut AggregatedPluginResult,
 ) {
+    result.plugin_tooling.extend(collect_plugin_tooling(input));
+}
+
+/// Collect the tooling dependencies of every active plugin in deterministic
+/// plugin-index order.
+///
+/// The root run probes `extra_roots` across many directories, so it evaluates
+/// plugins in parallel and preserves input order via Rayon indexed collection.
+pub(super) fn collect_plugin_tooling(
+    input: &ToolingEvidenceInput<'_>,
+) -> Vec<PluginToolingDependencies> {
     let Some(&package_root) = input.roots.first() else {
-        return;
+        return Vec::new();
     };
     let manifest = read_manifest(package_root);
-    let mut dir_exists: FxHashMap<PathBuf, bool> = FxHashMap::default();
+    let dir_exists = DirExistsCache::with_hasher(FxBuildHasher);
+    let parallel = !input.extra_roots.is_empty();
 
-    for plugin in input.active {
-        let dependencies = plugin.tooling_dependencies();
-        if dependencies.is_empty() {
-            continue;
-        }
-        let mut config_keys = vec![plugin.name()];
-        if let Some(key) = plugin.package_json_config_key() {
-            config_keys.push(key);
-        }
-        let own_config =
-            manifest_config(manifest.as_ref(), package_root, &config_keys).or_else(|| {
-                find_own_file(
-                    plugin
-                        .config_patterns()
-                        .iter()
-                        .chain(plugin.always_used())
-                        .copied(),
-                    input,
-                    &mut dir_exists,
-                )
-            });
-        result.plugin_tooling.push(PluginToolingDependencies {
-            plugin: plugin.name().to_string(),
-            dependencies: dependencies.iter().map(|dep| (*dep).to_string()).collect(),
-            references: reference_packages(
-                dependencies.iter().copied(),
-                plugin.enablers().iter().copied(),
-            ),
-            own_config,
-        });
-    }
+    let mut entries: Vec<PluginToolingDependencies> = if parallel && input.active.len() > 1 {
+        input
+            .active
+            .par_iter()
+            .filter_map(|plugin| {
+                builtin_tooling_entry(*plugin, manifest.as_ref(), package_root, input, &dir_exists)
+            })
+            .collect()
+    } else {
+        input
+            .active
+            .iter()
+            .filter_map(|plugin| {
+                builtin_tooling_entry(*plugin, manifest.as_ref(), package_root, input, &dir_exists)
+            })
+            .collect()
+    };
 
-    for ext in input.external_plugins {
-        if ext.tooling_dependencies.is_empty()
-            || !is_external_plugin_active(ext, input.all_deps, package_root, input.discovered_files)
-        {
-            continue;
-        }
-        let own_config = manifest_config(manifest.as_ref(), package_root, &[ext.name.as_str()])
-            .or_else(|| {
-                find_own_file(
-                    ext.config_patterns
-                        .iter()
-                        .chain(&ext.always_used)
-                        .map(String::as_str),
-                    input,
-                    &mut dir_exists,
-                )
-            });
-        result.plugin_tooling.push(PluginToolingDependencies {
-            plugin: ext.name.clone(),
-            dependencies: ext.tooling_dependencies.clone(),
-            references: reference_packages(
-                ext.tooling_dependencies.iter().map(String::as_str),
-                ext.enablers.iter().map(String::as_str),
-            ),
-            own_config,
-        });
+    let external_entries: Vec<PluginToolingDependencies> = if parallel
+        && input.external_plugins.len() > 1
+    {
+        input
+            .external_plugins
+            .par_iter()
+            .filter_map(|ext| {
+                external_tooling_entry(ext, manifest.as_ref(), package_root, input, &dir_exists)
+            })
+            .collect()
+    } else {
+        input
+            .external_plugins
+            .iter()
+            .filter_map(|ext| {
+                external_tooling_entry(ext, manifest.as_ref(), package_root, input, &dir_exists)
+            })
+            .collect()
+    };
+    entries.extend(external_entries);
+    entries
+}
+
+fn builtin_tooling_entry(
+    plugin: &dyn Plugin,
+    manifest: Option<&serde_json::Value>,
+    package_root: &Path,
+    input: &ToolingEvidenceInput<'_>,
+    dir_exists: &DirExistsCache,
+) -> Option<PluginToolingDependencies> {
+    let dependencies = plugin.tooling_dependencies();
+    if dependencies.is_empty() {
+        return None;
     }
+    let mut config_keys = vec![plugin.name()];
+    if let Some(key) = plugin.package_json_config_key() {
+        config_keys.push(key);
+    }
+    let own_config = manifest_config(manifest, package_root, &config_keys).or_else(|| {
+        find_own_file(
+            plugin
+                .config_patterns()
+                .iter()
+                .chain(plugin.always_used())
+                .copied(),
+            input,
+            dir_exists,
+        )
+    });
+    Some(PluginToolingDependencies {
+        plugin: plugin.name().to_string(),
+        dependencies: dependencies.iter().map(|dep| (*dep).to_string()).collect(),
+        references: reference_packages(
+            dependencies.iter().copied(),
+            plugin.enablers().iter().copied(),
+        ),
+        own_config,
+    })
+}
+
+fn external_tooling_entry(
+    ext: &ExternalPluginDef,
+    manifest: Option<&serde_json::Value>,
+    package_root: &Path,
+    input: &ToolingEvidenceInput<'_>,
+    dir_exists: &DirExistsCache,
+) -> Option<PluginToolingDependencies> {
+    if ext.tooling_dependencies.is_empty()
+        || !is_external_plugin_active(ext, input.all_deps, package_root, input.discovered_files)
+    {
+        return None;
+    }
+    let own_config = manifest_config(manifest, package_root, &[ext.name.as_str()]).or_else(|| {
+        find_own_file(
+            ext.config_patterns
+                .iter()
+                .chain(&ext.always_used)
+                .map(String::as_str),
+            input,
+            dir_exists,
+        )
+    });
+    Some(PluginToolingDependencies {
+        plugin: ext.name.clone(),
+        dependencies: ext.tooling_dependencies.clone(),
+        references: reference_packages(
+            ext.tooling_dependencies.iter().map(String::as_str),
+            ext.enablers.iter().map(String::as_str),
+        ),
+        own_config,
+    })
 }
 
 /// The tooling dependencies plus the exact enablers. A prefix enabler such as
@@ -174,7 +240,7 @@ pub fn find_config_file<'a>(
 fn find_own_file<'a>(
     patterns: impl Iterator<Item = &'a str>,
     input: &ToolingEvidenceInput<'_>,
-    dir_exists: &mut FxHashMap<PathBuf, bool>,
+    dir_exists: &DirExistsCache,
 ) -> Option<PathBuf> {
     let patterns: Vec<&str> = patterns.collect();
     find_file_in_roots(
@@ -196,7 +262,7 @@ fn find_own_file<'a>(
 fn find_file_in_extra_roots(
     patterns: &[&str],
     input: &ToolingEvidenceInput<'_>,
-    dir_exists: &mut FxHashMap<PathBuf, bool>,
+    dir_exists: &DirExistsCache,
 ) -> Option<PathBuf> {
     let probes: Vec<ExtraRootProbe> = patterns
         .iter()
@@ -207,18 +273,27 @@ fn find_file_in_extra_roots(
     if probes.is_empty() {
         return None;
     }
-    input
-        .extra_roots
-        .iter()
-        .filter(|root| !input.roots.contains(root))
-        .find_map(|root| {
-            let root_names = input
-                .candidate_index
-                .and_then(|index| index.names_in_dir(root));
-            probes
-                .iter()
-                .find_map(|probe| probe.find(root, root_names, input.candidate_index, dir_exists))
-        })
+    let probe_root = |root: &&Path| {
+        let root_names = input
+            .candidate_index
+            .and_then(|index| index.names_in_dir(root));
+        probes
+            .iter()
+            .find_map(|probe| probe.find(root, root_names, input.candidate_index, dir_exists))
+    };
+    if input.extra_roots.len() >= 16 {
+        input
+            .extra_roots
+            .par_iter()
+            .filter(|root| !input.roots.contains(root))
+            .find_map_first(probe_root)
+    } else {
+        input
+            .extra_roots
+            .iter()
+            .filter(|root| !input.roots.contains(root))
+            .find_map(probe_root)
+    }
 }
 
 /// The leading literal directory components of `pattern` before either the
@@ -291,7 +366,7 @@ impl ExtraRootProbe {
         root: &Path,
         root_names: Option<&FxHashSet<OsString>>,
         index: Option<&ConfigCandidateIndex>,
-        dir_exists: &mut FxHashMap<PathBuf, bool>,
+        dir_exists: &DirExistsCache,
     ) -> Option<PathBuf> {
         match (self, index) {
             (Self::IndexedName { dir: None, name }, _) => {
@@ -325,9 +400,13 @@ impl ExtraRootProbe {
             (Self::Filesystem { pattern, dir }, _) => {
                 if let Some(dir) = dir {
                     let target_dir = root.join(dir);
-                    let exists = *dir_exists
-                        .entry(target_dir)
-                        .or_insert_with_key(|path| path.is_dir());
+                    let exists = if let Some(cached) = dir_exists.get(&target_dir) {
+                        *cached
+                    } else {
+                        let is_dir = target_dir.is_dir();
+                        dir_exists.insert(target_dir, is_dir);
+                        is_dir
+                    };
                     if !exists {
                         return None;
                     }

@@ -26,17 +26,11 @@ fn search_roots(
 ) -> Vec<PathBuf> {
     let mut roots: rustc_hash::FxHashSet<PathBuf> = rustc_hash::FxHashSet::default();
     roots.insert(root.to_path_buf());
-    roots.extend(
-        workspaces
-            .iter()
-            .filter(|ws| ws.root.starts_with(root))
-            .map(|ws| ws.root.clone()),
-    );
 
     for file_path in file_paths {
         let mut current = file_path.parent();
         while let Some(dir) = current {
-            if !dir.starts_with(root) {
+            if !dir.starts_with(root) || roots.contains(dir) {
                 break;
             }
             roots.insert(dir.to_path_buf());
@@ -46,6 +40,13 @@ fn search_roots(
             current = dir.parent();
         }
     }
+
+    roots.extend(
+        workspaces
+            .iter()
+            .filter(|ws| ws.root.starts_with(root))
+            .map(|ws| ws.root.clone()),
+    );
 
     let mut roots_vec: Vec<_> = roots.into_iter().collect();
     roots_vec.sort();
