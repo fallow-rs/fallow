@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use rmcp::handler::server::tool::{InputResponses, RequestState, ToolCallContext, ToolRouter};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -82,6 +84,8 @@ pub struct FallowMcp {
     code_mode_worker: Option<crate::tools::CodeModeWorker>,
     /// Where a tool call may name its `root`.
     roots: crate::root_scope::RootGuard,
+    /// The tools that the server configuration enables.
+    scope: crate::scope::ServerScope,
 }
 
 fn operation(request: &CallToolRequestParams) -> &'static str {
@@ -96,15 +100,23 @@ fn operation(request: &CallToolRequestParams) -> &'static str {
 }
 
 impl FallowMcp {
+    /// A server with every tool enabled.
+    #[cfg(test)]
     pub fn new() -> Self {
+        Self::with_scope(crate::scope::ServerScope::all())
+    }
+
+    /// A server that advertises and runs only the tools of `scope`.
+    pub fn with_scope(scope: crate::scope::ServerScope) -> Self {
         Self {
             binary: String::new(),
             cargo_fallow: resolve_cargo_fallow(),
-            tool_router: Self::public_router(),
+            tool_router: Self::public_router_for_scope(&scope),
             confirm_timeout: crate::tools::CONFIRM_TIMEOUT,
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: crate::tools::CodeModeWorker::current(),
             roots: crate::root_scope::RootGuard::from_env(),
+            scope,
         }
     }
 
@@ -193,8 +205,16 @@ impl FallowMcp {
 }
 
 impl FallowMcp {
+    #[cfg(test)]
     fn public_router() -> ToolRouter<Self> {
+        Self::public_router_for_scope(&crate::scope::ServerScope::all())
+    }
+
+    /// The routes of the tools that `scope` enables. A disabled tool has no
+    /// route, so `tools/list` does not show it.
+    fn public_router_for_scope(scope: &crate::scope::ServerScope) -> ToolRouter<Self> {
         let mut router = Self::tool_router();
+        router.map.retain(|name, _| scope.allows(name));
         for group in GROUPS.iter() {
             if let Some(route) = router.map.get_mut(group.name) {
                 route.attr.input_schema = std::sync::Arc::new(group.schema());
@@ -703,8 +723,18 @@ impl FallowMcp {
         // token goes to the snippet as an argument.
         let request = request_cancellation();
         let worker = self.code_mode_worker.clone();
+        let tools = self.scope.clone();
         tokio::task::spawn_blocking(move || {
-            execute_code_mode_isolated(worker.as_ref(), binary, params, request.as_ref(), &scope)
+            execute_code_mode_isolated(
+                worker.as_ref(),
+                binary,
+                params,
+                request.as_ref(),
+                crate::tools::HostAccess {
+                    roots: &scope,
+                    tools: &tools,
+                },
+            )
         })
         .await
         .map_err(|err| McpError::internal_error(format!("code mode task failed: {err}"), None))
@@ -724,32 +754,75 @@ impl FallowMcp {
     }
 }
 
-const INSTRUCTIONS: &str = "Find unused code, duplicate code, import cycles, boundary violations, complexity hotspots, health scores or feature flags -> analyze
-Review a diff and check gates against a Git base -> audit
-Trace file or export consumers before deletion with kind file or export -> inspect
-Trace type-aware symbols, import paths, dependencies, clones or errors -> trace
-Check architecture rules before you edit files -> guard
-Preview safe fixes for unused code without changing files -> fix_preview
-Apply approved fixes to source files -> fix_apply
-Look up a rule or read a tool guide -> explain
-Find security findings for review -> security
-Plan mutation tests, inspect one mutant or list test tasks -> mutation
-Find semantically similar code or inspect one candidate -> similar_code
-Check runtime coverage, hot paths, blast radius, importance and cleanup candidates -> coverage
-List project entry points, plugins, architecture boundaries or suppressions -> project
-Combine read-only analyses with sandboxed JavaScript -> code_execute
-Prepare feedback or submit a GitHub issue -> feedback
-For the task matrix, read fallow://task-matrix.
-";
-/// Added to [`INSTRUCTIONS`] when the build serves skills, so a host that
+/// The task that each tool solves, as `(tool, task)`. The server instructions
+/// hold one `<task> -> <tool>` line for each enabled tool, in this order.
+const TOOL_INSTRUCTIONS: &[(&str, &str)] = &[
+    (
+        "analyze",
+        "Find unused code, duplicate code, import cycles, boundary violations, complexity hotspots, health scores or feature flags",
+    ),
+    ("audit", "Review a diff and check gates against a Git base"),
+    (
+        "inspect",
+        "Trace file or export consumers before deletion with kind file or export",
+    ),
+    (
+        "trace",
+        "Trace type-aware symbols, import paths, dependencies, clones or errors",
+    ),
+    ("guard", "Check architecture rules before you edit files"),
+    (
+        "fix_preview",
+        "Preview safe fixes for unused code without changing files",
+    ),
+    ("fix_apply", "Apply approved fixes to source files"),
+    ("explain", "Look up a rule or read a tool guide"),
+    ("security", "Find security findings for review"),
+    (
+        "mutation",
+        "Plan mutation tests, inspect one mutant or list test tasks",
+    ),
+    (
+        "similar_code",
+        "Find semantically similar code or inspect one candidate",
+    ),
+    (
+        "coverage",
+        "Check runtime coverage, hot paths, blast radius, importance and cleanup candidates",
+    ),
+    (
+        "project",
+        "List project entry points, plugins, architecture boundaries or suppressions",
+    ),
+    (
+        "code_execute",
+        "Combine read-only analyses with sandboxed JavaScript",
+    ),
+    ("feedback", "Prepare feedback or submit a GitHub issue"),
+];
+
+/// The last line of the tool part of the server instructions.
+const TASK_MATRIX_INSTRUCTION: &str = "For the task matrix, read fallow://task-matrix.\n";
+
+/// Added to the instructions when the build serves skills, so a host that
 /// loads skills by URI finds them.
 const SKILLS_INSTRUCTION: &str = " For a workflow playbook, load the skills skill://fallow/SKILL.md (analysis, cleanup, review) and skill://fallow-setup/SKILL.md (tooling setup).";
 
-fn server_instructions() -> String {
-    if crate::skills::available() {
-        format!("{INSTRUCTIONS}{SKILLS_INSTRUCTION}")
-    } else {
-        INSTRUCTIONS.to_string()
+impl FallowMcp {
+    /// The instructions for the tools that this server advertises. They name
+    /// no disabled tool.
+    fn server_instructions(&self) -> String {
+        let mut instructions = String::new();
+        for (tool, task) in TOOL_INSTRUCTIONS {
+            if self.tool_router.map.contains_key(*tool) {
+                let _ = writeln!(instructions, "{task} -> {tool}");
+            }
+        }
+        instructions.push_str(TASK_MATRIX_INSTRUCTION);
+        if crate::skills::available() {
+            instructions.push_str(SKILLS_INSTRUCTION);
+        }
+        instructions
     }
 }
 
@@ -770,7 +843,7 @@ impl ServerHandler for FallowMcp {
                 Implementation::new("fallow-mcp", env!("CARGO_PKG_VERSION"))
                     .with_description("Codebase analysis for TypeScript/JavaScript projects"),
             )
-            .with_instructions(server_instructions())
+            .with_instructions(self.server_instructions())
     }
 
     /// Dispatch one tool call inside the cancellation scope of its request,
@@ -815,6 +888,12 @@ impl ServerHandler for FallowMcp {
                 None,
             ));
         };
+        if !self.scope.allows(&request.name) {
+            return Err(McpError::invalid_params(
+                crate::scope::disabled_message(&request.name),
+                None,
+            ));
+        }
         let empty = Arguments::new();
         let args = request.arguments.as_ref().unwrap_or(&empty);
         if let Err(error) = group.validate_detailed(args) {

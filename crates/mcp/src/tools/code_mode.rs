@@ -87,7 +87,10 @@ pub use code_mode_tools::run_combined_tool;
 #[path = "code_mode_worker.rs"]
 mod code_mode_worker;
 
-use code_mode_envelope::{SnippetLimits, error_envelope, omitted_field, refuse_before_run};
+use code_mode_envelope::{
+    SnippetLimits, classify_host_error, error_envelope, omitted_field, refuse_before_run,
+    rejected_before_dispatch,
+};
 use code_mode_rust::reject_rust_root;
 #[cfg(test)]
 use code_mode_subprocess::normalize_output;
@@ -98,7 +101,8 @@ use code_mode_tools::{
     CODE_MODE_ALIASES, CodeModeBacking, CodeModeTool, cloud_args, merge_default_root, run_api_tool,
 };
 pub use code_mode_worker::{
-    CODE_MODE_WORKER_FLAG, CodeModeWorker, execute_code_mode_isolated, run_code_mode_worker,
+    CODE_MODE_WORKER_FLAG, CodeModeWorker, HostAccess, execute_code_mode_isolated,
+    run_code_mode_worker,
 };
 
 /// [`execute_code_mode_in`] in the folder of the process.
@@ -1339,44 +1343,6 @@ impl CodeModeCall {
 )]
 fn is_false(value: &bool) -> bool {
     !*value
-}
-
-/// Whether a failed host call was refused before any analysis ran. Such a
-/// call spends no time and produces no output, so a snippet that mistypes a
-/// tool name or passes malformed params keeps its full analysis budget.
-fn rejected_before_dispatch(error_kind: &str) -> bool {
-    matches!(error_kind, "unsupported_tool" | "invalid_params")
-}
-
-fn classify_host_error(message: &str) -> &'static str {
-    if message.contains("does not expose fix tools")
-        || message.contains("unsupported code mode fallow tool")
-        || message.contains("was removed in v4.")
-        || message.contains("standalone MCP similar_code")
-        || message.contains("mutation testing is not exposed through Code Mode")
-        || message.contains("Code Mode has no Rust route")
-    {
-        return "unsupported_tool";
-    }
-    if message.contains("timed out") {
-        return "timeout";
-    }
-    if message.contains("host output exceeded") || message.contains("output byte counter") {
-        return "output_limit";
-    }
-    if message.contains("invalid params JSON")
-        || message.contains("params must be an object")
-        || message.contains("invalid tool params")
-    {
-        return "invalid_params";
-    }
-    if serde_json::from_str::<serde_json::Value>(message).is_ok_and(|error| {
-        error.get("error").and_then(serde_json::Value::as_bool) == Some(true)
-            && error.get("code").is_some_and(serde_json::Value::is_string)
-    }) {
-        return "programmatic";
-    }
-    "subprocess"
 }
 
 #[cfg(test)]

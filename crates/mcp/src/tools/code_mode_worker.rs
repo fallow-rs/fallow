@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHashMap;
 
 use crate::root_scope::RootScope;
+use crate::scope::ServerScope;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -208,22 +209,33 @@ impl From<WireOutcome> for BatchOutcome {
     }
 }
 
+/// What the host calls of a snippet may reach. The snippet chooses the tool
+/// and the root of each host call, so the checks of the `code_execute` call do
+/// not cover them.
+#[derive(Clone, Copy)]
+pub struct HostAccess<'a> {
+    /// Where a host call may name its `root`.
+    pub roots: &'a RootScope,
+    /// The tools that a host call may name.
+    pub tools: &'a ServerScope,
+}
+
 /// Run one Code Mode snippet in a snippet process and answer by the deadline.
 ///
 /// The server kills the snippet process tree when `timeout_ms` plus a short
 /// grace time passes, or when the client cancels `request`, also while the
 /// snippet is inside a native builtin call. Host calls run in this process,
 /// under the deadline of the snippet and the cancel of `request`. Without a
-/// `worker`, the snippet does not run. A host call that names a `root`
-/// outside `scope` fails, and the snippet gets the error.
+/// `worker`, the snippet does not run. A host call that `access` does not
+/// allow fails, and the snippet gets the error.
 pub fn execute_code_mode_isolated(
     worker: Option<&CodeModeWorker>,
     binary: String,
     params: CodeExecuteParams,
     request: Option<&CancellationToken>,
-    scope: &RootScope,
+    access: HostAccess<'_>,
 ) -> Result<String, String> {
-    execute_isolated_in(worker, binary, params, request, Path::new("."), scope)
+    execute_isolated_in(worker, binary, params, request, Path::new("."), access)
 }
 
 fn execute_isolated_in(
@@ -232,7 +244,7 @@ fn execute_isolated_in(
     params: CodeExecuteParams,
     request: Option<&CancellationToken>,
     cwd: &Path,
-    scope: &RootScope,
+    access: HostAccess<'_>,
 ) -> Result<String, String> {
     let started = Instant::now();
     let limits = SnippetLimits::new(&params);
@@ -261,7 +273,7 @@ fn execute_isolated_in(
         request,
         max_output_bytes: limits.max_output_bytes,
         dispatched: 0,
-        scope,
+        access,
         cwd,
     };
     match run_snippet(&mut process, &start, &mut host, deadlines) {
@@ -406,9 +418,7 @@ struct ServerHost<'a> {
     request: Option<&'a CancellationToken>,
     max_output_bytes: usize,
     dispatched: usize,
-    /// Where a host call may name its `root`. The snippet chooses the root
-    /// of each host call, so the check of the tool call does not cover it.
-    scope: &'a RootScope,
+    access: HostAccess<'a>,
     cwd: &'a Path,
 }
 
@@ -419,8 +429,7 @@ impl ServerHost<'_> {
         params: serde_json::Value,
         max_output_bytes: usize,
     ) -> Result<String, String> {
-        let tool = CodeModeTool::resolve(tool, &params)?;
-        self.check_root(tool, &params)?;
+        let tool = self.admit(tool, &params)?;
         self.spend(1)?;
         dispatch_host_call(
             &self.binary,
@@ -442,9 +451,7 @@ impl ServerHost<'_> {
         let mut outcomes: Vec<Option<WireOutcome>> = Vec::with_capacity(calls.len());
         let mut pending = Vec::with_capacity(calls.len());
         for (index, call) in calls.into_iter().enumerate() {
-            match CodeModeTool::resolve(&call.tool, &call.params)
-                .and_then(|tool| self.check_root(tool, &call.params).map(|()| tool))
-            {
+            match self.admit(&call.tool, &call.params) {
                 Ok(tool) => {
                     pending.push(PendingHostCall {
                         key: index.to_string(),
@@ -476,6 +483,16 @@ impl ServerHost<'_> {
             .collect()
     }
 
+    /// Resolve one host call and check that its tool and its root are allowed.
+    fn admit(&self, name: &str, params: &serde_json::Value) -> Result<CodeModeTool, String> {
+        let tool = CodeModeTool::resolve(name, params)?;
+        if !self.access.tools.allows(tool.name()) {
+            return Err(crate::scope::disabled_message(tool.name()));
+        }
+        self.check_root(tool, params)?;
+        Ok(tool)
+    }
+
     /// Check the root of one host call. A call without a root runs in the
     /// server directory, so that directory is checked. `explain` reads no
     /// project.
@@ -487,7 +504,8 @@ impl ServerHost<'_> {
             .get("root")
             .and_then(serde_json::Value::as_str)
             .unwrap_or(".");
-        self.scope
+        self.access
+            .roots
             .check_root(root, self.cwd)
             .map_err(|refusal| refusal.host_call_error())
     }
@@ -759,6 +777,8 @@ fn exit_with_parent() {}
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use super::*;
 
     fn params(code: &str, timeout_ms: u64) -> CodeExecuteParams {
@@ -787,7 +807,7 @@ mod tests {
             params(code, timeout_ms),
             None,
             cwd,
-            &RootScope::Any,
+            full_access(),
         )
     }
 
@@ -812,6 +832,14 @@ mod tests {
         path
     }
 
+    fn full_access() -> HostAccess<'static> {
+        static ALL_TOOLS: LazyLock<ServerScope> = LazyLock::new(ServerScope::all);
+        HostAccess {
+            roots: &RootScope::Any,
+            tools: &ALL_TOOLS,
+        }
+    }
+
     fn host_with_spent_budget() -> ServerHost<'static> {
         ServerHost {
             binary: "/definitely/not/fallow".to_string(),
@@ -819,7 +847,7 @@ mod tests {
             request: None,
             max_output_bytes: 1_000_000,
             dispatched: MAX_HOST_CALLS,
-            scope: &RootScope::Any,
+            access: full_access(),
             cwd: Path::new("."),
         }
     }
@@ -854,7 +882,7 @@ mod tests {
         let scope = RootScope::for_listed(Some(std::slice::from_ref(&allowed)), dir.path());
         let mut host = host_with_spent_budget();
         host.dispatched = 0;
-        host.scope = &scope;
+        host.access.roots = &scope;
         let params = serde_json::json!({ "root": other.to_string_lossy() });
         let error = host
             .call("project", params.clone(), 1_000)
@@ -870,6 +898,29 @@ mod tests {
         );
         let error = outcomes[0].result.as_ref().expect_err("refused in a batch");
         assert!(error.contains("outside the directories"), "{error}");
+    }
+
+    #[test]
+    fn the_server_refuses_a_host_call_to_a_disabled_tool() {
+        let tools = ServerScope::from_args_and_env([], None, Some("composition,project"))
+            .expect("valid toolsets");
+        let mut host = host_with_spent_budget();
+        host.dispatched = 0;
+        host.access.tools = &tools;
+        let error = host
+            .call("analyze", serde_json::json!({}), 1_000)
+            .expect_err("a disabled tool must not run");
+        assert_eq!(error, crate::scope::disabled_message("analyze"));
+        assert_eq!(host.dispatched, 0, "a refused tool must spend no slot");
+        let outcomes = host.batch(
+            vec![WireCall {
+                tool: "audit".to_string(),
+                params: serde_json::json!({}),
+            }],
+            1_000,
+        );
+        let error = outcomes[0].result.as_ref().expect_err("refused in a batch");
+        assert_eq!(*error, crate::scope::disabled_message("audit"));
     }
 
     #[test]
@@ -892,7 +943,7 @@ mod tests {
             params("return 1;", 1_000),
             None,
             cwd.path(),
-            &RootScope::Any,
+            full_access(),
         )
         .expect_err("no snippet process means no run");
         assert!(error_of(&output).contains("could not start the snippet process"));
@@ -1171,7 +1222,7 @@ mod tests {
             params("return 1;", 30_000),
             Some(&request),
             cwd.path(),
-            &RootScope::Any,
+            full_access(),
         )
         .expect_err("the cancel must stop the snippet");
         canceller.join().expect("canceller");
@@ -1232,7 +1283,7 @@ mod tests {
                 params("return 1;", 30_000),
                 Some(&request),
                 dir.path(),
-                &RootScope::Any,
+                full_access(),
             )
             .expect_err("the cancel must stop the snippet");
             let pid = canceller

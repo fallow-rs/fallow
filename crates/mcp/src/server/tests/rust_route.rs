@@ -59,6 +59,7 @@ impl Fixture {
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: None,
             roots: crate::root_scope::RootGuard::with_allow_any(true),
+            scope: crate::scope::ServerScope::all(),
         };
         Self { dir, server }
     }
