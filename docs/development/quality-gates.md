@@ -289,9 +289,11 @@ Focused integration checks:
   CLI, MCP, and `fallow_engine::programmatic` all report. Build `fallow-mcp` first; see the
   [drift contract](drift-contract.md).
 - `cargo test -p fallow-cli --lib architecture_boundaries` for Rust changes
-  that add a `fallow_core::` call to an engine adapter, an `env!` macro, or a
-  new cross-crate import. These source rules are tests of the CLI crate, so a
-  test run of the changed crate does not run them.
+  that add a `fallow_core::` call to `crates/engine/src/core_backend.rs`, a git
+  call to the CLI, or a workspace crate. These checks are tests of the CLI
+  crate, so a test run of the changed crate does not run them.
+- `cargo fallow boundaries --fail-on-issues` for Rust changes that add a
+  cross-crate import or move code between modules.
 - `sh scripts/linux-keychain-test.sh --docker` for changes to the credential
   store of `fallow cloud login`. In a Linux container, it runs the `0600`
   credentials file test without D-Bus and the Secret Service test with
