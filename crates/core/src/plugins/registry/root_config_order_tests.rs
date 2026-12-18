@@ -68,3 +68,62 @@ fn root_run_merges_configs_in_plugin_and_file_order() {
         "configs merge in plugin order, then file order"
     );
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+fn root_run_preserves_caller_tracing_dispatcher_on_pool_workers() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingWarnSubscriber(Arc<AtomicUsize>);
+
+    impl tracing::Subscriber for CountingWarnSubscriber {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if *event.metadata().level() == tracing::Level::WARN {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().to_path_buf();
+    write(
+        &root,
+        "package.json",
+        r#"{ "dependencies": { "repro-6933-lib": "1.0.0" } }"#,
+    );
+    let pkg = PackageJson::load(&root.join("package.json")).expect("package.json");
+    let external: fallow_config::ExternalPluginDef =
+        serde_json::from_str(r#"{ "name": "repro-6933", "enablers": ["repro-6933-libb"] }"#)
+            .expect("external plugin");
+    let registry = PluginRegistry::new(vec![external]);
+    let warn_count = Arc::new(AtomicUsize::new(0));
+    let subscriber = CountingWarnSubscriber(Arc::clone(&warn_count));
+
+    // Run on a plain OS thread so `rayon::join` dispatches onto pool workers
+    // that do not inherit this thread's local tracing dispatcher.
+    std::thread::spawn(move || {
+        tracing::subscriber::with_default(subscriber, || {
+            registry
+                .try_run(&pkg, &root, &[])
+                .expect("try_run succeeds");
+        });
+    })
+    .join()
+    .expect("caller thread finishes");
+
+    assert!(
+        warn_count.load(Ordering::SeqCst) >= 1,
+        "caller thread-local tracing subscriber must receive enabler typo warning from root plugin prelude"
+    );
+}

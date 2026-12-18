@@ -1,5 +1,6 @@
 //! Plugin registry: discovers active plugins, collects patterns, parses configs.
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -945,9 +946,7 @@ impl PluginRegistry {
         candidate_index: Option<&ConfigCandidateIndex>,
     ) -> Result<AggregatedPluginResult, Vec<PluginRegexValidationError>> {
         let _span = tracing::info_span!("run_plugins").entered();
-        let mut result = AggregatedPluginResult::default();
-        let mut regex_errors = Vec::new();
-
+        let trace = crate::trace_context::TraceContext::current();
         let PluginRunContext { all_deps, active } = self.prepare_plugin_run_context(
             pkg,
             root,
@@ -956,55 +955,77 @@ impl PluginRegistry {
             candidate_index,
         );
 
-        self.run_plugin_preflight(&active, &all_deps, root, discovered_files);
-
-        for plugin in &active {
-            process_static_patterns(*plugin, root, &mut result);
-        }
-        process_package_json_metadata(&active, pkg, root, &mut result, &mut regex_errors);
-
-        process_external_plugins(
-            &self.external_plugins,
-            &all_deps,
-            root,
-            discovered_files,
-            self.ignored_workspaces_scope(),
-            &mut result,
-        );
-        tooling_evidence::record_plugin_tooling(
-            &tooling_evidence::ToolingEvidenceInput {
-                active: &active,
-                external_plugins: &self.external_plugins,
-                all_deps: &all_deps,
-                roots: &[root],
-                // Production mode turns the unused devDependency check off, so a
-                // workspace config file credits nothing there and the probe of
-                // every search root is pure cost.
-                extra_roots: if production_mode {
-                    &[]
-                } else {
-                    config_search_roots
-                },
-                candidate_index,
-                discovered_files,
-            },
-            &mut result,
-        );
-
         let config_matchers = compile_config_matchers(&active);
         let relative_files =
             compute_relative_files(&config_matchers, &active, discovered_files, root);
 
-        resolve_plugin_config_files(&mut PluginConfigResolutionInput {
-            config_matchers: &config_matchers,
-            relative_files: &relative_files,
-            config_search_roots,
-            production_mode,
-            candidate_index,
-            root,
-            result: &mut result,
-            regex_errors: &mut regex_errors,
-        });
+        let ((mut result, mut regex_errors, tooling), prepared_configs) = rayon::join(
+            || {
+                let ((res, errs), tooling) = rayon::join(
+                    || {
+                        trace.run(|| {
+                            self.run_root_base_plugins(
+                                &active,
+                                &all_deps,
+                                pkg,
+                                root,
+                                discovered_files,
+                            )
+                        })
+                    },
+                    || {
+                        trace.run(|| {
+                            tooling_evidence::collect_plugin_tooling(
+                                &tooling_evidence::ToolingEvidenceInput {
+                                    active: &active,
+                                    external_plugins: &self.external_plugins,
+                                    all_deps: &all_deps,
+                                    roots: &[root],
+                                    // Production mode turns the unused devDependency check off, so a
+                                    // workspace config file credits nothing there and the probe of
+                                    // every search root is pure cost.
+                                    extra_roots: if production_mode {
+                                        &[]
+                                    } else {
+                                        config_search_roots
+                                    },
+                                    candidate_index,
+                                    discovered_files,
+                                },
+                            )
+                        })
+                    },
+                );
+                (res, errs, tooling)
+            },
+            || {
+                trace.run(|| {
+                    prepare_root_config_files(
+                        &config_matchers,
+                        &relative_files,
+                        config_search_roots,
+                        production_mode,
+                        candidate_index,
+                        root,
+                    )
+                })
+            },
+        );
+        result.plugin_tooling.extend(tooling);
+
+        if let Some((matched, fallback, resolved)) = prepared_configs {
+            merge_resolved_configs(
+                ResolvedConfigBatch {
+                    matched,
+                    fallback: &fallback,
+                    results: resolved,
+                },
+                candidate_index,
+                root,
+                &mut result,
+                &mut regex_errors,
+            );
+        }
 
         process_package_json_inline_configs(
             &InlineConfigInput {
@@ -1316,7 +1337,7 @@ impl PluginRegistry {
         let all_deps = pkg.all_dependency_names();
         let script_packages =
             script_activation_packages(pkg, root, &[root], &all_deps, production_mode);
-        let active = self.collect_active_plugins(&PluginActivationInput {
+        let active = self.collect_active_plugins_parallel(&PluginActivationInput {
             pkg,
             root,
             discovered_files,
@@ -1326,6 +1347,32 @@ impl PluginRegistry {
         });
 
         PluginRunContext { all_deps, active }
+    }
+
+    fn run_root_base_plugins(
+        &self,
+        active: &[&dyn Plugin],
+        all_deps: &[String],
+        pkg: &PackageJson,
+        root: &Path,
+        discovered_files: &[PathBuf],
+    ) -> (AggregatedPluginResult, Vec<PluginRegexValidationError>) {
+        let mut res = AggregatedPluginResult::default();
+        let mut errs = Vec::new();
+        self.run_plugin_preflight(active, all_deps, root, discovered_files);
+        for plugin in active {
+            process_static_patterns(*plugin, root, &mut res);
+        }
+        process_package_json_metadata(active, pkg, root, &mut res, &mut errs);
+        process_external_plugins(
+            &self.external_plugins,
+            all_deps,
+            root,
+            discovered_files,
+            self.ignored_workspaces_scope(),
+            &mut res,
+        );
+        (res, errs)
     }
 
     fn run_plugin_preflight(
@@ -1338,6 +1385,30 @@ impl PluginRegistry {
         log_active_plugins(active);
         check_meta_framework_prerequisites(active, root);
         self.emit_silent_fail_diagnostics(active, all_deps, root, discovered_files);
+    }
+
+    /// Collect every built-in plugin enabled for the root project in parallel,
+    /// preserving registry order.
+    fn collect_active_plugins_parallel<'a>(
+        &'a self,
+        activation: &PluginActivationInput<'_>,
+    ) -> Vec<&'a dyn Plugin> {
+        let trace = crate::trace_context::TraceContext::current();
+        self.plugins
+            .par_iter()
+            .filter(|p| {
+                trace.run(|| {
+                    p.is_enabled_with_files(
+                        activation.all_deps,
+                        activation.root,
+                        activation.discovered_files,
+                        activation.candidate_index,
+                    ) || p.is_enabled_with_scripts(activation.script_packages, activation.root)
+                        || p.is_enabled_with_package_json(activation.pkg, activation.root)
+                })
+            })
+            .map(AsRef::as_ref)
+            .collect()
     }
 
     /// Collect every built-in plugin enabled for this project via files,
@@ -1395,17 +1466,6 @@ fn plugin_warn_dedupe() -> &'static std::sync::Mutex<FxHashSet<String>> {
     static WARNED: std::sync::OnceLock<std::sync::Mutex<FxHashSet<String>>> =
         std::sync::OnceLock::new();
     WARNED.get_or_init(|| std::sync::Mutex::new(FxHashSet::default()))
-}
-
-struct PluginConfigResolutionInput<'a> {
-    config_matchers: &'a [(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
-    relative_files: &'a [(PathBuf, String)],
-    config_search_roots: &'a [&'a Path],
-    production_mode: bool,
-    candidate_index: Option<&'a ConfigCandidateIndex>,
-    root: &'a Path,
-    result: &'a mut AggregatedPluginResult,
-    regex_errors: &'a mut Vec<PluginRegexValidationError>,
 }
 
 /// Filter pre-compiled matchers down to active plugins, keeping a config-skipped
@@ -1478,34 +1538,49 @@ fn discover_workspace_filesystem_configs<'a>(
     ws_configs
 }
 
-fn resolve_plugin_config_files(input: &mut PluginConfigResolutionInput<'_>) {
-    if input.config_matchers.is_empty() {
-        return;
+type PreparedRootConfigs<'a> = (
+    Vec<(&'a Path, &'a dyn Plugin)>,
+    Vec<(PathBuf, &'a dyn Plugin)>,
+    Vec<Option<PluginResult>>,
+);
+
+fn prepare_root_config_files<'a>(
+    config_matchers: &[(&'a dyn Plugin, Vec<fallow_config::PathMatcher>)],
+    relative_files: &'a [(PathBuf, String)],
+    config_search_roots: &[&Path],
+    production_mode: bool,
+    candidate_index: Option<&ConfigCandidateIndex>,
+    root: &Path,
+) -> Option<PreparedRootConfigs<'a>> {
+    if config_matchers.is_empty() {
+        return None;
     }
-    let matched = matching_files(input.config_matchers, input.relative_files);
+    let matched = matching_files(config_matchers, relative_files);
     let resolved_configs = matched
         .iter()
         .map(|&(path, plugin)| (path, plugin.name()))
         .collect();
     let fallback = discover_config_files(
-        input.config_matchers,
+        config_matchers,
         &resolved_configs,
-        input.config_search_roots,
-        input.production_mode,
-        input.candidate_index,
+        config_search_roots,
+        production_mode,
+        candidate_index,
     );
-    resolve_configs(
-        matched,
-        &fallback,
-        input.candidate_index,
-        (input.root, input.root),
-        input.result,
-        input.regex_errors,
+    let discovered = matched.len();
+    let mut all_files = Vec::with_capacity(discovered + fallback.len());
+    all_files.extend(matched.iter().copied());
+    all_files.extend(
+        fallback
+            .iter()
+            .map(|(path, plugin)| (path.as_path(), *plugin)),
     );
+    let results = resolve_files(&all_files, root, root, ConfigMode::Discovered(discovered));
+    Some((matched, fallback, results))
 }
 
 fn resolve_configs<'a>(
-    mut matched: Vec<(&'a Path, &'a dyn Plugin)>,
+    matched: Vec<(&'a Path, &'a dyn Plugin)>,
     fallback: &'a [(PathBuf, &'a dyn Plugin)],
     candidate_index: Option<&ConfigCandidateIndex>,
     (root, project_root): (&Path, &Path),
@@ -1513,18 +1588,56 @@ fn resolve_configs<'a>(
     regex_errors: &mut Vec<PluginRegexValidationError>,
 ) {
     let discovered = matched.len();
-    matched.extend(
+    let mut all_files = Vec::with_capacity(discovered + fallback.len());
+    all_files.extend(matched.iter().copied());
+    all_files.extend(
         fallback
             .iter()
             .map(|(path, plugin)| (path.as_path(), *plugin)),
     );
     let results = resolve_files(
-        &matched,
+        &all_files,
         root,
         project_root,
         ConfigMode::Discovered(discovered),
     );
-    for (index, ((abs_path, plugin), resolved)) in matched.into_iter().zip(results).enumerate() {
+    merge_resolved_configs(
+        ResolvedConfigBatch {
+            matched,
+            fallback,
+            results,
+        },
+        candidate_index,
+        project_root,
+        result,
+        regex_errors,
+    );
+}
+
+struct ResolvedConfigBatch<'a> {
+    matched: Vec<(&'a Path, &'a dyn Plugin)>,
+    fallback: &'a [(PathBuf, &'a dyn Plugin)],
+    results: Vec<Option<PluginResult>>,
+}
+
+fn merge_resolved_configs(
+    batch: ResolvedConfigBatch<'_>,
+    candidate_index: Option<&ConfigCandidateIndex>,
+    project_root: &Path,
+    result: &mut AggregatedPluginResult,
+    regex_errors: &mut Vec<PluginRegexValidationError>,
+) {
+    let mut matched = batch.matched;
+    let discovered = matched.len();
+    matched.extend(
+        batch
+            .fallback
+            .iter()
+            .map(|(path, plugin)| (path.as_path(), *plugin)),
+    );
+    for (index, ((abs_path, plugin), resolved)) in
+        matched.into_iter().zip(batch.results).enumerate()
+    {
         let Some(plugin_result) = resolved
             .map(|result| result.for_discovered_config(abs_path, candidate_index))
             .filter(|result| !result.is_empty())

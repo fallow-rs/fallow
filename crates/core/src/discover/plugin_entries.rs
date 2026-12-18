@@ -8,7 +8,7 @@ use fallow_config::{EntryPointRole, PluginEntryFilter, ResolvedConfig, Workspace
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 use fallow_types::path_util::is_absolute_path_any_platform;
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::walk::SOURCE_EXTENSIONS;
 use super::{CategorizedEntryPoints, relative_paths_for};
@@ -116,11 +116,14 @@ pub fn discover_plugin_entry_point_sets_timed(
     }
     let match_ms = match_start.elapsed().as_secs_f64() * 1000.0;
 
-    push_plugin_setup_files(&mut entries, &config.root, plugin_result);
-    entries
-        .fixture_seeds
-        .fixture_only
-        .retain(|path| !is_in_fixture_project(path, &config.root));
+    push_plugin_setup_files(&mut entries, &config.root, plugin_result, files);
+    if !entries.fixture_seeds.fixture_only.is_empty() {
+        let mut fixture_cache = FixtureProjectCache::default();
+        entries
+            .fixture_seeds
+            .fixture_only
+            .retain(|path| !fixture_cache.is_in_fixture_project(path, &config.root));
+    }
 
     TimedPluginEntryPoints {
         entries: entries.dedup(),
@@ -370,25 +373,50 @@ pub fn is_below_fixture_dir(path: &Path, root: &Path) -> bool {
         .is_some_and(|dir| dir.iter().any(is_fixture_dir_name))
 }
 
-/// Whether `path` belongs to a fixture that is a small project of its own: a
-/// directory between the file and the outermost fixture directory above it,
-/// that directory included, holds a `package.json`. The files of such a
-/// fixture are input data for a test, not modules that a test imports by name.
-fn is_in_fixture_project(path: &Path, root: &Path) -> bool {
-    let dirs: Vec<&Path> = path
-        .ancestors()
-        .skip(1)
-        .take_while(|dir| *dir != root && dir.starts_with(root))
-        .collect();
-    let Some(outermost) = dirs
-        .iter()
-        .rposition(|dir| dir.file_name().is_some_and(is_fixture_dir_name))
-    else {
-        return false;
-    };
-    dirs[..=outermost]
-        .iter()
-        .any(|dir| dir.join("package.json").is_file())
+/// Memoized directory lookup for fixture-project detection.
+///
+/// A file belongs to a fixture project when any directory between the file and
+/// the outermost fixture directory above it holds a `package.json`. Caching by
+/// parent directory avoids repeated ancestor walks and `package.json` stats.
+#[derive(Default)]
+struct FixtureProjectCache {
+    dir_in_fixture_project: FxHashMap<PathBuf, bool>,
+    dir_has_package_json: FxHashMap<PathBuf, bool>,
+}
+
+impl FixtureProjectCache {
+    fn is_in_fixture_project(&mut self, path: &Path, root: &Path) -> bool {
+        let Some(parent) = path.parent() else {
+            return false;
+        };
+        if let Some(&cached) = self.dir_in_fixture_project.get(parent) {
+            return cached;
+        }
+        let dirs: Vec<&Path> = parent
+            .ancestors()
+            .take_while(|dir| *dir != root && dir.starts_with(root))
+            .collect();
+        let result = dirs
+            .iter()
+            .rposition(|dir| dir.file_name().is_some_and(is_fixture_dir_name))
+            .is_some_and(|outermost| {
+                dirs[..=outermost]
+                    .iter()
+                    .any(|dir| self.has_package_json(dir))
+            });
+        self.dir_in_fixture_project
+            .insert(parent.to_path_buf(), result);
+        result
+    }
+
+    fn has_package_json(&mut self, dir: &Path) -> bool {
+        if let Some(&cached) = self.dir_has_package_json.get(dir) {
+            return cached;
+        }
+        let found = crate::discover::project_read::is_probed_file(&dir.join("package.json"));
+        self.dir_has_package_json.insert(dir.to_path_buf(), found);
+        found
+    }
 }
 
 /// Resolve plugin-declared setup files (with source-extension fallback) into support entries.
@@ -400,10 +428,30 @@ fn push_plugin_setup_files(
     entries: &mut CategorizedEntryPoints,
     root: &Path,
     plugin_result: &crate::plugins::AggregatedPluginResult,
+    files: &[DiscoveredFile],
 ) {
-    let exists = |path: &Path| {
-        path.symlink_metadata().is_ok()
-            && crate::discover::project_read::is_inside_scope(root, path)
+    if plugin_result.setup_files.is_empty() {
+        return;
+    }
+    let files_sorted = files.is_sorted_by(|a, b| a.path <= b.path);
+    let mut exists_cache: FxHashMap<PathBuf, bool> = FxHashMap::default();
+    let mut exists = |path: &Path| -> bool {
+        if let Some(&cached) = exists_cache.get(path) {
+            return cached;
+        }
+        let in_discovered = files_sorted
+            && files
+                .binary_search_by(|file| file.path.as_path().cmp(path))
+                .is_ok();
+        let found = if in_discovered {
+            crate::discover::project_read::is_inside_scope(root, path)
+        } else {
+            !crate::discover::project_read::is_listed_absent(path)
+                && path.symlink_metadata().is_ok()
+                && crate::discover::project_read::is_inside_scope(root, path)
+        };
+        exists_cache.insert(path.to_path_buf(), found);
+        found
     };
     for (setup_file, pname) in &plugin_result.setup_files {
         let resolved = resolve_plugin_setup_file(root, setup_file);
@@ -721,7 +769,7 @@ mod tests {
         }
 
         let mut entries = super::CategorizedEntryPoints::default();
-        super::push_plugin_setup_files(&mut entries, &root, &plugin_result);
+        super::push_plugin_setup_files(&mut entries, &root, &plugin_result, &[]);
 
         let paths: Vec<&Path> = entries
             .support
