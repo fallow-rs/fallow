@@ -91,7 +91,9 @@ read-only next steps. It never writes a test and never proposes a code change.
   copy in the Vite `load` hook, so a framework plugin with its own `pre`
   `transform` hook also compiles the copy. A request with a query (a style or
   a template block) is not served: the framework plugin makes it from the
-  component that it compiled.
+  component that it compiled. A `?raw` or `?url` request of a script
+  file is not served either: Vite gives the text or the address of the file on
+  disk, as in `vitest run`.
 - Spans, lines, columns and diff ranges use the coordinates of the whole
   file. A mutant id depends on the text of its function, not on the offset of
   the block, so an edit of the template keeps the ids.

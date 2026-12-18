@@ -177,6 +177,9 @@ const isComponent = (source) => COMPONENT_FILE.test(source);
 /** A request for a file on disk: no virtual module and no query. */
 const isPlainRequest = (id) => !id.startsWith("\0") && !id.includes("?");
 
+/** A request for the text (`?raw`) or the address (`?url`) of a file, as Vite matches it. */
+const SOURCE_QUERY = /[?&](?:raw|url)(?:&|$)/u;
+
 /**
  * True for each request of a file that the overlay maps, also with a query:
  * a component sub-request holds the code of the served component.
@@ -186,11 +189,12 @@ const isMappedRequest = (overlay, id) =>
 
 /**
  * The overlay entry that the plugin serves for a request, or undefined. A
- * script file gets its copy also for a request with a query. A component file
- * gets its copy only for a plain request.
+ * script file gets its copy also for a request with a query, except for its
+ * text or its address: Vite gives these from the file on disk. A component
+ * file gets its copy only for a plain request.
  */
 const servedEntry = (overlay, id) => {
-  if (id.startsWith("\0")) return undefined;
+  if (id.startsWith("\0") || SOURCE_QUERY.test(id)) return undefined;
   const entry = overlay.get(realPath(id.split("?", 1)[0]));
   if (entry === undefined) return undefined;
   return !isComponent(entry.source) || isPlainRequest(id) ? entry : undefined;
