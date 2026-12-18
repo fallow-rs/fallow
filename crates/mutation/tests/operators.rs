@@ -764,6 +764,43 @@ fn unary_operator_mutates_a_double_negation_once() {
 }
 
 #[test]
+fn unary_operator_keeps_distinct_deletions() {
+    for (source, want) in [
+        ("~~x;", vec!["void 0, (~x);", "~x;"]),
+        ("y = ~!x;", vec!["y = !x;", "y = ~x;"]),
+        ("y = ~ ~x;", vec!["y =  ~x;", "y = ~ x;"]),
+        ("y = ~~x;", vec!["y = ~x;"]),
+        ("y = ~~~x;", vec!["y = ~~x;"]),
+    ] {
+        let result = run(source, JS);
+        let unary: Vec<_> = result
+            .mutants
+            .iter()
+            .filter(|m| m.operator == Operator::UnaryOperator)
+            .map(|m| common::apply(source, m))
+            .collect();
+        assert_eq!(unary, want, "{source}");
+    }
+}
+
+#[test]
+fn unary_deletions_follow_ranges_before_id_exclusions() {
+    let source = "y = ~~x;";
+    let mut options = fallow_mutation::MutationOptions {
+        operators: vec![Operator::UnaryOperator],
+        ..fallow_mutation::MutationOptions::default()
+    };
+    let all = common::run_with(source, JS, &options);
+    assert_eq!(all.mutants[0].span, (4, 5));
+    options.excluded.insert(all.mutants[0].id.clone());
+    assert!(common::run_with(source, JS, &options).mutants.is_empty());
+
+    options.ranges = Some(vec![(5, 6)]);
+    let inner = common::run_with(source, JS, &options);
+    assert_eq!(inner.mutants[0].span, (5, 6));
+}
+
+#[test]
 fn update_operator_swaps_prefix_and_postfix() {
     let cases: &[(&str, &[(&str, &str)])] = &[
         ("i++;", &[("++", "--")]),

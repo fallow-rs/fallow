@@ -1,3 +1,0 @@
-### Added
-
-- **GitHub Action: standalone `check-run` input and `merge_group` auto-scoping.** Add a `check-run` input (`auto`, `true`, or `false`, default `auto`) backed by a dedicated `Post check run` step (`action/scripts/check-run.sh`). Workflows can now publish a native `Fallow` Check Run without enabling sticky PR comments, run check publication on `merge_group`, `push`, `schedule`, and `workflow_dispatch` events (excluding `pull_request_target`), or disable Check Run posting with `check-run: false` while keeping `comment: true`. `auto-changed-since: true` now also resolves `github.event.merge_group.base_sha` automatically on `merge_group` events.

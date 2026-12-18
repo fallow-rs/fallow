@@ -1,6 +1,6 @@
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS download
 
-ARG FALLOW_VERSION=3.58.0
+ARG FALLOW_VERSION=3.59.0
 ARG TARGETARCH
 
 RUN apt-get update \
@@ -14,11 +14,11 @@ RUN set -eux; \
   case "${TARGETARCH}" in \
     amd64) \
       asset="fallow-linux-x64-musl"; \
-      sha256="272bef6344af3a4096efe9ab11e6f63904f74f1b87ad74b987a973f4873ff336"; \
+      sha256="67a5f529ca0efc4afbc9cab570381cc319f1dec0635f1abd07dce2a49ddbf73f"; \
       ;; \
     arm64) \
       asset="fallow-linux-arm64-musl"; \
-      sha256="6491544ade05647c971390ddf6280e8f2d6202920e64c769d327952b40a9aaab"; \
+      sha256="3ff2a076f643ee5fbacec5a298a08cbeecc0e6cfba46583064d9206310e52dae"; \
       ;; \
     *) \
       echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; \
@@ -30,7 +30,7 @@ RUN set -eux; \
   echo "${sha256}  /usr/local/bin/fallow" | sha256sum -c -; \
   chmod +x /usr/local/bin/fallow
 
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS runtime
+FROM node:26-bookworm-slim@sha256:f17bfa4486587c0d959128f65173bdf7f93bec87814d18c01e9dfd45c8f6d748 AS runtime
 
 # tools/corepack/package-lock.json pins the corepack version and its hash.
 COPY tools/corepack/package.json tools/corepack/package-lock.json /opt/corepack/

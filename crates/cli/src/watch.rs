@@ -111,22 +111,7 @@ fn is_relevant_source(path: &Path) -> bool {
 }
 
 fn is_relevant_config(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|name| {
-            matches!(
-                name,
-                "package.json"
-                    | "pnpm-workspace.yaml"
-                    | "deno.json"
-                    | "deno.jsonc"
-                    | ".fallowrc.json"
-                    | ".fallowrc.jsonc"
-                    | "fallow.toml"
-                    | ".fallow.toml"
-                    | "tsconfig.json"
-            )
-        })
+    fallow_config::is_session_input_file(path)
 }
 
 fn has_disallowed_hidden_dir(relative: &Path) -> bool {
@@ -218,6 +203,13 @@ impl WatchFilter {
         if relative == Path::new(GIT_EXCLUDE) {
             return true;
         }
+        // Default external plugins under `.fallow/plugins/` are loaded directly
+        // by config resolution even when `.fallow/` is in `.gitignore`.
+        if relative.starts_with(Path::new(".fallow/plugins"))
+            && fallow_config::is_default_external_plugin_file(path)
+        {
+            return true;
+        }
         // A `!` entry in `ignorePatterns` can add a file in a hidden directory
         // to discovery (issue #2452), so a change to it must trigger a rerun.
         if has_disallowed_hidden_dir(relative) && !self.ignore_patterns.is_lifted(relative) {
@@ -251,10 +243,7 @@ impl WatchFilter {
                 }
             }
         }
-        is_relevant_source(path)
-            || is_relevant_config(path)
-            || is_ignore_file(path)
-            || self.bin_scripts.contains(path)
+        is_relevant_source(path) || is_relevant_config(path) || self.bin_scripts.contains(path)
     }
 
     fn project_gitignore_match(&self, path: &Path, is_dir: bool) -> Option<bool> {
@@ -391,11 +380,6 @@ fn discover_project_gitignores(
 
 /// The git exclude file, relative to the root.
 const GIT_EXCLUDE: &str = ".git/info/exclude";
-
-/// Discovery reads every `.gitignore` below the root, not only the root one.
-fn is_ignore_file(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| name == ".gitignore")
-}
 
 fn filter_event_paths(event: notify::Event, filter: &WatchFilter) -> Vec<PathBuf> {
     // The watcher sends a rescan event without paths after the kernel queue
@@ -994,26 +978,6 @@ mod tests {
         assert!(!is_relevant_source(Path::new("script.py")));
         assert!(!is_relevant_source(Path::new("Cargo.toml")));
         assert!(!is_relevant_source(Path::new("no_extension")));
-    }
-
-    #[test]
-    fn relevant_config_files() {
-        assert!(is_relevant_config(Path::new("package.json")));
-        assert!(is_relevant_config(Path::new("/project/package.json")));
-        assert!(is_relevant_config(Path::new(".fallowrc.json")));
-        assert!(is_relevant_config(Path::new(".fallowrc.jsonc")));
-        assert!(is_relevant_config(Path::new("fallow.toml")));
-        assert!(is_relevant_config(Path::new(".fallow.toml")));
-        assert!(is_relevant_config(Path::new("tsconfig.json")));
-    }
-
-    #[test]
-    fn not_relevant_config() {
-        assert!(!is_relevant_config(Path::new("eslint.config.js")));
-        assert!(!is_relevant_config(Path::new("jest.config.ts")));
-        assert!(!is_relevant_config(Path::new("package-lock.json")));
-        assert!(!is_relevant_config(Path::new("tsconfig.build.json")));
-        assert!(!is_relevant_config(Path::new("README.md")));
     }
 
     #[test]
@@ -1838,6 +1802,10 @@ mod tests {
         assert!(!filter.allows(&root.join("packages/legacy/kept/src/generated.ts")));
     }
 }
+
+#[cfg(test)]
+#[path = "watch_config_tests.rs"]
+mod config_tests;
 
 #[cfg(all(test, unix))]
 #[path = "watch_link_tests.rs"]

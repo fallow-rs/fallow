@@ -38,6 +38,15 @@ mention. Read the `answer` field when a count looks wrong.
      gets `--ignore-user-config`, `--ignore-rules` and `--disable` for the
      `plugins`, `remote_plugin`, `apps`, `memories` and `hooks` features, so
      the local config and extensions do not change the answer.
+   - `opencode run --format json --archived --standalone` runs with an isolated
+     `HOME`, XDG directories and `OPENCODE_CONFIG_DIR` holding a read-only
+     `opencode.json` that denies `edit`, `bash`, `webfetch` and `websearch` and
+     clears MCP servers, skills and instructions. Only host `auth.json` is
+     linked into the isolated data directory.
+   - `gemini -p "" --output-format json` reads the prompt from standard input
+     with an isolated `HOME` and `GEMINI_CLI_HOME` holding a read-only
+     `.gemini/settings.json` with no MCP servers. Only host credential files
+     are linked.
 
    `codex` has no flag that skips the global `AGENTS.md` file or the user
    skills. A run on a machine with fallow instructions in those files can
@@ -63,7 +72,7 @@ node scripts/agent-pick/run.mjs --runs 3
 Options:
 
 - `--runs N`: runs per prompt and agent (default 1).
-- `--agents claude,codex`: the agents to call (default all).
+- `--agents claude,codex,opencode,gemini`: the agents to call (default all).
 - `--prompts id,id`: the prompt ids from `prompts.json` (default all).
 - `--out DIR`: the output directory (default `.plans/agent-pick/<date>/`).
 - `--timeout SECONDS`: the time limit per call (default 300).

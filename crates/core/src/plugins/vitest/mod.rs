@@ -63,18 +63,21 @@ const FIXTURE_PATTERNS: &[&str] = &[
 
 /// Built-in Vitest reporter names that should not be treated as dependencies.
 const BUILTIN_REPORTERS: &[&str] = &[
+    "agent",
+    "basic",
+    "blob",
     "default",
-    "verbose",
     "dot",
+    "github-actions",
+    "hanging-process",
+    "html",
     "json",
+    "junit",
+    "minimal",
     "tap",
     "tap-flat",
-    "hanging-process",
-    "github-actions",
-    "blob",
-    "basic",
-    "junit",
-    "html",
+    "tree",
+    "verbose",
 ];
 
 /// Vitest config filenames for file-based activation.

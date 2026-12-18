@@ -1,3 +1,0 @@
-### Fixed
-
-- **`fallow security` no longer reports inert numeric helpers, typed scalar callbacks, or inert local class methods as name-only sinks.** Shallow-safe bodies now admit pure `Math`, `Number`, `Array.isArray`, and numeric global functions when the module does not bind or modify them. Formal parameters typed as non-string scalar callbacks (such as `request: (n: number) => number`) also skip name-only sinks. Local class methods with shallow-safe bodies (such as `Words.merge`) skip name-only sinks when no same-module subclass, prototype write, or receiver escape occurs. `CACHE_VERSION` moves to 550. (Closes [#6604](https://github.com/fallow-rs/fallow/issues/6604))

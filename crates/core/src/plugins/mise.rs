@@ -152,18 +152,12 @@ fn collect_task_credits(config: &toml::Table, config_path: &Path) -> TaskCredits
         .and_then(toml::Value::as_str)
         .unwrap_or(".");
     let global_env = env_tables(config.get("env"));
+    let task_templates = config.get("task_templates").and_then(toml::Value::as_table);
 
     for task in tasks.values() {
         let (runs, task_dir, task_env) = match task {
             toml::Value::String(_) | toml::Value::Array(_) => (vec![task], None, Vec::new()),
-            toml::Value::Table(table) => (
-                ["run", "run_windows"]
-                    .iter()
-                    .filter_map(|key| table.get(*key))
-                    .collect(),
-                table.get("dir").and_then(toml::Value::as_str),
-                env_tables(table.get("env")),
-            ),
+            toml::Value::Table(table) => resolve_task_inheritance(table, task_templates),
             _ => continue,
         };
         let Some(dir) = resolve_task_path(task_dir.unwrap_or(default_dir), &config_root) else {
@@ -182,6 +176,47 @@ fn collect_task_credits(config: &toml::Table, config_path: &Path) -> TaskCredits
     }
 
     credits
+}
+
+/// Resolve `run`, `run_windows`, `dir`, and `env` for a task table, following
+/// any `extends` chain into `[task_templates]` with cycle protection.
+///
+/// Child values override ancestor values for `run`, `run_windows`, and `dir`.
+/// `env` tables are ordered from oldest ancestor to child so later entries
+/// override earlier ones.
+fn resolve_task_inheritance<'a>(
+    task: &'a toml::Table,
+    templates: Option<&'a toml::Table>,
+) -> (Vec<&'a toml::Value>, Option<&'a str>, Vec<&'a toml::Table>) {
+    let mut chain = vec![task];
+    if let Some(templates) = templates {
+        let mut visited: FxHashSet<&str> = FxHashSet::default();
+        let mut current = task;
+        while let Some(parent_name) = current.get("extends").and_then(toml::Value::as_str) {
+            if !visited.insert(parent_name) {
+                break;
+            }
+            let Some(parent) = templates.get(parent_name).and_then(toml::Value::as_table) else {
+                break;
+            };
+            chain.push(parent);
+            current = parent;
+        }
+    }
+
+    let runs = ["run", "run_windows"]
+        .iter()
+        .filter_map(|key| chain.iter().find_map(|table| table.get(*key)))
+        .collect();
+    let task_dir = chain
+        .iter()
+        .find_map(|table| table.get("dir").and_then(toml::Value::as_str));
+    let mut task_env = Vec::new();
+    for table in chain.iter().rev() {
+        task_env.extend(env_tables(table.get("env")));
+    }
+
+    (runs, task_dir, task_env)
 }
 
 /// Return the directory that mise uses for `{{ config_root }}` and for
@@ -843,5 +878,62 @@ run = "node release.ts"
         std::fs::create_dir_all(tmp.path().join(".config/mise")).expect("create dir");
         std::fs::write(tmp.path().join(".config/mise/config.toml"), "").expect("write config");
         assert!(MisePlugin.is_enabled_with_deps(&[], tmp.path()));
+    }
+
+    #[test]
+    fn credits_commands_inherited_from_extended_task_templates() {
+        let source = r#"
+[task_templates.base]
+dir = "packages/web"
+env._.path = "packages/web/node_modules/.bin"
+run = "esbuild src/index.ts --bundle --outfile=dist/index.js"
+
+[task_templates.bundle]
+extends = "base"
+
+[task_templates.unused_template]
+run = "pnpm exec unused-tool"
+
+[tasks.build]
+extends = "bundle"
+"#;
+        let (packages, files) = resolve("/project/mise.toml", source);
+        assert_eq!(packages, ["esbuild"]);
+        assert_eq!(files, [abs("/project/packages/web/src/index.ts")]);
+    }
+
+    #[test]
+    fn child_task_run_overrides_extended_template_run() {
+        let source = r#"
+[task_templates.base]
+run = "pnpm exec esbuild src/from-template.ts"
+
+[tasks.build]
+extends = "base"
+run = "pnpm exec tsc --noEmit"
+"#;
+        let (packages, files) = resolve("/project/mise.toml", source);
+        assert_eq!(packages, ["typescript"]);
+        assert!(files.is_empty());
+    }
+
+    #[test]
+    fn task_template_extends_cycle_and_missing_parent_do_not_loop() {
+        let source = r#"
+[task_templates.a]
+extends = "b"
+
+[task_templates.b]
+extends = "a"
+
+[tasks.cyclic]
+extends = "a"
+
+[tasks.missing]
+extends = "does_not_exist"
+run = "pnpm exec vitest"
+"#;
+        let (packages, _) = resolve("/project/mise.toml", source);
+        assert_eq!(packages, ["vitest"]);
     }
 }

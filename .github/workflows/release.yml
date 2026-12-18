@@ -2260,15 +2260,15 @@ jobs:
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.13.0'
+          node-version: '26.15.1'
           registry-url: 'https://registry.npmjs.org'
 
-      # Node 26.13.0 bundles npm 11.20.0. That npm has OIDC trusted publishing
+      # Node 26.15.1 bundles npm 11.21.3. That npm has OIDC trusted publishing
       # and `npm stage`, so this job installs no npm. The check stops the job
       # when the runner image has a different npm, because a different npm
       # must not publish without a commit to this file.
       - name: Check the bundled npm version (required for trusted publishing)
-        run: test "$(npm --version)" = 11.20.0
+        run: test "$(npm --version)" = 11.21.3
 
       - name: Download npm tarballs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8

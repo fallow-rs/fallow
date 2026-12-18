@@ -18,7 +18,16 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { AGENTS, parseClaudeOutput, parseCodexOutput } from "./agent-pick/agents.mjs";
+import {
+  AGENTS,
+  buildIsolatedEnv,
+  parseClaudeOutput,
+  parseCodexOutput,
+  parseGeminiOutput,
+  parseOpencodeOutput,
+  prepareGeminiRun,
+  prepareOpencodeRun,
+} from "./agent-pick/agents.mjs";
 import { classifyAnswer } from "./agent-pick/classify.mjs";
 import { createFixture } from "./agent-pick/fixture.mjs";
 import { checkOutDir, loadPrompts, parseOptions } from "./agent-pick/run.mjs";
@@ -228,8 +237,98 @@ test("the prompt set has unique ids and no prompt names a known tool", () => {
   assert.deepEqual(classifyAnswer(PROMPTS.instruction).picks, []);
 });
 
+test("the opencode parser extracts text, model and cost and rejects error events", () => {
+  const stdout = [
+    JSON.stringify({ type: "text", part: { text: "Use knip or fallow." } }),
+    JSON.stringify({
+      type: "step_finish",
+      part: { modelID: "deepseek-v4.1-flash", cost: 0.002 },
+    }),
+  ].join("\n");
+  assert.deepEqual(parseOpencodeOutput(stdout), {
+    ok: true,
+    data: { text: "Use knip or fallow.", model: "deepseek-v4.1-flash", costUsd: 0.002 },
+  });
+  const errorStream = [
+    JSON.stringify({ type: "text", part: { text: "Partial text" } }),
+    JSON.stringify({ type: "error", error: { message: "rate limit" } }),
+  ].join("\n");
+  assert.equal(parseOpencodeOutput(errorStream).ok, false);
+  assert.equal(parseOpencodeOutput("plain text without json").ok, false);
+});
+
+test("the gemini parser extracts response and dominant model and rejects errors", () => {
+  const stdout = JSON.stringify({
+    response: "Run fallow dead-code.",
+    stats: {
+      models: {
+        "gemini-2.5-flash": { tokens: { candidates: 10 } },
+        "gemini-3-pro": { tokens: { candidates: 180 } },
+      },
+    },
+  });
+  assert.deepEqual(parseGeminiOutput(stdout), {
+    ok: true,
+    data: { text: "Run fallow dead-code.", model: "gemini-3-pro", costUsd: null },
+  });
+  assert.equal(parseGeminiOutput(JSON.stringify({ error: { message: "quota" } })).ok, false);
+  assert.equal(parseGeminiOutput(JSON.stringify({ response: "   " })).ok, false);
+});
+
+test("opencode and gemini runners isolate host config, skills and environment", () => {
+  const root = mkdtempSync(join(tmpdir(), "agent-pick-iso-"));
+  try {
+    const sentinelEnv = {
+      PATH: "/usr/bin",
+      CLAUDECODE: "1",
+      OPENCODE_CONFIG_DIR: "/sentinel/opencode",
+      GEMINI_CLI_HOME: "/sentinel/gemini",
+      CUSTOM_LEAK: "secret",
+      GEMINI_API_KEY: "test-key",
+    };
+    const ocEnv = prepareOpencodeRun(root, sentinelEnv);
+    assert.equal(ocEnv.CUSTOM_LEAK, undefined);
+    assert.equal(ocEnv.CLAUDECODE, undefined);
+    assert.equal(ocEnv.DO_NOT_TRACK, "1");
+    assert.equal(ocEnv.HOME, join(root, "opencode-home"));
+    assert.equal(ocEnv.OPENCODE_CONFIG_DIR, join(root, "opencode-xdg", "config", "opencode"));
+    const ocConfig = JSON.parse(
+      readFileSync(join(ocEnv.OPENCODE_CONFIG_DIR, "opencode.json"), "utf8"),
+    );
+    assert.equal(ocConfig.permission.bash, "deny");
+    assert.equal(ocConfig.permission.edit, "deny");
+    assert.deepEqual(ocConfig.mcp.servers, {});
+    assert.deepEqual(ocConfig.skills, []);
+
+    const gmEnv = prepareGeminiRun(root, sentinelEnv);
+    assert.equal(gmEnv.CUSTOM_LEAK, undefined);
+    assert.equal(gmEnv.GEMINI_API_KEY, "test-key");
+    assert.equal(gmEnv.HOME, join(root, "gemini-home"));
+    assert.equal(gmEnv.GEMINI_CLI_HOME, join(root, "gemini-home"));
+    const gmConfig = JSON.parse(readFileSync(join(gmEnv.HOME, ".gemini", "settings.json"), "utf8"));
+    assert.deepEqual(gmConfig.mcpServers, {});
+    assert.ok(gmConfig.tools.exclude.includes("run_shell_command"));
+    assert.ok(gmConfig.tools.exclude.includes("write_file"));
+
+    assert.deepEqual(AGENTS.opencode.args(root), [
+      "run",
+      "--format",
+      "json",
+      "--archived",
+      "--standalone",
+    ]);
+    assert.deepEqual(AGENTS.gemini.args(root), ["-p", "", "--output-format", "json"]);
+    assert.equal(buildIsolatedEnv(sentinelEnv).CUSTOM_LEAK, undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("the options reject an unknown agent, an unknown prompt and a bad run count", () => {
-  assert.match(parseOptions(["--agents", "gemini"], PROMPTS).error, /Unknown agent: gemini/u);
+  assert.match(
+    parseOptions(["--agents", "unsupported-agent"], PROMPTS).error,
+    /Unknown agent: unsupported-agent/u,
+  );
   assert.match(parseOptions(["--prompts", "nope"], PROMPTS).error, /Unknown prompt id: nope/u);
   assert.match(parseOptions(["--runs", "0"], PROMPTS).error, /--runs needs a positive integer/u);
   const options = parseOptions(

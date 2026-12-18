@@ -32,7 +32,7 @@ pub const MARKER_VERSION: &str = "v1";
 /// Common prefix of every marker this command writes.
 pub const MARKER_PREFIX: &str = "fallow:agent-install";
 /// JSON envelope version of `setup agent install|status|uninstall`.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// A coding-agent harness fallow knows how to wire up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, clap::ValueEnum)]
@@ -44,16 +44,32 @@ pub enum Harness {
     Codex,
     /// Grok Build: `.cursor/mcp.json`, `.agents/skills/`, project `.grok/skills/`, `AGENTS.md`.
     Grok,
+    /// OpenCode: `opencode.json` (`mcp.servers`), `.agents/skills/`, `AGENTS.md`.
+    Opencode,
+    /// Gemini CLI: `.gemini/settings.json`, `.agents/skills/`, `GEMINI.md` import.
+    Gemini,
+    /// GitHub Copilot: `.mcp.json` (or `~/.copilot/mcp-config.json`), `.agents/skills/`, `AGENTS.md`.
+    Copilot,
 }
 
 impl Harness {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Grok];
+    pub const ALL: [Self; 6] = [
+        Self::Claude,
+        Self::Codex,
+        Self::Grok,
+        Self::Opencode,
+        Self::Gemini,
+        Self::Copilot,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Grok => "grok",
+            Self::Opencode => "opencode",
+            Self::Gemini => "gemini",
+            Self::Copilot => "copilot",
         }
     }
 
@@ -62,6 +78,9 @@ impl Harness {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
             Self::Grok => "Grok Build",
+            Self::Opencode => "OpenCode",
+            Self::Gemini => "Gemini CLI",
+            Self::Copilot => "GitHub Copilot",
         }
     }
 }
@@ -77,6 +96,12 @@ pub enum HarnessArg {
     Codex,
     /// Grok Build.
     Grok,
+    /// OpenCode.
+    Opencode,
+    /// Gemini CLI.
+    Gemini,
+    /// GitHub Copilot.
+    Copilot,
 }
 
 /// One installable piece. `--without` skips it.
@@ -464,12 +489,36 @@ fn select_harnesses(
                 HarnessArg::Claude => *harness == Harness::Claude,
                 HarnessArg::Codex => *harness == Harness::Codex,
                 HarnessArg::Grok => *harness == Harness::Grok,
+                HarnessArg::Opencode => *harness == Harness::Opencode,
+                HarnessArg::Gemini => *harness == Harness::Gemini,
+                HarnessArg::Copilot => *harness == Harness::Copilot,
                 HarnessArg::Auto => false,
             })
         })
         .collect();
     harnesses.dedup();
     (harnesses, false, evidence)
+}
+
+/// True when the skill step for `harness` ran and every target covering it
+/// succeeded (`Written` or `Unchanged`). Used to decide whether the MCP entry
+/// should set `FALLOW_MCP_SKILLS=off`.
+fn skills_ready_for_harness(skill_steps: &[StepReport], harness: Harness) -> bool {
+    let want_harness = if skill::uses_neutral_skills_root(harness) {
+        None
+    } else {
+        Some(harness)
+    };
+    let mut matched = false;
+    for step in skill_steps {
+        if step.step == Step::Skill && step.harness == want_harness {
+            matched = true;
+            if !matches!(step.status, StepStatus::Written | StepStatus::Unchanged) {
+                return false;
+            }
+        }
+    }
+    matched
 }
 
 /// Entry point for `fallow setup agent install`.
@@ -503,18 +552,22 @@ pub fn run_agent_install(
     if !skip(Step::Guide) {
         steps.extend(guide::install(&ctx, &harnesses));
     }
-    if !skip(Step::Skill) {
-        steps.extend(skill::install(&ctx, &harnesses));
-    }
+    let skill_steps = if skip(Step::Skill) {
+        Vec::new()
+    } else {
+        let installed = skill::install(&ctx, &harnesses);
+        steps.extend(installed.iter().cloned());
+        installed
+    };
     let mcp_command = if skip(Step::Mcp) {
         None
     } else {
         let command = mcp::resolve_command(&root, ctx.flags.contains(CtxFlags::USER));
-        steps.extend(mcp::install(
+        steps.extend(mcp::install_with_skills(
             &ctx,
             &harnesses,
             command.as_ref(),
-            !skip(Step::Skill),
+            |harness| skills_ready_for_harness(&skill_steps, harness),
         ));
         command
     };
@@ -594,11 +647,53 @@ pub fn run_agent_uninstall(
         mode: Mode::Uninstall,
     };
 
+    // When `--harness` selects a subset of harnesses in the active scope, keep
+    // shared surfaces (`AGENTS.md`, `.agents/skills/`, `.mcp.json`) that a
+    // remaining harness in that same scope still relies on. Project uninstall
+    // inspects only project markers; `--user` uninstall inspects only `$HOME`.
+    let scope_detected = if ctx.flags.contains(CtxFlags::USER) {
+        hosts::detect_home_only(ctx.home.as_deref())
+    } else {
+        hosts::detect_project_only(&root)
+    };
+    let remaining_in_scope: Vec<Harness> = if detected {
+        Vec::new()
+    } else {
+        scope_detected
+            .into_iter()
+            .filter(|harness| !harnesses.contains(harness))
+            .collect()
+    };
+    let remaining_neutral: Vec<Harness> = remaining_in_scope
+        .iter()
+        .copied()
+        .filter(|harness| skill::uses_neutral_skills_root(*harness))
+        .collect();
+    let keep_shared_mcp_for_claude = !ctx.flags.contains(CtxFlags::USER)
+        && !harnesses.contains(&Harness::Claude)
+        && hosts::has_claude_project_marker(&root);
+    let keep_shared_mcp_for_copilot = !ctx.flags.contains(CtxFlags::USER)
+        && !harnesses.contains(&Harness::Copilot)
+        && hosts::has_copilot_project_marker(&root);
+
     let mut steps: Vec<StepReport> = Vec::new();
     steps.extend(hooks::uninstall(&ctx, &harnesses));
-    steps.extend(mcp::uninstall(&ctx, &harnesses));
-    steps.extend(skill::uninstall(&ctx, &harnesses));
-    steps.extend(guide::uninstall(&ctx, &harnesses));
+    steps.extend(mcp::uninstall_with_remaining(
+        &ctx,
+        &harnesses,
+        keep_shared_mcp_for_claude,
+        keep_shared_mcp_for_copilot,
+    ));
+    steps.extend(skill::uninstall_with_remaining(
+        &ctx,
+        &harnesses,
+        &remaining_neutral,
+    ));
+    steps.extend(guide::uninstall_with_remaining(
+        &ctx,
+        &harnesses,
+        &remaining_in_scope,
+    ));
 
     let report = Report {
         kind: "agent-uninstall",
@@ -758,7 +853,7 @@ fn next_actions(
         next.push(NextAction {
             id: "choose-harness",
             command: follow_up.claude_install(false),
-            reason: "No harness was detected; pass --harness claude, codex, or grok to wire one explicitly."
+            reason: "No harness was detected; pass --harness claude, codex, grok, opencode, gemini, or copilot to wire one explicitly."
                 .to_string(),
             mutating: true,
         });

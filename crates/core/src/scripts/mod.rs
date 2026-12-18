@@ -14,6 +14,7 @@ pub use argument_entries::{
     ArgumentEntries, argument_entries, is_glob, is_script_runtime, listed_runs_modules,
 };
 mod bin_paths;
+pub use bin_paths::normalize_script_entry_pattern;
 mod borp;
 pub mod ci;
 mod ci_action_inputs;
@@ -34,6 +35,8 @@ use manager_prefix::{ManagerPrefix, package_manager_exec_binary, package_manager
 mod pnpm_flags;
 use pnpm_flags::skip_pnpm_flags;
 mod resolve;
+mod runner_packages;
+use runner_packages::collect_runner_package_flags;
 mod shell;
 mod shell_helpers;
 pub mod vite_plus;
@@ -915,58 +918,6 @@ pub struct BinaryConfigFile {
 fn retain_first_seen<T: Clone + Eq + std::hash::Hash>(values: &mut Vec<T>) {
     let mut seen: FxHashSet<T> = FxHashSet::default();
     values.retain(|value| seen.insert(value.clone()));
-}
-
-/// Normalize a script-extracted file path into a project-relative entry pattern.
-///
-/// `ws_prefix` is the workspace package's path relative to the project root
-/// (empty string for root-level package.json scripts). `raw` is the path as it
-/// appeared in the script (e.g., `./scripts/deploy.ts`, `scripts/deploy.ts`).
-///
-/// Returns `None` when:
-/// - The path is absolute or escapes the project root. Parent segments may
-///   resolve above the workspace package as long as they stay inside the
-///   project root (e.g., `apps/api/../../top.ts` becomes `top.ts`).
-///
-/// Matches existing behaviour for `config_files` (workspace-prefix join) but
-/// additionally normalizes `..` segments via [`Path::components`] so paths like
-/// `apps/api/../shared/scripts/deploy.ts` collapse to `apps/shared/scripts/deploy.ts`
-/// instead of being passed verbatim to globset (which does not normalize).
-#[must_use]
-pub fn normalize_script_entry_pattern(ws_prefix: &str, raw: &str) -> Option<String> {
-    let trimmed = raw.trim_start_matches("./");
-    if trimmed.is_empty() || trimmed.starts_with('/') {
-        return None;
-    }
-    let combined = if ws_prefix.is_empty() {
-        trimmed.to_string()
-    } else {
-        format!("{}/{}", ws_prefix.trim_end_matches('/'), trimmed)
-    };
-
-    let mut stack: Vec<&str> = Vec::new();
-    let mut segments = combined.split('/').peekable();
-    while let Some(segment) = segments.next() {
-        match segment {
-            // A trailing slash is tolerated (`scripts/deploy/`), but an
-            // internal empty segment means a doubled separator that is not
-            // real path syntax (issue #2592: a jq filter's `//` operator
-            // misclassified as a file path must not have it silently
-            // collapsed into a single `/` here).
-            "" if segments.peek().is_some() => return None,
-            "" | "." => {}
-            ".." => {
-                stack.pop()?;
-            }
-            other => stack.push(other),
-        }
-    }
-
-    if stack.is_empty() {
-        None
-    } else {
-        Some(stack.join("/"))
-    }
 }
 
 /// A parsed command segment from a script value.
@@ -2364,13 +2315,21 @@ fn parse_command_segment(
         return outcomes;
     };
     let mut location = RunLocation::Here;
+    let mut runner_packages = Vec::new();
     for _ in 0..command_wrappers::MAX_COMMAND_WRAPPER_DEPTH {
+        let runner_start = idx;
         let Some(target) = advance_package_manager(seg.tokens, idx, catalog) else {
             push_unresolved_bin_paths(&mut outcomes, &seg, idx, &location, catalog);
             return outcomes;
         };
         idx = match target {
             PackageManagerTarget::Binary(binary_idx, binary_location) => {
+                if binary_idx > runner_start {
+                    collect_runner_package_flags(
+                        &seg.tokens[runner_start..binary_idx],
+                        &mut runner_packages,
+                    );
+                }
                 location = location.nest(binary_location);
                 binary_idx
             }
@@ -2395,12 +2354,20 @@ fn parse_command_segment(
         let Some(command_start) = command_wrapper_child_index(seg.tokens, idx) else {
             break;
         };
+        let mut wrapper_flag_packages = Vec::new();
+        if matches!(tool_name(seg.tokens[idx]), "vp" | "vpx") {
+            collect_runner_package_flags(
+                &seg.tokens[idx..command_start],
+                &mut wrapper_flag_packages,
+            );
+        }
         let wrapped = wrapped_command_args(&seg, command_start, advance_package_manager, catalog);
         outcomes.push(SegmentOutcome::Command(ScriptCommand {
             binary: seg.tokens[idx].to_string(),
             config_args: location.resolve_all(wrapped.config_args, catalog),
             file_args: location.resolve_all(wrapped.file_args, catalog),
             file_args_command: wrapped.command.to_string(),
+            flag_packages: wrapper_flag_packages,
             test_file_args: location.resolve_all(wrapped.test_file_args, catalog),
             runs_modules: wrapped.runs_modules,
             ..ScriptCommand::default()
@@ -2412,7 +2379,14 @@ fn parse_command_segment(
         idx = next;
     }
 
-    push_leaf_outcomes(&mut outcomes, &seg, idx, &location, catalog);
+    push_leaf_outcomes(
+        &mut outcomes,
+        &seg,
+        idx,
+        &location,
+        catalog,
+        runner_packages,
+    );
     outcomes
 }
 
@@ -2422,6 +2396,7 @@ fn push_leaf_outcomes(
     idx: usize,
     location: &RunLocation,
     catalog: &ScriptCatalog,
+    runner_packages: Vec<String>,
 ) {
     let binary = seg.tokens[idx].to_string();
     let bin_path_args = location.resolve_bin_paths(
@@ -2436,13 +2411,19 @@ fn push_leaf_outcomes(
             bin_path_args,
             &seg.tokens[idx + 1..],
             location,
+            runner_packages,
         );
         return;
     }
 
     let (args_command, (file_args, config_args), runs_modules) =
         command_path_args(&binary, seg, idx);
-    let flag_packages = flag_credits::flag_referenced_packages(&binary, &seg.tokens[idx + 1..]);
+    let mut flag_packages = runner_packages;
+    for pkg in flag_credits::flag_referenced_packages(&binary, &seg.tokens[idx + 1..]) {
+        if !flag_packages.contains(&pkg) {
+            flag_packages.push(pkg);
+        }
+    }
     let production_runtime_host = command_runtime_host(&binary, &seg.tokens[idx + 1..], location);
     let test_file_args = node_test::test_file_args(&binary, &seg.tokens[idx + 1..], &file_args);
     outcomes.push(SegmentOutcome::Command(ScriptCommand {
@@ -2501,6 +2482,7 @@ fn push_multiplexer_outcomes(
     bin_path_args: Vec<String>,
     args: &[&str],
     location: &RunLocation,
+    flag_packages: Vec<String>,
 ) {
     let inline_commands = if binary == CONCURRENTLY {
         concurrently_inline_commands(args)
@@ -2510,6 +2492,7 @@ fn push_multiplexer_outcomes(
     outcomes.push(SegmentOutcome::Command(ScriptCommand {
         file_args_command: binary.clone(),
         binary,
+        flag_packages,
         bin_path_args,
         ..ScriptCommand::default()
     }));

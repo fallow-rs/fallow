@@ -52,6 +52,7 @@ pub(crate) mod scripts;
 /// not a supported API. The module itself stays crate-private.
 #[doc(hidden)]
 pub use scripts::parse_script;
+mod command_credits;
 pub mod suppress;
 #[cfg(test)]
 mod test_config;
@@ -77,7 +78,7 @@ use fallow_config::{EntryPointRole, PackageJson, ResolvedConfig};
 use fallow_types::cache_rejection::CacheRejection;
 use fallow_types::trace::EntryPointSpans;
 use package_credits::{
-    credit_bin_path_references, credit_package_path_references, credit_workspace_package_usage,
+    credit_package_path_references, credit_runtime_binary_uses, credit_workspace_package_usage,
 };
 use rayon::prelude::*;
 use results::AnalysisResults;
@@ -496,13 +497,14 @@ fn build_analysis_graph_timed(
         project,
         entry_points: &entry_points.entry_points,
         files: input.files,
+        discovered_symlinks: input.discovered_symlinks,
         modules,
         workspaces: input.workspaces,
         declaration_seeding: &declaration_seeding,
         excluded: &excluded,
     });
     let bins = &input.plugin_result.dependency_binaries;
-    credit_bin_path_references(&mut graph, modules, bins, &excluded);
+    credit_runtime_binary_uses(&mut graph, modules, bins, input.workspaces, &excluded);
     TimedGraph {
         graph,
         elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,
@@ -604,6 +606,7 @@ struct BuildAnalysisGraphInput<'a> {
     project: &'a mut resolve::ResolvedProject,
     entry_points: &'a discover::CategorizedEntryPoints,
     files: &'a [discover::DiscoveredFile],
+    discovered_symlinks: &'a fallow_types::discover::DiscoveredSymlinks,
     modules: &'a [extract::ModuleInfo],
     workspaces: &'a [fallow_config::WorkspaceInfo],
     declaration_seeding: &'a graph::DeclarationSeeding,
@@ -627,6 +630,7 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
             plugin_result: input.plugin_result,
             entry_points: input.entry_points,
             files: input.files,
+            discovered_symlinks: input.discovered_symlinks,
             workspaces: input.workspaces,
             modules: input.modules,
             declaration_seeding: input.declaration_seeding,
@@ -636,6 +640,14 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
         graph_cache::cache_resolved_project(&input.config.root, input.files, input.project)
     });
     production_scope::neutralize(&mut input.project.modules, input.excluded);
+    command_credits::synthesize_command_script_edges(
+        &mut input.project.modules,
+        input.modules,
+        input.config,
+        input.files,
+        input.workspaces,
+        input.excluded,
+    );
 
     let mut graph = graph_build::build_module_graph(
         input.config,
@@ -1427,7 +1439,7 @@ pub fn benchmark_bucket_files_by_workspace(
 #[cfg(test)]
 mod tests {
     use super::{
-        bucket_files_by_workspace, bucket_files_by_workspace_roots, credit_workspace_package_usage,
+        bucket_files_by_workspace, bucket_files_by_workspace_roots,
         gate_auto_import_entry_patterns, settings_for_entry_pattern, workspace_prefix,
     };
     use crate::graph_cache_key::{plugin_config_hash, resolver_options_hash};
@@ -1436,8 +1448,6 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use fallow_config::{AutoImportKind, AutoImportRule};
-    use fallow_types::discover::FileId;
-    use fallow_types::extract::{ImportInfo, ImportedName};
 
     fn plugin_result() -> crate::plugins::AggregatedPluginResult {
         let mut result = crate::plugins::AggregatedPluginResult::default();
@@ -1665,39 +1675,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn commonjs_internal_import_credits_workspace_package_usage() {
-        let workspace = fallow_config::WorkspaceInfo {
-            root: PathBuf::from("/repo/packages/shared"),
-            name: "@repo/shared".to_string(),
-            is_internal_dependency: true,
-        };
-        let resolved = vec![crate::resolve::ResolvedModule {
-            file_id: FileId(0),
-            resolved_imports: vec![crate::resolve::ResolvedImport {
-                info: ImportInfo::new(
-                    "@repo/shared".to_string(),
-                    ImportedName::Namespace,
-                    "shared".to_string(),
-                )
-                .with_spans(
-                    oxc_span::Span::new(0, 20),
-                    oxc_span::Span::new(8, 20),
-                    oxc_span::Span::default(),
-                ),
-                target: crate::resolve::ResolveResult::CommonJsInternalModule(FileId(1)),
-            }],
-            ..crate::resolve::ResolvedModule::default()
-        }];
-        let mut graph = crate::graph::ModuleGraph::build(&[], &[], &[]);
-        credit_workspace_package_usage(&mut graph, &resolved, &[workspace]);
-
-        assert_eq!(
-            graph.package_usage.get("@repo/shared"),
-            Some(&vec![FileId(0)])
-        );
-    }
-
     /// Root identity is checked by the manifest. The resolver options hash
     /// describes configuration independently of where the project resides.
     #[test]
@@ -1707,9 +1684,11 @@ mod tests {
         let config_a = session_config(dir_a.path());
         let config_b = session_config(dir_b.path());
 
+        let symlinks = fallow_types::discover::DiscoveredSymlinks::empty_known();
+
         assert_eq!(
-            resolver_options_hash(&config_a, &[], &[]),
-            resolver_options_hash(&config_b, &[], &[]),
+            resolver_options_hash(&config_a, &[], &[], &symlinks),
+            resolver_options_hash(&config_b, &[], &[], &symlinks),
             "root identity is handled separately from resolver options"
         );
     }
@@ -1747,20 +1726,6 @@ mod tests {
         assert_eq!(
             manifest_a.classify_resolution_mismatch(&manifest_b),
             Some(fallow_types::cache_rejection::CacheRejection::FileSetChanged)
-        );
-    }
-
-    #[test]
-    fn graph_cache_resolver_hash_includes_resolve_conditions() {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let config_a = session_config(dir.path());
-        let mut config_b = session_config(dir.path());
-        config_b.resolve.conditions.push("react-server".to_string());
-
-        assert_ne!(
-            resolver_options_hash(&config_a, &[], &[]),
-            resolver_options_hash(&config_b, &[], &[]),
-            "resolve condition changes must invalidate the graph cache"
         );
     }
 

@@ -8,7 +8,7 @@ use fallow_config::PackageJson;
 
 use super::{Plugin, PluginResult};
 
-const ENABLERS: &[&str] = &["nitropack"];
+const ENABLERS: &[&str] = &["nitropack", "nitro"];
 
 const ENTRY_PATTERNS: &[&str] = &[
     "server/**/*.{ts,js}",
@@ -17,11 +17,26 @@ const ENTRY_PATTERNS: &[&str] = &[
     "middleware/**/*.{ts,js}",
 ];
 
-const ALWAYS_USED: &[&str] = &["nitro.config.{ts,js}"];
+// Nitro loads both module and data configs through c12.
+pub(super) const CONFIG_FILES: &[&str] = &[
+    "nitro.config.js",
+    "nitro.config.ts",
+    "nitro.config.mjs",
+    "nitro.config.cjs",
+    "nitro.config.mts",
+    "nitro.config.cts",
+    "nitro.config.json",
+    "nitro.config.jsonc",
+    "nitro.config.json5",
+    "nitro.config.yaml",
+    "nitro.config.yml",
+    "nitro.config.toml",
+];
 
-const CONFIG_FILE_EXPORTS: &[(&str, &[&str])] = &[("nitro.config.{ts,js}", &["default"])];
+const CONFIG_FILE_EXPORTS: &[(&str, &[&str])] =
+    &[("nitro.config.{js,ts,mjs,cjs,mts,cts}", &["default"])];
 
-const TOOLING_DEPENDENCIES: &[&str] = &["nitropack"];
+const TOOLING_DEPENDENCIES: &[&str] = ENABLERS;
 
 pub struct NitroPlugin;
 
@@ -43,7 +58,7 @@ impl Plugin for NitroPlugin {
     }
 
     fn always_used(&self) -> &'static [&'static str] {
-        ALWAYS_USED
+        CONFIG_FILES
     }
 
     fn tooling_dependencies(&self) -> &'static [&'static str] {
