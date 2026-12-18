@@ -131,6 +131,18 @@ const junitCase = (suites, file, attributes) => ({
   error: null,
 });
 
+/**
+ * True for the test case that Bun 1.5 and later add to the suite of a file for
+ * an error outside a test. It is not a test: the exit code and the stderr give
+ * the error. Bun writes it with no `line` and a `time` of exactly 0, so a test
+ * of a project with the same name stays a test.
+ */
+const isUnhandledErrorCase = (suites, attributes) =>
+  suites.length === 1 &&
+  attributes.name === "(unhandled error)" &&
+  attributes.line === undefined &&
+  attributes.time === "0";
+
 const markFailed = (testCase, attributes) => {
   const alreadyFailed = testCase.status === "fail";
   testCase.status = "fail";
@@ -175,7 +187,12 @@ const JUNIT_HANDLERS = {
   testsuite: (state, tag) => {
     if (tag.close) {
       state.suites.pop();
-      if (state.suites.length === 0) state.file = null;
+      if (state.suites.length > 0) return;
+      // A file that registered no test gives the same report in each Bun version.
+      if (state.unhandledError && state.cases.length === state.firstCase) {
+        state.files.delete(state.file);
+      }
+      state.file = null;
       return;
     }
     const isFileSuite = state.suites.length === 0;
@@ -183,11 +200,20 @@ const JUNIT_HANDLERS = {
     if (isFileSuite && file !== null) state.files.add(file);
     if (!tag.selfClose) {
       state.suites.push(tag.attributes.name ?? "");
-      if (isFileSuite) state.file = file;
+      if (isFileSuite) {
+        state.file = file;
+        state.firstCase = state.cases.length;
+        state.unhandledError = false;
+      }
     }
   },
   testcase: (state, tag) => {
     if (tag.close) {
+      state.current = null;
+      return;
+    }
+    if (isUnhandledErrorCase(state.suites, tag.attributes)) {
+      state.unhandledError = true;
       state.current = null;
       return;
     }
@@ -206,7 +232,15 @@ const JUNIT_HANDLERS = {
  * duration, and status. Each top-level `testsuite` is one test file.
  */
 const parseJunit = (xml) => {
-  const state = { suites: [], file: null, files: new Set(), cases: [], current: null };
+  const state = {
+    suites: [],
+    file: null,
+    files: new Set(),
+    cases: [],
+    current: null,
+    firstCase: 0,
+    unhandledError: false,
+  };
   for (const [, close, tag, attributeText, selfClose] of xml.matchAll(JUNIT_TAG)) {
     JUNIT_HANDLERS[tag](state, {
       close: close === "/",
