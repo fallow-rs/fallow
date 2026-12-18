@@ -69,16 +69,13 @@ fn discovery_matches_the_manifest_and_the_routing_table() {
         assert!(tool.input_schema.get("anyOf").is_none());
         assert_eq!(tool.input_schema["additionalProperties"], false);
     }
-    let mut open_world: Vec<_> = tools
+    let mut closed_world: Vec<_> = tools
         .iter()
-        .filter(|tool| tool.annotations.as_ref().unwrap().open_world_hint == Some(true))
+        .filter(|tool| tool.annotations.as_ref().unwrap().open_world_hint == Some(false))
         .map(|tool| tool.name.as_ref())
         .collect();
-    open_world.sort_unstable();
-    assert_eq!(
-        open_world,
-        ["code_execute", "coverage", "feedback", "inspect"]
-    );
+    closed_world.sort_unstable();
+    assert_eq!(closed_world, ["explain"]);
     for (name, fields) in crate::tools::all_narrow_params() {
         let schema = crate::routes::group(name).unwrap().schema();
         for field in *fields {

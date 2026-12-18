@@ -109,6 +109,7 @@ struct WorkerStart {
     root: Option<String>,
     timeout_ms: Option<u64>,
     max_output_bytes: Option<usize>,
+    allowed_tools: Vec<String>,
 }
 
 /// A message from a snippet process to the server.
@@ -266,6 +267,12 @@ fn execute_isolated_in(
         root: params.root,
         timeout_ms: params.timeout_ms,
         max_output_bytes: params.max_output_bytes,
+        allowed_tools: access
+            .tools
+            .enabled_tools()
+            .iter()
+            .map(|tool| (*tool).to_owned())
+            .collect(),
     };
     let mut host = ServerHost {
         binary,
@@ -442,12 +449,6 @@ impl ServerHost<'_> {
     }
 
     fn batch(&mut self, calls: Vec<WireCall>, element_output_bytes: usize) -> Vec<WireOutcome> {
-        if let Err(error) = self.spend(calls.len()) {
-            return calls
-                .iter()
-                .map(|_| WireOutcome::failed(error.clone()))
-                .collect();
-        }
         let mut outcomes: Vec<Option<WireOutcome>> = Vec::with_capacity(calls.len());
         let mut pending = Vec::with_capacity(calls.len());
         for (index, call) in calls.into_iter().enumerate() {
@@ -462,6 +463,14 @@ impl ServerHost<'_> {
                 }
                 Err(error) => outcomes.push(Some(WireOutcome::failed(error))),
             }
+        }
+        if !pending.is_empty()
+            && let Err(error) = self.spend(pending.len())
+        {
+            return outcomes
+                .into_iter()
+                .map(|outcome| outcome.unwrap_or_else(|| WireOutcome::failed(error.clone())))
+                .collect();
         }
         let mut finished = run_batch_dispatches(
             &self.binary,
@@ -525,9 +534,14 @@ impl ServerHost<'_> {
 /// replies come in on stdin.
 pub(super) struct ServerLink {
     input: std::io::Stdin,
+    tools: ServerScope,
 }
 
 impl ServerLink {
+    pub(super) fn allows(&self, tool: &str) -> bool {
+        self.tools.allows(tool)
+    }
+
     pub(super) fn call(
         &self,
         tool: CodeModeTool,
@@ -648,6 +662,7 @@ pub fn run_code_mode_worker() -> ExitCode {
         let result = execute_code_mode_with(
             HostDispatch::Server(ServerLink {
                 input: std::io::stdin(),
+                tools: ServerScope::from_enabled_names(&start.allowed_tools),
             }),
             params,
             None,

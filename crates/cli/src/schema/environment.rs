@@ -426,7 +426,7 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_MCP_TOOLSETS",
         MCP,
         None,
-        "MCP server: comma-separated list of toolsets (all, analysis, trace, fix, introspection, mutation, similar, coverage, composition, feedback) or individual tool names to expose. Overridden by --toolsets.",
+        "MCP server: comma-separated list of toolsets (all, analysis, trace, fix, introspection, mutation, similar, coverage, composition, feedback) or individual tool names to expose. Toolset names take precedence over matching tool names (trace enables both inspect and trace). Overridden by --toolsets.",
     ),
     var(
         "FALLOW_INTEGRATION_SURFACE",

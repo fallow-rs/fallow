@@ -149,3 +149,38 @@ pub(super) fn classify_host_error(message: &str) -> &'static str {
     }
     "subprocess"
 }
+
+/// Parameters that make a host call write a baseline, regression baseline or
+/// snapshot file, and whether an empty string still writes one. An empty
+/// baseline path passes no flag to the CLI. An empty snapshot path writes a
+/// snapshot at the default location.
+const FILE_WRITE_PARAMS: [(&str, bool); 3] = [
+    ("save_baseline", false),
+    ("save_regression_baseline", false),
+    ("save_snapshot", true),
+];
+
+/// Refuse a host call that asks for a file write.
+///
+/// `code_execute` declares a read-only hint, so a host can run it with no
+/// approval prompt. A call inside it must therefore not write a file. The
+/// standalone tools declare the write, and the error names the tool to call.
+pub(super) fn reject_file_write_params(
+    tool: super::code_mode_tools::CodeModeTool,
+    params: &serde_json::Value,
+) -> Result<(), String> {
+    let Some((param, _)) = FILE_WRITE_PARAMS.iter().find(|(param, empty_writes)| {
+        params.get(*param).is_some_and(|value| match value {
+            serde_json::Value::Null => false,
+            serde_json::Value::String(path) => *empty_writes || !path.is_empty(),
+            _ => true,
+        })
+    }) else {
+        return Ok(());
+    };
+    Err(format!(
+        "invalid tool params: code mode does not write files, and `{param}` writes one. \
+         Call the standalone MCP {name} tool to write it.",
+        name = tool.name()
+    ))
+}

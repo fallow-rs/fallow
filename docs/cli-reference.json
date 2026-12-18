@@ -21325,7 +21325,7 @@
       "name": "FALLOW_MCP_TOOLSETS",
       "group": "mcp",
       "default": null,
-      "description": "MCP server: comma-separated list of toolsets (all, analysis, trace, fix, introspection, mutation, similar, coverage, composition, feedback) or individual tool names to expose. Overridden by --toolsets."
+      "description": "MCP server: comma-separated list of toolsets (all, analysis, trace, fix, introspection, mutation, similar, coverage, composition, feedback) or individual tool names to expose. Toolset names take precedence over matching tool names (trace enables both inspect and trace). Overridden by --toolsets."
     },
     {
       "name": "FALLOW_INTEGRATION_SURFACE",

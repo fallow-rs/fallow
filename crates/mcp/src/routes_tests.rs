@@ -496,14 +496,14 @@ fn no_group_schema_loses_properties_named_title_or_description() {
     assert_eq!(camel_to_snake("only-rules"), "only_rules");
 }
 
-/// Assert that no property below `node` publishes a null type or a numeric
-/// format. Property names such as `format` are keys of the `properties` map, so
-/// they do not count as schema keywords.
+/// Assert that no property below `node` publishes a numeric format, a null
+/// default, or an un-inlined nullable string-enum `anyOf` wrapper. Property
+/// names such as `format` are keys of the `properties` map, so they do not
+/// count as schema keywords.
 fn assert_compact_properties(node: &Value, path: &str) {
     if let Some(properties) = node["properties"].as_object() {
         for (name, property) in properties {
             let path = format!("{path}.{name}");
-            assert!(!property["type"].is_array(), "{path}: {property}");
             assert!(property.get("anyOf").is_none(), "{path}: {property}");
             assert!(
                 property.get("default").is_none_or(|value| !value.is_null()),
@@ -527,28 +527,39 @@ fn assert_compact_properties(node: &Value, path: &str) {
 }
 
 #[test]
-fn published_schemas_omit_null_types_and_numeric_formats() {
+fn published_schemas_compact_formats_and_inline_nullable_enums() {
     for grp in GROUPS.iter() {
         assert_compact_properties(&Value::Object(grp.schema()), grp.name);
     }
     let inspect = Value::Object(group("inspect").unwrap().schema());
     assert_eq!(
         inspect["properties"]["format"],
-        json!({"$ref": "#/$defs/InspectFormatParam"}),
-        "a parameter named format must stay"
+        json!({"type": ["string", "null"], "enum": ["json", "compact", null]}),
+        "a parameter named format must stay nullable and inlined"
+    );
+    let analyze = Value::Object(group("analyze").unwrap().schema());
+    assert_eq!(
+        analyze["properties"]["max_cyclomatic"],
+        json!({"type": ["integer", "null"], "minimum": 0}),
+        "optional numeric properties keep explicit null acceptance for strict JSON Schema clients"
     );
 }
 
 #[test]
-fn discovery_compaction_keeps_constraints_and_required_nulls() {
+fn discovery_compaction_keeps_nullability_constraints_and_inlines_enum_refs() {
     let mut schema = json!({
         "type": "object",
         "required": ["must"],
+        "$defs": {
+            "Mode": {"type": "string", "enum": ["a", "b"]},
+            "Keep": {"type": "object", "properties": {"id": {"type": "string"}}}
+        },
         "properties": {
             "must": {"type": ["string", "null"]},
             "count": {"type": ["integer", "null"], "format": "uint32", "minimum": 1, "maximum": 9},
             "list": {"type": ["null", "array"], "items": {"type": "integer", "format": "int64"}, "default": null},
             "mode": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/Mode"}], "description": "Pick one"},
+            "keep": {"$ref": "#/$defs/Keep"},
             "either": {"anyOf": [{"type": "string"}, {"type": "integer", "format": "uint8"}]},
             "when": {"type": ["string", "null"], "format": "date-time", "minLength": 1}
         }
@@ -558,13 +569,16 @@ fn discovery_compaction_keeps_constraints_and_required_nulls() {
         schema["properties"],
         json!({
             "must": {"type": ["string", "null"]},
-            "count": {"type": "integer", "minimum": 1, "maximum": 9},
-            "list": {"type": "array", "items": {"type": "integer"}},
-            "mode": {"$ref": "#/$defs/Mode", "description": "Pick one"},
+            "count": {"type": ["integer", "null"], "minimum": 1, "maximum": 9},
+            "list": {"type": ["null", "array"], "items": {"type": "integer"}},
+            "mode": {"type": ["string", "null"], "enum": ["a", "b", null], "description": "Pick one"},
+            "keep": {"$ref": "#/$defs/Keep"},
             "either": {"anyOf": [{"type": "string"}, {"type": "integer"}]},
-            "when": {"type": "string", "format": "date-time", "minLength": 1}
+            "when": {"type": ["string", "null"], "format": "date-time", "minLength": 1}
         })
     );
+    assert!(schema["$defs"].get("Mode").is_none());
+    assert!(schema["$defs"].get("Keep").is_some());
     assert_eq!(schema["required"], json!(["must"]));
 }
 

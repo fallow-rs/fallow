@@ -27,11 +27,11 @@ const INVALID_PARAMS: i64 = -32602;
 
 /// What a valid call must return.
 enum Expected {
-    /// A success whose JSON holds this pointer.
+    /// A success whose JSON holds a non-null value at this pointer.
     Report(&'static str),
-    /// The same success, or a typed error when the machine does not have the
-    /// optional component that the tool needs.
-    ReportOrTypedError(&'static str),
+    /// The same success, or one of these specific error codes when the machine
+    /// does not have the optional component that the tool needs.
+    ReportOrMissingComponent(&'static str, &'static [&'static str]),
 }
 
 struct ContractCase {
@@ -43,7 +43,7 @@ struct ContractCase {
 
 /// A valid call of `tool` on the fixture projects.
 fn contract_case(tool: &str, workspace: &Workspace, server: &mut McpServer) -> ContractCase {
-    use Expected::{Report, ReportOrTypedError};
+    use Expected::{Report, ReportOrMissingComponent};
     let root = workspace.project();
     let (arguments, expected) = match tool {
         "analyze" => (
@@ -77,11 +77,11 @@ fn contract_case(tool: &str, workspace: &Workspace, server: &mut McpServer) -> C
         ),
         "similar_code" => (
             json!({"root": root, "kind": "find", "files": ["src/utils.ts"]}),
-            ReportOrTypedError("/kind"),
+            ReportOrMissingComponent("/kind", &["FALLOW_SIMILAR_CODE_PROVIDER_FAILED"]),
         ),
         "coverage" => (
             json!({"root": root, "coverage": workspace.v8_coverage()}),
-            ReportOrTypedError("/kind"),
+            ReportOrMissingComponent("/kind", &["FALLOW_HEALTH_FAILED"]),
         ),
         "project" => (
             json!({"root": root, "sections": ["files"]}),
@@ -142,7 +142,9 @@ fn dynamic_tools_list_covers_every_advertised_tool_and_rejects_unknown_args() {
         // The other arguments are valid, so only the unknown name can cause
         // the refusal. A call that reaches the root check gets another code.
         let mut unknown = case.arguments.clone();
-        unknown["root"] = json!(MISSING_ROOT);
+        if tool["inputSchema"]["properties"].get("root").is_some() {
+            unknown["root"] = json!(MISSING_ROOT);
+        }
         unknown[UNKNOWN_ARGUMENT] = json!(true);
         let refused = server.call(name, &unknown);
         assert_eq!(refused["result"]["isError"], true, "{name}: {refused}");
@@ -151,6 +153,7 @@ fn dynamic_tools_list_covers_every_advertised_tool_and_rejects_unknown_args() {
             body["code"], "FALLOW_MCP_INVALID_ARGUMENT",
             "{name}: {body}"
         );
+        assert_eq!(body["context"], UNKNOWN_ARGUMENT, "{name}: {body}");
 
         let response = match case.extension {
             Some((extension, commands)) => {
@@ -162,12 +165,19 @@ fn dynamic_tools_list_covers_every_advertised_tool_and_rejects_unknown_args() {
         let body = tool_body(name, &response);
         let failed = response["result"]["isError"] == true;
         match case.expected {
-            Expected::ReportOrTypedError(_) if failed => {
-                assert!(body["code"].is_string(), "{name}: {body}");
+            Expected::ReportOrMissingComponent(_, allowed_codes) if failed => {
+                let code = body["code"].as_str().unwrap_or_default();
+                assert!(
+                    allowed_codes.contains(&code),
+                    "{name}: expected one of {allowed_codes:?}, got {body}"
+                );
             }
-            Expected::Report(pointer) | Expected::ReportOrTypedError(pointer) => {
+            Expected::Report(pointer) | Expected::ReportOrMissingComponent(pointer, _) => {
                 assert!(!failed, "{name}: {body}");
-                assert!(body.pointer(pointer).is_some(), "{name} {pointer}: {body}");
+                assert!(
+                    body.pointer(pointer).is_some_and(|value| !value.is_null()),
+                    "{name} {pointer}: {body}"
+                );
             }
         }
     }
@@ -257,6 +267,51 @@ fn toolsets_flag_and_env_scope_tools_instructions_and_code_execute() {
     );
     assert_eq!(batch["result"][0]["ok"], true, "{batch}");
     assert_eq!(batch["result"][1]["ok"], false, "{batch}");
+
+    // Disabled tool refusals spend the rejection budget, never the 8-call
+    // analysis budget, for both direct calls and batches.
+    let direct_after_refusals = server.tool_json(
+        "code_execute",
+        &json!({
+            "root": root,
+            "code": "for (let i = 0; i < 8; i++) { try { fallow.analyze({ kind: 'dead-code', threads: i + 1 }); } catch {} } return fallow.explain({ rule: 'unused-export' }).id;",
+        }),
+    );
+    assert_eq!(
+        direct_after_refusals["result"], "unused-export",
+        "{direct_after_refusals}"
+    );
+    let batch_after_refusals = server.tool_json(
+        "code_execute",
+        &json!({
+            "root": root,
+            "code": "fallow.all(Array.from({ length: 8 }, (_, i) => ({ tool: 'analyze', params: { kind: 'dead-code', threads: i + 1 } }))); return fallow.explain({ rule: 'unused-export' }).id;",
+        }),
+    );
+    assert_eq!(
+        batch_after_refusals["result"], "unused-export",
+        "{batch_after_refusals}"
+    );
+
+    // Feature-flag reports omit the static `_meta.feature_flags` block on both
+    // direct MCP calls and Code Mode so `_meta.feature_flags` is never left
+    // without its required `docs` field.
+    let mut full = McpServer::start(workspace.path(), &[], &[]);
+    let flags_direct = full.tool_json("analyze", &json!({"root": root, "kind": "flags"}));
+    assert!(
+        flags_direct.pointer("/_meta/feature_flags").is_none(),
+        "{flags_direct}"
+    );
+    let flags_code_mode = full.tool_json(
+        "code_execute",
+        &json!({"root": root, "code": "return fallow.analyze({ kind: 'flags' });"}),
+    );
+    assert!(
+        flags_code_mode
+            .pointer("/result/_meta/feature_flags")
+            .is_none(),
+        "{flags_code_mode}"
+    );
 
     let mut server = McpServer::start(
         workspace.path(),

@@ -32,14 +32,19 @@ pub(super) fn report(mut value: Value) -> Value {
     value
 }
 
-const STATIC_META_KEYS: &[&str] = &["docs", "field_definitions", "metrics", "rules"];
+const STATIC_META_KEYS: &[&str] = &[
+    "docs",
+    "field_definitions",
+    "metrics",
+    "rules",
+    "feature_flags",
+];
 const NESTED_META_SECTIONS: &[&str] = &[
     "dead_code",
     "duplication",
     "health",
     "architecture",
     "security",
-    "feature_flags",
 ];
 
 fn normalize_static_meta(value: &mut Value) {

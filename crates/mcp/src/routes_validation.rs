@@ -860,13 +860,25 @@ pub(super) fn compact(value: &mut Value) {
     }
 }
 
-/// Shorten the schema that `tools/list` publishes for one operation.
+/// Shorten the schema that `tools/list` publishes for one operation while
+/// keeping every JSON Schema constraint and explicit-null acceptance intact.
 ///
-/// A client can omit an optional property, so its published schema names only
-/// the type of a present value. Validation reads the full schema and accepts an
-/// explicit `null` for the same property.
+/// Drops schemars numeric width formats (`uint32`, `int64`, ...), drops
+/// redundant `"default": null`, and inlines nullable string-enum `$ref`
+/// wrappers (`anyOf: [{$ref}, {type: "null"}]`) into `{"type": ["string",
+/// "null"], "enum": [..., null]}` before pruning unreferenced `$defs`.
 pub(super) fn compact_for_discovery(schema: &mut Value) {
-    let Some(object) = schema.as_object_mut() else {
+    let defs = schema
+        .get("$defs")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    compact_discovery_node(schema, &defs);
+    prune_unreferenced_defs(schema);
+}
+
+fn compact_discovery_node(node: &mut Value, defs: &Arguments) {
+    let Some(object) = node.as_object_mut() else {
         return;
     };
     if object
@@ -876,27 +888,25 @@ pub(super) fn compact_for_discovery(schema: &mut Value) {
     {
         object.remove("format");
     }
-    let required = object.get("required").cloned().unwrap_or_default();
     if let Some(Value::Object(properties)) = object.get_mut("properties") {
-        for (name, property) in properties.iter_mut() {
-            let is_required = required
-                .as_array()
-                .is_some_and(|names| names.iter().any(|required| required == name));
-            if !is_required {
-                remove_null_type(property);
-            }
-            compact_for_discovery(property);
+        for property in properties.values_mut() {
+            compact_optional_property(property, defs);
+            compact_discovery_node(property, defs);
         }
     }
     if let Some(Value::Object(definitions)) = object.get_mut("$defs") {
-        definitions.values_mut().for_each(compact_for_discovery);
+        for definition in definitions.values_mut() {
+            compact_discovery_node(definition, defs);
+        }
     }
     if let Some(items) = object.get_mut("items") {
-        compact_for_discovery(items);
+        compact_discovery_node(items, defs);
     }
     for key in ["anyOf", "oneOf"] {
         if let Some(Value::Array(branches)) = object.get_mut(key) {
-            branches.iter_mut().for_each(compact_for_discovery);
+            for branch in branches.iter_mut() {
+                compact_discovery_node(branch, defs);
+            }
         }
     }
 }
@@ -920,28 +930,76 @@ fn is_numeric_format(format: &str) -> bool {
     )
 }
 
-/// Reduce a nullable property schema to its one non-null alternative. Keep a
-/// schema with two or more non-null alternatives as it is.
-fn remove_null_type(property: &mut Value) {
+/// Drop `"default": null` and inline nullable string-enum `$ref` wrappers into
+/// a single nullable enum property so strict JSON Schema validators keep
+/// accepting explicit `null` without `$ref` + `anyOf` overhead.
+fn compact_optional_property(property: &mut Value, defs: &Arguments) {
     let Some(object) = property.as_object_mut() else {
         return;
     };
-    if let Some(Value::Array(types)) = object.get("type")
-        && let Some(only) = single_non_null(types, |ty| ty == "null")
-    {
-        object.insert("type".into(), only);
+    if object.get("default").is_some_and(Value::is_null) {
+        object.remove("default");
     }
     if let Some(Value::Array(branches)) = object.get("anyOf")
         && let Some(Value::Object(only)) =
             single_non_null(branches, |branch| branch["type"] == "null")
+        && only.len() == 1
+        && let Some(ref_path) = only.get("$ref").and_then(Value::as_str)
+        && let Some(def_name) = ref_path.strip_prefix("#/$defs/")
+        && let Some(target) = defs.get(def_name)
+        && let Some(mut values) = string_enum_values(target)
     {
+        values.push(Value::Null);
         object.remove("anyOf");
-        for (key, value) in only {
-            object.entry(key).or_insert(value);
-        }
+        object.insert("type".into(), serde_json::json!(["string", "null"]));
+        object.insert("enum".into(), Value::Array(values));
     }
-    if object.get("default").is_some_and(Value::is_null) {
-        object.remove("default");
+}
+
+/// Extract the string values of a pure string enum definition (either
+/// `{"type": "string", "enum": [...]}` or `{"oneOf": [{"type": "string",
+/// "const": ...}, ...]}`).
+fn string_enum_values(definition: &Value) -> Option<Vec<Value>> {
+    let object = definition.as_object()?;
+    if object.get("type").and_then(Value::as_str) == Some("string")
+        && let Some(values) = object.get("enum").and_then(Value::as_array)
+        && values.iter().all(Value::is_string)
+    {
+        return Some(values.clone());
+    }
+    if let Some(branches) = object.get("oneOf").and_then(Value::as_array)
+        && !branches.is_empty()
+    {
+        let mut values = Vec::with_capacity(branches.len());
+        for branch in branches {
+            let obj = branch.as_object()?;
+            if obj.get("type").and_then(Value::as_str) != Some("string") {
+                return None;
+            }
+            let value = obj.get("const").filter(|v| v.is_string())?;
+            values.push(value.clone());
+        }
+        return Some(values);
+    }
+    None
+}
+
+/// Remove `$defs` entries that are no longer referenced anywhere in `schema`.
+fn prune_unreferenced_defs(schema: &mut Value) {
+    let Some(object) = schema.as_object_mut() else {
+        return;
+    };
+    let Some(defs) = object.remove("$defs") else {
+        return;
+    };
+    let Value::Object(mut defs_map) = defs else {
+        object.insert("$defs".into(), defs);
+        return;
+    };
+    let serialized = Value::Object(object.clone()).to_string();
+    defs_map.retain(|name, _| serialized.contains(&format!("#/$defs/{name}")));
+    if !defs_map.is_empty() {
+        object.insert("$defs".into(), Value::Object(defs_map));
     }
 }
 

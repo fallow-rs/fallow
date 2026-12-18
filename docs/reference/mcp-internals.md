@@ -814,9 +814,10 @@ through CLI flags or environment variables (for both `fallow-mcp` and
   manifest entry has `read_only: false` (`fix_apply` and `feedback`).
 - `--toolsets <csv>` or `FALLOW_MCP_TOOLSETS` keeps only the named toolsets
   (`all`, `analysis`, `trace`, `fix`, `introspection`, `mutation`, `similar`,
-  `coverage`, `composition`, `feedback`) and individual tool names. A CLI flag
-  overrides its environment variable, and `--read-only` applies on top of
-  `--toolsets`.
+  `coverage`, `composition`, `feedback`) and individual tool names. Toolset
+  names take precedence over matching tool names (`trace` enables both
+  `inspect` and `trace`). A CLI flag overrides its environment variable, and
+  `--read-only` applies on top of `--toolsets`.
 - Unknown arguments, unknown toolset names, invalid boolean values, or a
   combination that enables zero tools exit with code 2 before serving stdio.
 - Disabled tools are removed from the tool router (`tools/list`), omitted from
@@ -825,15 +826,16 @@ through CLI flags or environment variables (for both `fallow-mcp` and
 
 ## Lean response metadata
 
-MCP tool responses and Code Mode host calls strip the four static documentation
-keys (`docs`, `field_definitions`, `metrics`, and `rules`) from `_meta` objects
-at the report root and nested sub-reports (such as `dead_code`, `duplication`,
-`health`, `architecture`, `security`, and `evidence.*.data`). When stripping
-leaves a `_meta` object empty, the server omits `_meta` completely. Runtime
-metadata in `_meta`, including `_meta.type_aware` and `_meta.telemetry`, stays
-intact. MCP callers read rule and field documentation through `explain` and the
-`fallow://` resources instead of repeating static prose on each call. CLI
-`--format json` output keeps its self-documenting `_meta` unchanged.
+MCP tool responses and Code Mode host calls strip the static documentation
+keys (`docs`, `field_definitions`, `metrics`, `rules`, and the documentation-only
+`feature_flags` object) from `_meta` objects at the report root and nested
+sub-reports (such as `dead_code`, `duplication`, `health`, `architecture`,
+`security`, and `evidence.*.data`). When stripping leaves a `_meta` object
+empty, the server omits `_meta` completely. Runtime metadata in `_meta`,
+including `_meta.type_aware` and `_meta.telemetry`, stays intact. MCP callers
+read rule and field documentation through `explain` and the `fallow://`
+resources instead of repeating static prose on each call. CLI `--format json`
+output keeps its self-documenting `_meta` unchanged.
 
 ## Verification
 

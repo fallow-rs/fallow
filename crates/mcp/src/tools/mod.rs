@@ -965,17 +965,24 @@ fn subprocess_error_with_cleanup(
 /// Static documentation keys stripped from `_meta` on MCP responses.
 /// MCP callers read rule and field documentation through `explain` and
 /// `fallow://` resources instead of repeating it on every tool call.
-const STATIC_MCP_META_KEYS: &[&str] = &["docs", "field_definitions", "metrics", "rules"];
+/// `feature_flags` is an optional documentation-only object (`FeatureFlagsMetaDetails`)
+/// whose `docs` key is required when the object is present, so it is omitted as a unit.
+const STATIC_MCP_META_KEYS: &[&str] = &[
+    "docs",
+    "field_definitions",
+    "metrics",
+    "rules",
+    "feature_flags",
+];
 
 /// Sub-report keys that can carry their own static documentation block inside
-/// a parent `_meta` object (for example combined or feature-flag reports).
+/// a parent `_meta` object alongside runtime fields such as `type_aware`.
 const NESTED_MCP_META_SECTIONS: &[&str] = &[
     "dead_code",
     "duplication",
     "health",
     "architecture",
     "security",
-    "feature_flags",
 ];
 
 /// Strip static documentation keys from `_meta` objects on an MCP report while

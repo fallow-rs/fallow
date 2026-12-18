@@ -68,6 +68,17 @@ impl ServerScope {
         }
     }
 
+    /// Reconstruct a scope from serialized tool names sent to the Code Mode
+    /// snippet process. Unknown names are ignored.
+    pub fn from_enabled_names(names: &[String]) -> Self {
+        let enabled = MCP_TOOLS
+            .iter()
+            .map(|tool| tool.name)
+            .filter(|name| names.iter().any(|candidate| candidate == name))
+            .collect();
+        Self { enabled }
+    }
+
     /// The scope from `args` and the environment of this process.
     pub fn from_process_env(args: Vec<String>) -> Result<Self, String> {
         // A value that is not valid UTF-8 becomes an unknown value, which is

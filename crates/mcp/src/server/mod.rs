@@ -621,7 +621,7 @@ impl FallowMcp {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn analyze(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
@@ -634,7 +634,7 @@ impl FallowMcp {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn audit(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
@@ -658,7 +658,7 @@ impl FallowMcp {
     #[tool(annotations(
         read_only_hint = true,
         destructive_hint = false,
-        open_world_hint = false
+        open_world_hint = true
     ))]
     async fn trace(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("trace", params.0).await
@@ -668,7 +668,7 @@ impl FallowMcp {
     #[tool(annotations(
         read_only_hint = true,
         destructive_hint = false,
-        open_world_hint = false
+        open_world_hint = true
     ))]
     async fn guard(&self, params: Parameters<GuardParams>) -> Result<CallToolResult, McpError> {
         run_guard(params.0).await
@@ -679,7 +679,7 @@ impl FallowMcp {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn fix_preview(&self, params: Parameters<FixParams>) -> Result<CallToolResult, McpError> {
@@ -689,7 +689,7 @@ impl FallowMcp {
     #[tool(annotations(
         read_only_hint = false,
         destructive_hint = true,
-        open_world_hint = false
+        open_world_hint = true
     ))]
     async fn fix_apply(
         &self,
@@ -723,7 +723,7 @@ impl FallowMcp {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn security(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
@@ -734,7 +734,7 @@ impl FallowMcp {
     #[tool(annotations(
         read_only_hint = true,
         destructive_hint = false,
-        open_world_hint = false
+        open_world_hint = true
     ))]
     async fn mutation(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("mutation", params.0).await
@@ -744,7 +744,7 @@ impl FallowMcp {
     #[tool(annotations(
         read_only_hint = true,
         destructive_hint = false,
-        open_world_hint = false
+        open_world_hint = true
     ))]
     async fn similar_code(
         &self,
@@ -772,7 +772,7 @@ impl FallowMcp {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     async fn project(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
