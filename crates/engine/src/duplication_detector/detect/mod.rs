@@ -43,6 +43,7 @@ struct FileData {
     hashed_tokens: Vec<HashedToken>,
     file_tokens: FileTokens,
     exact: Option<ExactTokens>,
+    source_digest: Option<super::SourceDigest>,
 }
 
 impl FileData {
@@ -75,6 +76,7 @@ impl From<(PathBuf, Vec<HashedToken>, FileTokens)> for FileData {
             hashed_tokens,
             file_tokens,
             exact: None,
+            source_digest: None,
         }
     }
 }
@@ -174,6 +176,7 @@ impl CloneDetector {
                     hashed_tokens: file.hashed_tokens,
                     file_tokens: file.file_tokens,
                     exact,
+                    source_digest: file.source_digest,
                 }
             })
             .collect();

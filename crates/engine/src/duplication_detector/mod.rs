@@ -81,6 +81,23 @@ pub const DUPLICATION_DEFAULT_IGNORES: &[&str] = &[
     "**/storybook-static/**",
 ];
 
+/// Content digest of a BOM-stripped source file whose text was omitted during
+/// compact tokenization and must be verified on deferred reload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SourceDigest {
+    pub(super) len: usize,
+    pub(super) hash: u64,
+}
+
+impl SourceDigest {
+    pub(super) fn of(source: &str) -> Self {
+        Self {
+            len: source.len(),
+            hash: xxhash_rust::xxh3::xxh3_64(source.as_bytes()),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct TokenizedFile {
     path: PathBuf,
@@ -94,6 +111,7 @@ pub(super) struct TokenizedFile {
     /// The file stays in the token data for the stale-marker check.
     file_suppressed: bool,
     detail: TokenDetail,
+    source_digest: Option<SourceDigest>,
 }
 
 #[derive(Clone)]
@@ -263,7 +281,7 @@ fn tokenize_corpus_for_duplication_with_plan(
         return corpus;
     }
 
-    let (file_data, small_files) = focused_stream::tokenize_duplication_files(&input, &ctx);
+    let (mut file_data, small_files) = focused_stream::tokenize_duplication_files(&input, &ctx);
 
     if let (Some(cache_root), Some(cache)) = (cache_root, token_cache) {
         save_duplication_token_cache(
@@ -276,6 +294,20 @@ fn tokenize_corpus_for_duplication_with_plan(
                 read_started_ns,
             },
         );
+        if input.focus_files.is_none()
+            && !input.retain_full_corpus
+            && !config.near
+            && consistency_scope_for_plan(normalization) == ConsistencyScope::Disabled
+        {
+            use rayon::prelude::*;
+            file_data.par_iter_mut().for_each(|file| {
+                if file.suppressions.is_empty() && matches!(file.detail, TokenDetail::Full) {
+                    let tokens = std::mem::take(&mut file.file_tokens.tokens);
+                    file.detail = TokenDetail::Exact(tokens.into_exact());
+                    file.file_tokens.function_spans = Vec::new();
+                }
+            });
+        }
     }
 
     tracing::info!(

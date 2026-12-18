@@ -347,6 +347,7 @@ mod tests {
             range_problems: Vec::new(),
             file_suppressed: false,
             detail: super::super::TokenDetail::Full,
+            source_digest: None,
         }
     }
 

@@ -812,6 +812,7 @@ mod tests {
             .join("\n");
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from(path),
             hashed_tokens: hashes.iter().map(|&hash| HashedToken { hash }).collect(),
             file_tokens: FileTokens {

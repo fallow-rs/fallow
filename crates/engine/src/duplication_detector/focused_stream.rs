@@ -33,9 +33,10 @@ pub(super) fn tokenize_duplication_files(
 ) -> (Vec<TokenizedFile>, Vec<SmallFileMarkers>) {
     // Drop unused token data on the worker that allocated it. The next
     // file can reuse that memory before the corpus reaches the shingle filter.
-    let compact = ctx.token_cache.is_none()
-        && ctx.shared_parse.is_none()
-        && input.focus_files.is_none()
+    // Keep `file_tokens.source` here so warm runs and standalone runs never
+    // re-read surviving clone files from disk; only `SharedParseTokens::new_compact`
+    // omits source text during parse.
+    let can_compact = input.focus_files.is_none()
         && !input.retain_full_corpus
         && !ctx.config.near
         && super::consistency_scope_for_plan(ctx.normalization)
@@ -45,9 +46,11 @@ pub(super) fn tokenize_duplication_files(
         .par_iter()
         .filter_map(|file| tokenize_duplication_file(file, ctx))
         .map(|mut outcome| {
-            if compact
+            if can_compact
                 && let TokenizeOutcome::Tokenized(file) = &mut outcome
+                && (ctx.token_cache.is_none() || file.cache_hit)
                 && file.suppressions.is_empty()
+                && matches!(file.detail, super::TokenDetail::Full)
             {
                 let tokens = std::mem::take(&mut file.file_tokens.tokens);
                 file.detail = super::TokenDetail::Exact(tokens.into_exact());

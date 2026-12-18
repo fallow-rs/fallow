@@ -853,6 +853,80 @@ fn target_evidence_is_empty(evidence: &TargetEvidence) -> bool {
         && evidence.co_change_partners.is_empty()
 }
 
+fn insert_bounded_clone_sibling(
+    siblings: &mut Vec<CloneSiblingEvidence>,
+    path: &std::path::Path,
+    start_line: usize,
+    end_line: usize,
+    fingerprint: &str,
+) {
+    let pos = siblings.binary_search_by(|existing| {
+        existing
+            .path
+            .as_path()
+            .cmp(path)
+            .then_with(|| existing.start_line.cmp(&start_line))
+            .then_with(|| existing.end_line.cmp(&end_line))
+            .then_with(|| existing.fingerprint.as_str().cmp(fingerprint))
+    });
+    let Err(idx) = pos else {
+        return;
+    };
+    if idx >= MAX_CLONE_SIBLING_EVIDENCE {
+        return;
+    }
+    siblings.insert(
+        idx,
+        CloneSiblingEvidence {
+            path: path.to_path_buf(),
+            start_line,
+            end_line,
+            fingerprint: fingerprint.to_owned(),
+        },
+    );
+    if siblings.len() > MAX_CLONE_SIBLING_EVIDENCE {
+        siblings.pop();
+    }
+}
+
+fn collect_top_clone_siblings(
+    instances: &[fallow_types::duplication::CloneInstance],
+    order: &mut Vec<usize>,
+    top_siblings: &mut Vec<(usize, usize)>,
+) {
+    order.clear();
+    order.extend(0..instances.len());
+    order.sort_unstable_by(|&a, &b| {
+        let ia = &instances[a];
+        let ib = &instances[b];
+        ia.file
+            .cmp(&ib.file)
+            .then_with(|| ia.start_line.cmp(&ib.start_line))
+            .then_with(|| ia.end_line.cmp(&ib.end_line))
+            .then_with(|| a.cmp(&b))
+    });
+    top_siblings.clear();
+    for &inst_idx in order.iter() {
+        let inst = &instances[inst_idx];
+        let same_as_last = top_siblings.last().is_some_and(|&(prev_idx, _)| {
+            let prev = &instances[prev_idx];
+            prev.file == inst.file
+                && prev.start_line == inst.start_line
+                && prev.end_line == inst.end_line
+        });
+        if same_as_last {
+            if let Some(last) = top_siblings.last_mut() {
+                last.1 += 1;
+            }
+            continue;
+        }
+        if top_siblings.len() == MAX_CLONE_SIBLING_EVIDENCE + 1 {
+            break;
+        }
+        top_siblings.push((inst_idx, 1));
+    }
+}
+
 pub(super) fn build_clone_sibling_evidence(
     report: &DuplicationReport,
 ) -> rustc_hash::FxHashMap<std::path::PathBuf, Vec<CloneSiblingEvidence>> {
@@ -860,38 +934,34 @@ pub(super) fn build_clone_sibling_evidence(
         rustc_hash::FxHashMap::default();
 
     let fingerprints = duplication::clone_fingerprints(&report.clone_groups);
+    let mut order: Vec<usize> = Vec::new();
+    let mut top_siblings: Vec<(usize, usize)> = Vec::with_capacity(MAX_CLONE_SIBLING_EVIDENCE + 1);
+
     for (group, fingerprint) in report.clone_groups.iter().zip(fingerprints) {
+        if group.instances.len() < 2 {
+            continue;
+        }
+        // Only the smallest MAX_CLONE_SIBLING_EVIDENCE + 1 distinct locations
+        // in a group can ever survive the per-file truncation, since at most
+        // one of them can be the instance itself.
+        collect_top_clone_siblings(&group.instances, &mut order, &mut top_siblings);
+
         for (idx, instance) in group.instances.iter().enumerate() {
             let siblings = by_path.entry(instance.file.clone()).or_default();
-            for (sibling_idx, sibling) in group.instances.iter().enumerate() {
-                if sibling_idx == idx {
+            for &(sib_idx, count) in &top_siblings {
+                if count == 1 && sib_idx == idx {
                     continue;
                 }
-                siblings.push(CloneSiblingEvidence {
-                    path: sibling.file.clone(),
-                    start_line: sibling.start_line,
-                    end_line: sibling.end_line,
-                    fingerprint: fingerprint.clone(),
-                });
+                let sibling = &group.instances[sib_idx];
+                insert_bounded_clone_sibling(
+                    siblings,
+                    &sibling.file,
+                    sibling.start_line,
+                    sibling.end_line,
+                    &fingerprint,
+                );
             }
         }
-    }
-
-    for siblings in by_path.values_mut() {
-        siblings.sort_by(|a, b| {
-            a.path
-                .cmp(&b.path)
-                .then_with(|| a.start_line.cmp(&b.start_line))
-                .then_with(|| a.end_line.cmp(&b.end_line))
-                .then_with(|| a.fingerprint.cmp(&b.fingerprint))
-        });
-        siblings.dedup_by(|a, b| {
-            a.path == b.path
-                && a.start_line == b.start_line
-                && a.end_line == b.end_line
-                && a.fingerprint == b.fingerprint
-        });
-        siblings.truncate(MAX_CLONE_SIBLING_EVIDENCE);
     }
 
     by_path
