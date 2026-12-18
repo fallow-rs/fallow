@@ -317,16 +317,14 @@ fn is_direct_eligible(literal: &Path, rest: &str) -> bool {
 }
 
 fn candidate_bytes(path: &Path) -> Cow<'_, [u8]> {
-    #[cfg(windows)]
-    {
+    if std::path::MAIN_SEPARATOR == '\\' {
         let raw = path.to_string_lossy();
         if raw.contains('\\') {
-            return Cow::Owned(raw.replace('\\', "/").into_bytes());
+            Cow::Owned(raw.replace('\\', "/").into_bytes())
+        } else {
+            Cow::Owned(raw.into_owned().into_bytes())
         }
-        return Cow::Owned(raw.into_owned().into_bytes());
-    }
-    #[cfg(not(windows))]
-    {
+    } else {
         Cow::Borrowed(path.as_os_str().as_encoded_bytes())
     }
 }
@@ -864,6 +862,7 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
     fn unix_backslashes_match_globset_parity() {
         let base = Path::new("/repo");
         let cases = [
