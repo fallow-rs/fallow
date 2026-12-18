@@ -75,7 +75,8 @@ pub use code_mode::code_mode_subprocess_aliases;
 pub use code_mode::execute_code_mode;
 pub use code_mode::run_combined_tool;
 pub use code_mode::{
-    CODE_MODE_WORKER_FLAG, CodeModeWorker, execute_code_mode_isolated, run_code_mode_worker,
+    CODE_MODE_WORKER_FLAG, CodeModeWorker, HostAccess, execute_code_mode_isolated,
+    run_code_mode_worker,
 };
 pub use decision_surface::run_decision_surface;
 #[cfg(test)]
@@ -961,6 +962,74 @@ fn subprocess_error_with_cleanup(
     )
 }
 
+/// Static documentation keys stripped from `_meta` on MCP responses.
+/// MCP callers read rule and field documentation through `explain` and
+/// `fallow://` resources instead of repeating it on every tool call.
+/// `feature_flags` is an optional documentation-only object (`FeatureFlagsMetaDetails`)
+/// whose `docs` key is required when the object is present, so it is omitted as a unit.
+const STATIC_MCP_META_KEYS: &[&str] = &[
+    "docs",
+    "field_definitions",
+    "metrics",
+    "rules",
+    "feature_flags",
+];
+
+/// Sub-report keys that can carry their own static documentation block inside
+/// a parent `_meta` object alongside runtime fields such as `type_aware`.
+const NESTED_MCP_META_SECTIONS: &[&str] = &[
+    "dead_code",
+    "duplication",
+    "health",
+    "architecture",
+    "security",
+];
+
+/// Strip static documentation keys from `_meta` objects on an MCP report while
+/// keeping runtime metadata such as `_meta.type_aware` and `_meta.telemetry`.
+///
+/// Walks the report root and nested sub-reports (for example `dead_code`,
+/// `duplication`, `health`, `architecture`, `security`, and `evidence.*.data`).
+/// Removes `_meta` when stripping leaves the object empty.
+pub fn strip_static_mcp_meta(value: &mut serde_json::Value) {
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+    if let Some(meta) = obj
+        .get_mut("_meta")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        strip_static_meta_object(meta);
+        if meta.is_empty() {
+            obj.remove("_meta");
+        }
+    }
+    for (key, child) in obj.iter_mut() {
+        if key != "_meta" {
+            strip_static_mcp_meta(child);
+        }
+    }
+}
+
+fn strip_static_meta_object(meta: &mut serde_json::Map<String, serde_json::Value>) {
+    for key in STATIC_MCP_META_KEYS {
+        meta.remove(*key);
+    }
+    for section in NESTED_MCP_META_SECTIONS {
+        if let Some(nested) = meta
+            .get_mut(*section)
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            for key in STATIC_MCP_META_KEYS {
+                nested.remove(*key);
+            }
+            if nested.is_empty() {
+                meta.remove(*section);
+            }
+        }
+    }
+}
+
 /// Translate one CLI exit into the MCP result envelope through [`cli_exit_body`].
 fn cli_exit_result(
     exit_code: i32,
@@ -970,9 +1039,19 @@ fn cli_exit_result(
 ) -> CallToolResult {
     match cli_exit_body(exit_code, stdout, stderr, type_aware_complete_required) {
         Ok(text) => {
-            let mut result = CallToolResult::success(vec![ContentBlock::text(text.clone())]);
-            result.structured_content = serde_json::from_str(&text).ok();
-            result
+            if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text) {
+                if value.is_object() {
+                    strip_static_mcp_meta(&mut value);
+                    let mut result =
+                        CallToolResult::success(vec![ContentBlock::text(value.to_string())]);
+                    result.structured_content = Some(value);
+                    return result;
+                }
+                let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
+                result.structured_content = Some(value);
+                return result;
+            }
+            CallToolResult::success(vec![ContentBlock::text(text)])
         }
         Err(text) => CallToolResult::error(vec![ContentBlock::text(text)]),
     }
@@ -1484,5 +1563,123 @@ mod completeness_tests {
             timeout_duration_from(Some("invalid"), 15 * 60),
             Duration::from_mins(15)
         );
+    }
+
+    #[test]
+    fn strip_static_mcp_meta_drops_static_doc_keys_and_empty_meta() {
+        let mut report = serde_json::json!({
+            "kind": "dead-code",
+            "findings": [],
+            "_meta": {
+                "docs": "https://docs.fallow.cloud/rules",
+                "field_definitions": { "actions[]": "per finding" },
+                "metrics": { "unused_files": "count" },
+                "rules": { "unused-file": { "summary": "unused" } }
+            }
+        });
+
+        strip_static_mcp_meta(&mut report);
+
+        assert!(report.get("_meta").is_none(), "{report}");
+        assert_eq!(report["kind"], "dead-code");
+    }
+
+    #[test]
+    fn strip_static_mcp_meta_preserves_runtime_meta_at_root_and_nested_reports() {
+        let mut report = serde_json::json!({
+            "kind": "inspect",
+            "_meta": {
+                "docs": "static",
+                "field_definitions": { "a": "b" },
+                "metrics": { "m": "n" },
+                "rules": { "r": "s" },
+                "type_aware": {
+                    "identity": { "completeness": "complete" },
+                    "selected_tsconfigs": ["tsconfig.json"],
+                    "warnings": [],
+                    "phase_timings_ms": { "project_setup": 10 }
+                },
+                "telemetry": { "analysis_run_id": "run_1" }
+            },
+            "dead_code": {
+                "_meta": {
+                    "docs": "nested-static",
+                    "rules": { "unused-export": {} }
+                }
+            },
+            "evidence": {
+                "dead_code": {
+                    "data": {
+                        "_meta": {
+                            "docs": "evidence-static",
+                            "field_definitions": { "x": "y" },
+                            "type_aware": {
+                                "identity": { "completeness": "complete" }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        strip_static_mcp_meta(&mut report);
+
+        let root_meta = report["_meta"].as_object().expect("root _meta kept");
+        for key in STATIC_MCP_META_KEYS {
+            assert!(!root_meta.contains_key(*key), "root _meta still has {key}");
+        }
+        assert_eq!(
+            root_meta["type_aware"]["identity"]["completeness"],
+            "complete"
+        );
+        assert_eq!(root_meta["telemetry"]["analysis_run_id"], "run_1");
+        assert!(
+            report["dead_code"].get("_meta").is_none(),
+            "empty nested _meta is removed"
+        );
+        let evidence_meta = report["evidence"]["dead_code"]["data"]["_meta"]
+            .as_object()
+            .expect("evidence _meta kept for type_aware");
+        assert!(!evidence_meta.contains_key("docs"));
+        assert!(!evidence_meta.contains_key("field_definitions"));
+        assert_eq!(
+            evidence_meta["type_aware"]["identity"]["completeness"],
+            "complete"
+        );
+    }
+
+    #[test]
+    fn cli_exit_result_strips_static_meta_and_keeps_type_aware() {
+        let output = serde_json::json!({
+            "kind": "dead-code",
+            "_meta": {
+                "docs": "static",
+                "rules": { "unused-file": {} },
+                "type_aware": {
+                    "required_completeness": "best-effort",
+                    "identity": { "completeness": "complete" }
+                }
+            }
+        })
+        .to_string();
+
+        let result = cli_exit_result(0, &output, "", false);
+
+        assert_eq!(result.is_error, Some(false));
+        let structured = result
+            .structured_content
+            .as_ref()
+            .expect("structured_content");
+        assert!(structured["_meta"].get("docs").is_none());
+        assert!(structured["_meta"].get("rules").is_none());
+        assert_eq!(
+            structured["_meta"]["type_aware"]["identity"]["completeness"],
+            "complete"
+        );
+        let Some(ContentBlock::Text(body)) = result.content.first() else {
+            panic!("expected text content");
+        };
+        let parsed: serde_json::Value = serde_json::from_str(&body.text).unwrap();
+        assert_eq!(&parsed, structured);
     }
 }

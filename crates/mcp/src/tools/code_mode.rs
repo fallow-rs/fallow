@@ -87,7 +87,10 @@ pub use code_mode_tools::run_combined_tool;
 #[path = "code_mode_worker.rs"]
 mod code_mode_worker;
 
-use code_mode_envelope::{SnippetLimits, error_envelope, omitted_field, refuse_before_run};
+use code_mode_envelope::{
+    SnippetLimits, classify_host_error, error_envelope, omitted_field, refuse_before_run,
+    reject_file_write_params, rejected_before_dispatch,
+};
 use code_mode_rust::reject_rust_root;
 #[cfg(test)]
 use code_mode_subprocess::normalize_output;
@@ -98,7 +101,8 @@ use code_mode_tools::{
     CODE_MODE_ALIASES, CodeModeBacking, CodeModeTool, cloud_args, merge_default_root, run_api_tool,
 };
 pub use code_mode_worker::{
-    CODE_MODE_WORKER_FLAG, CodeModeWorker, execute_code_mode_isolated, run_code_mode_worker,
+    CODE_MODE_WORKER_FLAG, CodeModeWorker, HostAccess, execute_code_mode_isolated,
+    run_code_mode_worker,
 };
 
 /// [`execute_code_mode_in`] in the folder of the process.
@@ -566,6 +570,11 @@ impl CodeModeState {
         };
         let params = merge_default_root(params_json, root)?;
         let tool = CodeModeTool::resolve(tool, &params)?;
+        if let HostDispatch::Server(link) = &self.host
+            && !link.allows(tool.name())
+        {
+            return Err(crate::scope::disabled_message(tool.name()));
+        }
         reject_file_write_params(tool, &params)?;
         reject_rust_root(&params, &self.cwd)?;
         let key = memo_key(tool, &params);
@@ -1046,6 +1055,7 @@ fn dispatch_host_call(
         if let Some(args) = params.as_object() {
             super::Presentation::from_args(args).apply(&mut value);
         }
+        super::strip_static_mcp_meta(&mut value);
         return Ok(serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string()));
     }
     let report_only = params["report_only"] == true;
@@ -1061,38 +1071,6 @@ fn dispatch_host_call(
         request,
         max_output_bytes,
     )
-}
-
-/// Parameters that make a host call write a baseline, regression baseline or
-/// snapshot file, and whether an empty string still writes one. An empty
-/// baseline path passes no flag to the CLI. An empty snapshot path writes a
-/// snapshot at the default location.
-const FILE_WRITE_PARAMS: [(&str, bool); 3] = [
-    ("save_baseline", false),
-    ("save_regression_baseline", false),
-    ("save_snapshot", true),
-];
-
-/// Refuse a host call that asks for a file write.
-///
-/// `code_execute` declares a read-only hint, so a host can run it with no
-/// approval prompt. A call inside it must therefore not write a file. The
-/// standalone tools declare the write, and the error names the tool to call.
-fn reject_file_write_params(tool: CodeModeTool, params: &serde_json::Value) -> Result<(), String> {
-    let Some((param, _)) = FILE_WRITE_PARAMS.iter().find(|(param, empty_writes)| {
-        params.get(*param).is_some_and(|value| match value {
-            serde_json::Value::Null => false,
-            serde_json::Value::String(path) => *empty_writes || !path.is_empty(),
-            _ => true,
-        })
-    }) else {
-        return Ok(());
-    };
-    Err(format!(
-        "invalid tool params: code mode does not write files, and `{param}` writes one. \
-         Call the standalone MCP {name} tool to write it.",
-        name = tool.name()
-    ))
 }
 
 fn timed_dispatch(
@@ -1339,44 +1317,6 @@ impl CodeModeCall {
 )]
 fn is_false(value: &bool) -> bool {
     !*value
-}
-
-/// Whether a failed host call was refused before any analysis ran. Such a
-/// call spends no time and produces no output, so a snippet that mistypes a
-/// tool name or passes malformed params keeps its full analysis budget.
-fn rejected_before_dispatch(error_kind: &str) -> bool {
-    matches!(error_kind, "unsupported_tool" | "invalid_params")
-}
-
-fn classify_host_error(message: &str) -> &'static str {
-    if message.contains("does not expose fix tools")
-        || message.contains("unsupported code mode fallow tool")
-        || message.contains("was removed in v4.")
-        || message.contains("standalone MCP similar_code")
-        || message.contains("mutation testing is not exposed through Code Mode")
-        || message.contains("Code Mode has no Rust route")
-    {
-        return "unsupported_tool";
-    }
-    if message.contains("timed out") {
-        return "timeout";
-    }
-    if message.contains("host output exceeded") || message.contains("output byte counter") {
-        return "output_limit";
-    }
-    if message.contains("invalid params JSON")
-        || message.contains("params must be an object")
-        || message.contains("invalid tool params")
-    {
-        return "invalid_params";
-    }
-    if serde_json::from_str::<serde_json::Value>(message).is_ok_and(|error| {
-        error.get("error").and_then(serde_json::Value::as_bool) == Some(true)
-            && error.get("code").is_some_and(serde_json::Value::is_string)
-    }) {
-        return "programmatic";
-    }
-    "subprocess"
 }
 
 #[cfg(test)]

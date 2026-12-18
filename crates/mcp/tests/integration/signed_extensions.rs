@@ -98,7 +98,8 @@ fn stdio_host() -> std::process::ExitCode {
         path.into(),
         SigningKey::from_bytes(&SEED).verifying_key().to_bytes(),
     );
-    fallow_mcp::run_stdio_server()
+    // The process arguments belong to the test harness.
+    fallow_mcp::run_stdio_server_with_args(Vec::new())
 }
 
 /// Only the coverage extension can verify the runtime add-on. Its refusal

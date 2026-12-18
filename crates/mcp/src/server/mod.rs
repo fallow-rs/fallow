@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use rmcp::handler::server::tool::{InputResponses, RequestState, ToolCallContext, ToolRouter};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -82,6 +84,8 @@ pub struct FallowMcp {
     code_mode_worker: Option<crate::tools::CodeModeWorker>,
     /// Where a tool call may name its `root`.
     roots: crate::root_scope::RootGuard,
+    /// The tools that the server configuration enables.
+    scope: crate::scope::ServerScope,
 }
 
 fn operation(request: &CallToolRequestParams) -> &'static str {
@@ -96,15 +100,23 @@ fn operation(request: &CallToolRequestParams) -> &'static str {
 }
 
 impl FallowMcp {
+    /// A server with every tool enabled.
+    #[cfg(test)]
     pub fn new() -> Self {
+        Self::with_scope(crate::scope::ServerScope::all())
+    }
+
+    /// A server that advertises and runs only the tools of `scope`.
+    pub fn with_scope(scope: crate::scope::ServerScope) -> Self {
         Self {
             binary: String::new(),
             cargo_fallow: resolve_cargo_fallow(),
-            tool_router: Self::public_router(),
+            tool_router: Self::public_router_for_scope(&scope),
             confirm_timeout: crate::tools::CONFIRM_TIMEOUT,
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: crate::tools::CodeModeWorker::current(),
             roots: crate::root_scope::RootGuard::from_env(),
+            scope,
         }
     }
 
@@ -193,8 +205,16 @@ impl FallowMcp {
 }
 
 impl FallowMcp {
+    #[cfg(test)]
     fn public_router() -> ToolRouter<Self> {
+        Self::public_router_for_scope(&crate::scope::ServerScope::all())
+    }
+
+    /// The routes of the tools that `scope` enables. A disabled tool has no
+    /// route, so `tools/list` does not show it.
+    fn public_router_for_scope(scope: &crate::scope::ServerScope) -> ToolRouter<Self> {
         let mut router = Self::tool_router();
+        router.map.retain(|name, _| scope.allows(name));
         for group in GROUPS.iter() {
             if let Some(route) = router.map.get_mut(group.name) {
                 route.attr.input_schema = std::sync::Arc::new(group.schema());
@@ -595,37 +615,73 @@ pub fn invalid_for_tool(
 }
 #[tool_router]
 impl FallowMcp {
-    /// Find issues by kind. Use summary for counts without individual findings. For dead-code or architecture, files accepts a list of files only. Use only_analyses for combined (default). For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. Use only_rules for architecture, health or duplication (code-duplication, suppressions). Use max_cyclomatic for health, min_tokens for duplication and retirement for flags. See fallow://tools/analyze.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// Find unused code, duplicates, import cycles, complexity hotspots or feature flags. For a diff, use audit. The default kind combined omits flags. For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. See fallow://tools/analyze.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
     async fn analyze(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("analyze", params.0).await
     }
 
-    /// Review a diff and check gates against a Git base. Set kind to report (default), brief or decision-surface. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks. See fallow://tools/audit for diff_risk.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// Review a diff and check gates against a Git base. To check the whole project, use analyze. Set kind to report (default), brief or decision-surface. See fallow://tools/audit for diff_risk.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
     async fn audit(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("audit", params.0).await
     }
 
-    /// Trace file or export consumers before deletion without the TypeScript companion. Use `{kind:"target",target:{type:"file",file:"src/lib.ts"}}` for a report, `{kind:"file",file:"src/lib.ts"}` or `{kind:"export",file:"src/lib.ts",export_name:"parse"}` for consumers and `{kind:"impact-closure",file:"src/lib.ts"}` for transitive impact across the project. Only `kind:"target"` accepts `workspace`.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// Trace file or export consumers before deletion without the TypeScript companion. Use kind file or export for consumers, impact-closure for transitive impact or target (default) for a report. For type-aware symbols, use trace.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
     async fn inspect(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("inspect", params.0).await
     }
 
     /// Trace import paths, dependencies, clones, errors or TypeScript symbols. For syntactic export or file traces use inspect with kind "export" or "file". The symbol and symbol-impact kinds require type-aware analysis.
-    #[tool(annotations(read_only_hint = true, open_world_hint = true))]
+    #[tool(annotations(
+        read_only_hint = true,
+        destructive_hint = false,
+        open_world_hint = true
+    ))]
     async fn trace(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("trace", params.0).await
     }
 
     /// Check architecture rules before you edit files. Pass the proposed project paths in files.
-    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(annotations(
+        read_only_hint = true,
+        destructive_hint = false,
+        open_world_hint = true
+    ))]
     async fn guard(&self, params: Parameters<GuardParams>) -> Result<CallToolResult, McpError> {
         run_guard(params.0).await
     }
     /// Preview fixes without writing. After approval, pass the full report as plan to fix_apply with the same root and scope. The server disables the cache for apply.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
     async fn fix_preview(&self, params: Parameters<FixParams>) -> Result<CallToolResult, McpError> {
         run_fix_preview(params.0).await
     }
@@ -633,7 +689,7 @@ impl FallowMcp {
     #[tool(annotations(
         read_only_hint = false,
         destructive_hint = true,
-        open_world_hint = false
+        open_world_hint = true
     ))]
     async fn fix_apply(
         &self,
@@ -652,25 +708,44 @@ impl FallowMcp {
         .await
     }
     /// Look up a rule or read a tool guide. Set rule to a rule ID or tool to a tool name. Use exactly one.
-    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(annotations(
+        read_only_hint = true,
+        destructive_hint = false,
+        open_world_hint = false
+    ))]
     async fn explain(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("explain", params.0).await
     }
 
-    /// Find security findings for review. Use files to list individual files. Directories do not match. Set summary to true for counts without individual findings. Set candidates to true for all unverified matches. Check the evidence before you report a vulnerability.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// Find security findings for review. Use files to list individual files. Directories do not match. Set candidates to true for all unverified matches. Check the evidence before you report a vulnerability.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
     async fn security(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("security", params.0).await
     }
 
     /// Use kind "plan" to list mutants without tests. The paths list accepts files and directories. "inspect" needs mutant_id and a saved report or plan file. "tasks" needs a completed run. None runs tests.
-    #[tool(annotations(read_only_hint = true, open_world_hint = true))]
+    #[tool(annotations(
+        read_only_hint = true,
+        destructive_hint = false,
+        open_world_hint = true
+    ))]
     async fn mutation(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("mutation", params.0).await
     }
 
     /// Use kind "find" for similar code or "inspect" for one candidate. Use files to list individual files. Directories do not match. The local model must be ready. Verify each candidate before you edit code.
-    #[tool(annotations(read_only_hint = true, open_world_hint = true))]
+    #[tool(annotations(
+        read_only_hint = true,
+        destructive_hint = false,
+        open_world_hint = true
+    ))]
     async fn similar_code(
         &self,
         params: Parameters<Arguments>,
@@ -679,19 +754,40 @@ impl FallowMcp {
     }
 
     /// Check runtime coverage, hot paths, blast radius, importance and cleanup candidates. The default kind is summary. Local reports use a coverage capture. Cloud reports require a key.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
     async fn coverage(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("coverage", params.0).await
     }
 
-    /// List project entry points, plugins, architecture boundaries or suppressions. For kind "info" (default), use the sections list to select entry_points, files, plugins or boundaries. Set production to true to exclude tests and dev files or false to include them. Use files to filter suppressions by individual file. To find violations, use analyze with kind = architecture. See fallow://tools/project.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// List project entry points, plugins, architecture boundaries or suppressions. The default kind is info. Set production to true to exclude tests and dev files. For boundary violations, use analyze with kind architecture. See fallow://tools/project.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
     async fn project(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("project", params.0).await
     }
 
-    /// Use JavaScript to return a small result from read-only calls. Set code to `({ fallow }) => fallow.analyze({kind:"dead-code",only_rules:["unused-export"]}).findings.map(f => f.details.export_name)`. The v4 dead-code report has `findings: [{ rule, details }]`.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// Use JavaScript to combine or filter read-only calls into one small result. For one full report, use its tool. Set code to `({ fallow }) => fallow.analyze({kind:"dead-code",only_rules:["unused-export"]}).findings.map(f => f.details.export_name)`.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
     async fn code_execute(
         &self,
         params: Parameters<CodeExecuteParams>,
@@ -703,8 +799,18 @@ impl FallowMcp {
         // token goes to the snippet as an argument.
         let request = request_cancellation();
         let worker = self.code_mode_worker.clone();
+        let tools = self.scope.clone();
         tokio::task::spawn_blocking(move || {
-            execute_code_mode_isolated(worker.as_ref(), binary, params, request.as_ref(), &scope)
+            execute_code_mode_isolated(
+                worker.as_ref(),
+                binary,
+                params,
+                request.as_ref(),
+                crate::tools::HostAccess {
+                    roots: &scope,
+                    tools: &tools,
+                },
+            )
         })
         .await
         .map_err(|err| McpError::internal_error(format!("code mode task failed: {err}"), None))
@@ -724,32 +830,75 @@ impl FallowMcp {
     }
 }
 
-const INSTRUCTIONS: &str = "Find unused code, duplicate code, import cycles, boundary violations, complexity hotspots, health scores or feature flags -> analyze
-Review a diff and check gates against a Git base -> audit
-Trace file or export consumers before deletion with kind file or export -> inspect
-Trace type-aware symbols, import paths, dependencies, clones or errors -> trace
-Check architecture rules before you edit files -> guard
-Preview safe fixes for unused code without changing files -> fix_preview
-Apply approved fixes to source files -> fix_apply
-Look up a rule or read a tool guide -> explain
-Find security findings for review -> security
-Plan mutation tests, inspect one mutant or list test tasks -> mutation
-Find semantically similar code or inspect one candidate -> similar_code
-Check runtime coverage, hot paths, blast radius, importance and cleanup candidates -> coverage
-List project entry points, plugins, architecture boundaries or suppressions -> project
-Combine read-only analyses with sandboxed JavaScript -> code_execute
-Prepare feedback or submit a GitHub issue -> feedback
-For the task matrix, read fallow://task-matrix.
-";
-/// Added to [`INSTRUCTIONS`] when the build serves skills, so a host that
+/// The task that each tool solves, as `(tool, task)`. The server instructions
+/// hold one `<task> -> <tool>` line for each enabled tool, in this order.
+const TOOL_INSTRUCTIONS: &[(&str, &str)] = &[
+    (
+        "analyze",
+        "Find unused code, duplicate code, import cycles, boundary violations, complexity hotspots, health scores or feature flags",
+    ),
+    ("audit", "Review a diff and check gates against a Git base"),
+    (
+        "inspect",
+        "Trace file or export consumers before deletion with kind file or export",
+    ),
+    (
+        "trace",
+        "Trace type-aware symbols, import paths, dependencies, clones or errors",
+    ),
+    ("guard", "Check architecture rules before you edit files"),
+    (
+        "fix_preview",
+        "Preview safe fixes for unused code without changing files",
+    ),
+    ("fix_apply", "Apply approved fixes to source files"),
+    ("explain", "Look up a rule or read a tool guide"),
+    ("security", "Find security findings for review"),
+    (
+        "mutation",
+        "Plan mutation tests, inspect one mutant or list test tasks",
+    ),
+    (
+        "similar_code",
+        "Find semantically similar code or inspect one candidate",
+    ),
+    (
+        "coverage",
+        "Check runtime coverage, hot paths, blast radius, importance and cleanup candidates",
+    ),
+    (
+        "project",
+        "List project entry points, plugins, architecture boundaries or suppressions",
+    ),
+    (
+        "code_execute",
+        "Combine read-only analyses with sandboxed JavaScript",
+    ),
+    ("feedback", "Prepare feedback or submit a GitHub issue"),
+];
+
+/// The last line of the tool part of the server instructions.
+const TASK_MATRIX_INSTRUCTION: &str = "For the task matrix, read fallow://task-matrix.\n";
+
+/// Added to the instructions when the build serves skills, so a host that
 /// loads skills by URI finds them.
 const SKILLS_INSTRUCTION: &str = " For a workflow playbook, load the skills skill://fallow/SKILL.md (analysis, cleanup, review) and skill://fallow-setup/SKILL.md (tooling setup).";
 
-fn server_instructions() -> String {
-    if crate::skills::available() {
-        format!("{INSTRUCTIONS}{SKILLS_INSTRUCTION}")
-    } else {
-        INSTRUCTIONS.to_string()
+impl FallowMcp {
+    /// The instructions for the tools that this server advertises. They name
+    /// no disabled tool.
+    fn server_instructions(&self) -> String {
+        let mut instructions = String::new();
+        for (tool, task) in TOOL_INSTRUCTIONS {
+            if self.tool_router.map.contains_key(*tool) {
+                let _ = writeln!(instructions, "{task} -> {tool}");
+            }
+        }
+        instructions.push_str(TASK_MATRIX_INSTRUCTION);
+        if crate::skills::available() {
+            instructions.push_str(SKILLS_INSTRUCTION);
+        }
+        instructions
     }
 }
 
@@ -770,7 +919,7 @@ impl ServerHandler for FallowMcp {
                 Implementation::new("fallow-mcp", env!("CARGO_PKG_VERSION"))
                     .with_description("Codebase analysis for TypeScript/JavaScript projects"),
             )
-            .with_instructions(server_instructions())
+            .with_instructions(self.server_instructions())
     }
 
     /// Dispatch one tool call inside the cancellation scope of its request,
@@ -815,6 +964,12 @@ impl ServerHandler for FallowMcp {
                 None,
             ));
         };
+        if !self.scope.allows(&request.name) {
+            return Err(McpError::invalid_params(
+                crate::scope::disabled_message(&request.name),
+                None,
+            ));
+        }
         let empty = Arguments::new();
         let args = request.arguments.as_ref().unwrap_or(&empty);
         if let Err(error) = group.validate_detailed(args) {

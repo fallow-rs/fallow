@@ -253,9 +253,9 @@ gets the skill of the same version as the tools, with no separate install.
   host decides it through the CLI. The descriptions name `fallow mutation`
   for that reason. Code Mode refuses the three tools and names the
   standalone tools.
-- The server publishes 15 tools. The serialized `tools/list` response must
-  fit in 40,000 bytes. Keep each description within 2,000 bytes. Put long
-  explanations in `crates/mcp/src/tool_guides.rs`. Read one guide through
+- The server publishes 15 tools by default. The serialized `tools/list` response
+  must fit in 24,000 bytes. Keep each description within 250 characters. Put
+  long explanations in `crates/mcp/src/tool_guides.rs`. Read one guide through
   `fallow://tools/{tool}` or `explain` with `tool`.
 - `fix_apply` and `feedback` set `read_only` to false. Only `fix_apply` sets
   `modifies_source` to true. The manifest test checks the live annotations.
@@ -803,6 +803,39 @@ pass `0`); validation refusals, root-scope refusals, and retired v3 tool names
 `validation`. `code_execute` records one snippet event (`workflow: unknown`)
 for its own outcome and truncation state; host calls inside a snippet emit no
 separate events.
+
+## Tool scoping
+
+`crates/mcp/src/scope.rs` narrows the tool set of one server process at startup
+through CLI flags or environment variables (for both `fallow-mcp` and
+`fallow mcp-server`):
+
+- `--read-only` or `FALLOW_MCP_READ_ONLY` (`1`/`true`) removes every tool whose
+  manifest entry has `read_only: false` (`fix_apply` and `feedback`).
+- `--toolsets <csv>` or `FALLOW_MCP_TOOLSETS` keeps only the named toolsets
+  (`all`, `analysis`, `trace`, `fix`, `introspection`, `mutation`, `similar`,
+  `coverage`, `composition`, `feedback`) and individual tool names. Toolset
+  names take precedence over matching tool names (`trace` enables both
+  `inspect` and `trace`). A CLI flag overrides its environment variable, and
+  `--read-only` applies on top of `--toolsets`.
+- Unknown arguments, unknown toolset names, invalid boolean values, or a
+  combination that enables zero tools exit with code 2 before serving stdio.
+- Disabled tools are removed from the tool router (`tools/list`), omitted from
+  dynamically generated `instructions`, rejected in `call_tool` before root
+  checks, and refused inside `code_execute` host calls in the server process.
+
+## Lean response metadata
+
+MCP tool responses and Code Mode host calls strip the static documentation
+keys (`docs`, `field_definitions`, `metrics`, `rules`, and the documentation-only
+`feature_flags` object) from `_meta` objects at the report root and nested
+sub-reports (such as `dead_code`, `duplication`, `health`, `architecture`,
+`security`, and `evidence.*.data`). When stripping leaves a `_meta` object
+empty, the server omits `_meta` completely. Runtime metadata in `_meta`,
+including `_meta.type_aware` and `_meta.telemetry`, stays intact. MCP callers
+read rule and field documentation through `explain` and the `fallow://`
+resources instead of repeating static prose on each call. CLI `--format json`
+output keeps its self-documenting `_meta` unchanged.
 
 ## Verification
 

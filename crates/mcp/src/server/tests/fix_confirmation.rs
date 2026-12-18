@@ -50,6 +50,7 @@ impl Client {
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: None,
             roots: crate::root_scope::RootGuard::with_allow_any(allow_any_root),
+            scope: crate::scope::ServerScope::all(),
         };
         let (client, server_io) = tokio::io::duplex(1024 * 1024);
         let (server_read, server_write) = tokio::io::split(server_io);

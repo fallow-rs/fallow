@@ -28,6 +28,7 @@ mod resources;
 mod root_scope;
 mod routes;
 pub mod schemas;
+mod scope;
 mod server;
 mod skills;
 mod tasks;
@@ -53,13 +54,20 @@ mod test_support {
 /// dedicated multi-threaded runtime is built here (rather than via
 /// `#[tokio::main]`) so the synchronous CLI can call this without an ambient
 /// async context.
+///
+/// The arguments of the process can narrow the advertised tools. An argument
+/// that the server does not know ends it with exit code 2.
 pub fn run_stdio_server() -> ExitCode {
+    run_stdio_server_with_args(std::env::args().skip(1).collect())
+}
+
+/// [`run_stdio_server`] with `args` in place of the process arguments, for a
+/// host process whose own arguments are not server arguments. `args` does not
+/// hold the program name.
+pub fn run_stdio_server_with_args(args: Vec<String>) -> ExitCode {
     // The server starts itself again with this flag to run one Code Mode
     // snippet in a process that it can kill.
-    if std::env::args()
-        .skip(1)
-        .any(|arg| arg == tools::CODE_MODE_WORKER_FLAG)
-    {
+    if args.iter().any(|arg| arg == tools::CODE_MODE_WORKER_FLAG) {
         return tools::run_code_mode_worker();
     }
 
@@ -67,9 +75,9 @@ pub fn run_stdio_server() -> ExitCode {
     // version probe gets a parseable `<bin> <version>` line instead of the
     // server hanging on an absent MCP handshake. Matches the CLI's clap shape.
     // The multicall entry passes argv as `fallow mcp-server --version`, which
-    // still matches here because the scan skips only the program name.
-    if std::env::args()
-        .skip(1)
+    // still matches here because the scan covers every argument.
+    if args
+        .iter()
         .any(|arg| arg == "--version" || arg == "-V" || arg == "-v")
     {
         #[expect(
@@ -81,6 +89,20 @@ pub fn run_stdio_server() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+
+    let scope = match scope::ServerScope::from_process_env(args) {
+        Ok(scope) => scope,
+        Err(error) => {
+            #[expect(
+                clippy::print_stderr,
+                reason = "a configuration error writes to stderr by design"
+            )]
+            {
+                eprintln!("fallow-mcp: {error}");
+            }
+            return ExitCode::from(2);
+        }
+    };
 
     // Tool calls run analysis on per-call worker pools. A blocking thread
     // that reaches a parse another way still gets the worker stack.
@@ -107,7 +129,7 @@ pub fn run_stdio_server() -> ExitCode {
         }
     };
 
-    match runtime.block_on(serve_stdio()) {
+    match runtime.block_on(serve_stdio(scope)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             #[expect(
@@ -140,7 +162,7 @@ fn rust_log_filter(rust_log: Option<&str>) -> Targets {
 
 /// Serve the MCP tool router over stdin/stdout until the client disconnects.
 /// Split out of [`run_stdio_server`] so runtime construction stays synchronous.
-async fn serve_stdio() -> Result<(), Box<dyn std::error::Error>> {
+async fn serve_stdio(scope: scope::ServerScope) -> Result<(), Box<dyn std::error::Error>> {
     // The builder alone keeps INFO and above. The target filter decides.
     tracing_subscriber::fmt()
         .with_max_level(tracing_subscriber::filter::LevelFilter::TRACE)
@@ -151,7 +173,10 @@ async fn serve_stdio() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     warm_session::install_from_env();
-    let server = server::FallowMcp::new();
+    if scope.is_restricted() {
+        tracing::info!(tools = ?scope.enabled_tools(), "the server configuration restricts the tools");
+    }
+    let server = server::FallowMcp::with_scope(scope);
     let tasks = server.task_store();
     let service = server.serve(stdio()).await?;
     let waited = service.waiting().await;
