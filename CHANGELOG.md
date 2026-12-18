@@ -7,6 +7,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.59.1] - 2026-12-19
+
+
+### Added
+
+- **`fallow agent` sets up OpenCode, Gemini CLI and GitHub Copilot.** `fallow agent install`, `fallow agent status` and `fallow agent uninstall` detect and configure the `opencode`, `gemini` and `copilot` harnesses next to Claude Code, Codex and Grok Build (formerly Cursor).
+  - OpenCode: registers `mcp.servers.fallow` in `opencode.json`, or in `$XDG_CONFIG_HOME/opencode/opencode.json` (default `~/.config/opencode/opencode.json`) with `--user`. It moves a fallow entry from the older `mcp.fallow` layout. It does not edit `opencode.jsonc` and prints the `opencode mcp add` command instead.
+  - Gemini CLI: writes an `@AGENTS.md` import in `GEMINI.md` and registers `mcpServers.fallow` in `.gemini/settings.json`, or in `~/.gemini/settings.json` with `--user`.
+  - GitHub Copilot: uses the project `.mcp.json`, which Claude Code also reads. With `--user` it registers the server in `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`).
+
+  `fallow agent uninstall --harness <name>` keeps the shared `AGENTS.md`, `.agents/skills/` and `.mcp.json` files while another harness in the same scope uses them.
+
+- **Built-in AnalogJS plugin.** The plugin activates on `@analogjs/platform` or `@analogjs/router`. It marks file-based pages (`src/app/pages/**/*.page.ts`), their `.server.ts` files and `src/main.server.ts` as entry points. It also marks the files that Nitro loads from `src/server` as entry points: the `routes`, `api`, `middleware`, `plugins`, `modules` and `tasks` subdirectories. The page exports `default` and `routeMeta`, the `load` and `action` exports of a `.server.ts` file, and the default export of a server file count as used. The plugin reads `additionalPagesDirs`, `additionalAPIDirs`, `entryServer` and the Nitro `srcDir` from `analog()` and `nitro()` calls in `vite.config.*`. Thanks [@brixtonpham](https://github.com/brixtonpham) for the patch in [#6790](https://github.com/fallow-rs/fallow/pull/6790). (Closes [#6753](https://github.com/fallow-rs/fallow/issues/6753))
+
+- **Built-in plugin for Strapi v5.** The plugin activates on `@strapi/strapi`. It marks the files that Strapi loads by path as entry points and credits their default export. Strapi reads only the top level of each convention directory, so a nested helper file stays reportable. The covered files are `config/*`, `config/env/*/*`, `src/index`, `src/api/*/index`, the API `config`, `routes`, `controllers`, `services`, `policies`, `middlewares` and `content-types` files, `src/middlewares/*`, `src/policies/*`, `database/migrations/*`, `src/extensions/**/strapi-server.*`, local plugins in `src/plugins/*`, and the admin `app` and `vite.config` files. The plugin credits the packages that Strapi loads without an import: declared Strapi plugins and providers (`@strapi/plugin-*`, `@strapi/provider-*`, `strapi-plugin-*`, `strapi-provider-*`), the admin peer dependencies (`react`, `react-dom`, `react-router-dom`, `styled-components`), and the `better-sqlite3`, `mysql2` and `pg` database clients. Thanks [@tannn86](https://github.com/tannn86) for the patch in [#6838](https://github.com/fallow-rs/fallow/pull/6838). (Closes [#6752](https://github.com/fallow-rs/fallow/issues/6752))
+
+- **`fallow audit` and `fallow baselines prune` accept `--duplication-baseline`.**
+  This alias matches the version 4 flag name while keeping `--dupes-baseline`
+  working with a deprecation warning. `fallow migrate v4` rewrites
+  `--dupes-baseline` to `--duplication-baseline` on `audit`, `review`,
+  `baselines prune`, and `config baselines prune`, and leaves bare `fallow`
+  baseline flags unchanged with manual guidance.
+  The rewritten commands need version 3.59.1 or newer. The migration also lists
+  each version 3 baseline file that only a command names, because it converts
+  only the files that the config names.
+  (Refs [#6901](https://github.com/fallow-rs/fallow/issues/6901))
+
+### Changed
+
+- **The `fallow agent` JSON reports have `schema_version` 3.** The reports of `fallow agent install`, `fallow agent status` and `fallow agent uninstall` can have three new `evidence[].harness` values: `opencode`, `gemini` and `copilot`.
+
+- **`fallow audit` warns on options ignored by the selected report mode.**
+  The CLI warns when `--only`, `--only-analyses`, `--skip`, `--skip-analyses`,
+  `--fail-on-weakening`, or `--no-fail-on-weakening` is passed with `--brief`,
+  `--walkthrough`, `--walkthrough-guide`, `--walkthrough-file`, or `review`,
+  and when `--mutation-report` is passed without a review brief.
+  `fallow migrate v4` removes these ignored options while preserving other
+  inputs and leaving unresolved expressions for manual review.
+  The migration reads quoted options, redirections, and Windows launcher names
+  as the shell does.
+  (Refs [#6900](https://github.com/fallow-rs/fallow/issues/6900))
+
+### Fixed
+
+- **A named re-export behind a shadowed `export *` is now reported as unused.**
+  An explicit export of a barrel shadows its `export * from './source'` for that name. The explicit export can be a declaration, a named re-export, an aliased import, or `export * as`.
+  The star no longer forwards references to a same-named export of the source. This is also true when both names resolve to the same declaration through another path or through a re-export cycle.
+  Bumped `GRAPH_CACHE_VERSION` to `169` (persisted graph reference credits changed).
+  (Closes [#6715](https://github.com/fallow-rs/fallow/issues/6715))
+  Thanks [@tannn86](https://github.com/tannn86) for the patch in [#6842](https://github.com/fallow-rs/fallow/pull/6842).
+
+- **`fallow dead-code` no longer flags `nyc.config.js` as an unused file.** The nyc plugin now treats `nyc.config.js`, `nyc.config.cjs` and `nyc.config.mjs` as always used, matching the config files nyc itself loads. Thanks [@tannn86](https://github.com/tannn86) for the patch in [#6835](https://github.com/fallow-rs/fallow/pull/6835).
+
+- **`fallow dead-code` no longer flags `cspell.config.ts` or `.cspell.config.js` as unused files.** The cspell plugin now covers the root config locations that cspell searches, including the TypeScript variants, and credits their default export. Thanks [@tannn86](https://github.com/tannn86) for the patch in [#6841](https://github.com/fallow-rs/fallow/pull/6841).
+
+- **`fallow dead-code` now credits PostCSS plugins named in `.postcssrc*` and `postcss.config.{cts,mts}`.** The PostCSS plugin now reads every config location `postcss-load-config` searches, including the JSON and YAML rc forms (`.postcssrc`, `.postcssrc.{json,yaml,yml}`), so plugin packages such as `postcss-preset-env` or `autoprefixer` listed there are no longer reported as unused dependencies. Thanks [@tannn86](https://github.com/tannn86) for the patch in [#6843](https://github.com/fallow-rs/fallow/pull/6843).
+
+- **`fallow dead-code` no longer flags `.mjs`/`.cjs` knex migrations, seeds, and files imported only from `knexfile.mjs` as unused.** The knex plugin now treats `knexfile.{mjs,cjs,mts,cts}` as always used and `.mjs`/`.cjs` files under `migrations/` and `seeds/` as entry points. Thanks [@tannn86](https://github.com/tannn86) for the patch in [#6845](https://github.com/fallow-rs/fallow/pull/6845).
+
+- **`fallow dead-code` no longer reports a workspace dependency as unused when a TypeScript path alias reaches it.** An import or a re-export that resolves through `paths` to the source of another workspace now uses the declared package name of that workspace. The alias scope and the directory name can differ from the package name. This also applies to a file in the root project.
+  Bumped `GRAPH_CACHE_VERSION` to `170` (persisted package usage changed).
+  Thanks [@eugenewix](https://github.com/eugenewix) for the patch in [#6905](https://github.com/fallow-rs/fallow/pull/6905).
+
+- **`fallow mutation` no longer fails with `ENOENT` in Bun when an instrumented file loads another instrumented file from a subfolder.** The Bun overlay now creates the mirror directory tree for every overlay entry before the first `require` runs. Bun then never caches a symlinked subfolder that a later load replaces with a real directory. This fixes strict Bun child processes (`--disallow-code-generation-from-strings=strict`) and CommonJS `require` calls across subfolders.
+  (Closes [#6923](https://github.com/fallow-rs/fallow/issues/6923))
+  Thanks [@ismoiliy98](https://github.com/ismoiliy98) for the report.
+
+- **`fallow mutation` gives correct results with Bun 1.5.** Bun 1.5 adds a failed test case to its JUnit report for an error outside a test, such as a test file that does not load. Fallow read it as an unknown test and lost the error. A mutant that such an error kills could then have the status `survived` or `runtime_error`.
+
+### Performance
+
+- **Fallow does less work on projects with many workspace diagnostics.** The time to merge and filter these diagnostics no longer grows quadratically with their number. With `--quiet` or a machine-readable format, a combined run no longer prepares ignore-list notes that it does not print.
+
 ## [3.59.0] - 2026-12-17
 
 ### Added
@@ -21250,7 +21323,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--changed-since` and `--fail-on-issues` for CI
 - Cross-workspace resolution for npm/yarn/pnpm workspaces
 
-[unreleased]: https://github.com/fallow-rs/fallow/compare/v3.58.0...HEAD
+[unreleased]: https://github.com/fallow-rs/fallow/compare/v3.59.1...HEAD
+[3.59.1]: https://github.com/fallow-rs/fallow/compare/v3.59.0...v3.59.1
 [3.59.0]: https://github.com/fallow-rs/fallow/compare/v3.58.0...v3.59.0
 [3.58.0]: https://github.com/fallow-rs/fallow/compare/v3.57.0...v3.58.0
 [3.57.0]: https://github.com/fallow-rs/fallow/compare/v3.56.0...v3.57.0
