@@ -44,6 +44,10 @@ fn divergent_binary_name_not_flagged_as_unused() {
         !unused_dev_dep_names.contains(&"publint"),
         "publint should be detected as used via scripts, unused dev deps: {unused_dev_dep_names:?}"
     );
+    assert!(
+        unused_dev_dep_names.contains(&"z-other-cli"),
+        "only publint owns the shared command without a link: {unused_dev_dep_names:?}"
+    );
 
     assert!(
         !unused_dev_dep_names.contains(&"@j178/prek"),

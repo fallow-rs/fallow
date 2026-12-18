@@ -122,6 +122,39 @@ fn read_link_package(link: &Path) -> Option<String> {
     resolve::extract_package_from_bin_path(&target)
 }
 
+/// Read the first installed command in workspace and project search order.
+/// npm creates a symlink. pnpm can record the target in a regular shell shim.
+pub(super) fn shared_bin_owner(roots: &[&Path], name: &str) -> Option<String> {
+    if !is_valid_bin_name(name) || name.contains(':') {
+        return None;
+    }
+    let (path, metadata) = roots.iter().find_map(|root| {
+        let path = root.join(BIN_DIR_SEGMENT).join(name);
+        let metadata = path.symlink_metadata().ok()?;
+        Some((path, metadata))
+    })?;
+    if metadata.is_symlink() {
+        return read_link_package(&path);
+    }
+    if !metadata.is_file() {
+        return None;
+    }
+    let bytes = fallow_io::read_guard::read_bytes_bounded_prechecked(&path, 64 * 1024).ok()?;
+    let shim = std::str::from_utf8(&bytes).ok()?;
+    let target = shim
+        .lines()
+        .find_map(|line| line.strip_prefix("# cmd-shim-target="))
+        .or_else(|| {
+            // Older shims name the script only in the exec command.
+            shim.lines().find_map(|line| {
+                let exec = line.trim_start().strip_prefix("exec ")?;
+                let (_, script) = exec.split_once("\"$basedir/../")?;
+                Some(script.split_once('"')?.0)
+            })
+        })?;
+    resolve::extract_package_from_bin_path(Path::new(target))
+}
+
 /// Rebase a relative `node_modules/.bin/<name>` path against `dir`.
 ///
 /// Absolute paths and shell-expanded prefixes (`$PWD/...`, `$(pwd)/...`) stay
@@ -266,7 +299,7 @@ fn strip_windows_bin_extension(name: &str) -> &str {
 }
 
 /// Split `path` around the rightmost `node_modules<sep>` segment.
-fn split_package_dir_segment(path: &str) -> Option<(&str, &str)> {
+pub(super) fn split_package_dir_segment(path: &str) -> Option<(&str, &str)> {
     const NODE_MODULES: &str = "node_modules";
     for (start, _) in path.rmatch_indices(NODE_MODULES) {
         let base = &path[..start];

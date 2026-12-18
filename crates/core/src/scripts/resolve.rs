@@ -249,6 +249,10 @@ fn package_bin_field(path: PathBuf, fields: Option<&BinFields>) -> Option<Packag
 /// Build a reverse map from binary names to package names by reading each
 /// dependency's `package.json` from `node_modules/` and extracting `bin`.
 ///
+/// When packages share a command, prefer the package that the first installed
+/// link or shim names. Otherwise use the lexicographically first package name.
+/// Dependency order can vary between processes.
+///
 /// Probes each provided `node_modules/` root, which covers non-hoisted setups.
 /// A dependency name that is not a package directory name (see
 /// [`is_package_directory_name`]) is skipped. A package can be a link to a
@@ -284,42 +288,52 @@ pub fn build_bin_to_package_map(
         return FxHashMap::default();
     }
 
-    let mut cache: FxHashMap<&str, Option<PackageBinField>> = FxHashMap::default();
+    let mut seen = FxHashSet::default();
     let mut map = FxHashMap::default();
 
     for dep_name in dep_names
         .iter()
-        .filter(|name| is_package_directory_name(name))
+        .filter(|name| seen.insert(name.as_str()) && is_package_directory_name(name))
     {
-        let bin = cache.entry(dep_name.as_str()).or_insert_with(|| {
-            let top_segment = std::ffi::OsStr::new(dep_name.split('/').next().unwrap_or(dep_name));
-            existing_nm_dirs.iter().find_map(|(nm_dir, entries)| {
-                if let Some(names) = entries
-                    && !names.contains(top_segment)
-                {
-                    return None;
-                }
-                package_bin_field(
-                    nm_dir.join(dep_name).join("package.json"),
-                    fields.as_deref(),
-                )
-            })
+        let top_segment = std::ffi::OsStr::new(dep_name.split('/').next().unwrap_or(dep_name));
+        let bin = existing_nm_dirs.iter().find_map(|(nm_dir, entries)| {
+            if let Some(names) = entries
+                && !names.contains(top_segment)
+            {
+                return None;
+            }
+            package_bin_field(
+                nm_dir.join(dep_name).join("package.json"),
+                fields.as_deref(),
+            )
         });
-        let Some(bin) = bin.as_ref() else {
-            continue;
+        let mut record = |name: String| {
+            use std::collections::hash_map::Entry;
+            match map.entry(name) {
+                Entry::Vacant(slot) => {
+                    slot.insert(dep_name.clone());
+                }
+                Entry::Occupied(mut slot) => {
+                    let owner = super::bin_paths::shared_bin_owner(node_modules_roots, slot.key());
+                    let rank = |pkg: &str| owner.as_deref() != Some(pkg);
+                    if (rank(dep_name), dep_name) < (rank(slot.get()), slot.get()) {
+                        slot.insert(dep_name.clone());
+                    }
+                }
+            }
         };
 
         match bin {
-            PackageBinField::Single => {
+            Some(PackageBinField::Single) => {
                 let bin_name = dep_name.rsplit('/').next().unwrap_or(dep_name);
-                map.insert(bin_name.to_string(), dep_name.clone());
+                record(bin_name.to_string());
             }
-            PackageBinField::Map(keys) => {
+            Some(PackageBinField::Map(keys)) => {
                 for bin_name in keys {
-                    map.insert(bin_name.clone(), dep_name.clone());
+                    record(bin_name);
                 }
             }
-            PackageBinField::Other => {}
+            Some(PackageBinField::Other) | None => {}
         }
     }
 
@@ -659,7 +673,9 @@ impl DependencyBinaries {
 /// - `../@babel/cli/bin/babel.js` → `@babel/cli`
 pub fn extract_package_from_bin_path(target: &std::path::Path) -> Option<String> {
     let target_str = target.to_string_lossy();
-    let parts: Vec<&str> = target_str.split(['/', '\\']).collect();
+    let package_path = super::bin_paths::split_package_dir_segment(&target_str)
+        .map_or_else(|| target_str.as_ref(), |(_, path)| path);
+    let parts: Vec<&str> = package_path.split(['/', '\\']).collect();
 
     for (i, part) in parts.iter().enumerate() {
         if *part == ".." {
@@ -1274,7 +1290,7 @@ mod tests {
     }
 
     #[test]
-    fn build_bin_map_repeated_dep_keeps_last_winner() {
+    fn shared_bin_follows_the_installed_command_in_either_dependency_order() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         std::fs::create_dir_all(root.join("node_modules/pkg-a")).unwrap();
@@ -1290,9 +1306,41 @@ mod tests {
         )
         .unwrap();
 
-        let map =
-            build_bin_to_package_map(&[root], &["pkg-a".into(), "pkg-b".into(), "pkg-a".into()]);
-        assert_eq!(map.get("shared").map(String::as_str), Some("pkg-a"));
+        let check = |expected: &str| {
+            for names in [
+                vec!["pkg-a".into(), "pkg-b".into(), "pkg-a".into()],
+                vec!["pkg-a".into(), "pkg-b".into()],
+                vec!["pkg-b".into(), "pkg-a".into()],
+            ] {
+                let map = build_bin_to_package_map(&[root], &names);
+                assert_eq!(map["shared"], expected);
+            }
+        };
+        check("pkg-a");
+
+        let command = root.join("node_modules/.bin/shared");
+        std::fs::create_dir_all(command.parent().unwrap()).unwrap();
+        std::fs::write(
+            &command,
+            "#!/bin/sh\n# cmd-shim-target=/project/node_modules/.pnpm/pkg-b@1/node_modules/pkg-b/b.js\n",
+        )
+        .unwrap();
+        check("pkg-b");
+        std::fs::write(&command, r#"exec node "$basedir/../pkg-b/b.js" "$@""#).unwrap();
+        check("pkg-b");
+        std::fs::write(
+            &command,
+            "# cmd-shim-target=/project/node_modules/other/b.js\n",
+        )
+        .unwrap();
+        check("pkg-a");
+
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&command).unwrap();
+            std::os::unix::fs::symlink("../pkg-b/b.js", command).unwrap();
+            check("pkg-b");
+        }
     }
 
     #[test]
