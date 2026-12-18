@@ -136,19 +136,25 @@ fn static_string_array(expr: &Expression) -> Option<Vec<String>> {
     }
 }
 
-/// The argument `segment` at `index` of a `path.join` or `path.resolve` call,
-/// as a segment for [`join_path_segments`].
+/// The argument `segment` of a `path.join` or `path.resolve` call, as a segment
+/// for [`join_path_segments`]. `anchored` is true after a directory anchor such
+/// as `__dirname`, and `earlier` holds the arguments between the two.
 ///
-/// `join` keeps the earlier arguments before a segment with a leading slash.
-/// `resolve` starts again at that segment.
-pub(super) fn path_argument(callee: &str, index: usize, segment: String) -> String {
-    if callee != "join" || index == 0 || !segment.starts_with('/') {
+/// `join` keeps the earlier arguments before a segment with a leading slash,
+/// but it ignores an empty argument. `resolve` starts again at that segment.
+/// The result starts with `./`, so it stays a file path: `join(__dirname,
+/// "/lodash")` does not name the package `lodash`.
+pub(super) fn path_argument(
+    callee: &str,
+    anchored: bool,
+    earlier: &[String],
+    segment: String,
+) -> String {
+    let first = !anchored && earlier.iter().all(String::is_empty);
+    if callee != "join" || first || !segment.starts_with(['/', '\\']) {
         return segment;
     }
-    match segment.trim_start_matches('/') {
-        "" => ".".to_string(),
-        relative => relative.to_string(),
-    }
+    format!("./{}", segment.trim_start_matches(['/', '\\']))
 }
 
 pub(super) fn join_path_segments(segments: &[String]) -> String {

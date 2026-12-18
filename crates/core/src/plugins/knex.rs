@@ -4,7 +4,7 @@
 //! Reads `migrations.directory` and `seeds.directory` from the knexfile, also
 //! in each environment block.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind};
 
@@ -23,12 +23,16 @@ const ALWAYS_USED: &[&str] = CONFIG_PATTERNS;
 
 const TOOLING_DEPENDENCIES: &[&str] = &["knex"];
 
-/// The sections of a knex config that name directories with files to run.
+/// The sections of a knex config that name directories with files to run. The
+/// name is also the default directory of the section.
 const DIRECTORY_SECTIONS: &[&str] = &["migrations", "seeds"];
 
-/// The extensions of the files in a configured directory when the section has
-/// no static `loadExtensions`.
-const DEFAULT_EXTENSIONS: &[&str] = &["ts", "js", "mjs", "cjs"];
+/// The source extensions that knex loads when a section has no
+/// `loadExtensions`.
+const DEFAULT_EXTENSIONS: &[&str] = &["js", "cjs", "ts"];
+
+/// The extensions of a section whose `loadExtensions` is not static.
+const UNKNOWN_EXTENSIONS: &[&str] = &["js", "cjs", "mjs", "ts", "cts", "mts"];
 
 define_plugin! {
     struct KnexPlugin => "knex",
@@ -61,8 +65,8 @@ fn configured_entry_patterns(source: &str, config_path: &Path, root: &Path) -> V
         let mut patterns = Vec::new();
         for config in std::iter::once(config).chain(environments) {
             for section in DIRECTORY_SECTIONS {
-                if let Some(section) = config_parser::property_object(config, section) {
-                    push_section_patterns(section, config_path, root, &mut patterns);
+                if let Some(object) = config_parser::property_object(config, section) {
+                    push_section_patterns(section, object, config_path, root, &mut patterns);
                 }
             }
         }
@@ -71,47 +75,95 @@ fn configured_entry_patterns(source: &str, config_path: &Path, root: &Path) -> V
     .unwrap_or_default()
 }
 
-/// Add one pattern for each directory of a `migrations` or `seeds` section.
-/// The knex CLI changes to the directory of the knexfile, so a relative path
-/// starts there.
+/// Add one pattern for each directory of the `migrations` or `seeds` section
+/// `name`. With `--knexfile`, the knex CLI changes to the directory of the
+/// knexfile, so a relative path starts there.
+///
+/// Knex loads the direct children of a directory. Only `seeds` has an option,
+/// `recursive`, for the files below them.
 fn push_section_patterns(
+    name: &str,
     section: &ObjectExpression<'_>,
     config_path: &Path,
     root: &Path,
     patterns: &mut Vec<String>,
 ) {
-    let Some(directory) = config_parser::property_expr(section, "directory") else {
+    let extensions = load_extensions(section);
+    if extensions.is_empty() {
         return;
+    }
+    let depth = if name == "seeds" && is_recursive(section) {
+        "**/*"
+    } else {
+        "*"
     };
-    let extensions = config_parser::property_expr(section, "loadExtensions")
-        .and_then(static_extensions)
-        .unwrap_or_else(|| DEFAULT_EXTENSIONS.iter().map(ToString::to_string).collect())
-        .join(",");
-    for directory in config_parser::expression_to_path_values(directory) {
-        let Some(directory) =
-            config_parser::normalize_filesystem_config_path(directory, config_path, root)
-        else {
+    let directories = match config_parser::property_expr(section, "directory") {
+        Some(directory) => config_parser::expression_to_path_values(directory),
+        None => vec![PathBuf::from(name)],
+    };
+    for directory in directories {
+        let Some(prefix) = directory_prefix(&directory, config_path, root) else {
             continue;
         };
-        let pattern = format!("{}/**/*.{{{extensions}}}", globset::escape(&directory));
-        if !patterns.contains(&pattern) {
-            patterns.push(pattern);
+        for extension in &extensions {
+            let pattern = format!("{prefix}{depth}.{extension}");
+            if !patterns.contains(&pattern) {
+                patterns.push(pattern);
+            }
         }
     }
 }
 
-/// The extensions of a static `loadExtensions` array, without the dot. `None`
-/// when an element is not static.
-fn static_extensions(expr: &Expression<'_>) -> Option<Vec<String>> {
-    let extensions = config_parser::array_expression(expr)?
+/// The glob text before the file name: the directory from the project root
+/// with a slash, or an empty text for the project root. `None` for a directory
+/// outside the project.
+fn directory_prefix(directory: &Path, config_path: &Path, root: &Path) -> Option<String> {
+    if let Some(relative) =
+        config_parser::normalize_filesystem_config_path(directory, config_path, root)
+    {
+        return Some(format!("{}/", globset::escape(&relative)));
+    }
+    let base = config_path.parent()?;
+    (config_parser::lexical_normalize(&base.join(directory)) == root).then(String::new)
+}
+
+/// True when the section can load files below the direct children. An option
+/// that is not static counts as true.
+fn is_recursive(section: &ObjectExpression<'_>) -> bool {
+    match config_parser::property_expr(section, "recursive") {
+        None => false,
+        Some(Expression::BooleanLiteral(recursive)) => recursive.value,
+        Some(_) => true,
+    }
+}
+
+/// The extensions that a section loads, without the dot, as glob text. Knex
+/// compares each value with `path.extname`, so a value without a dot, or with a
+/// second dot, matches no file.
+fn load_extensions(section: &ObjectExpression<'_>) -> Vec<String> {
+    let owned = |extensions: &[&str]| extensions.iter().map(ToString::to_string).collect();
+    let Some(value) = config_parser::property_expr(section, "loadExtensions") else {
+        return owned(DEFAULT_EXTENSIONS);
+    };
+    let Some(extensions) = static_strings(value) else {
+        return owned(UNKNOWN_EXTENSIONS);
+    };
+    extensions
+        .iter()
+        .filter_map(|extension| extension.strip_prefix('.'))
+        .filter(|extension| !extension.is_empty() && !extension.contains(['.', '/']))
+        .map(globset::escape)
+        .collect()
+}
+
+/// The strings of an array. `None` when the value is not an array or when an
+/// element is not static.
+fn static_strings(expr: &Expression<'_>) -> Option<Vec<String>> {
+    config_parser::array_expression(expr)?
         .elements
         .iter()
-        .map(|element| {
-            let extension = config_parser::expression_to_string(element.as_expression()?)?;
-            Some(globset::escape(extension.strip_prefix('.')?))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    (!extensions.is_empty()).then_some(extensions)
+        .map(|element| config_parser::expression_to_string(element.as_expression()?))
+        .collect()
 }
 
 #[cfg(test)]
@@ -142,9 +194,11 @@ mod tests {
         assert_eq!(
             patterns(source),
             [
-                "deploy/migrations/**/*.{mjs}",
-                "db/extra/**/*.{mjs}",
-                "deploy/seeds/**/*.{ts,js,mjs,cjs}",
+                "deploy/migrations/*.mjs",
+                "db/extra/*.mjs",
+                "deploy/seeds/*.js",
+                "deploy/seeds/*.cjs",
+                "deploy/seeds/*.ts",
             ]
         );
     }
@@ -158,7 +212,11 @@ mod tests {
                 production: {
                     client: "pg",
                     migrations,
-                    seeds: { directory: "./db/seeds/production" },
+                    seeds: {
+                        directory: "./db/seeds/production",
+                        loadExtensions: [".ts"],
+                        recursive: true,
+                    },
                 },
             };
             module.exports = config;
@@ -166,8 +224,13 @@ mod tests {
         assert_eq!(
             patterns(source),
             [
-                "db/migrations/**/*.{ts,js,mjs,cjs}",
-                "db/seeds/production/**/*.{ts,js,mjs,cjs}",
+                "db/migrations/*.js",
+                "db/migrations/*.cjs",
+                "db/migrations/*.mjs",
+                "db/migrations/*.ts",
+                "db/migrations/*.cts",
+                "db/migrations/*.mts",
+                "db/seeds/production/**/*.ts",
             ]
         );
     }
@@ -181,5 +244,18 @@ mod tests {
             };
         "#;
         assert!(patterns(source).is_empty(), "{:?}", patterns(source));
+    }
+
+    #[test]
+    fn uses_the_default_directory_and_the_project_root() {
+        let source = r#"
+            module.exports = {
+                migrations: { loadExtensions: [".mts"] },
+                seeds: { directory: ".", loadExtensions: [".mjs", "ts"] },
+            };
+        "#;
+        assert_eq!(patterns(source), ["migrations/*.mts", "*.mjs"]);
+        let empty = r#"module.exports = { seeds: { directory: "db", loadExtensions: [] } };"#;
+        assert!(patterns(empty).is_empty(), "{:?}", patterns(empty));
     }
 }

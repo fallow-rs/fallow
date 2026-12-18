@@ -1579,11 +1579,9 @@ fn call_expression_to_path_string(call: &CallExpression, scope: PathScope<'_>) -
             return None;
         }
 
-        segments.push(path_argument(
-            callee_name,
-            index,
-            scoped_string(expr, scope)?,
-        ));
+        let segment = scoped_string(expr, scope)?;
+        let anchored = index > segments.len();
+        segments.push(path_argument(callee_name, anchored, &segments, segment));
     }
 
     (!segments.is_empty()).then(|| join_path_segments(&segments))
