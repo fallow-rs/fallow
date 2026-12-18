@@ -1016,6 +1016,48 @@ mod tests {
     }
 
     #[test]
+    fn standalone_health_uses_full_tokens_only_for_a_writable_token_cache() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let mut config = crate::project_config::default_project_config(project.path()).config;
+        let flags = HealthExecutionFlags::SCORE;
+        assert_eq!(runner::health_token_cache_dir(flags, &config, 4_999), None);
+        assert_eq!(
+            runner::health_token_cache_dir(flags, &config, 5_000),
+            Some(config.cache_dir.as_path())
+        );
+        config.duplication.min_corpus_size_for_token_cache = 2;
+        assert_eq!(runner::health_token_cache_dir(flags, &config, 1), None);
+        assert_eq!(
+            runner::health_token_cache_dir(flags, &config, 2),
+            Some(config.cache_dir.as_path())
+        );
+        let uncached = flags.with(HealthExecutionFlags::NO_CACHE);
+        assert_eq!(runner::health_token_cache_dir(uncached, &config, 2), None);
+    }
+
+    #[test]
+    fn standalone_health_defers_detection_on_a_full_parse_cache_hit() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        std::fs::write(root.join("a.ts"), "export const a = 1;").expect("write script");
+        let session = || {
+            crate::session::AnalysisSession::load_default_with_config(root, |config| {
+                config.override_cache_dir(root.join(".fallow"));
+            })
+        };
+        let fixture = HealthExecutionOptionsFixture::new();
+        let mut options = fixture.options(root);
+        options.flags = HealthExecutionFlags::SCORE;
+        let first = prepare_uncached_health(&options, &session()).expect("first run");
+        assert!(first.pre_computed_duplication.is_some());
+
+        let warm = session();
+        let second = prepare_uncached_health(&options, &warm).expect("warm run");
+        assert_eq!(warm.parse_counts().disk_cache_hits, 1);
+        assert!(second.pre_computed_duplication.is_none());
+    }
+
+    #[test]
     fn standalone_health_shares_clone_groups_only_for_the_whole_project() {
         let project = tempfile::tempdir().expect("temp dir");
         let root = project.path();

@@ -107,6 +107,17 @@ fn share_duplication_parse(
         && config.health.ignore.is_empty()
 }
 
+/// Only a detector that writes the token cache needs full entries for every script.
+pub(super) fn health_token_cache_dir(
+    flags: super::HealthExecutionFlags,
+    config: &fallow_config::ResolvedConfig,
+    file_count: usize,
+) -> Option<&std::path::Path> {
+    (!flags.contains(super::HealthExecutionFlags::NO_CACHE)
+        && file_count >= config.duplication.min_corpus_size_for_token_cache)
+        .then_some(config.cache_dir.as_path())
+}
+
 /// Collect tokens while each program is live. Release the tokens before the graph build.
 fn parse_with_duplication(
     options: &HealthExecutionOptions<'_>,
@@ -120,45 +131,44 @@ fn parse_with_duplication(
     };
 
     let config = session.config();
-    let cache_dir = (!options
-        .flags
-        .contains(super::HealthExecutionFlags::NO_CACHE))
-    .then_some(config.cache_dir.as_path());
-    let tokens = if cache_dir.is_none() {
-        SharedParseTokens::new_compact(&config.root, &config.duplication)
-    } else {
-        SharedParseTokens::new(&config.root, &config.duplication)
+    let cache_dir = health_token_cache_dir(options.flags, config, session.files().len());
+    let tokens = match cache_dir {
+        Some(_) => SharedParseTokens::new(&config.root, &config.duplication),
+        None => SharedParseTokens::new_compact(&config.root, &config.duplication),
     };
     let parsed = session.parse_modules_sharing_parse(true, None, &tokens);
-    let mut parts = crate::session::SharedParsedAnalysisSessionParts {
+    let mut parse_ms = parsed.metrics.parse_ms;
+    // A cache hit has no live program. Let health read the token cache at its usual stage.
+    let report = (parsed.metrics.cache_misses != 0).then(|| {
+        let detection_start = Instant::now();
+        let duplication =
+            find_duplication_sharing_parse_with_delta(&SharedParseDuplicationRequest {
+                root: &config.root,
+                files: session.files(),
+                discovered_symlinks: None,
+                config: &config.duplication,
+                changed_files: None,
+                cache_dir,
+                shared_parse: &tokens,
+                delta_slot: None,
+            });
+        parse_ms = detection_start
+            .elapsed()
+            .as_secs_f64()
+            .mul_add(1000.0, parse_ms);
+        Arc::new(duplication.report)
+    });
+    drop(tokens);
+    let parts = crate::session::SharedParsedAnalysisSessionParts {
         config: config.clone(),
         files: session.files().to_vec(),
         modules: parsed.modules,
         workspaces: session.workspaces().to_vec(),
         workspace_diagnostics: session.current_workspace_diagnostics(),
-        parse_ms: parsed.metrics.parse_ms,
+        parse_ms,
         parse_cpu_ms: parsed.metrics.parse_cpu_ms,
     };
-    // A cache hit has no live program. Let health read the token cache at its usual stage.
-    if parsed.metrics.cache_misses == 0 {
-        return (parts, None);
-    }
-    let detection_start = Instant::now();
-    let duplication = find_duplication_sharing_parse_with_delta(&SharedParseDuplicationRequest {
-        root: &config.root,
-        files: session.files(),
-        discovered_symlinks: None,
-        config: &config.duplication,
-        changed_files: None,
-        cache_dir,
-        shared_parse: &tokens,
-        delta_slot: None,
-    });
-    parts.parse_ms = detection_start
-        .elapsed()
-        .as_secs_f64()
-        .mul_add(1000.0, parts.parse_ms);
-    (parts, Some(Arc::new(duplication.report)))
+    (parts, report)
 }
 
 /// Prepare the inputs for a standalone health run without a second copy of the modules.
