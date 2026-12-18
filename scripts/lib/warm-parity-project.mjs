@@ -14,13 +14,14 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 /** A 32-bit generator with the same output on every platform. */
 export class Rng {
@@ -137,6 +138,23 @@ const lstatOrNull = (path) => {
   }
 };
 
+const GIT_SETTINGS = [
+  "user.name=parity",
+  "user.email=parity@example.com",
+  "commit.gpgsign=false",
+  "core.hooksPath=/dev/null",
+  "core.fsmonitor=false",
+  "gc.auto=0",
+  "core.excludesFile=/dev/null",
+].flatMap((setting) => ["-c", setting]);
+
+/** The environment without the Git variables that name another repository. */
+const gitEnv = () => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+  GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+});
+
 /**
  * A project copy with an undo log. Each change pushes its inverse, so `undo`
  * gives the start tree back without a new copy of the project.
@@ -175,8 +193,21 @@ export class ProjectTree {
     }
   }
 
+  /**
+   * True when the directory that holds `relativePath` is inside the copy. A
+   * link in the project can lead to a directory outside it, and a change
+   * there would reach the files of another project.
+   */
+  isInside(relativePath) {
+    let dir = dirname(this.path(relativePath));
+    while (!existsSync(dir)) dir = dirname(dir);
+    const fromScope = relative(realpathSync(this.scope), realpathSync(dir));
+    return fromScope !== ".." && !fromScope.startsWith(`..${sep}`) && !isAbsolute(fromScope);
+  }
+
   /** Create the missing parent directories, and log their removal. */
   ensureParent(relativePath) {
+    if (!this.isInside(relativePath)) return false;
     const missing = [];
     let dir = dirname(this.path(relativePath));
     while (!existsSync(dir)) {
@@ -198,7 +229,7 @@ export class ProjectTree {
   /** Move what is at `relativePath` out of the project, and log its return. */
   remove(relativePath) {
     const stat = lstatOrNull(this.path(relativePath));
-    if (!stat) return false;
+    if (!stat || !this.isInside(relativePath)) return false;
     this.stashed += 1;
     const kept = join(this.stash, String(this.stashed));
     renameSync(this.path(relativePath), kept);
@@ -214,6 +245,7 @@ export class ProjectTree {
    * writes in place. `keepTimes` restores the old modification time.
    */
   write(relativePath, content, { keepTimes = false } = {}) {
+    if (!this.isInside(relativePath)) return false;
     const path = this.path(relativePath);
     const stat = lstatOrNull(path);
     if (stat?.isFile()) {
@@ -241,7 +273,8 @@ export class ProjectTree {
   }
 
   rename(from, to) {
-    if (!this.exists(from) || this.exists(to) || !this.ensureParent(to)) return false;
+    if (!this.exists(from) || !this.isInside(from)) return false;
+    if (this.exists(to) || !this.ensureParent(to)) return false;
     renameSync(this.path(from), this.path(to));
     this.log.push(() => renameSync(this.path(to), this.path(from)));
     return true;
@@ -249,8 +282,10 @@ export class ProjectTree {
 
   /** Replace what is at `relativePath` with a link that points at `target`. */
   link(relativePath, target) {
-    if (this.exists(relativePath)) this.remove(relativePath);
-    else if (!this.ensureParent(relativePath)) return false;
+    const ready = this.exists(relativePath)
+      ? this.remove(relativePath)
+      : this.ensureParent(relativePath);
+    if (!ready) return false;
     symlinkSync(target, this.path(relativePath));
     this.logRemoval(this.path(relativePath));
     return true;
@@ -266,7 +301,7 @@ export class ProjectTree {
 
   chmod(relativePath, mode) {
     const stat = lstatOrNull(this.path(relativePath));
-    if (!stat?.isFile()) return false;
+    if (!stat?.isFile() || !this.isInside(relativePath)) return false;
     chmodSync(this.path(relativePath), mode);
     this.log.push(() => chmodSync(this.path(relativePath), stat.mode & 0o7777));
     return true;
@@ -274,7 +309,7 @@ export class ProjectTree {
 
   touch(relativePath) {
     const stat = lstatOrNull(this.path(relativePath));
-    if (!stat?.isFile()) return false;
+    if (!stat?.isFile() || !this.isInside(relativePath)) return false;
     const now = new Date();
     utimesSync(this.path(relativePath), now, now);
     this.log.push(() => utimesSync(this.path(relativePath), stat.atime, stat.mtime));
@@ -295,7 +330,10 @@ export class ProjectTree {
   }
 
   git(...args) {
-    return spawnSync("git", ["-C", this.root, ...args], { encoding: "utf8" });
+    return spawnSync("git", ["-C", this.root, ...GIT_SETTINGS, ...args], {
+      encoding: "utf8",
+      env: gitEnv(),
+    });
   }
 
   /**

@@ -149,7 +149,9 @@ class Worker {
     this.oldCache = join(this.scope, "old-cache");
     if (shape.source) {
       copyTree(shape.source, this.tree.root);
-      rmSync(this.tree.path(".fallow"), { force: true, recursive: true });
+      // The `.git` file of a worktree points at the repository of the original.
+      for (const name of [".fallow", ".git"])
+        rmSync(this.tree.path(name), { force: true, recursive: true });
     } else
       for (const [path, content] of Object.entries(shape.files)) {
         mkdirSync(dirname(this.tree.path(path)), { recursive: true });
@@ -162,28 +164,13 @@ class Worker {
   }
 
   git(...args) {
-    const settings = [
-      "user.name=parity",
-      "user.email=parity@example.com",
-      "commit.gpgsign=false",
-      "core.hooksPath=/dev/null",
-      "gc.auto=0",
-      "core.excludesFile=/dev/null",
-    ];
-    run("env", [
-      "GIT_AUTHOR_DATE=2026-01-01T00:00:00Z",
-      "GIT_COMMITTER_DATE=2026-01-01T00:00:00Z",
-      "git",
-      "-C",
-      this.tree.root,
-      ...settings.flatMap((setting) => ["-c", setting]),
-      ...args,
-    ]);
+    const result = this.tree.git(...args);
+    if (result.status !== 0) fail(`git ${args.join(" ")}: ${result.stderr}`);
   }
 
   /** Give the project a start branch and a second branch for `git-branch`. */
   prepareGit() {
-    if (!existsSync(this.tree.path(".git"))) this.git("init", "-q");
+    this.git("init", "-q");
     this.git("checkout", "-q", "-B", "warm-parity-start");
     this.git("add", "-A");
     this.git("commit", "-q", "--allow-empty", "--no-verify", "-m", "start");
