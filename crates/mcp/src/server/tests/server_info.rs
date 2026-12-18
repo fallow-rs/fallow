@@ -54,13 +54,8 @@ fn discovery_matches_the_manifest_and_the_routing_table() {
         }
         let annotations = tool.annotations.as_ref().unwrap();
         assert_eq!(annotations.read_only_hint, Some(row.read_only));
-        assert_eq!(
-            annotations.destructive_hint.unwrap_or(false),
-            row.modifies_source
-        );
-        if matches!(row.name, "fix_apply" | "guard") {
-            assert_eq!(annotations.open_world_hint, Some(false));
-        }
+        assert_eq!(annotations.destructive_hint, Some(row.modifies_source));
+        assert!(annotations.open_world_hint.is_some(), "{}", row.name);
         assert!(crate::tool_guides::tool_guide(row.name).is_some());
         for key in row.key_params {
             assert!(
@@ -71,8 +66,16 @@ fn discovery_matches_the_manifest_and_the_routing_table() {
             );
         }
         assert!(tool.input_schema.get("oneOf").is_none());
+        assert!(tool.input_schema.get("anyOf").is_none());
         assert_eq!(tool.input_schema["additionalProperties"], false);
     }
+    let mut open_world: Vec<_> = tools
+        .iter()
+        .filter(|tool| tool.annotations.as_ref().unwrap().open_world_hint == Some(true))
+        .map(|tool| tool.name.as_ref())
+        .collect();
+    open_world.sort_unstable();
+    assert_eq!(open_world, ["coverage", "feedback", "inspect"]);
     for (name, fields) in crate::tools::all_narrow_params() {
         let schema = crate::routes::group(name).unwrap().schema();
         for field in *fields {

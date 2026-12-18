@@ -615,37 +615,73 @@ pub fn invalid_for_tool(
 }
 #[tool_router]
 impl FallowMcp {
-    /// Find issues by kind. Use summary for counts without individual findings. For dead-code or architecture, files accepts a list of files only. Use only_analyses for combined (default). For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. Use only_rules for architecture, health or duplication (code-duplication, suppressions). Use max_cyclomatic for health, min_tokens for duplication and retirement for flags. See fallow://tools/analyze.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// Find unused code, duplicates, import cycles, complexity hotspots or feature flags. For a diff, use audit. The default kind combined omits flags. For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. See fallow://tools/analyze.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
     async fn analyze(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("analyze", params.0).await
     }
 
-    /// Review a diff and check gates against a Git base. Set kind to report (default), brief or decision-surface. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks. See fallow://tools/audit for diff_risk.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// Review a diff and check gates against a Git base. To check the whole project, use analyze. Set kind to report (default), brief or decision-surface. See fallow://tools/audit for diff_risk.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
     async fn audit(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("audit", params.0).await
     }
 
-    /// Trace file or export consumers before deletion without the TypeScript companion. Use `{kind:"target",target:{type:"file",file:"src/lib.ts"}}` for a report, `{kind:"file",file:"src/lib.ts"}` or `{kind:"export",file:"src/lib.ts",export_name:"parse"}` for consumers and `{kind:"impact-closure",file:"src/lib.ts"}` for transitive impact across the project. Only `kind:"target"` accepts `workspace`.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// Trace file or export consumers before deletion without the TypeScript companion. Use kind file or export for consumers, impact-closure for transitive impact or target (default) for a report. For type-aware symbols, use trace.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
     async fn inspect(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("inspect", params.0).await
     }
 
     /// Trace import paths, dependencies, clones, errors or TypeScript symbols. For syntactic export or file traces use inspect with kind "export" or "file". The symbol and symbol-impact kinds require type-aware analysis.
-    #[tool(annotations(read_only_hint = true, open_world_hint = true))]
+    #[tool(annotations(
+        read_only_hint = true,
+        destructive_hint = false,
+        open_world_hint = false
+    ))]
     async fn trace(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("trace", params.0).await
     }
 
     /// Check architecture rules before you edit files. Pass the proposed project paths in files.
-    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(annotations(
+        read_only_hint = true,
+        destructive_hint = false,
+        open_world_hint = false
+    ))]
     async fn guard(&self, params: Parameters<GuardParams>) -> Result<CallToolResult, McpError> {
         run_guard(params.0).await
     }
     /// Preview fixes without writing. After approval, pass the full report as plan to fix_apply with the same root and scope. The server disables the cache for apply.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
     async fn fix_preview(&self, params: Parameters<FixParams>) -> Result<CallToolResult, McpError> {
         run_fix_preview(params.0).await
     }
@@ -672,25 +708,44 @@ impl FallowMcp {
         .await
     }
     /// Look up a rule or read a tool guide. Set rule to a rule ID or tool to a tool name. Use exactly one.
-    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(annotations(
+        read_only_hint = true,
+        destructive_hint = false,
+        open_world_hint = false
+    ))]
     async fn explain(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("explain", params.0).await
     }
 
-    /// Find security findings for review. Use files to list individual files. Directories do not match. Set summary to true for counts without individual findings. Set candidates to true for all unverified matches. Check the evidence before you report a vulnerability.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// Find security findings for review. Use files to list individual files. Directories do not match. Set candidates to true for all unverified matches. Check the evidence before you report a vulnerability.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
     async fn security(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("security", params.0).await
     }
 
     /// Use kind "plan" to list mutants without tests. The paths list accepts files and directories. "inspect" needs mutant_id and a saved report or plan file. "tasks" needs a completed run. None runs tests.
-    #[tool(annotations(read_only_hint = true, open_world_hint = true))]
+    #[tool(annotations(
+        read_only_hint = true,
+        destructive_hint = false,
+        open_world_hint = false
+    ))]
     async fn mutation(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("mutation", params.0).await
     }
 
     /// Use kind "find" for similar code or "inspect" for one candidate. Use files to list individual files. Directories do not match. The local model must be ready. Verify each candidate before you edit code.
-    #[tool(annotations(read_only_hint = true, open_world_hint = true))]
+    #[tool(annotations(
+        read_only_hint = true,
+        destructive_hint = false,
+        open_world_hint = false
+    ))]
     async fn similar_code(
         &self,
         params: Parameters<Arguments>,
@@ -699,19 +754,40 @@ impl FallowMcp {
     }
 
     /// Check runtime coverage, hot paths, blast radius, importance and cleanup candidates. The default kind is summary. Local reports use a coverage capture. Cloud reports require a key.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        )
+    )]
     async fn coverage(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("coverage", params.0).await
     }
 
-    /// List project entry points, plugins, architecture boundaries or suppressions. For kind "info" (default), use the sections list to select entry_points, files, plugins or boundaries. Set production to true to exclude tests and dev files or false to include them. Use files to filter suppressions by individual file. To find violations, use analyze with kind = architecture. See fallow://tools/project.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// List project entry points, plugins, architecture boundaries or suppressions. The default kind is info. Set production to true to exclude tests and dev files. For boundary violations, use analyze with kind architecture. See fallow://tools/project.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
     async fn project(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
         self.dispatch("project", params.0).await
     }
 
-    /// Use JavaScript to return a small result from read-only calls. Set code to `({ fallow }) => fallow.analyze({kind:"dead-code",only_rules:["unused-export"]}).findings.map(f => f.details.export_name)`. The v4 dead-code report has `findings: [{ rule, details }]`.
-    #[tool(meta = large_result_meta(), annotations(read_only_hint = true, open_world_hint = true))]
+    /// Use JavaScript to combine or filter read-only calls into one small result. For one full report, use its tool. Set code to `({ fallow }) => fallow.analyze({kind:"dead-code",only_rules:["unused-export"]}).findings.map(f => f.details.export_name)`.
+    #[tool(
+        meta = large_result_meta(),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
     async fn code_execute(
         &self,
         params: Parameters<CodeExecuteParams>,
