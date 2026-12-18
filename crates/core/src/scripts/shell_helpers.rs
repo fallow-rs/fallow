@@ -122,6 +122,7 @@ fn read_command_lines(path: &Path) -> Option<CommandLines> {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
+    crate::discover::project_read::record_traced_file(path);
     Some(script_file_commands(&String::from_utf8_lossy(&bytes)).into())
 }
 
@@ -464,6 +465,9 @@ fn is_shell_helper(path: &Path) -> bool {
     let read = std::fs::File::open(path)
         .and_then(|file| file.take(SHEBANG_BYTES).read_to_end(&mut head))
         .is_ok();
+    if read {
+        crate::discover::project_read::record_traced_file(path);
+    }
     let head = String::from_utf8_lossy(&head);
     read && head.lines().next().is_some_and(|first| {
         first.starts_with("#!")

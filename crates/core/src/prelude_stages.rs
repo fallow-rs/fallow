@@ -6,7 +6,8 @@ use fallow_config::ResolvedConfig;
 
 use crate::{
     AnalysisDiscovery, DeadCodeBackendPrelude, FallowError, PluginScriptInput, analyze_all_scripts,
-    load_workspace_packages, new_analysis_progress, plugins, run_plugins, run_plugins_and_scripts,
+    load_workspace_packages, new_analysis_progress, plugin_cache, plugins,
+    record_plugin_config_diagnostics, run_plugins, run_plugins_and_scripts,
 };
 
 /// Runs the first job on a helper thread while the calling thread runs the
@@ -73,6 +74,32 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
     let progress = new_analysis_progress(config);
     let pipeline_start = Instant::now();
     let workspace_pkgs = load_workspace_packages(&discovery.workspaces);
+    let plugin_input = PluginScriptInput {
+        config,
+        progress: &progress,
+        files: discovery.files(),
+        workspaces: &discovery.workspaces,
+        root_pkg: discovery.root_pkg.as_ref(),
+        workspace_pkgs: &workspace_pkgs,
+        config_candidates: &discovery.config_candidates,
+    };
+    if let Some((plugin_result, plugins_ms)) = plugin_cache::try_load(&plugin_input) {
+        record_plugin_config_diagnostics(&plugin_result, &config.root);
+        return Ok(DeadCodeBackendPrelude {
+            config,
+            pipeline_start,
+            progress,
+            discovery,
+            workspace_pkgs,
+            plugin_result,
+            plugins_ms,
+            scripts_ms: 0.0,
+        });
+    }
+
+    let read_started_ns = (!config.no_cache()).then(fallow_types::source_fingerprint::now_ns);
+    let trace_scope = (!config.no_cache())
+        .then(|| crate::discover::project_read::ReadTraceScope::open(&config.root));
     let script_stage = || {
         let t = Instant::now();
         let mut scripts = plugins::AggregatedPluginResult::default();
@@ -85,27 +112,24 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
         );
         (scripts, t.elapsed().as_secs_f64() * 1000.0)
     };
-    let plugin_input = PluginScriptInput {
-        config,
-        progress: &progress,
-        files: discovery.files(),
-        workspaces: &discovery.workspaces,
-        root_pkg: discovery.root_pkg.as_ref(),
-        workspace_pkgs: &workspace_pkgs,
-        config_candidates: &discovery.config_candidates,
+    let (plugin_result, plugins_ms, scripts_ms) = {
+        let _listings = crate::discover::project_read::ListingScope::open();
+        let mut scripts = None;
+        let mut plugins = None;
+        run_beside(
+            Box::new(|| scripts = Some(script_stage())),
+            Box::new(|| plugins = Some(run_plugin_stage_in_scope(&plugin_input))),
+        );
+        let (scripts, scripts_ms) = scripts.unwrap_or_else(script_stage);
+        let plugins = plugins.unwrap_or_else(|| run_plugin_stage_in_scope(&plugin_input));
+        let (mut plugin_result, plugins_ms) = plugins?;
+        plugin_result.absorb_script_stage(scripts);
+        finalize_tsconfig_import_helpers(&mut plugin_result, &config.root, &discovery.workspaces);
+        (plugin_result, plugins_ms, scripts_ms)
     };
-    let _listings = crate::discover::project_read::ListingScope::open();
-    let mut scripts = None;
-    let mut plugins = None;
-    run_beside(
-        Box::new(|| scripts = Some(script_stage())),
-        Box::new(|| plugins = Some(run_plugin_stage_in_scope(&plugin_input))),
-    );
-    let (scripts, scripts_ms) = scripts.unwrap_or_else(script_stage);
-    let plugins = plugins.unwrap_or_else(|| run_plugin_stage_in_scope(&plugin_input));
-    let (mut plugin_result, plugins_ms) = plugins?;
-    plugin_result.absorb_script_stage(scripts);
-    finalize_tsconfig_import_helpers(&mut plugin_result, &config.root, &discovery.workspaces);
+    if let (Some(scope), Some(started_ns)) = (trace_scope, read_started_ns) {
+        plugin_cache::save(&plugin_input, &plugin_result, scope.finish(), started_ns);
+    }
 
     Ok(DeadCodeBackendPrelude {
         config,
@@ -125,18 +149,32 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
 pub fn run_plugins_and_scripts_staged(
     input: &PluginScriptInput<'_>,
 ) -> Result<(plugins::AggregatedPluginResult, f64, f64), FallowError> {
-    let _listings = crate::discover::project_read::ListingScope::open();
-    let (mut plugin_result, plugins_ms) = run_plugin_stage_in_scope(input)?;
-    let t = Instant::now();
-    analyze_all_scripts(
-        input.config,
-        input.workspaces,
-        input.root_pkg,
-        input.workspace_pkgs,
-        &mut plugin_result,
-    );
-    finalize_tsconfig_import_helpers(&mut plugin_result, &input.config.root, input.workspaces);
-    let scripts_ms = t.elapsed().as_secs_f64() * 1000.0;
+    if let Some((plugin_result, plugins_ms)) = plugin_cache::try_load(input) {
+        record_plugin_config_diagnostics(&plugin_result, &input.config.root);
+        return Ok((plugin_result, plugins_ms, 0.0));
+    }
+
+    let read_started_ns = (!input.config.no_cache()).then(fallow_types::source_fingerprint::now_ns);
+    let trace_scope = (!input.config.no_cache())
+        .then(|| crate::discover::project_read::ReadTraceScope::open(&input.config.root));
+    let (plugin_result, plugins_ms, scripts_ms) = {
+        let _listings = crate::discover::project_read::ListingScope::open();
+        let (mut plugin_result, plugins_ms) = run_plugin_stage_in_scope(input)?;
+        let t = Instant::now();
+        analyze_all_scripts(
+            input.config,
+            input.workspaces,
+            input.root_pkg,
+            input.workspace_pkgs,
+            &mut plugin_result,
+        );
+        finalize_tsconfig_import_helpers(&mut plugin_result, &input.config.root, input.workspaces);
+        let scripts_ms = t.elapsed().as_secs_f64() * 1000.0;
+        (plugin_result, plugins_ms, scripts_ms)
+    };
+    if let (Some(scope), Some(started_ns)) = (trace_scope, read_started_ns) {
+        plugin_cache::save(input, &plugin_result, scope.finish(), started_ns);
+    }
     Ok((plugin_result, plugins_ms, scripts_ms))
 }
 

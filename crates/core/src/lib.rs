@@ -36,6 +36,7 @@ use graph_cache_load::try_load_analysis_graph_cache;
 use graph_cache_manifest::{GraphCacheManifestInput, build_graph_cache_manifest};
 mod package_assets;
 mod package_credits;
+mod plugin_cache;
 
 pub mod plugins;
 mod prelude_stages;

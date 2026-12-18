@@ -380,7 +380,7 @@ pub(crate) fn format_plugin_regex_errors(errors: &[PluginRegexValidationError]) 
 /// found a config of its own (`own_config`), or when a package.json script, a
 /// CI workflow or a git hook invokes one of `references`. An active plugin
 /// alone is no evidence: a declared package activates it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PluginToolingDependencies {
     /// The plugin name.
     pub plugin: String,
@@ -424,7 +424,7 @@ impl PluginToolingDependencies {
 }
 
 /// An alias prefix that points at a directory that a config names.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CheckedAliasPrefix {
     /// The workspace root that the alias applies to, relative to the project
     /// root. It is empty for an alias of the project root, which applies to
@@ -622,7 +622,7 @@ pub struct JsxPackageCreditRule {
 
 /// The directory of a tsconfig that sets the JSX runtime of the TypeScript
 /// files below it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TsconfigJsxDir {
     /// The directory of the tsconfig file.
     pub dir: PathBuf,

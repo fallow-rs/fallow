@@ -52,6 +52,10 @@ toml = { workspace = true }
 
 # Hashing
 rustc-hash = { workspace = true }
+xxhash-rust = { workspace = true }
+
+# Serialization (cache)
+postcard = { workspace = true }
 
 # Logging
 tracing = { workspace = true }
@@ -71,7 +75,6 @@ fallow-io = { workspace = true, features = ["testing"] }
 fallow-process = { workspace = true }
 criterion = { workspace = true }
 proptest = { workspace = true }
-postcard = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]
