@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::PluginScriptInput;
-use crate::discover::project_read::RecordedReadTrace;
+use crate::discover::project_read::{RecordedReadTrace, TracedWarning};
 use crate::plugins::registry::{JsxPackageCreditRule, TsconfigJsxDir};
 use crate::plugins::{
     AggregatedPluginResult, CheckedAliasPrefix, DependencyReference, FederationSource,
@@ -85,6 +85,7 @@ struct PluginScriptCacheStore {
     version: u32,
     manifest: PluginScriptCacheManifest,
     result: CachedAggregatedPluginResult,
+    warnings: Vec<TracedWarning>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -137,6 +138,7 @@ pub fn try_load(input: &PluginScriptInput<'_>) -> Option<(AggregatedPluginResult
         return None;
     }
     let result = store.result.into_runtime();
+    replay_traced_warnings(&store.warnings);
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     tracing::debug!(
         elapsed_ms,
@@ -145,6 +147,18 @@ pub fn try_load(input: &PluginScriptInput<'_>) -> Option<(AggregatedPluginResult
         "Plugin and script stage cache hit"
     );
     Some((result, elapsed_ms))
+}
+
+fn replay_traced_warnings(warnings: &[TracedWarning]) {
+    for warning in warnings {
+        let emit = warning
+            .dedupe_key
+            .as_ref()
+            .is_none_or(|key| crate::plugins::registry::should_warn(key.clone()));
+        if emit {
+            tracing::warn!("{}", warning.message);
+        }
+    }
 }
 
 /// Persist the plugin and script stage result alongside its complete input
@@ -165,9 +179,9 @@ pub fn save(
     {
         return;
     }
-    // Create the cache directory before snapshotting `config.root` so the first
-    // cold run does not invalidate its own directory listing by creating `.fallow/`.
-    let _ = target.write_gitignore();
+    let warnings = trace.warnings.clone();
+    // Build and verify the manifest before creating `.fallow/` so `config.root`
+    // is never mutated before its mid-run modification check.
     let Some(manifest) = build_manifest(input, result, trace, read_started_ns) else {
         tracing::debug!("Skipped plugin and script cache save: input snapshot incomplete");
         return;
@@ -176,10 +190,12 @@ pub fn save(
         tracing::debug!("Skipped plugin and script cache save: unsupported runtime field");
         return;
     };
+    let _ = target.write_gitignore();
     let store = PluginScriptCacheStore {
         version: PLUGIN_SCRIPT_CACHE_VERSION,
         manifest,
         result: cached_result,
+        warnings,
     };
     save_store(&store, target);
 }
@@ -367,7 +383,7 @@ fn collect_explicit_watched_paths(
     input: &PluginScriptInput<'_>,
     result: &AggregatedPluginResult,
     dir_set: &mut FxHashSet<PathBuf>,
-    file_set: &mut FxHashSet<PathBuf>,
+    file_map: &mut FxHashMap<PathBuf, Option<u64>>,
     missing_set: &mut FxHashSet<PathBuf>,
 ) {
     let all_roots = std::iter::once(input.config.root.as_path())
@@ -380,7 +396,7 @@ fn collect_explicit_watched_paths(
         for rel in PACKAGE_MANIFESTS.iter().chain(INSTALL_STATE_FILES) {
             let path = dir.join(rel);
             if path.is_file() {
-                file_set.insert(path);
+                file_map.entry(path).or_insert(None);
             } else {
                 missing_set.insert(path);
             }
@@ -389,20 +405,22 @@ fn collect_explicit_watched_paths(
 
     let pnpm_ws = input.config.root.join("pnpm-workspace.yaml");
     if pnpm_ws.is_file() {
-        file_set.insert(pnpm_ws);
+        file_map.entry(pnpm_ws).or_insert(None);
     } else {
         missing_set.insert(pnpm_ws);
     }
 
-    file_set.extend(result.resolved_config_files.iter().cloned());
-    file_set.extend(result.tsconfig_references.iter().cloned());
-    file_set.extend(result.tsconfig_script_targets.iter().cloned());
-    file_set.extend(
-        result
-            .tsconfig_jsx_dirs
-            .iter()
-            .map(|jsx_dir| jsx_dir.config_path.clone()),
-    );
+    for path in result
+        .resolved_config_files
+        .iter()
+        .chain(&result.tsconfig_references)
+        .chain(&result.tsconfig_script_targets)
+    {
+        file_map.entry(path.clone()).or_insert(None);
+    }
+    for jsx_dir in &result.tsconfig_jsx_dirs {
+        file_map.entry(jsx_dir.config_path.clone()).or_insert(None);
+    }
 }
 
 fn build_manifest(
@@ -411,16 +429,33 @@ fn build_manifest(
     trace: RecordedReadTrace,
     read_started_ns: u64,
 ) -> Option<PluginScriptCacheManifest> {
-    let mut dir_set: FxHashSet<PathBuf> = trace.dirs.into_iter().collect();
-    let mut file_set: FxHashSet<PathBuf> = trace.files.into_iter().collect();
-    let mut missing_set: FxHashSet<PathBuf> = trace.missing.into_iter().collect();
-    collect_explicit_watched_paths(input, result, &mut dir_set, &mut file_set, &mut missing_set);
+    if trace.poisoned || read_started_ns == 0 {
+        return None;
+    }
+    let cache_dir = &input.config.cache_dir;
+    let mut dir_set: FxHashSet<PathBuf> = trace
+        .dirs
+        .into_iter()
+        .filter(|path| !path.starts_with(cache_dir))
+        .collect();
+    let mut file_map: FxHashMap<PathBuf, Option<u64>> = trace
+        .files
+        .into_iter()
+        .filter(|(path, _)| !path.starts_with(cache_dir))
+        .collect();
+    let mut missing_set: FxHashSet<PathBuf> = trace
+        .missing
+        .into_iter()
+        .filter(|path| !path.starts_with(cache_dir))
+        .collect();
+    collect_explicit_watched_paths(input, result, &mut dir_set, &mut file_map, &mut missing_set);
 
-    let mut sorted_files: Vec<PathBuf> = file_set.iter().cloned().collect();
-    sorted_files.sort_unstable();
+    let mut sorted_files: Vec<(PathBuf, Option<u64>)> =
+        file_map.iter().map(|(k, v)| (k.clone(), *v)).collect();
+    sorted_files.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
     let watched_files: Vec<WatchedFileEntry> = sorted_files
         .par_iter()
-        .map(|path| snapshot_watched_file(path, read_started_ns))
+        .map(|(path, observed)| snapshot_watched_file(path, *observed, read_started_ns))
         .collect::<Option<Vec<_>>>()?;
 
     let mut sorted_dirs: Vec<PathBuf> = dir_set.iter().cloned().collect();
@@ -436,38 +471,12 @@ fn build_manifest(
         .map(|entry| entry.path.as_path())
         .collect();
 
-    let mut watched_dir_exists: Vec<PathBuf> = trace
-        .dir_exists
-        .into_iter()
-        .filter(|path| !dir_set.contains(path) && path.is_dir())
-        .collect();
-    watched_dir_exists.sort_unstable();
-    watched_dir_exists.dedup();
-
-    let mut watched_file_exists: Vec<PathBuf> = trace
-        .file_exists
-        .into_iter()
-        .filter(|path| !file_set.contains(path) && path.is_file())
-        .collect();
-    watched_file_exists.sort_unstable();
-    watched_file_exists.dedup();
-
-    let mut watched_missing: Vec<PathBuf> = missing_set
-        .into_iter()
-        .filter(|path| {
-            !file_set.contains(path)
-                && !dir_set.contains(path)
-                && !path
-                    .parent()
-                    .is_some_and(|parent| existing_watched_dirs.contains(parent))
-                && matches!(
-                    std::fs::symlink_metadata(path),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
-                )
-        })
-        .collect();
-    watched_missing.sort_unstable();
-    watched_missing.dedup();
+    let watched_dir_exists =
+        verify_unmodified_present_paths(trace.dir_exists, &dir_set, true, read_started_ns)?;
+    let watched_file_exists =
+        verify_unmodified_present_paths(trace.file_exists, &file_map, false, read_started_ns)?;
+    let watched_missing =
+        verify_still_missing_paths(missing_set, &file_map, &dir_set, &existing_watched_dirs)?;
 
     Some(PluginScriptCacheManifest {
         fallow_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -483,7 +492,87 @@ fn build_manifest(
     })
 }
 
-fn snapshot_watched_file(path: &Path, read_started_ns: u64) -> Option<WatchedFileEntry> {
+fn modified_during_run(fp: SourceFingerprint, read_started_ns: u64) -> bool {
+    fp.mtime_ns >= read_started_ns || fp.ctime_ns >= read_started_ns
+}
+
+fn verify_unmodified_present_paths<S>(
+    paths: Vec<PathBuf>,
+    already_watched: &impl PathLookup<S>,
+    expect_dir: bool,
+    read_started_ns: u64,
+) -> Option<Vec<PathBuf>> {
+    let mut kept = Vec::new();
+    for path in paths {
+        if already_watched.contains_path(&path) {
+            continue;
+        }
+        let meta = std::fs::metadata(&path).ok()?;
+        let kind_ok = if expect_dir {
+            meta.is_dir()
+        } else {
+            meta.is_file()
+        };
+        if !kind_ok || modified_during_run(SourceFingerprint::from_metadata(&meta), read_started_ns)
+        {
+            return None;
+        }
+        kept.push(path);
+    }
+    kept.sort_unstable();
+    kept.dedup();
+    Some(kept)
+}
+
+trait PathLookup<S> {
+    fn contains_path(&self, path: &Path) -> bool;
+}
+
+impl PathLookup<()> for FxHashSet<PathBuf> {
+    fn contains_path(&self, path: &Path) -> bool {
+        self.contains(path)
+    }
+}
+
+impl<V> PathLookup<V> for FxHashMap<PathBuf, V> {
+    fn contains_path(&self, path: &Path) -> bool {
+        self.contains_key(path)
+    }
+}
+
+fn verify_still_missing_paths(
+    missing_set: FxHashSet<PathBuf>,
+    file_map: &FxHashMap<PathBuf, Option<u64>>,
+    dir_set: &FxHashSet<PathBuf>,
+    existing_watched_dirs: &FxHashSet<&Path>,
+) -> Option<Vec<PathBuf>> {
+    let mut kept = Vec::new();
+    for path in missing_set {
+        if file_map.contains_key(&path) || dir_set.contains(&path) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return None,
+        }
+        if path
+            .parent()
+            .is_some_and(|parent| existing_watched_dirs.contains(parent))
+        {
+            continue;
+        }
+        kept.push(path);
+    }
+    kept.sort_unstable();
+    kept.dedup();
+    Some(kept)
+}
+
+fn snapshot_watched_file(
+    path: &Path,
+    observed_hash: Option<u64>,
+    read_started_ns: u64,
+) -> Option<WatchedFileEntry> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     let is_symlink = meta.file_type().is_symlink();
     let (target_meta, symlink_target) = if is_symlink {
@@ -496,13 +585,22 @@ fn snapshot_watched_file(path: &Path, read_started_ns: u64) -> Option<WatchedFil
     if !target_meta.is_file() {
         return None;
     }
+    let raw_fp = SourceFingerprint::from_metadata(&target_meta);
+    if modified_during_run(raw_fp, read_started_ns) {
+        return None;
+    }
     let bytes = std::fs::read(path).ok()?;
-    let fingerprint =
-        SourceFingerprint::from_metadata(&target_meta).for_content_read_at(read_started_ns);
+    let content_hash = xxh3_64(&bytes);
+    if let Some(expected) = observed_hash
+        && content_hash != expected
+    {
+        return None;
+    }
+    let fingerprint = raw_fp.for_content_read_at(read_started_ns);
     Some(WatchedFileEntry {
         path: path.to_path_buf(),
         fingerprint,
-        content_hash: xxh3_64(&bytes),
+        content_hash,
         is_symlink,
         symlink_target,
     })
@@ -524,9 +622,12 @@ fn snapshot_watched_dir(path: &Path, read_started_ns: u64) -> Option<WatchedDirE
             if !effective_meta.is_dir() {
                 return None;
             }
+            let raw_fp = SourceFingerprint::from_metadata(&effective_meta);
+            if modified_during_run(raw_fp, read_started_ns) {
+                return None;
+            }
             let entries_hash = hash_dir_entries(path)?;
-            let fingerprint = SourceFingerprint::from_metadata(&effective_meta)
-                .for_content_read_at(read_started_ns);
+            let fingerprint = raw_fp.for_content_read_at(read_started_ns);
             Some(WatchedDirEntry {
                 path: path.to_path_buf(),
                 state: Some(WatchedDirState {

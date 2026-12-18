@@ -479,24 +479,24 @@ fn seed_rule_entries(
 /// Re-emit a rule report's warnings as `tracing::warn!` on the production path.
 fn emit_report_warnings(plugin_name: &str, report: &RuleReport) {
     for warning in &report.warnings {
-        match warning.kind {
-            WarningKind::EntriesEmpty => tracing::warn!(
+        let message = match warning.kind {
+            WarningKind::EntriesEmpty => format!(
                 "Plugin '{plugin_name}': manifestEntries rule for '{}' has an empty 'entries' \
                  list; it seeds nothing.",
                 report.manifests
             ),
-            WarningKind::ManifestsMatchedNone => tracing::warn!(
+            WarningKind::ManifestsMatchedNone => format!(
                 "Plugin '{plugin_name}': manifestEntries 'manifests' glob '{}' matched no files. \
                  Check the glob and whether the manifests live under an ignored directory.",
                 report.manifests
             ),
-            WarningKind::ManifestParseFailed => tracing::warn!(
+            WarningKind::ManifestParseFailed => format!(
                 "Plugin '{plugin_name}': manifestEntries skipped manifest '{}' (glob '{}') because \
                  it could not be read or parsed using the rule's declared format.",
                 warning.manifest.as_deref().unwrap_or(""),
                 report.manifests
             ),
-            WarningKind::FieldValuesLimitExceeded => tracing::warn!(
+            WarningKind::FieldValuesLimitExceeded => format!(
                 "Plugin '{plugin_name}': manifestEntries field path '{}' in manifest '{}' exceeded \
                  the traversal value limit of {}. The affected gate or template was skipped without \
                  partial seeding.",
@@ -507,7 +507,7 @@ fn emit_report_warnings(plugin_name: &str, report: &RuleReport) {
                     .expansion_limit()
                     .unwrap_or(MAX_MANIFEST_FIELD_VALUES)
             ),
-            WarningKind::EntryExpansionLimitExceeded => tracing::warn!(
+            WarningKind::EntryExpansionLimitExceeded => format!(
                 "Plugin '{plugin_name}': manifestEntries template '{}' in manifest '{}' exceeded \
                  the concrete entry limit of {}. No entries were seeded from that template.",
                 warning.entry.as_deref().unwrap_or(""),
@@ -517,25 +517,27 @@ fn emit_report_warnings(plugin_name: &str, report: &RuleReport) {
                     .expansion_limit()
                     .unwrap_or(MAX_MANIFEST_ENTRY_EXPANSIONS)
             ),
-            WarningKind::WhenExcludedAll => tracing::warn!(
+            WarningKind::WhenExcludedAll => format!(
                 "Plugin '{plugin_name}': manifestEntries 'when' gate excluded all matched \
                  manifest(s) for glob '{}'. No entries were seeded.",
                 report.manifests
             ),
-            WarningKind::FieldPathUnresolved => tracing::warn!(
+            WarningKind::FieldPathUnresolved => format!(
                 "Plugin '{plugin_name}': manifestEntries field path '{}' resolved in none of the \
                  gated manifest(s). Likely a typo in a 'when' key or a ${{...}} interpolation.",
                 warning.field_path.as_deref().unwrap_or("")
             ),
-            WarningKind::EntryOutsideRoot => tracing::warn!(
+            WarningKind::EntryOutsideRoot => format!(
                 "Plugin '{plugin_name}': manifestEntries entry '{}' (from manifest '{}') resolved \
                  outside the project root and was skipped.",
                 warning.entry.as_deref().unwrap_or(""),
                 warning.manifest.as_deref().unwrap_or("")
             ),
             // Check-only; never produced by build_rule_report.
-            WarningKind::SeededPathsMissing => {}
-        }
+            WarningKind::SeededPathsMissing => continue,
+        };
+        crate::discover::project_read::record_traced_warning(None, None, message.clone());
+        tracing::warn!("{message}");
     }
 }
 
@@ -738,6 +740,7 @@ fn discover_manifest_paths(
     matcher: &fallow_config::PathMatcher,
     ignored_workspaces: Option<(&Path, &fallow_config::BoundIgnoreWorkspacesSnapshot)>,
 ) -> Vec<PathBuf> {
+    crate::discover::project_read::record_traced_dir(root);
     let mut out = Vec::new();
     let canonical_root = root.canonicalize().ok();
     let filter_ignored = ignored_workspaces.map(|(project_root, snapshot)| {
@@ -769,6 +772,7 @@ fn discover_manifest_paths(
             continue;
         };
         if file_type.is_dir() {
+            crate::discover::project_read::record_traced_dir(entry.path());
             continue;
         }
         let path = entry.path();

@@ -9,15 +9,16 @@
 
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-use dashmap::DashSet;
+use dashmap::{DashMap, DashSet};
 use fallow_config::PackageJson;
 use fallow_io::read_guard::{
     DEFAULT_MAX_READ_BYTES, is_inside_resolved_root, is_inside_root, read_bytes_inside_resolved,
 };
 use rustc_hash::FxBuildHasher;
+use xxhash_rust::xxh3::xxh3_64;
 
 /// The read scope base of `root` (see [`fallow_config::project_scope_base`]).
 /// A link below the root may point at a shared file anywhere inside this
@@ -161,8 +162,8 @@ fn read_inside_scope_with_base(
                     DEFAULT_MAX_READ_BYTES,
                 )
                 .ok();
-                if bytes.is_some() {
-                    record_traced_file(&joined);
+                if let Some(ref data) = bytes {
+                    record_traced_file_bytes(&joined, data);
                 } else {
                     record_traced_missing(&joined);
                 }
@@ -176,8 +177,8 @@ fn read_inside_scope_with_base(
         return None;
     };
     let bytes = read_bytes_inside_resolved(base, resolved, path, DEFAULT_MAX_READ_BYTES).ok();
-    if bytes.is_some() {
-        record_traced_file(&joined);
+    if let Some(ref data) = bytes {
+        record_traced_file_bytes(&joined, data);
     } else {
         record_traced_missing(&joined);
     }
@@ -729,8 +730,8 @@ impl ProjectReader {
                     )
                     .ok()
                     .and_then(|bytes| String::from_utf8(bytes).ok());
-                    if content.is_some() {
-                        record_traced_file(&joined);
+                    if let Some(ref text) = content {
+                        record_traced_file_bytes(&joined, text.as_bytes());
                     } else {
                         record_traced_missing(&joined);
                     }
@@ -740,8 +741,8 @@ impl ProjectReader {
             Ok(_) | Err(_) => {}
         }
         let content = self.scope.read_to_string(path, DEFAULT_MAX_READ_BYTES).ok();
-        if content.is_some() {
-            record_traced_file(&joined);
+        if let Some(ref text) = content {
+            record_traced_file_bytes(&joined, text.as_bytes());
         } else {
             record_traced_missing(&joined);
         }
@@ -790,23 +791,36 @@ impl ProjectReader {
     }
 }
 
+/// One plugin-stage warning advisory captured for replay on warm cache hits.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TracedWarning {
+    /// Optional process-wide dedupe key (matches `plugins::registry::should_warn`).
+    pub dedupe_key: Option<String>,
+    /// Exact warning text emitted via `tracing::warn!`.
+    pub message: String,
+}
+
 /// Recorded filesystem accesses during one plugin and script stage run.
 struct PluginReadTrace {
     scope_base: PathBuf,
-    files: DashSet<PathBuf, FxBuildHasher>,
+    files: DashMap<PathBuf, Option<u64>, FxBuildHasher>,
     dirs: DashSet<PathBuf, FxBuildHasher>,
     dir_exists: DashSet<PathBuf, FxBuildHasher>,
     file_exists: DashSet<PathBuf, FxBuildHasher>,
     missing: DashSet<PathBuf, FxBuildHasher>,
+    warnings: Mutex<Vec<TracedWarning>>,
+    poisoned: AtomicBool,
 }
 
-/// Extracted path sets from a completed [`PluginReadTrace`].
+/// Extracted path sets and advisories from a completed [`PluginReadTrace`].
 pub struct RecordedReadTrace {
-    pub files: Vec<PathBuf>,
+    pub files: Vec<(PathBuf, Option<u64>)>,
     pub dirs: Vec<PathBuf>,
     pub dir_exists: Vec<PathBuf>,
     pub file_exists: Vec<PathBuf>,
     pub missing: Vec<PathBuf>,
+    pub warnings: Vec<TracedWarning>,
+    pub poisoned: bool,
 }
 
 static ACTIVE_TRACE_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -825,11 +839,13 @@ impl ReadTraceScope {
     pub fn open(project_root: &Path) -> Self {
         let trace = Arc::new(PluginReadTrace {
             scope_base: scope_base(project_root),
-            files: DashSet::with_hasher(FxBuildHasher),
+            files: DashMap::with_hasher(FxBuildHasher),
             dirs: DashSet::with_hasher(FxBuildHasher),
             dir_exists: DashSet::with_hasher(FxBuildHasher),
             file_exists: DashSet::with_hasher(FxBuildHasher),
             missing: DashSet::with_hasher(FxBuildHasher),
+            warnings: Mutex::new(Vec::new()),
+            poisoned: AtomicBool::new(false),
         });
         let registry = ACTIVE_TRACES.get_or_init(RwLock::default);
         if let Ok(mut traces) = registry.write() {
@@ -842,11 +858,22 @@ impl ReadTraceScope {
         }
     }
 
-    /// Stop recording and return all captured paths.
+    /// Stop recording and return all captured paths and warnings.
     pub fn finish(mut self) -> RecordedReadTrace {
         self.unregister();
+        let warnings = self
+            .trace
+            .warnings
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
         RecordedReadTrace {
-            files: self.trace.files.iter().map(|entry| entry.clone()).collect(),
+            files: self
+                .trace
+                .files
+                .iter()
+                .map(|entry| (entry.key().clone(), *entry.value()))
+                .collect(),
             dirs: self.trace.dirs.iter().map(|entry| entry.clone()).collect(),
             dir_exists: self
                 .trace
@@ -866,6 +893,8 @@ impl ReadTraceScope {
                 .iter()
                 .map(|entry| entry.clone())
                 .collect(),
+            warnings,
+            poisoned: self.trace.poisoned.load(Ordering::Acquire),
         }
     }
 
@@ -906,10 +935,32 @@ fn with_active_traces(path: &Path, record: impl Fn(&PluginReadTrace)) {
     }
 }
 
+/// Record a file whose content was read during plugin or script analysis, along
+/// with the `xxh3_64` hash of the bytes that were actually observed.
+pub fn record_traced_file_bytes(path: &Path, bytes: &[u8]) {
+    if ACTIVE_TRACE_COUNT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let hash = xxh3_64(bytes);
+    with_active_traces(path, |trace| {
+        if let Some(mut existing) = trace.files.get_mut(path) {
+            match *existing {
+                Some(prev) if prev != hash => {
+                    trace.poisoned.store(true, Ordering::Release);
+                }
+                None => *existing = Some(hash),
+                Some(_) => {}
+            }
+        } else {
+            trace.files.insert(path.to_path_buf(), Some(hash));
+        }
+    });
+}
+
 /// Record a file whose content was read during plugin or script analysis.
 pub fn record_traced_file(path: &Path) {
     with_active_traces(path, |trace| {
-        trace.files.insert(path.to_path_buf());
+        trace.files.entry(path.to_path_buf()).or_insert(None);
     });
 }
 
@@ -927,16 +978,47 @@ pub fn record_traced_dir_exists(dir: &Path) {
     });
 }
 
-fn record_traced_file_exists(path: &Path) {
+/// Record a file whose existence was probed as present.
+pub fn record_traced_file_exists(path: &Path) {
     with_active_traces(path, |trace| {
         trace.file_exists.insert(path.to_path_buf());
     });
 }
 
-fn record_traced_missing(path: &Path) {
+/// Record a path whose probe observed absence.
+pub fn record_traced_missing(path: &Path) {
     with_active_traces(path, |trace| {
         trace.missing.insert(path.to_path_buf());
     });
+}
+
+/// Record a plugin-stage `tracing::warn!` advisory for replay on warm cache hits.
+pub fn record_traced_warning(
+    scope_hint: Option<&Path>,
+    dedupe_key: Option<String>,
+    message: String,
+) {
+    if ACTIVE_TRACE_COUNT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let Some(registry) = ACTIVE_TRACES.get() else {
+        return;
+    };
+    let Ok(traces) = registry.read() else {
+        return;
+    };
+    let entry = TracedWarning {
+        dedupe_key,
+        message,
+    };
+    for trace in traces.iter() {
+        let matches = scope_hint.map_or(traces.len() == 1, |hint| {
+            hint.starts_with(&trace.scope_base)
+        });
+        if matches && let Ok(mut warnings) = trace.warnings.lock() {
+            warnings.push(entry.clone());
+        }
+    }
 }
 
 /// The `package.json` of the project directory `dir`, or `None` when it is

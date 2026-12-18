@@ -333,12 +333,16 @@ fn warm_cache_hit_replays_plugin_config_diagnostics() {
         &root.join("package.json"),
         r#"{
             "name": "app",
-            "devDependencies": { "vite": "^6.0.0" }
+            "devDependencies": { "webpack": "^5.0.0" }
         }"#,
     );
     write_file(
-        &root.join("vite.config.ts"),
-        "export default { build: { rollupOptions: { input: dynamicInput } } };\n",
+        &root.join("webpack.config.js"),
+        r"const { ModuleFederationPlugin } = require('webpack').container;
+module.exports = {
+  plugins: [new ModuleFederationPlugin({ name: 'app', exposes: makeExposes() })],
+};
+",
     );
     write_file(&root.join("src/index.ts"), "export const main = 1;\n");
 
@@ -349,6 +353,10 @@ fn warm_cache_hit_replays_plugin_config_diagnostics() {
         .into_iter()
         .map(|d| d.path)
         .collect();
+    assert!(
+        !cold_diags.is_empty(),
+        "fixture must emit at least one plugin config diagnostic on the cold run"
+    );
 
     // Clear recorded diagnostics, then run a warm cache hit and verify they are restored.
     let _ = fallow_config::record_plugin_config_diagnostics(&root, Vec::new());
@@ -359,6 +367,185 @@ fn warm_cache_hit_replays_plugin_config_diagnostics() {
         .map(|d| d.path)
         .collect();
     assert_eq!(warm_diags, cold_diags);
+}
+
+#[test]
+fn mid_run_file_edit_and_unsettled_mtime_refuse_to_poison_cache() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    write_file(
+        &root.join("package.json"),
+        r#"{ "name": "app", "main": "src/index.ts" }"#,
+    );
+    write_file(&root.join("src/index.ts"), "export const main = 1;\n");
+    let workflow = root.join(".github/workflows/ci.yml");
+    write_file(
+        &workflow,
+        "jobs:\n  test:\n    steps:\n      - run: npm test\n",
+    );
+
+    let config = resolve_cached_config(&root, FallowConfig::default());
+    let discovery = discover_for_test(&config);
+    let progress = new_analysis_progress(&config);
+    let workspace_pkgs = load_workspace_packages(&discovery.workspaces);
+    let input = PluginScriptInput {
+        config: &config,
+        progress: &progress,
+        files: discovery.files(),
+        workspaces: &discovery.workspaces,
+        root_pkg: discovery.root_pkg.as_ref(),
+        workspace_pkgs: &workspace_pkgs,
+        config_candidates: &discovery.config_candidates,
+    };
+
+    // Case 1: observed bytes hash differs from disk bytes at save time (mid-run edit).
+    let stale_trace = crate::discover::project_read::RecordedReadTrace {
+        files: vec![(workflow.clone(), Some(0xDEAD_BEEF))],
+        dirs: Vec::new(),
+        dir_exists: Vec::new(),
+        file_exists: Vec::new(),
+        missing: Vec::new(),
+        warnings: Vec::new(),
+        poisoned: false,
+    };
+    let future_read_start = fallow_types::source_fingerprint::now_ns() + 10_000_000_000;
+    super::save(
+        &input,
+        &crate::plugins::AggregatedPluginResult::default(),
+        stale_trace,
+        future_read_start,
+    );
+    assert!(
+        !config.cache_dir.join(PLUGIN_SCRIPT_CACHE_FILE).exists(),
+        "mid-run byte mismatch must refuse to write plugin-script-cache.bin"
+    );
+
+    // Case 2: file mtime >= read_started_ns (modified during the run).
+    let read_started_before_write = 1_u64;
+    let fresh_trace = crate::discover::project_read::RecordedReadTrace {
+        files: vec![(workflow, None)],
+        dirs: Vec::new(),
+        dir_exists: Vec::new(),
+        file_exists: Vec::new(),
+        missing: Vec::new(),
+        warnings: Vec::new(),
+        poisoned: false,
+    };
+    super::save(
+        &input,
+        &crate::plugins::AggregatedPluginResult::default(),
+        fresh_trace,
+        read_started_before_write,
+    );
+    assert!(
+        !config.cache_dir.join(PLUGIN_SCRIPT_CACHE_FILE).exists(),
+        "mtime >= read_started_ns must refuse to write plugin-script-cache.bin"
+    );
+
+    // Case 3: path observed missing now exists at save time.
+    let created_mid_run = root.join("src/index.ts");
+    let missing_race_trace = crate::discover::project_read::RecordedReadTrace {
+        files: Vec::new(),
+        dirs: Vec::new(),
+        dir_exists: Vec::new(),
+        file_exists: Vec::new(),
+        missing: vec![created_mid_run],
+        warnings: Vec::new(),
+        poisoned: false,
+    };
+    super::save(
+        &input,
+        &crate::plugins::AggregatedPluginResult::default(),
+        missing_race_trace,
+        future_read_start,
+    );
+    assert!(
+        !config.cache_dir.join(PLUGIN_SCRIPT_CACHE_FILE).exists(),
+        "path created mid-run after negative probe must refuse to write plugin-script-cache.bin"
+    );
+}
+
+#[test]
+fn adding_nested_manifest_entries_file_invalidates_plugin_cache() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    write_file(
+        &root.join("package.json"),
+        r#"{
+            "name": "app",
+            "dependencies": { "custom-router": "^1.0.0" }
+        }"#,
+    );
+    write_file(&root.join("apps/x/src/page.ts"), "export const page = 1;\n");
+
+    let ext_plugin: fallow_config::ExternalPluginDef = serde_json::from_str(
+        r#"{
+            "name": "custom-router",
+            "enablers": ["custom-router"],
+            "manifestEntries": [{
+                "manifests": "**/routes.json",
+                "entries": [{ "path": "${entry}" }]
+            }]
+        }"#,
+    )
+    .expect("parse external plugin");
+
+    let mut config = resolve_cached_config(&root, FallowConfig::default());
+    config.external_plugins = vec![ext_plugin];
+
+    let cold = analyze(config.clone());
+    assert_eq!(unused_file_names(&root, &cold), vec!["apps/x/src/page.ts"]);
+    assert!(try_load_for_project(&config).is_some());
+
+    // Add nested apps/x/routes.json matched by manifestEntries `**/routes.json`.
+    write_file(
+        &root.join("apps/x/routes.json"),
+        r#"{ "entry": "src/page.ts" }"#,
+    );
+    assert!(
+        try_load_for_project(&config).is_none(),
+        "adding nested manifest matched by manifestEntries must invalidate plugin cache"
+    );
+
+    let after_add = analyze(config);
+    assert!(
+        unused_file_names(&root, &after_add).is_empty(),
+        "newly added apps/x/routes.json must seed apps/x/src/page.ts as used"
+    );
+}
+
+#[test]
+fn warm_cache_stores_plugin_stage_warning_advisories() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    write_file(
+        &root.join("package.json"),
+        r#"{
+            "name": "astro-app",
+            "dependencies": { "astro": "^5.0.0" }
+        }"#,
+    );
+    write_file(&root.join("src/index.ts"), "export const a = 1;\n");
+
+    let config = resolve_cached_config(&root, FallowConfig::default());
+    let discovery = discover_for_test(&config);
+    let _cold = prepare_dead_code_backend_prelude(&config, discovery).expect("cold prelude");
+
+    let store = super::load_store(config.cache_target()).expect("load saved plugin cache");
+    assert!(
+        store
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("Astro project missing .astro/ types")),
+        "saved plugin cache must capture meta-framework prerequisite warnings for warm replay"
+    );
+
+    // Creating `.astro/` must invalidate the cache so the warning disappears.
+    std::fs::create_dir_all(root.join(".astro")).expect("create .astro");
+    assert!(
+        try_load_for_project(&config).is_none(),
+        "creating .astro/ must invalidate plugin cache"
+    );
 }
 
 #[test]

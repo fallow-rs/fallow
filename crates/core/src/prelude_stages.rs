@@ -94,9 +94,13 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
             plugin_result,
             plugins_ms,
             scripts_ms: 0.0,
+            _canonical_dir_pass: canonical_dir_pass,
         });
     }
 
+    if !config.no_cache() {
+        let _ = config.cache_target().write_gitignore();
+    }
     let read_started_ns = (!config.no_cache()).then(fallow_types::source_fingerprint::now_ns);
     let trace_scope = (!config.no_cache())
         .then(|| crate::discover::project_read::ReadTraceScope::open(&config.root));
@@ -154,6 +158,9 @@ pub fn run_plugins_and_scripts_staged(
         return Ok((plugin_result, plugins_ms, 0.0));
     }
 
+    if !input.config.no_cache() {
+        let _ = input.config.cache_target().write_gitignore();
+    }
     let read_started_ns = (!input.config.no_cache()).then(fallow_types::source_fingerprint::now_ns);
     let trace_scope = (!input.config.no_cache())
         .then(|| crate::discover::project_read::ReadTraceScope::open(&input.config.root));

@@ -690,13 +690,22 @@ fn vitest_inherits_by_default(config_path: &Path, root: &Path) -> bool {
 /// is bounded and must resolve inside the project scope base `scope`.
 fn installed_vitest_major(scope: &Path, dir: &Path) -> Option<u64> {
     let manifest = dir.join("node_modules/vitest/package.json");
-    let source = fallow_config::PackageJson::read_source_in_scope(scope, &manifest).ok()?;
+    let Ok(source) = fallow_config::PackageJson::read_source_in_scope(scope, &manifest) else {
+        crate::discover::project_read::record_traced_missing(&manifest);
+        return None;
+    };
+    crate::discover::project_read::record_traced_file_bytes(&manifest, source.as_bytes());
     let value: serde_json::Value = serde_json::from_str(&source).ok()?;
     leading_major(value.get("version")?.as_str()?)
 }
 
 fn declared_vitest_major(dir: &Path) -> Option<u64> {
-    let pkg = fallow_config::PackageJson::load(&dir.join("package.json")).ok()?;
+    let manifest = dir.join("package.json");
+    let Ok(pkg) = fallow_config::PackageJson::load(&manifest) else {
+        crate::discover::project_read::record_traced_missing(&manifest);
+        return None;
+    };
+    crate::discover::project_read::record_traced_file(&manifest);
     let range = [
         &pkg.dependencies,
         &pkg.dev_dependencies,
