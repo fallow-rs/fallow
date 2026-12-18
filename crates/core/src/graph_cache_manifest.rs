@@ -14,11 +14,20 @@ pub struct GraphCacheManifestInput<'a> {
     pub declaration_seeding: &'a graph::DeclarationSeeding,
 }
 
-/// Build the current `GraphCacheManifest` from the run's discovered files and
-/// graph-affecting option hashes.
-pub fn build_graph_cache_manifest(
+/// Result of building the current graph-cache manifest along with the
+/// refreshed resolution-input fingerprint cache and directory listings.
+pub struct BuiltGraphCacheManifest {
+    pub manifest: graph_cache::GraphCacheManifest,
+    pub resolution_inputs: graph_cache::ResolutionInputCache,
+    pub dir_listings: rustc_hash::FxHashMap<std::path::PathBuf, graph_cache::DirEntries>,
+}
+
+/// Build the current `GraphCacheManifest` while reusing settled per-file
+/// resolution-input hashes from `cached`.
+pub fn build_graph_cache_manifest_with_cache(
     input: &GraphCacheManifestInput<'_>,
-) -> graph_cache::GraphCacheManifest {
+    cached: Option<&graph_cache::ResolutionInputCache>,
+) -> BuiltGraphCacheManifest {
     let GraphCacheManifestInput {
         config,
         plugin_result,
@@ -29,24 +38,42 @@ pub fn build_graph_cache_manifest(
         modules,
         declaration_seeding,
     } = *input;
-    let mode = graph_cache::GraphCacheMode::new(
-        graph_cache_key::resolver_options_hash(config, workspaces, files, discovered_symlinks),
-        graph_cache_key::entry_points_hash(
-            entry_points,
-            files,
-            declaration_seeding,
-            &graph_build::consumer_checked_entries(config, entry_points, files, workspaces),
-            &config.root,
-        ),
-        graph_cache_key::plugin_config_hash(plugin_result, &config.root),
+    let ((resolver_hash, resolution_output), (entry_hash, plugin_hash, hashes)) = rayon::join(
+        || {
+            graph_cache_key::resolver_options_hash_with_cache(
+                config,
+                workspaces,
+                files,
+                discovered_symlinks,
+                cached,
+            )
+        },
+        || {
+            let entry_hash = graph_cache_key::entry_points_hash(
+                entry_points,
+                files,
+                declaration_seeding,
+                &graph_build::consumer_checked_entries(config, entry_points, files, workspaces),
+                &config.root,
+            );
+            let plugin_hash = graph_cache_key::plugin_config_hash(plugin_result, &config.root);
+            let hashes = graph_cache_file_hashes(plugin_result, modules, files.len());
+            (entry_hash, plugin_hash, hashes)
+        },
     );
-    let hashes = graph_cache_file_hashes(plugin_result, modules, files.len());
-    graph_cache::GraphCacheManifest::from_discovered_files(&config.root, files, mode, |file| {
-        hashes
-            .get(file.id.0 as usize)
-            .copied()
-            .unwrap_or(graph_cache::GraphCacheFileHashes::NO_MODULE)
-    })
+    let mode = graph_cache::GraphCacheMode::new(resolver_hash, entry_hash, plugin_hash);
+    let manifest =
+        graph_cache::GraphCacheManifest::from_discovered_files(&config.root, files, mode, |file| {
+            hashes
+                .get(file.id.0 as usize)
+                .copied()
+                .unwrap_or(graph_cache::GraphCacheFileHashes::NO_MODULE)
+        });
+    BuiltGraphCacheManifest {
+        manifest,
+        resolution_inputs: resolution_output.cache,
+        dir_listings: resolution_output.dir_listings,
+    }
 }
 
 /// The manifest hashes of each file, indexed by `FileId`.

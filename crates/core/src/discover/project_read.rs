@@ -522,6 +522,25 @@ pub fn is_inside_scope(root: &Path, path: &Path) -> bool {
     resolved.is_some_and(|resolved| is_inside_resolved_root(&base, &resolved, path))
 }
 
+/// True when a non-symlink regular file at `path` resolves inside the read
+/// scope of `root`. The caller has already verified via `symlink_metadata`
+/// that `path` is not a symlink.
+pub fn is_non_symlink_file_in_scope(root: &Path, path: &Path) -> bool {
+    let (base, resolved) = resolved_scope_base(root);
+    let joined: Cow<'_, Path> = if path.is_absolute() {
+        Cow::Borrowed(path)
+    } else {
+        Cow::Owned(base.join(path))
+    };
+    if is_plain_below(&base, &joined)
+        && let Some(dir) = joined.parent()
+        && dir_inside_scope_cached(&base, dir)
+    {
+        return true;
+    }
+    resolved.is_some_and(|resolved| is_inside_resolved_root(&base, &resolved, path))
+}
+
 /// True when `path` is a regular file that resolves inside the read scope of
 /// `root`.
 pub fn is_project_file(root: &Path, path: &Path) -> bool {

@@ -27,20 +27,35 @@ pub fn try_load_analysis_graph_cache(
 
     let t = Instant::now();
     input.progress.set_stage("loading module graph cache...");
+    let graph_cache::GraphCacheStore {
+        manifest: cached_manifest,
+        mut graph,
+        resolved_project,
+        resolution_inputs,
+        ..
+    } = graph_cache::GraphCacheStore::load(input.config.cache_target()).map_err(Some)?;
     let declaration_seeding = declaration_seeding(input, modules);
-    let current = build_graph_cache_manifest(&GraphCacheManifestInput {
-        config: input.config,
-        plugin_result: input.plugin_result,
-        entry_points: &entry_points.entry_points,
-        files: input.files,
-        discovered_symlinks: input.discovered_symlinks,
-        workspaces: input.workspaces,
-        modules,
-        declaration_seeding: &declaration_seeding,
-    });
-    let store = graph_cache::GraphCacheStore::load(input.config.cache_target()).map_err(Some)?;
-    if store.manifest.matches_inputs(&current) && store.graph.describes_files(input.files) {
-        let mut project = restore_cached_resolved_project(input, modules, &store.resolved_project)?;
+    let built = build_graph_cache_manifest_with_cache(
+        &GraphCacheManifestInput {
+            config: input.config,
+            plugin_result: input.plugin_result,
+            entry_points: &entry_points.entry_points,
+            files: input.files,
+            discovered_symlinks: input.discovered_symlinks,
+            workspaces: input.workspaces,
+            modules,
+            declaration_seeding: &declaration_seeding,
+        },
+        Some(&resolution_inputs),
+    );
+    drop(resolution_inputs);
+    let current = built.manifest;
+    let dir_listings = built.dir_listings;
+    if cached_manifest.matches_inputs(&current) && graph.describes_files(input.files) {
+        drop(cached_manifest);
+        drop(current);
+        let mut project =
+            restore_cached_resolved_project(input, modules, resolved_project, Some(dir_listings))?;
         tracing::debug!("Graph cache hit: skipping import resolution and graph build");
         let excluded = production_scope::excluded_file_ids(
             &entry_points.entry_points,
@@ -56,7 +71,6 @@ pub fn try_load_analysis_graph_cache(
             input.workspaces,
             &excluded,
         );
-        let mut graph = store.graph;
         let bins = &input.plugin_result.dependency_binaries;
         credit_runtime_binary_uses(&mut graph, modules, bins, input.workspaces, &excluded);
         crate::graph_build::import_elision_configs::read_decorator_metadata_options(
@@ -72,8 +86,9 @@ pub fn try_load_analysis_graph_cache(
             graph_rejection: None,
         });
     }
+    drop(graph);
 
-    if let Some(rejection) = store.manifest.classify_resolution_mismatch(&current) {
+    if let Some(rejection) = cached_manifest.classify_resolution_mismatch(&current) {
         // The level is the rejection's own judgement of whether the reader can
         // act on it. Content drift is what a cache is for, so it stays off
         // stderr; doctor and the performance table show it.
@@ -92,11 +107,13 @@ pub fn try_load_analysis_graph_cache(
         return Err(Some(rejection));
     }
 
-    let graph_rejection = store
-        .manifest
+    let graph_rejection = cached_manifest
         .content_differs(&current)
         .then_some(CacheRejection::FingerprintChanged);
-    let mut project = restore_cached_resolved_project(input, modules, &store.resolved_project)?;
+    drop(cached_manifest);
+    drop(current);
+    let mut project =
+        restore_cached_resolved_project(input, modules, resolved_project, Some(dir_listings))?;
     tracing::debug!("Graph resolver cache hit: skipping import resolution and rebuilding graph");
     let graph = build_analysis_graph_timed(input, &mut project, entry_points, modules);
 
@@ -112,13 +129,15 @@ pub fn try_load_analysis_graph_cache(
 fn restore_cached_resolved_project(
     input: &AnalysisCoreSharedInput<'_>,
     modules: &[extract::ModuleInfo],
-    resolved_project: &graph_cache::CachedResolvedProject,
+    resolved_project: graph_cache::CachedResolvedProject,
+    dir_listings: Option<rustc_hash::FxHashMap<std::path::PathBuf, graph_cache::DirEntries>>,
 ) -> Result<resolve::ResolvedProject, Option<CacheRejection>> {
-    graph_cache::restore_resolved_project(
+    graph_cache::restore_resolved_project_owned(
         &input.config.root,
         modules,
         input.files,
         resolved_project,
+        dir_listings,
     )
     .inspect(|project| {
         record_unreadable_auto_import_reads(

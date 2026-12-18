@@ -620,3 +620,113 @@ fn warm_graph_cache_invalidates_when_sibling_workspace_exports_change() {
         .collect();
     assert_eq!(after_unused, vec!["a.ts"]);
 }
+
+/// End-to-end cache invalidation tests covering source edits, source deletions,
+/// tsconfig edits, package.json edits, and newly created files matching a
+/// recorded missed probe.
+#[test]
+fn warm_graph_cache_invalidates_on_source_edit_delete_config_manifest_and_missed_probe() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let root = temp.path().join("project");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"./src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@alias":["./src/a.ts"]}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { a } from '@alias';\nimport { u } from './util';\nconsole.log(a, u);\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/a.ts"), "export const a = 1;\n").unwrap();
+    std::fs::write(root.join("src/b.ts"), "export const a = 2;\n").unwrap();
+    std::fs::write(root.join("src/util.ts"), "export const u = 1;\n").unwrap();
+
+    let cache_dir = temp.path().join("cache");
+    let config = create_config_with_cache(root.clone(), cache_dir);
+    let mut no_cache = config.clone();
+    no_cache.runtime = no_cache.runtime.with(ResolvedConfigFlags::NO_CACHE);
+
+    let assert_warm_matches_cold = |label: &str| {
+        let warm = crate::run(&config).expect("warm run");
+        let cold = crate::run(&no_cache).expect("cold run");
+        assert_eq!(
+            serde_json::to_value(&warm).expect("serialize warm"),
+            serde_json::to_value(&cold).expect("serialize cold"),
+            "{label}: warm run must match cold run"
+        );
+        warm
+    };
+
+    // Populate warm cache.
+    let initial = assert_warm_matches_cold("initial");
+    assert_eq!(initial.unused_files.len(), 1);
+
+    // 1. Changed source file (same length edit).
+    std::fs::write(
+        root.join("src/a.ts"),
+        "export const a = 9;\nexport const extra = 1;\n",
+    )
+    .unwrap();
+    let after_source_edit = assert_warm_matches_cold("changed source file");
+    assert_eq!(after_source_edit.unused_exports.len(), 1);
+
+    // 2. Changed config file (tsconfig.json path alias switches from a.ts to b.ts).
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@alias":["./src/b.ts"]}}}"#,
+    )
+    .unwrap();
+    let after_tsconfig_edit = assert_warm_matches_cold("changed tsconfig.json");
+    assert!(
+        after_tsconfig_edit
+            .unused_files
+            .iter()
+            .any(|f| f.file.path.ends_with("src/a.ts")),
+        "switching tsconfig alias to b.ts must mark a.ts unused"
+    );
+
+    // 3. Changed package.json (main entry switches to src/a.ts).
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"./src/a.ts"}"#,
+    )
+    .unwrap();
+    let after_pkg_edit = assert_warm_matches_cold("changed package.json");
+    assert!(
+        !after_pkg_edit
+            .unused_files
+            .iter()
+            .any(|f| f.file.path.ends_with("src/a.ts")),
+        "switching package.json main to src/a.ts must mark a.ts used"
+    );
+
+    // Restore main to src/index.ts so src/util.ts is imported via './util'.
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"./src/index.ts"}"#,
+    )
+    .unwrap();
+    let _ = assert_warm_matches_cold("restore main");
+
+    // 4. Newly created file matching a recorded MissedProbe: extensionless `src/util`
+    // is probed before `src/util.ts` and is not discovered as a source file.
+    std::fs::write(root.join("src/util"), "module.exports = {};\n").unwrap();
+    let _ = assert_warm_matches_cold("created file matching MissedProbe");
+    std::fs::remove_file(root.join("src/util")).unwrap();
+    let _ = assert_warm_matches_cold("removed MissedProbe file");
+
+    // 5. Deleted source file.
+    std::fs::remove_file(root.join("src/a.ts")).unwrap();
+    let after_delete = assert_warm_matches_cold("deleted source file");
+    assert!(
+        after_delete.unused_files.is_empty(),
+        "deleting the only unused file must clear unused_files"
+    );
+}
