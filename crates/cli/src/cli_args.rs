@@ -1347,10 +1347,15 @@ pub enum Command {
         health_baseline: Option<PathBuf>,
 
         /// Compare clone groups against a saved baseline (created by
-        /// `fallow dupes --save-baseline`).
+        /// `fallow dupes --save-baseline`). `--duplication-baseline` is the
+        /// version 4 name.
         ///
         /// Clone groups in the baseline do not count toward the verdict.
-        #[arg(long, help_heading = "Baselines")]
+        #[arg(
+            long,
+            visible_alias = "duplication-baseline",
+            help_heading = "Baselines"
+        )]
         dupes_baseline: Option<PathBuf>,
 
         /// Maximum CRAP score threshold (overrides the config file; default:

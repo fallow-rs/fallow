@@ -5664,8 +5664,8 @@
           "name": "--dupes-baseline",
           "type": "string",
           "required": false,
-          "description": "Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`)",
-          "long_description": "Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`).\n\nClone groups in the baseline do not count toward the verdict."
+          "description": "Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`). `--duplication-baseline` is the version 4 name",
+          "long_description": "Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`). `--duplication-baseline` is the version 4 name.\n\nClone groups in the baseline do not count toward the verdict."
         },
         {
           "name": "--max-crap",

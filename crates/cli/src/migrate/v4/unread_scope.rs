@@ -11,6 +11,9 @@ pub enum Report {
     CloneTrace,
     AppliedProduction,
     Health,
+    Audit,
+    AuditBrief,
+    AuditWalkthrough,
     Decisions,
     Fix,
     Flags,
@@ -41,7 +44,9 @@ const REPORTS: &[(Report, &[&str])] = &[
         Report::Analysis,
         &["fallow", "dead-code", "check", "architecture"],
     ),
-    (Report::Health, &["health", "audit", "review"]),
+    (Report::Health, &["health"]),
+    (Report::Audit, &["audit"]),
+    (Report::AuditBrief, &["review"]),
     (Report::Decisions, &["decision-surface"]),
     (Report::Fix, &["fix"]),
     (Report::Flags, &["flags"]),
@@ -157,6 +162,7 @@ const REPORTS: &[(Report, &[&str])] = &[
 pub struct Options {
     pub report: Report,
     findings_gate: Option<Migration>,
+    bare: bool,
 }
 
 impl Options {
@@ -192,12 +198,33 @@ impl Options {
         Some(Self {
             report,
             findings_gate,
+            bare: command == "fallow",
         })
     }
 
     pub fn classify(self, option: &str) -> Option<Migration> {
         if option == "--no-findings-gate" {
             return self.findings_gate;
+        }
+        if self.bare {
+            match option {
+                "--dupes-baseline" => {
+                    return Some(Migration::Manual(
+                        "Version 4 removes --dupes-baseline on bare fallow. Set `baselines.duplication` in the config for combined runs, or use `fallow duplication --baseline <PATH>`.",
+                    ));
+                }
+                "--duplication-baseline" => {
+                    return Some(Migration::Manual(
+                        "Version 4 does not accept --duplication-baseline on bare fallow. Set `baselines.duplication` in the config for combined runs, or use `fallow duplication --baseline <PATH>`.",
+                    ));
+                }
+                "--health-baseline" => {
+                    return Some(Migration::Manual(
+                        "Version 4 removes --health-baseline on bare fallow. Set `baselines.health` in the config for combined runs, or use `fallow health --baseline <PATH>`.",
+                    ));
+                }
+                _ => {}
+            }
         }
         self.report.classify(option)
     }
@@ -231,18 +258,7 @@ fn accepted_without_gate(command: &str) -> bool {
 impl Report {
     pub fn from_command(command: &str, has: impl Fn(&str) -> bool) -> Option<Self> {
         match command {
-            "audit" | "review"
-                if [
-                    "--decisions",
-                    "--walkthrough",
-                    "--walkthrough-guide",
-                    "--walkthrough-file",
-                ]
-                .into_iter()
-                .any(&has) =>
-            {
-                Some(Self::Decisions)
-            }
+            "audit" | "review" => Some(Self::audit_view(command, has)),
             "dead-code" | "check" if has("--trace-file") || has("--trace-dependency") => {
                 Some(Self::Production)
             }
@@ -253,6 +269,22 @@ impl Report {
             "list" if has("--workspaces") || has("--boundaries") => Some(Self::Production),
             "config" | "config show" if has("--resolved") => Some(Self::Resolved),
             _ => Self::from_path(command),
+        }
+    }
+
+    /// `review` is the old name of `audit --brief`.
+    fn audit_view(command: &str, has: impl Fn(&str) -> bool) -> Self {
+        if has("--decisions") {
+            Self::Decisions
+        } else if ["--walkthrough", "--walkthrough-guide", "--walkthrough-file"]
+            .into_iter()
+            .any(&has)
+        {
+            Self::AuditWalkthrough
+        } else if command == "review" || has("--brief") {
+            Self::AuditBrief
+        } else {
+            Self::Audit
         }
     }
 
@@ -297,71 +329,71 @@ impl Report {
         })
     }
 
+    const fn is_audit_mode(self) -> bool {
+        matches!(
+            self,
+            Self::Audit | Self::AuditBrief | Self::AuditWalkthrough | Self::Decisions
+        )
+    }
+
     fn reads_in_v3(self, option: &str) -> Option<bool> {
         use Report::{
-            Analysis, BlindSpots, CloneTrace, CloudComparison, Coverage, Decisions, Fix, Flags,
-            Health, Mutation, Production, Prune, Render, Resolved, SetupCoverage, Similar,
+            Analysis, Audit, AuditBrief, BlindSpots, CloneTrace, CloudComparison, Coverage, Fix,
+            Flags, Health, Mutation, Production, Prune, Render, Resolved, SetupCoverage, Similar,
             Suppressions, SymbolImpact, SymbolTrace, VerifyTests, Watch,
         };
         Some(match option {
             "--production" | "--no-production" => {
-                matches!(
-                    self,
-                    Analysis
-                        | SymbolTrace
-                        | SymbolImpact
-                        | CloneTrace
-                        | Health
-                        | Decisions
-                        | Fix
-                        | Flags
-                        | Watch
-                        | Production
-                        | Suppressions
-                        | Resolved
-                        | Prune
-                ) || (self == Coverage && option == "--production")
+                self.is_audit_mode()
+                    || matches!(
+                        self,
+                        Analysis
+                            | SymbolTrace
+                            | SymbolImpact
+                            | CloneTrace
+                            | Health
+                            | Fix
+                            | Flags
+                            | Watch
+                            | Production
+                            | Suppressions
+                            | Resolved
+                            | Prune
+                    )
+                    || (self == Coverage && option == "--production")
             }
-            "--changed-since" => matches!(
-                self,
-                Analysis
-                    | CloneTrace
-                    | Health
-                    | Decisions
-                    | Fix
-                    | Flags
-                    | Suppressions
-                    | Resolved
-                    | CloudComparison
-                    | Mutation
-                    | VerifyTests
-                    | BlindSpots
-                    | Similar
-            ),
-            "--diff-file" => matches!(
-                self,
-                Analysis
-                    | Health
-                    | Decisions
-                    | Fix
-                    | Watch
-                    | Render
-                    | Mutation
-                    | BlindSpots
-                    | Similar
-            ),
+            "--changed-since" => {
+                self.is_audit_mode()
+                    || matches!(
+                        self,
+                        Analysis
+                            | CloneTrace
+                            | Health
+                            | Fix
+                            | Flags
+                            | Suppressions
+                            | Resolved
+                            | CloudComparison
+                            | Mutation
+                            | VerifyTests
+                            | BlindSpots
+                            | Similar
+                    )
+            }
+            "--diff-file" => {
+                self.is_audit_mode()
+                    || matches!(
+                        self,
+                        Analysis | Health | Fix | Watch | Render | Mutation | BlindSpots | Similar
+                    )
+            }
             "--workspace" | "--changed-workspaces" => {
-                matches!(
-                    self,
-                    Analysis
-                        | Health
-                        | Decisions
-                        | Fix
-                        | Flags
-                        | Suppressions
-                        | BlindSpots
-                        | Similar
-                ) || (self == Render && option == "--workspace")
+                self.is_audit_mode()
+                    || matches!(
+                        self,
+                        Analysis | Health | Fix | Flags | Suppressions | BlindSpots | Similar
+                    )
+                    || (self == Render && option == "--workspace")
             }
             "--explain" => matches!(
                 self,
@@ -369,6 +401,8 @@ impl Report {
                     | SymbolTrace
                     | SymbolImpact
                     | Health
+                    | Audit
+                    | AuditBrief
                     | Flags
                     | Watch
                     | Coverage
@@ -376,21 +410,37 @@ impl Report {
             ),
             "--no-package-baselines" => matches!(self, Analysis | CloneTrace | Fix | Resolved),
             "--type-aware" | "--no-type-aware" | "--type-aware-require" => {
-                matches!(
-                    self,
-                    Analysis
-                        | SymbolTrace
-                        | Health
-                        | Decisions
-                        | Fix
-                        | Watch
-                        | Suppressions
-                        | Resolved
-                        | Prune
-                ) || (self == SymbolImpact && option != "--no-type-aware")
+                self.is_audit_mode()
+                    || matches!(
+                        self,
+                        Analysis
+                            | SymbolTrace
+                            | Health
+                            | Fix
+                            | Watch
+                            | Suppressions
+                            | Resolved
+                            | Prune
+                    )
+                    || (self == SymbolImpact && option != "--no-type-aware")
             }
-            _ => return None,
+            _ => return self.reads_audit_option(option),
         })
+    }
+
+    /// The options of `fallow audit` that only some of its views read.
+    fn reads_audit_option(self, option: &str) -> Option<bool> {
+        let ignored = match option {
+            "--only-analyses"
+            | "--skip-analyses"
+            | "--fail-on-weakening"
+            | "--no-fail-on-weakening" => {
+                matches!(self, Self::AuditBrief | Self::AuditWalkthrough)
+            }
+            "--mutation-report" => self == Self::Audit,
+            _ => false,
+        };
+        ignored.then_some(false)
     }
 
     fn rejected_in_v3(self, option: &str) -> bool {

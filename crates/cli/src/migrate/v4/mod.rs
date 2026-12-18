@@ -1,5 +1,6 @@
 mod action_outputs;
 mod analysis_selection;
+mod baseline_files;
 mod config;
 mod config_names;
 mod config_paths;

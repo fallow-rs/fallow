@@ -2,7 +2,8 @@
 
 use super::super::{analysis_selection::selector, invocations};
 use super::{
-    CommandMode, Note, dynamic_value, key_line, mapping_lines, render, support::yaml::YamlNode,
+    CommandMode, KeyLine, Note, dynamic_value, key_line, mapping_lines, render,
+    support::yaml::YamlNode,
 };
 use rustc_hash::FxHashSet;
 
@@ -56,6 +57,12 @@ fn can_rewrite(
                     | "--no-findings-gate"
                     | "--no-package-baselines"
                     | "--explain"
+                    | "--fail-on-weakening"
+                    | "--no-fail-on-weakening"
+                    | "--mutation-report"
+                    | "--dupes-baseline"
+                    | "--duplication-baseline"
+                    | "--health-baseline"
             )
         )
     });
@@ -160,6 +167,32 @@ fn custom_parent(custom_template: bool, job: YamlNode<'_>) -> bool {
     parent.as_str() != Some(".fallow")
 }
 
+/// A rule or a matrix entry can replace the command or its arguments when the
+/// job starts. The job variables then serve more than one command.
+fn conditional_settings(job: YamlNode<'_>) -> bool {
+    let sets = |vars: YamlNode<'_>| {
+        vars.get("FALLOW_COMMAND").is_some()
+            || vars.get("FALLOW_ARGS").is_some()
+            || [
+                "FALLOW_ONLY",
+                "FALLOW_SKIP",
+                "FALLOW_ONLY_ANALYSES",
+                "FALLOW_SKIP_ANALYSES",
+            ]
+            .iter()
+            .any(|key| vars.get(key).is_some())
+    };
+    let mut rules = job.get("rules").and_then(|rules| rules.as_sequence());
+    let mut matrix = job
+        .get("parallel")
+        .and_then(|parallel| parallel.get("matrix"))
+        .and_then(|matrix| matrix.as_sequence());
+    rules
+        .as_mut()
+        .is_some_and(|rules| rules.any(|rule| rule.get("variables").is_some_and(sets)))
+        || matrix.as_mut().is_some_and(|entries| entries.any(sets))
+}
+
 /// A parent can supply an audit view or an additional selector. Leave
 /// settings shared through templates and their children for manual review.
 fn template_lines(source: &str, root: YamlNode<'_>, custom_template: bool) -> FxHashSet<usize> {
@@ -180,6 +213,7 @@ fn template_lines(source: &str, root: YamlNode<'_>, custom_template: bool) -> Fx
         if (name.starts_with('.')
             || parents.contains(name)
             || custom_parent(custom_template, job)
+            || conditional_settings(job)
             || job.get("<<").is_some())
             && let Some(vars) = job.get("variables")
         {
@@ -255,7 +289,7 @@ impl Pipeline {
             .iter()
             .map(|group| {
                 if defaults.first().is_some_and(|index| group.contains(index)) {
-                    return any_selector;
+                    return any_selector || root.get("workflow").is_some_and(conditional_settings);
                 }
                 group.iter().any(|&line| {
                     anchored.contains(&line)
@@ -267,22 +301,37 @@ impl Pipeline {
     }
 }
 
+const BRIEF_SELECTOR_NOTE: &str = "The review brief and the walkthrough views run every analysis, and version 4 rejects an analysis selector on them. Remove it from a job that uses one of these views";
+
 fn type_aware_input(key: &str) -> bool {
     matches!(key, "type-aware" | "FALLOW_TYPE_AWARE")
 }
 
-fn note_shared_selection(lines: &[String], indices: &[usize], notes: &mut Vec<Note>) {
+fn note_shared_selection(lines: &[String], indices: &[usize], brief: bool, notes: &mut Vec<Note>) {
     for &index in indices {
-        if let Some(key) = key_line(&lines[index])
-            && type_aware_input(key.key)
-            && !key.value.is_empty()
-        {
+        let Some(key) = key_line(&lines[index]) else {
+            continue;
+        };
+        if type_aware_input(key.key) && !key.value.is_empty() {
             notes.push((
                 index + 1,
                 format!("Check {} in each job. Remove it only where the selected analyses do not use type-aware settings", key.key),
             ));
+        } else if brief && selector_flag(key.key).is_some() && !key.value.is_empty() {
+            notes.push((
+                index + 1,
+                format!("Check {}. {BRIEF_SELECTOR_NOTE}", key.key),
+            ));
         }
     }
+}
+
+/// The review brief or a walkthrough view in the extra arguments.
+fn requests_brief(value: &str) -> bool {
+    value
+        .split_whitespace()
+        .take_while(|word| *word != "--")
+        .any(|word| super::super::unread::audit_view(word) && word != "--decisions")
 }
 
 impl CommandMode {
@@ -330,6 +379,64 @@ impl CommandMode {
         }
     }
 
+    /// The caller leaves an expression for manual review, so each selector is
+    /// a literal here.
+    fn remove_unused_brief_selectors(&mut self, lines: &mut [String], indices: &[usize]) {
+        for &index in indices {
+            let Some(key) = key_line(&lines[index]).filter(|key| !key.value.is_empty()) else {
+                continue;
+            };
+            let Some(flag) = selector_flag(key.key) else {
+                continue;
+            };
+            self.notices.push((
+                index + 1,
+                format!(
+                    "Removed {} because the review brief runs every sub-analysis and version 4 rejects it.",
+                    key.key
+                ),
+            ));
+            // An absent job variable would inherit the pipeline default.
+            if key.key.starts_with("FALLOW_") {
+                let name = if flag == "--only-analyses" {
+                    "FALLOW_ONLY_ANALYSES"
+                } else {
+                    "FALLOW_SKIP_ANALYSES"
+                };
+                let empty = if key.quote.is_empty() { "\"\"" } else { "" };
+                lines[index] = render(&lines[index], &key, name, empty);
+            } else {
+                lines[index].clear();
+            }
+        }
+    }
+
+    /// A job that requests the brief inherits each pipeline selector that it
+    /// does not override.
+    fn note_inherited_brief_selectors(
+        &self,
+        lines: &[String],
+        indices: &[usize],
+        args_line: usize,
+        notes: &mut Vec<Note>,
+    ) {
+        for (flag, name) in [
+            ("--only-analyses", "FALLOW_ONLY_ANALYSES"),
+            ("--skip-analyses", "FALLOW_SKIP_ANALYSES"),
+        ] {
+            let overridden = indices
+                .iter()
+                .filter_map(|&i| key_line(&lines[i]))
+                .any(|key| selector_flag(key.key) == Some(flag));
+            if self.pipeline.defaults.contains(flag) && !overridden {
+                notes.push((
+                    args_line,
+                    format!("Set {name} to an empty string in this job. The review brief runs every analysis, and version 4 rejects the inherited selector"),
+                ));
+            }
+        }
+    }
+
     /// The CI wrappers request JSON before appending the extra arguments.
     pub(super) fn wrapper_args(
         &mut self,
@@ -360,8 +467,17 @@ impl CommandMode {
             || extra
                 .as_ref()
                 .is_some_and(|(_, key)| dynamic_value(key.value));
+        let gitlab = args == "FALLOW_ARGS";
+        let brief = selected.is_none_or(|name| name == "audit" || dynamic_value(name))
+            && extra.as_ref().map_or_else(
+                || gitlab && self.pipeline.defaults.contains("args"),
+                |(_, key)| requests_brief(key.value),
+            );
         if shared || (unknown && has_selector(lines, indices)) {
-            note_shared_selection(lines, indices, notes);
+            note_shared_selection(lines, indices, brief, notes);
+        }
+        if let Some((index, _)) = extra.as_ref().filter(|_| gitlab && brief) {
+            self.note_inherited_brief_selectors(lines, indices, index + 1, notes);
         }
         if let Some((index, key)) = &extra {
             if !can_rewrite(args, key.value, selected, unknown, index + 1, notes) {
@@ -373,7 +489,7 @@ impl CommandMode {
         let command = selected.unwrap_or_default();
         let list = list.as_deref().unwrap_or_default();
         let value = extra.as_ref().map_or("", |(_, key)| key.value);
-        let (value, removed, no_reader) = match invocations::wrapper_args(command, list, value) {
+        let result = match invocations::wrapper_args(command, list, value) {
             Ok(result) => result,
             Err(note) => {
                 if let Some((index, _)) = extra {
@@ -384,20 +500,28 @@ impl CommandMode {
         };
         if let Some((index, key)) = extra {
             self.notices
-                .extend(removed.into_iter().map(|note| (index + 1, note)));
-            if value != key.value {
-                let value = if value.is_empty() && key.quote.is_empty() {
-                    "\"\""
-                } else {
-                    &value
-                };
-                lines[index] = render(&lines[index], &key, args, value);
+                .extend(result.notices.into_iter().map(|note| (index + 1, note)));
+            if result.value != key.value {
+                lines[index] = render_args(&lines[index], &key, args, &result.value);
             }
         }
-        if no_reader {
+        if result.skips_readers {
             self.remove_unused_type_aware(lines, indices, notes);
         }
+        if result.audit_brief {
+            self.remove_unused_brief_selectors(lines, indices);
+        }
     }
+}
+
+/// An empty value needs quotes, because YAML reads no value as null.
+fn render_args(line: &str, key: &KeyLine<'_>, name: &str, value: &str) -> String {
+    let value = if value.is_empty() && key.quote.is_empty() {
+        "\"\""
+    } else {
+        value
+    };
+    render(line, key, name, value)
 }
 
 #[cfg(test)]
@@ -590,6 +714,26 @@ mod tests {
                 ("$COMMAND", "--type-aware", false, None),
                 ("security", "--type-aware-require $LEVEL", false, None),
                 ("security", "--no-type-aware", true, None),
+                (
+                    "audit",
+                    "--brief --only dupes --fail-on-weakening --dupes-baseline dup.json",
+                    false,
+                    Some("--brief --duplication-baseline dup.json"),
+                ),
+                (
+                    "audit",
+                    "--mutation-report report.json --dupes-baseline=dup.json",
+                    false,
+                    Some("--duplication-baseline=dup.json"),
+                ),
+                (
+                    "audit",
+                    "--brief --mutation-report report.json",
+                    false,
+                    Some("--brief --mutation-report report.json"),
+                ),
+                ("", "--dupes-baseline dup.json", false, None),
+                ("", "--health-baseline health.json", false, None),
             ] {
                 let mut mode = CommandMode::default();
                 let mut notes = Vec::new();
@@ -603,8 +747,153 @@ mod tests {
                     format!("{args}: '{}'\n", expected.unwrap_or(value))
                 );
                 assert_eq!(notes.is_empty(), expected.is_some());
-                assert_eq!(mode.notices.is_empty(), expected.is_none());
+                let unchanged_valid = expected == Some(value);
+                let baseline_only = value.contains("--dupes-baseline")
+                    && !value.contains("--only")
+                    && !value.contains("--mutation-report");
+                assert_eq!(
+                    mode.notices.is_empty(),
+                    expected.is_none() || unchanged_valid || baseline_only,
+                    "{selected} {value}"
+                );
             }
+        }
+    }
+
+    #[test]
+    fn audit_brief_wrapper_removes_structured_analysis_selectors() {
+        let mut mode = CommandMode::default();
+        let mut notes = Vec::new();
+        let mut lines = [
+            "command: audit\n".to_owned(),
+            "only: dupes\n".to_owned(),
+            "args: '--brief'\n".to_owned(),
+        ];
+        mode.wrapper_args(
+            &mut lines,
+            &[0, 1, 2],
+            ["command", "args"],
+            false,
+            &mut notes,
+        );
+        assert!(lines[1].is_empty(), "{lines:?}");
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(mode.notices.len(), 1);
+
+        let mut gl_mode = CommandMode::default();
+        let mut gl_notes = Vec::new();
+        let mut gl_lines = [
+            "FALLOW_COMMAND: audit\n".to_owned(),
+            "FALLOW_SKIP: health\n".to_owned(),
+            "FALLOW_ARGS: '--walkthrough'\n".to_owned(),
+        ];
+        gl_mode.wrapper_args(
+            &mut gl_lines,
+            &[0, 1, 2],
+            ["FALLOW_COMMAND", "FALLOW_ARGS"],
+            false,
+            &mut gl_notes,
+        );
+        assert_eq!(gl_lines[1], "FALLOW_SKIP_ANALYSES: \"\"\n");
+        assert!(gl_notes.is_empty(), "{gl_notes:?}");
+        assert_eq!(gl_mode.notices.len(), 1);
+    }
+
+    /// The migration cannot see which jobs share a setting, so it keeps the
+    /// selector. Version 4 stops such a job, so each one needs a note.
+    #[test]
+    fn a_shared_brief_with_a_selector_needs_a_note() {
+        for (defaults, job, line, text) in [
+            (
+                "FALLOW_ONLY: dupes",
+                "FALLOW_COMMAND: audit\n    FALLOW_ARGS: '--brief'",
+                7,
+                "Set FALLOW_ONLY_ANALYSES to an empty string",
+            ),
+            (
+                "FALLOW_ARGS: '--walkthrough'",
+                "FALLOW_COMMAND: audit\n    FALLOW_SKIP: health",
+                7,
+                "Check FALLOW_SKIP",
+            ),
+            (
+                "FALLOW_OTHER: x",
+                "FALLOW_SKIP: health\n    FALLOW_ARGS: '--brief'",
+                6,
+                "Check FALLOW_SKIP",
+            ),
+        ] {
+            let source = format!(
+                "variables:\n  {defaults}\njob:\n  extends: .fallow\n  variables:\n    {job}\n"
+            );
+            let mut notes = Vec::new();
+            let mut mode = CommandMode::default();
+            let doc = super::super::yaml_document(&source, &mut notes).unwrap();
+            mode.pipeline.collect(doc.root());
+            super::super::gitlab_document(&source, doc.root(), None, &mut notes, &mut mode);
+            assert!(
+                notes
+                    .iter()
+                    .any(|(at, note)| *at == line && note.contains(text)),
+                "{source}: {notes:?}"
+            );
+        }
+        let mut notes = Vec::new();
+        let mut lines = [
+            "command: audit\n".to_owned(),
+            "args: '--decisions'\n".to_owned(),
+            "only: ${{ inputs.only }}\n".to_owned(),
+        ];
+        CommandMode::default().wrapper_args(
+            &mut lines,
+            &[0, 1, 2],
+            ["command", "args"],
+            false,
+            &mut notes,
+        );
+        assert!(
+            notes.iter().all(|(_, note)| !note.contains("review brief")),
+            "{notes:?}"
+        );
+    }
+
+    /// `rules:variables`, `workflow:rules:variables` and `parallel:matrix` can
+    /// replace the command or the arguments of the job.
+    #[test]
+    fn settings_that_a_rule_can_replace_need_a_manual_check() {
+        let job = |settings: &str, conditional: &str| {
+            format!(
+                "job:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: audit\n{settings}{conditional}"
+            )
+        };
+        let report = "    FALLOW_ARGS: --mutation-report saved.json\n";
+        let brief = "    FALLOW_ARGS: --brief\n    FALLOW_ONLY_ANALYSES: health\n";
+        for (source, line) in [
+            (
+                job(report, "  rules:\n    - if: $X\n      variables:\n        FALLOW_COMMAND: health\n"),
+                5,
+            ),
+            (
+                job(brief, "  rules:\n    - if: $X\n      variables:\n        FALLOW_ARGS: --base main\n"),
+                6,
+            ),
+            (
+                job(report, "  parallel:\n    matrix:\n      - FALLOW_COMMAND: [audit, health]\n"),
+                5,
+            ),
+            (
+                "workflow:\n  rules:\n    - if: $X\n      variables:\n        FALLOW_COMMAND: health\nvariables:\n  FALLOW_COMMAND: audit\n  FALLOW_ARGS: --mutation-report saved.json\n".to_owned(),
+                8,
+            ),
+        ] {
+            let mut notes = Vec::new();
+            let mut mode = CommandMode::default();
+            let doc = super::super::yaml_document(&source, &mut notes).unwrap();
+            mode.pipeline.collect(doc.root());
+            let after =
+                super::super::gitlab_document(&source, doc.root(), None, &mut notes, &mut mode);
+            assert_eq!(after, source);
+            assert!(notes.iter().any(|(at, _)| *at == line), "{source}: {notes:?}");
         }
     }
 }

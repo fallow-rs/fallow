@@ -13596,7 +13596,12 @@
           "id": "dupes_baseline",
           "long": "--dupes-baseline",
           "short": null,
-          "aliases": [],
+          "aliases": [
+            {
+              "name": "--duplication-baseline",
+              "visible": true
+            }
+          ],
           "value_name": "DUPES_BASELINE",
           "value_names": [
             "DUPES_BASELINE"
@@ -13608,8 +13613,8 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`)",
-          "long_help": "Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`).\n\nClone groups in the baseline do not count toward the verdict.",
+          "help": "Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`). `--duplication-baseline` is the version 4 name",
+          "long_help": "Compare clone groups against a saved baseline (created by `fallow dupes --save-baseline`). `--duplication-baseline` is the version 4 name.\n\nClone groups in the baseline do not count toward the verdict.",
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
@@ -16989,7 +16994,12 @@
               "id": "dupes_baseline",
               "long": "--dupes-baseline",
               "short": null,
-              "aliases": [],
+              "aliases": [
+                {
+                  "name": "--duplication-baseline",
+                  "visible": true
+                }
+              ],
               "value_name": "PATH",
               "value_names": [
                 "PATH"
@@ -17001,7 +17011,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "Duplication baseline file to prune. Overrides `baselines.dupes`",
+              "help": "Duplication baseline file to prune. Overrides `baselines.dupes`. `--duplication-baseline` is the version 4 name",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

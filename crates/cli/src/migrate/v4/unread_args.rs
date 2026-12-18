@@ -61,7 +61,7 @@ pub(super) fn target(tokens: &[Token<'_>]) -> Option<Target> {
     // A positional project path is a bare run. Resolve report names first,
     // including commands that have no spelling change in the migration.
     selected(command).or_else(|| {
-        if super::is_command(command) || command.contains('$') {
+        if super::is_command(command) || super::expands(command) {
             None
         } else {
             selected("fallow")
@@ -95,20 +95,33 @@ pub(super) fn check(
     tokens: &[Token<'_>],
     changes: &mut Vec<Change>,
 ) -> Result<Vec<String>, String> {
+    check_from(line, tokens, 0, changes)
+}
+
+pub(super) fn check_from(
+    line: &str,
+    tokens: &[Token<'_>],
+    min_start: usize,
+    changes: &mut Vec<Change>,
+) -> Result<Vec<String>, String> {
     let Some(target) = target(tokens) else {
         return Ok(Vec::new());
     };
     let words = tokens.iter().copied().map(word).collect::<Vec<_>>();
     let mut notices = Vec::new();
-    for option in tokens.iter().copied().map(name) {
+    for token in tokens.iter().copied().filter(|t| t.start >= min_start) {
+        let option = name(token);
         if target.classify(option, false) == Some(Migration::Applied) {
             notices.push(format!("Version 3 ignores {option} on this command. Version 4 applies it. Remove the option to keep the version 3 result."));
         }
     }
     for removal in removals(target, &words)? {
         let start = tokens[removal.first].start;
+        if start < min_start {
+            continue;
+        }
         let start = if removal.keep.is_empty() {
-            line[..start].trim_end().len()
+            line[..start].trim_end().len().max(min_start)
         } else {
             start
         };
@@ -211,7 +224,7 @@ pub fn removals<'a>(target: Target, words: &[&'a str]) -> Result<Vec<Removal<'a>
 
 #[cfg(test)]
 mod tests {
-    use super::super::rewrite_command;
+    use super::super::{Rewrite, rewrite_command};
 
     #[test]
     fn newly_effective_options_stay_in_place_with_a_notice() {
@@ -452,10 +465,250 @@ mod tests {
             "fallow security $FALLOW_ARGS",
             "$FALLOW security --type-aware",
             "fallow check --impact-closure a --type-aware-require $LEVEL",
+            "fallow audit --brief --only $ANALYSES",
+            "fallow audit --brief --fail-on-weakening=$KIND",
+            "fallow audit --mutation-report $REPORT",
+            "fallow audit --dupes-baseline $BASELINE",
+            "fallow baselines prune --dupes-baseline $BASELINE",
         ] {
             let result = rewrite_command(line);
             assert!(result.text.is_none() && result.notices.is_empty(), "{line}");
             assert_eq!(result.skipped.len(), 1, "{line}");
         }
+    }
+
+    #[test]
+    fn audit_mode_options_are_removed_only_where_ignored() {
+        for (old, new, count) in [
+            (
+                "audit --brief --only dupes --base main",
+                "audit --brief --base main",
+                1,
+            ),
+            (
+                "audit --brief --only-analyses=duplication --type-aware",
+                "audit --brief --type-aware",
+                1,
+            ),
+            (
+                "audit --walkthrough --skip health --base main",
+                "audit --walkthrough --base main",
+                1,
+            ),
+            (
+                "audit --walkthrough-guide --skip-analyses=health --fail-on-weakening",
+                "audit --walkthrough-guide",
+                2,
+            ),
+            (
+                "audit --brief --fail-on-weakening src",
+                "audit --brief src",
+                1,
+            ),
+            (
+                "audit --walkthrough-file guide.json --fail-on-weakening=test-weakened --no-fail-on-weakening",
+                "audit --walkthrough-file guide.json",
+                2,
+            ),
+            (
+                "review --only dupes --no-fail-on-weakening --type-aware-require complete",
+                "audit --brief --type-aware-require complete",
+                2,
+            ),
+            (
+                "audit --base main --mutation-report report.json --only dupes",
+                "audit --base main --only-analyses duplication",
+                1,
+            ),
+            (
+                "audit --base main --mutation-report=report.json --fail-on-weakening=test-weakened",
+                "audit --base main --fail-on-weakening=test-weakened",
+                1,
+            ),
+        ] {
+            let result = rewrite_command(&format!("fallow {old}"));
+            assert_eq!(result.text, Some(format!("fallow {new}")), "{old}");
+            assert_eq!(result.notices.len(), count, "{old}: {:?}", result.notices);
+            assert!(result.skipped.is_empty(), "{old}: {:?}", result.skipped);
+            let second = rewrite_command(&format!("fallow {new}"));
+            assert!(
+                second.text.is_none() && second.notices.is_empty() && second.skipped.is_empty(),
+                "idempotent {new}: {second:?}"
+            );
+        }
+        // Valid inverse cases stay untouched.
+        for kept in [
+            "fallow audit --base main --only-analyses duplication --fail-on-weakening",
+            "fallow audit --base main --skip-analyses health --no-fail-on-weakening",
+            "fallow audit --brief --mutation-report report.json --type-aware",
+            "fallow audit --walkthrough-guide --mutation-report=report.json",
+        ] {
+            let result = rewrite_command(kept);
+            assert!(
+                result.text.is_none() && result.notices.is_empty() && result.skipped.is_empty(),
+                "{kept}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn baseline_flags_migrate_on_audit_and_prune_and_warn_on_bare() {
+        for (old, new) in [
+            (
+                "baselines prune --check --only-analyses duplication --dupes-baseline dup.json --type-aware --format json",
+                "config baselines prune --check --only-analyses duplication --duplication-baseline dup.json --format json",
+            ),
+            (
+                "baselines prune --only dupes --dupes-baseline=dup.json --no-type-aware",
+                "config baselines prune --only-analyses duplication --duplication-baseline=dup.json",
+            ),
+            (
+                "config baselines prune --dupes-baseline dup.json --type-aware",
+                "config baselines prune --duplication-baseline dup.json --type-aware",
+            ),
+            (
+                "audit --base main --dupes-baseline dup.json",
+                "audit --base main --duplication-baseline dup.json",
+            ),
+            (
+                "audit --base main --dupes-baseline=dup.json --health-baseline health.json",
+                "audit --base main --duplication-baseline=dup.json --health-baseline health.json",
+            ),
+            (
+                "review --base main --dupes-baseline dup.json --only dupes",
+                "audit --brief --base main --duplication-baseline dup.json",
+            ),
+        ] {
+            let first = rewrite_command(&format!("fallow {old}"));
+            assert_eq!(first.text, Some(format!("fallow {new}")), "{old}");
+            assert!(first.skipped.is_empty(), "{old}: {:?}", first.skipped);
+            let second = rewrite_command(&format!("fallow {new}"));
+            assert!(
+                second.text.is_none() && second.notices.is_empty() && second.skipped.is_empty(),
+                "idempotent {new}: {second:?}"
+            );
+        }
+        // Bare fallow baseline flags cannot be safely rewritten in place.
+        for (line, config_key) in [
+            ("fallow --dupes-baseline dup.json", "baselines.duplication"),
+            (
+                "fallow --only dupes --dupes-baseline=dup.json --type-aware",
+                "baselines.duplication",
+            ),
+            (
+                "fallow --duplication-baseline dup.json",
+                "baselines.duplication",
+            ),
+            (
+                "fallow --health-baseline health.json --format json",
+                "baselines.health",
+            ),
+            (
+                "fallow . --dupes-baseline dup.json --health-baseline health.json",
+                "baselines.duplication",
+            ),
+        ] {
+            let result = rewrite_command(line);
+            assert!(result.text.is_none() && result.notices.is_empty(), "{line}");
+            assert_eq!(result.skipped.len(), 1, "{line}");
+            assert!(
+                result.skipped[0].contains(config_key),
+                "{line}: {:?}",
+                result.skipped
+            );
+        }
+    }
+
+    /// The shell removes quotes and starts a redirection inside a word.
+    #[test]
+    fn the_rewrite_keeps_the_word_boundaries_of_the_shell() {
+        for (line, expected) in [
+            (
+                "fallow audit --brief --only health>out.json",
+                "fallow audit --brief>out.json",
+            ),
+            (
+                "fallow audit --brief --only health 2>err.log >>out.txt",
+                "fallow audit --brief 2>err.log >>out.txt",
+            ),
+            (
+                "fallow audit '--brief' \"--only\" 'health'",
+                "fallow audit '--brief'",
+            ),
+            (
+                "fallow audit \"--dupes-baseline=my dup.json\"",
+                "fallow audit \"--duplication-baseline=my dup.json\"",
+            ),
+            (
+                "\"fallow\" \"audit\" '--dupes-baseline' dup.json",
+                "\"fallow\" \"audit\" '--duplication-baseline' dup.json",
+            ),
+            (
+                "fallow \"baselines\" prune --dupes-baseline dup.json",
+                "fallow config baselines prune --duplication-baseline dup.json",
+            ),
+            (
+                "fallow review --brief --base subset --only health",
+                "fallow audit --brief --base subset",
+            ),
+            (
+                "fallow.exe audit --brief --no-fail-on-weakening",
+                "fallow.exe audit --brief",
+            ),
+            (
+                r".\node_modules\.bin\fallow.cmd audit --brief --only-analyses health",
+                r".\node_modules\.bin\fallow.cmd audit --brief",
+            ),
+        ] {
+            let rewrite = rewrite_command(line);
+            assert_eq!(rewrite.text.as_deref(), Some(expected), "{line}");
+            assert!(rewrite.skipped.is_empty(), "{line}: {rewrite:?}");
+            let again = rewrite_command(expected);
+            assert_eq!(again.text, None, "{expected}");
+        }
+
+        // A placeholder in the docs is one word.
+        for root in ["--root <dir>", "--root=<dir>"] {
+            let paths = super::super::project_paths(&format!("fallow audit {root}"));
+            assert_eq!(paths[0].0, "<dir>");
+        }
+
+        // The words after a quoted `--` are paths.
+        let line = "fallow audit --only-analyses health --fail-on-weakening \"--\" --brief";
+        assert_eq!(rewrite_command(line), Rewrite::default());
+
+        for line in [
+            r"fallow audit --mutation-report reports/last\ run.json",
+            "fallow audit --mutation-report x `echo --brief`",
+            "fallow audit --mutation-report x %MODE%",
+            "fallow audit --mutation-report x $(echo --brief)",
+        ] {
+            let rewrite = rewrite_command(line);
+            assert_eq!(rewrite.text, None, "{line}");
+            assert_eq!(rewrite.skipped.len(), 1, "{line}: {rewrite:?}");
+        }
+    }
+
+    /// Docs, comments and the arguments of other programs also name Fallow.
+    #[test]
+    fn text_that_does_not_start_fallow_gets_no_expansion_note() {
+        for line in [
+            "- Verify facts against fallow `main`, not the latest release tag.",
+            "fallow still reports. `cases.json` records the reviewed label",
+            "An empty `allow` list isolates a zone. Fallow checks it, and fallow `init` adds one.",
+            "bash verify.sh --fallow-bin \"${CARGO_TARGET_DIR:-./target}/debug/fallow\"",
+            "chmod +x \"$PLATFORM_DIR/fallow\"",
+            "echo \"fallow@${VERSION} is public\"",
+            "\"${CARGO_TARGET_DIR:-./target}/release/fallow\" \\",
+            "\"${CARGO_TARGET_DIR:-./target}/debug/fallow\"",
+        ] {
+            assert_eq!(rewrite_command(line), Rewrite::default(), "{line}");
+        }
+        let line = "- Run `pnpm exec fallow review --base main --brief` for orientation.";
+        let rewrite = rewrite_command(line);
+        assert!(
+            rewrite.skipped[0].contains("names fallow but does not start it"),
+            "{rewrite:?}"
+        );
     }
 }

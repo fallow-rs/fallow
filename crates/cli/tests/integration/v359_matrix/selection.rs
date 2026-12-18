@@ -196,12 +196,12 @@ fn positional_roots_and_the_review_alias_preserve_the_selected_readers() {
         ),
         (
             "fallow review --base main --only-analyses duplication --no-type-aware",
-            "fallow audit --brief --base main --only-analyses duplication --no-type-aware",
+            "fallow audit --brief --base main --no-type-aware",
             0,
         ),
         (
             "fallow --no-type-aware review --skip-analyses dead-code --base main",
-            "fallow --no-type-aware audit --brief --skip-analyses dead-code --base main",
+            "fallow --no-type-aware audit --brief --base main",
             0,
         ),
     ] {

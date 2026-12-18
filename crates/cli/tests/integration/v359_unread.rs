@@ -11,6 +11,8 @@ use fallow_cli::migration_options::{Migration, canonical, classify};
 
 #[path = "v359_matrix/architecture.rs"]
 mod architecture;
+#[path = "v359_matrix/audit_and_baselines.rs"]
+mod audit_and_baselines;
 #[path = "v359_matrix/fixture.rs"]
 mod fixture;
 #[path = "v359_matrix/inputs.rs"]

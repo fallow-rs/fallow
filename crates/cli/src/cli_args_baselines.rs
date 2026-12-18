@@ -68,7 +68,13 @@ pub enum BaselinesCli {
         health_baseline: Option<PathBuf>,
 
         /// Duplication baseline file to prune. Overrides `baselines.dupes`.
-        #[arg(long, value_name = "PATH", help_heading = "Baselines")]
+        /// `--duplication-baseline` is the version 4 name.
+        #[arg(
+            long,
+            visible_alias = "duplication-baseline",
+            value_name = "PATH",
+            help_heading = "Baselines"
+        )]
         dupes_baseline: Option<PathBuf>,
 
         /// Coverage input for CRAP scores, matching `fallow health --coverage`.
