@@ -45,7 +45,7 @@ macro_rules! report_version {
 pub(crate) use report_version;
 
 type Object = Map<String, Value>;
-type Counts = BTreeMap<String, usize>;
+pub(crate) type Counts = BTreeMap<String, usize>;
 
 /// A source anchor. A project-wide finding can name the project root.
 #[derive(Serialize, Deserialize)]
@@ -71,54 +71,90 @@ struct ReportRow {
     details: Object,
 }
 
+pub(crate) const SITE_ARRAY_KEYS: &[&str] = &[
+    "instances",
+    "locations",
+    "edges",
+    "import_sites",
+    "declarations",
+    "imported_from",
+    "used_in",
+    "hops",
+];
+
+pub(crate) const PATH_KEYS: &[&str] = &[
+    "path",
+    "file",
+    "package_json",
+    "package_json_path",
+    "source",
+    "from",
+    "manifest",
+    "from_path",
+];
+
+pub(crate) const NAME_KEYS: &[&str] = &[
+    "name",
+    "symbol",
+    "value",
+    "export_name",
+    "dependency",
+    "prop",
+    "prop_name",
+];
+
 fn anchor(row: &Value) -> Location {
-    let site = [
-        "/instances/0",
-        "/locations/0",
-        "/edges/0",
-        "/import_sites/0",
-        "/declarations/0",
-        "/imported_from/0",
-        "/used_in/0",
-        "/hops/0",
-        "/chain/hops/0",
-    ]
-    .into_iter()
-    .find_map(|key| row.pointer(key))
-    .unwrap_or(row);
-    let path = [
-        "path",
-        "file",
-        "package_json",
-        "package_json_path",
-        "source",
-        "from",
-        "manifest",
-        "from_path",
-    ]
-    .into_iter()
-    .find_map(|key| site[key].as_str().or_else(|| row[key].as_str()))
-    .or_else(|| row.pointer("/files/0")?.as_str())
-    .or_else(|| site.as_str())
-    .unwrap_or(".");
+    let site = SITE_ARRAY_KEYS
+        .iter()
+        .find_map(|key| row.get(*key)?.get(0))
+        .or_else(|| row.get("chain")?.get("hops")?.get(0))
+        .unwrap_or(row);
+    let path = PATH_KEYS
+        .iter()
+        .find_map(|key| {
+            site.get(*key)
+                .and_then(Value::as_str)
+                .or_else(|| row.get(*key).and_then(Value::as_str))
+        })
+        .or_else(|| row.get("files")?.get(0)?.as_str())
+        .or_else(|| site.as_str())
+        .unwrap_or(".");
     Location {
         path: path.to_owned(),
-        line: site["line"]
-            .as_u64()
-            .or_else(|| site["start_line"].as_u64()),
-        col: site["col"].as_u64().or_else(|| site["start_col"].as_u64()),
+        line: site
+            .get("line")
+            .and_then(Value::as_u64)
+            .or_else(|| site.get("start_line").and_then(Value::as_u64)),
+        col: site
+            .get("col")
+            .and_then(Value::as_u64)
+            .or_else(|| site.get("start_col").and_then(Value::as_u64)),
     }
 }
 
-fn finding(kind: &str, rule: &str, row: Value) -> Value {
-    let location = anchor(&row);
-    let Value::Object(mut details) = row else {
-        return row;
-    };
-    let severity = ["effective_severity", "severity"]
+fn format_u64_stack(mut value: u64, buf: &mut [u8; 20]) -> &str {
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    std::str::from_utf8(&buf[pos..]).unwrap_or("0")
+}
+
+pub(crate) fn resolve_wire_severity<'a>(
+    kind: &str,
+    rule: &str,
+    effective_severity: Option<&'a str>,
+    severity: Option<&'a str>,
+) -> &'a str {
+    [effective_severity, severity]
         .into_iter()
-        .find_map(|key| details.get(key)?.as_str())
-        .filter(|level| !is_check(kind) || matches!(*level, "error" | "warn"))
+        .flatten()
+        .find(|level| !is_check(kind) || matches!(*level, "error" | "warn"))
         .unwrap_or_else(|| {
             if is_check(kind)
                 && Rule::from_code(rule).is_some_and(|rule| {
@@ -130,64 +166,127 @@ fn finding(kind: &str, rule: &str, row: Value) -> Value {
                 "warn"
             }
         })
-        .to_owned();
-    let actions = match details.remove("actions") {
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ExplicitFindingId<'a> {
+    Absent,
+    Blank,
+    Present(&'a str),
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "single source of truth for wire finding_id computation across Value and streaming paths"
+)]
+pub(crate) fn write_wire_finding_id(
+    out: &mut String,
+    rule: &str,
+    path: &str,
+    name: &str,
+    line: Option<u64>,
+    col: Option<u64>,
+    explicit_id: ExplicitFindingId<'_>,
+    fingerprint: Option<&str>,
+    problem: Option<&str>,
+    token: Option<&str>,
+) {
+    out.clear();
+    match explicit_id {
+        ExplicitFindingId::Present(id) if !id.is_empty() => {
+            out.push_str(id);
+            return;
+        }
+        ExplicitFindingId::Present(_) | ExplicitFindingId::Blank => {}
+        ExplicitFindingId::Absent => {
+            if let Some(fp) = fingerprint.filter(|s| !s.is_empty()) {
+                out.push_str(fp);
+                return;
+            }
+        }
+    }
+    let marker;
+    let effective_name = if matches!(
+        rule,
+        "invalid-suppression-marker" | "invalid-threshold-override"
+    ) {
+        marker = format!(
+            "{}:{}",
+            problem.unwrap_or_default(),
+            token.unwrap_or_default()
+        );
+        marker.as_str()
+    } else {
+        name
+    };
+    let mut line_buf = [0_u8; 20];
+    let mut col_buf = [0_u8; 20];
+    let line_str = format_u64_stack(line.unwrap_or_default(), &mut line_buf);
+    let col_str = format_u64_stack(col.unwrap_or_default(), &mut col_buf);
+    let hash = fnv1a64_parts(&[rule, path, effective_name, line_str, col_str]);
+    out.push_str("f1:");
+    out.push_str(rule);
+    out.push(':');
+    out.push_str(&hash);
+}
+
+fn finding(kind: &str, rule: &str, row: Value) -> Value {
+    let location = anchor(&row);
+    let Value::Object(mut details) = row else {
+        return row;
+    };
+    let severity = resolve_wire_severity(
+        kind,
+        rule,
+        details.get("effective_severity").and_then(Value::as_str),
+        details.get("severity").and_then(Value::as_str),
+    )
+    .to_owned();
+    let actions = match details.shift_remove("actions") {
         Some(Value::Array(actions)) => actions,
         _ => Vec::new(),
     };
-    let finding_id = details
-        .remove("finding_id")
-        .or_else(|| details.get("fingerprint").cloned())
-        .and_then(|id| id.as_str().filter(|s| !s.is_empty()).map(str::to_owned))
-        .unwrap_or_else(|| {
-            let name = [
-                "name",
-                "symbol",
-                "value",
-                "export_name",
-                "dependency",
-                "prop",
-                "prop_name",
-            ]
-            .into_iter()
-            .find_map(|key| details.get(key)?.as_str())
-            .unwrap_or_default();
-            let marker;
-            let name = if matches!(
-                rule,
-                "invalid-suppression-marker" | "invalid-threshold-override"
-            ) {
-                let problem = details
-                    .get("problem")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let token = details
-                    .get("token")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                marker = format!("{problem}:{token}");
-                &marker
-            } else {
-                name
-            };
-            let hash = fnv1a64_parts(&[
-                rule,
-                &location.path,
-                name,
-                &location.line.unwrap_or_default().to_string(),
-                &location.col.unwrap_or_default().to_string(),
-            ]);
-            format!("f1:{rule}:{hash}")
-        });
-    json!(ReportRow {
-        rule: rule.to_owned(),
-        finding_id,
-        severity,
-        location,
-        actions,
-        attribution: None,
-        details
-    })
+    let explicit_id = details.shift_remove("finding_id");
+    let explicit_id_state = match explicit_id.as_ref() {
+        None => ExplicitFindingId::Absent,
+        Some(value) => match value.as_str() {
+            Some(id) if !id.is_empty() => ExplicitFindingId::Present(id),
+            _ => ExplicitFindingId::Blank,
+        },
+    };
+    let name = NAME_KEYS
+        .iter()
+        .find_map(|key| details.get(*key)?.as_str())
+        .unwrap_or_default();
+    let mut finding_id = String::new();
+    write_wire_finding_id(
+        &mut finding_id,
+        rule,
+        &location.path,
+        name,
+        location.line,
+        location.col,
+        explicit_id_state,
+        details.get("fingerprint").and_then(Value::as_str),
+        details.get("problem").and_then(Value::as_str),
+        details.get("token").and_then(Value::as_str),
+    );
+    let mut loc_map = Object::with_capacity(3);
+    loc_map.insert("path".into(), Value::String(location.path));
+    if let Some(line) = location.line {
+        loc_map.insert("line".into(), Value::from(line));
+    }
+    if let Some(col) = location.col {
+        loc_map.insert("col".into(), Value::from(col));
+    }
+    let mut out = Object::with_capacity(6);
+    out.insert("rule".into(), Value::String(rule.to_owned()));
+    out.insert("finding_id".into(), Value::String(finding_id));
+    out.insert("severity".into(), Value::String(severity));
+    out.insert("location".into(), Value::Object(loc_map));
+    out.insert("actions".into(), Value::Array(actions));
+    out.insert("details".into(), Value::Object(details));
+    Value::Object(out)
 }
 
 /// Resolve a security candidate to a registered category.
@@ -201,23 +300,47 @@ pub fn security_rule(row: &Value) -> Option<Rule> {
     })
 }
 
+/// Map a health complexity `exceeded` discriminator to its report rule code.
+pub(crate) fn complexity_rule_code(exceeded: &str) -> Option<&'static str> {
+    match exceeded {
+        "cyclomatic" | "both" => Some("high-cyclomatic-complexity"),
+        "cognitive" => Some("high-cognitive-complexity"),
+        "crap" | "cyclomatic_crap" | "cognitive_crap" | "all" => Some("high-crap-score"),
+        "file_lines" => Some("long-file"),
+        _ => None,
+    }
+}
+
+/// Validate a styling finding `code` as a registered CSS rule code.
+pub(crate) fn styling_rule_code(code: &str) -> Option<&str> {
+    (code.starts_with("css-") && Rule::from_code(code).is_some()).then_some(code)
+}
+
 /// The discriminator of a typed finding in the render model.
 fn report_code<'a>(key: &str, code: &'a str, row: &'a Value) -> Option<&'a str> {
     match key {
         "security_findings" => security_rule(row).map(|rule| rule.descriptor().code),
-        "styling_findings" => row["code"]
-            .as_str()
-            .filter(|id| id.starts_with("css-") && Rule::from_code(id).is_some()),
+        "styling_findings" => row["code"].as_str().and_then(styling_rule_code),
         "stale_suppressions" if row["missing_reason"] == true => Some("missing-suppression-reason"),
-        "findings" => match row["exceeded"].as_str()? {
-            "cyclomatic" | "both" => Some("high-cyclomatic-complexity"),
-            "cognitive" => Some("high-cognitive-complexity"),
-            "crap" | "cyclomatic_crap" | "cognitive_crap" | "all" => Some("high-crap-score"),
-            "file_lines" => Some("long-file"),
-            _ => None,
-        },
+        "findings" => row["exceeded"].as_str().and_then(complexity_rule_code),
         _ => Some(code),
     }
+}
+
+/// Project one raw finding JSON object into its wire `ReportRow` and tally its rule count.
+/// Shared by both the `Value` path and the streaming wire writer so every rule has one implementation.
+pub(crate) fn project_finding(
+    kind: &str,
+    key: &str,
+    default: &str,
+    row: Value,
+    counts: &mut Counts,
+) -> Value {
+    let rule = report_code(key, default, &row)
+        .unwrap_or(default)
+        .to_owned();
+    *counts.entry(rule.clone()).or_default() += 1;
+    finding(kind, &rule, row)
 }
 
 const COVERAGE: &[(&str, &str)] = &[("files", "untested-file"), ("exports", "untested-export")];
@@ -263,7 +386,7 @@ fn rename(map: &mut Object, from: &str, to: &str) {
 }
 
 fn move_abstention(body: &mut Object) {
-    if let Some(value) = body.remove("unused_load_data_keys_global_abstain") {
+    if let Some(value) = body.shift_remove("unused_load_data_keys_global_abstain") {
         body.entry("_meta").or_insert_with(|| json!({}))["unused_load_data_keys_global_abstain"] =
             value;
     }
@@ -274,11 +397,7 @@ fn project_rows(body: &mut Object, kind: &str, counts: &mut Counts) {
     for (key, default) in families(kind) {
         if let Some(Value::Array(rows)) = body.shift_remove(key) {
             for row in rows {
-                let rule = report_code(key, default, &row)
-                    .unwrap_or(default)
-                    .to_owned();
-                *counts.entry(rule.clone()).or_default() += 1;
-                findings.push(finding(kind, &rule, row));
+                findings.push(project_finding(kind, key, default, row, counts));
             }
         }
     }
@@ -288,8 +407,7 @@ fn project_rows(body: &mut Object, kind: &str, counts: &mut Counts) {
         for &(key, rule) in COVERAGE {
             if let Some(Value::Array(rows)) = gaps.shift_remove(key) {
                 for row in rows {
-                    *counts.entry(rule.to_owned()).or_default() += 1;
-                    findings.push(finding(kind, rule, row));
+                    findings.push(project_finding(kind, key, rule, row, counts));
                 }
             }
         }
@@ -325,13 +443,17 @@ fn project_section(body: &mut Object, kind: &str) -> Counts {
     }
     if kind == "health"
         && let Some(summary) = body.get_mut("summary").and_then(Value::as_object_mut)
-        && let Some(value) = summary.remove("baseline_staleness")
+        && let Some(value) = summary.shift_remove("baseline_staleness")
     {
         body.insert("baseline_staleness".into(), value);
     }
     write_counts(body, &counts);
     counts
 }
+
+/// Canonical section-key order for hoisted `baseline_staleness` entries.
+pub(crate) const BASELINE_STALENESS_SECTION_ORDER: &[&str] =
+    &["dead_code", "architecture", "duplication", "health"];
 
 const SECTIONS: &[(&str, &str)] = &[
     ("dead_code", "dead-code"),
@@ -389,7 +511,7 @@ fn split_architecture(root: &mut Object) {
         let mut architecture = crate::architecture_meta();
         architecture
             .rules
-            .retain(|rule, _| rules.remove(rule).is_some());
+            .retain(|rule, _| rules.shift_remove(rule).is_some());
         meta.insert("architecture".into(), json!(architecture));
     }
     root.insert("architecture".into(), Value::Object(section));
@@ -411,8 +533,8 @@ fn project_sections(root: &mut Object) {
         for (rule, count) in project_section(section, kind) {
             *totals.entry(rule).or_default() += count;
         }
-        let baseline = section.remove("baseline_staleness");
-        let diagnostics = section.remove("workspace_diagnostics");
+        let baseline = section.shift_remove("baseline_staleness");
+        let diagnostics = section.shift_remove("workspace_diagnostics");
         if let Some(value) = baseline {
             root.entry("baseline_staleness")
                 .or_insert_with(|| json!({}))[key] = value;

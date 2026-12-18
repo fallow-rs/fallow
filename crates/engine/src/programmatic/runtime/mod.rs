@@ -421,7 +421,7 @@ pub(super) fn run_health_with_session_artifacts(
     session: &AnalysisSession,
     changed_files: Option<&FxHashSet<PathBuf>>,
     pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
-    pre_computed_duplication: Option<DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<DuplicationReport>>,
 ) -> ProgrammaticResult<HealthProgrammaticOutput> {
     crate::programmatic::validate_complexity_options(options)?;
     let health_options = derive_programmatic_health_execution_options(resolved, options);

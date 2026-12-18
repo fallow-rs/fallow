@@ -292,7 +292,7 @@ fn build_viz_data_from_options(opts: &VizOptions<'_>) -> Result<VizData, ExitCod
         &session,
         None,
         Some(artifacts.dead_code),
-        Some(artifacts.duplication),
+        Some(std::sync::Arc::new(artifacts.duplication)),
     ) {
         Ok(result) => {
             data.health.shared_parse = result.timings.as_ref().map(|timings| timings.shared_parse);

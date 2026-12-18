@@ -189,7 +189,7 @@ pub fn run_ungrouped_health_with_session_artifacts(
     session: &AnalysisSession,
     changed_files: Option<Vec<PathBuf>>,
     pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
-    pre_computed_duplication: Option<DuplicationReport>,
+    pre_computed_duplication: Option<Arc<DuplicationReport>>,
 ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
     validate_health_churn_file(options)?;
 
@@ -267,7 +267,7 @@ struct HealthRunPartsInput<'a, M> {
     config_ms: f64,
     shared_parse: bool,
     pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
-    pre_computed_duplication: Option<DuplicationReport>,
+    pre_computed_duplication: Option<Arc<DuplicationReport>>,
     styling_artifacts: Option<Arc<super::StylingAnalysisArtifacts>>,
 }
 

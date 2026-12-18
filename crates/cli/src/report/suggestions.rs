@@ -294,7 +294,6 @@ pub fn build_combined_next_steps(
     offer_setup: bool,
     digest: Option<crate::impact::ImpactDigest>,
 ) -> Vec<NextStep> {
-    let workspace_ref = default_workspace_ref_for_next_step(root);
     let clone_fingerprints = duplication
         .map(|payload| {
             payload
@@ -304,6 +303,26 @@ pub fn build_combined_next_steps(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    build_combined_next_steps_with_fingerprints(
+        results,
+        &clone_fingerprints,
+        health,
+        root,
+        offer_setup,
+        digest,
+    )
+}
+
+#[must_use]
+pub fn build_combined_next_steps_with_fingerprints(
+    results: Option<&AnalysisResults>,
+    clone_fingerprints: &[&str],
+    health: Option<&HealthReport>,
+    root: &Path,
+    offer_setup: bool,
+    digest: Option<crate::impact::ImpactDigest>,
+) -> Vec<NextStep> {
+    let workspace_ref = default_workspace_ref_for_next_step(root);
     // A combined run baselines its dead-code sub-pass only, which records itself
     // under that command's name, so this is the lookup and the step names
     // `fallow dead-code`. Without it a combined run with a narrowed scope was the
@@ -321,7 +340,7 @@ pub fn build_combined_next_steps(
         }),
         trace_unused_export: results.and_then(|r| trace_unused_export_input(r, root)),
         workspace_ref: workspace_ref.as_deref(),
-        clone_fingerprints: &clone_fingerprints,
+        clone_fingerprints,
         impact_digest: digest.map(impact_counts),
         baseline_recheck: loaded_baseline.as_ref().and_then(baseline_recheck_input),
     })

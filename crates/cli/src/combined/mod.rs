@@ -564,9 +564,16 @@ fn run_combined_health(
             None
         };
     let mut result = if let Some(shared_data) = shared {
-        let pre_computed_duplication = duplication_result
-            .as_mut()
-            .and_then(|duplication| duplication.unfiltered_report.take());
+        let pre_computed_duplication = health_can_reuse_duplication_report(opts)
+            .then(|| {
+                duplication_result.as_mut().map(|duplication| {
+                    duplication
+                        .unfiltered_report
+                        .take()
+                        .unwrap_or_else(|| std::sync::Arc::clone(&duplication.report))
+                })
+            })
+            .flatten();
         crate::health::execute_health_with_shared_parse_in(
             &health_opts,
             shared_data,

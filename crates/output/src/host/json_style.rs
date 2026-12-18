@@ -29,24 +29,38 @@ pub struct LeanStyle {
 }
 
 impl JsonStyle {
-    /// Render a dead-code or architecture report with the host comparison status.
-    pub fn serialize_check(
+    /// Stream a dead-code or architecture report directly to `writer`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a serde error when serialization or writing fails.
+    pub fn write_check<W: std::io::Write>(
         self,
+        mut writer: W,
         document: crate::json_output::CheckJsonOutputInput<'_>,
-    ) -> Result<String, serde_json::Error> {
+    ) -> Result<(), serde_json::Error> {
         let (pretty, lean) = match self {
             JsonStyle::Compact => (false, false),
             JsonStyle::Pretty => (true, false),
             JsonStyle::Lean(style) => (style.pretty, true),
             Self::Summary { .. } => {
-                return self.serialize(&crate::json_output::check_render_model(document)?);
+                let text = self.serialize(&crate::json_output::check_render_model(document)?)?;
+                return writer
+                    .write_all(text.as_bytes())
+                    .map_err(serde_json::Error::io);
             }
         };
-        if crate::exit_code::comparison_failed() || crate::exit_code::ci_gates_active() {
-            let model = crate::json_output::check_render_model(document)?;
-            return self.serialize(&model);
-        }
-        crate::json_output::render_check_json(document, pretty, lean)
+        crate::json_output::write_check_json(&mut writer, document, pretty, lean)
+    }
+
+    /// Render a dead-code or architecture report with the host comparison status.
+    pub fn serialize_check(
+        self,
+        document: crate::json_output::CheckJsonOutputInput<'_>,
+    ) -> Result<String, serde_json::Error> {
+        let mut buf = Vec::with_capacity(64 * 1024);
+        self.write_check(&mut buf, document)?;
+        String::from_utf8(buf).map_err(serde::ser::Error::custom)
     }
 
     /// Apply the requested presentation and the report wire format.

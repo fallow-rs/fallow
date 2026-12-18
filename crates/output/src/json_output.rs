@@ -214,6 +214,21 @@ pub struct GroupedDuplicationJsonOutputInput<'a, M: CloneMetadata> {
     pub telemetry_analysis_run_id: Option<&'a str>,
 }
 
+/// Stream `dead-code` or `architecture` JSON directly to `writer` through the
+/// shared wire projection rules without building a whole-report `Value` tree.
+///
+/// # Errors
+///
+/// Returns a serde error when serialization or writing fails.
+pub fn write_check_json<W: io::Write>(
+    writer: W,
+    input: CheckJsonOutputInput<'_>,
+    pretty: bool,
+    lean: bool,
+) -> Result<(), serde_json::Error> {
+    crate::wire_stream::write_check_wire_json(writer, input, pretty, lean)
+}
+
 /// Build and serialize dead-code JSON through the API-owned output boundary.
 ///
 /// # Errors

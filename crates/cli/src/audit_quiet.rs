@@ -107,13 +107,11 @@ fn retain_actionable(result: &mut AuditResult) {
         result.summary.dead_code_findings = comparison.dead_code.visible_introduced_count();
     }
     if let Some(duplication) = result.duplication.as_mut() {
-        duplication
-            .report
+        std::sync::Arc::make_mut(&mut duplication.report)
             .range_marker_problems
             .retain(|row| row.introduced != Some(false));
         let mut introduced = comparison.duplication.introduced();
-        duplication
-            .report
+        std::sync::Arc::make_mut(&mut duplication.report)
             .clone_groups
             .retain(|_| introduced.next().unwrap_or(true));
         result.summary.duplication_clone_groups = duplication.report.clone_groups.len();

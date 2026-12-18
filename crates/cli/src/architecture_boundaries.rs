@@ -711,7 +711,7 @@ fn grouped_health_reuses_project_duplication_artifacts() {
     let grouping = read_source_without_line_comments("crates/engine/src/health/grouping.rs")
         .expect("read health grouping");
     assert!(
-        output_build.contains("derived_sections.duplication_report.as_ref()"),
+        output_build.contains("derived_sections.duplication_report.as_deref()"),
         "health grouping must receive the already computed project duplication report"
     );
     assert!(

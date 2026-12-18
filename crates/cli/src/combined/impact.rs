@@ -87,7 +87,7 @@ pub(super) fn record_combined_impact(
     if duplication_result.is_none() && !duplication_off_in_config {
         return Ok(());
     }
-    let duplication_report = duplication_result.map(|duplication| &duplication.report);
+    let duplication_report = duplication_result.map(|duplication| duplication.report.as_ref());
 
     let dead_code = check.results.total_findings();
     let complexity = health.report.findings.len();

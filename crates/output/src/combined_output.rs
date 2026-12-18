@@ -81,6 +81,28 @@ pub struct CombinedJsonOutputInput<'a, M: CloneMetadata> {
     pub skipped: Vec<crate::SkippedAnalysis>,
 }
 
+/// Stream bare combined JSON directly to `writer` through the shared wire
+/// projection rules without building a whole-report `Value` tree.
+///
+/// # Errors
+///
+/// Returns a serde error when serialization or writing fails.
+pub fn write_combined_json<M: CloneMetadata, W: std::io::Write>(
+    writer: W,
+    input: CombinedJsonOutputInput<'_, M>,
+    duplication_report: Option<&fallow_types::duplication::DuplicationReport>,
+    duplication_baseline: Option<&crate::BaselineStaleness>,
+    pretty: bool,
+) -> Result<(), serde_json::Error> {
+    crate::wire_stream::write_combined_wire_json(
+        writer,
+        input,
+        duplication_report,
+        duplication_baseline,
+        pretty,
+    )
+}
+
 /// Build and serialize bare combined JSON through the API output boundary.
 ///
 /// # Errors

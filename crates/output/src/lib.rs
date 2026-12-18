@@ -104,6 +104,8 @@ mod markdown_prose;
 mod mutation;
 mod mutation_authored;
 pub mod wire;
+mod wire_capture;
+pub mod wire_stream;
 pub use mutation_authored::{
     AuthoredMutantCounts, AuthoredMutantMode, AuthoredMutantResult, AuthoredMutantRun,
     AuthoredMutantStatus, AuthoredNotAppliedReason, MutationAuthoredOutput, MutationAuthoredRef,

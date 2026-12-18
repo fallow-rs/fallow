@@ -27,7 +27,7 @@ pub(super) struct HealthCoreSectionsInput<'a, R> {
     pub(super) modules: &'a [crate::source::ModuleInfo],
     pub(super) scope: &'a HealthScope<'a, R>,
     pub(super) pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
-    pub(super) pre_computed_duplication: Option<DuplicationReport>,
+    pub(super) pre_computed_duplication: Option<std::sync::Arc<DuplicationReport>>,
     pub(super) seams: &'a HealthSeams<'a>,
     pub(super) source_overrides: Option<&'a rustc_hash::FxHashMap<std::path::PathBuf, String>>,
 }

@@ -410,7 +410,7 @@ pub fn build_check_output(input: CheckOutputInput) -> CheckOutput {
     check_envelope(input)
 }
 
-fn check_envelope<R: std::borrow::Borrow<AnalysisResults>>(
+pub fn check_envelope<R: std::borrow::Borrow<AnalysisResults>>(
     input: CheckOutputInput<R>,
 ) -> CheckOutput<R> {
     let results = input.results.borrow();
@@ -633,6 +633,79 @@ pub fn harmonize_multi_kind_suppress_line_actions(results: &mut AnalysisResults)
         return;
     }
     rewrite_dead_code_suppress_line_actions(results, &anchors);
+}
+
+/// Harmonized `// fallow-ignore-next-line ...` comment maps computed on
+/// borrowed dead-code and health results without cloning either report.
+pub struct HarmonizedComments {
+    pub dead_code: rustc_hash::FxHashMap<(&'static str, usize), String>,
+    pub health_findings: rustc_hash::FxHashMap<usize, String>,
+    pub health_prop_drilling: rustc_hash::FxHashMap<usize, String>,
+}
+
+/// Compute multi-kind harmonized suppress-line comments for borrowed results.
+pub fn compute_harmonized_comments(
+    dead_code: Option<&AnalysisResults>,
+    health: Option<&HealthReport>,
+) -> HarmonizedComments {
+    let mut anchors: BTreeMap<SuppressAnchor, Vec<String>> = BTreeMap::new();
+    if let Some(results) = dead_code {
+        collect_dead_code_suppress_line_anchors(results, &mut anchors);
+    }
+    if let Some(report) = health {
+        collect_health_suppress_line_anchors(report, &mut anchors);
+    }
+    retain_multi_kind_anchors(&mut anchors);
+    let mut out = HarmonizedComments {
+        dead_code: rustc_hash::FxHashMap::default(),
+        health_findings: rustc_hash::FxHashMap::default(),
+        health_prop_drilling: rustc_hash::FxHashMap::default(),
+    };
+    if anchors.is_empty() {
+        return out;
+    }
+    if let Some(results) = dead_code {
+        macro_rules! index_comments {
+            ($($field:ident => $($site:ident).+),+ $(,)?) => {
+                $(
+                    for (index, row) in results.$field.iter().enumerate() {
+                        if let Some((path, line)) = suppression_site!(row, $($site).+)
+                            && let Some(kinds) = anchors.get(&suppress_anchor(path, line))
+                        {
+                            out.dead_code.insert(
+                                (stringify!($field), index),
+                                format!("// fallow-ignore-next-line {}", kinds.join(", ")),
+                            );
+                        }
+                    }
+                )+
+            };
+        }
+        suppression_families!(index_comments);
+    }
+    if let Some(report) = health {
+        for (index, finding) in report.findings.iter().enumerate() {
+            let anchor = suppress_anchor(&finding.violation.path, finding.violation.line);
+            if let Some(kinds) = anchors.get(&anchor) {
+                out.health_findings.insert(
+                    index,
+                    format!("// fallow-ignore-next-line {}", kinds.join(", ")),
+                );
+            }
+        }
+        for (index, finding) in report.prop_drilling_chains.iter().enumerate() {
+            if let Some(hop) = finding.chain.hops.first() {
+                let anchor = suppress_anchor(&hop.file, hop.line);
+                if let Some(kinds) = anchors.get(&anchor) {
+                    out.health_prop_drilling.insert(
+                        index,
+                        format!("// fallow-ignore-next-line {}", kinds.join(", ")),
+                    );
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Merge same-line suppress actions across dead-code and health sections.

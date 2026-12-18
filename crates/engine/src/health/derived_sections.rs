@@ -28,7 +28,7 @@ pub struct HealthDerivedSectionInput<'a> {
     pub(crate) diff_index: Option<&'a fallow_output::DiffIndex>,
     pub(crate) score_output: Option<&'a scoring::FileScoreOutput>,
     pub(crate) loaded_baseline: Option<&'a HealthBaselineData>,
-    pub(crate) pre_computed_duplication: Option<DuplicationReport>,
+    pub(crate) pre_computed_duplication: Option<std::sync::Arc<DuplicationReport>>,
     /// Flag-resolved global CRAP ceiling (`HealthScope::max_crap`); target
     /// factors fall back to it on rows without their own effective ceiling.
     pub(crate) max_crap: f64,
@@ -36,7 +36,7 @@ pub struct HealthDerivedSectionInput<'a> {
 
 pub struct HealthDerivedSections {
     pub(crate) candidate_paths: rustc_hash::FxHashSet<std::path::PathBuf>,
-    pub(crate) duplication_report: Option<crate::duplication::DuplicationReport>,
+    pub(crate) duplication_report: Option<std::sync::Arc<crate::duplication::DuplicationReport>>,
     pub(crate) duplication_ms: f64,
     pub(crate) hotspots: Vec<HotspotEntry>,
     pub(crate) hotspot_summary: Option<HotspotSummary>,
@@ -89,7 +89,7 @@ pub fn prepare_health_derived_sections(
         loaded_baseline: input.loaded_baseline,
         config: input.config,
         diff_index: input.diff_index,
-        duplication_report: duplication_report.as_ref(),
+        duplication_report: duplication_report.as_deref(),
         max_crap: input.max_crap,
         co_change: coupling.as_ref().map(|outcome| &outcome.analysis),
     };
@@ -117,10 +117,10 @@ pub fn prepare_health_derived_sections(
 fn prepare_health_section_duplication(
     opts: &HealthExecutionOptions<'_>,
     input: &HealthDerivedSectionInput<'_>,
-    pre_computed_duplication: Option<DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<DuplicationReport>>,
 ) -> (
     rustc_hash::FxHashSet<std::path::PathBuf>,
-    Option<crate::duplication::DuplicationReport>,
+    Option<std::sync::Arc<crate::duplication::DuplicationReport>>,
     f64,
 ) {
     prepare_health_duplication_data(HealthDuplicationDataInput {
@@ -361,14 +361,14 @@ struct HealthDuplicationDataInput<'a> {
     changed_files: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
     ws_roots: Option<&'a crate::workspace_scope::WorkspaceScope>,
     ignore_set: &'a globset::GlobSet,
-    pre_computed_duplication: Option<DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<DuplicationReport>>,
 }
 
 fn prepare_health_duplication_data(
     input: HealthDuplicationDataInput<'_>,
 ) -> (
     rustc_hash::FxHashSet<std::path::PathBuf>,
-    Option<crate::duplication::DuplicationReport>,
+    Option<std::sync::Arc<crate::duplication::DuplicationReport>>,
     f64,
 ) {
     let candidate_paths = collect_candidate_paths(
@@ -394,12 +394,15 @@ struct HealthDuplicationReportInput<'a> {
     config: &'a ResolvedConfig,
     files: &'a [fallow_types::discover::DiscoveredFile],
     candidate_paths: &'a rustc_hash::FxHashSet<std::path::PathBuf>,
-    pre_computed_duplication: Option<DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<DuplicationReport>>,
 }
 
 fn compute_health_duplication_report(
     input: HealthDuplicationReportInput<'_>,
-) -> (Option<crate::duplication::DuplicationReport>, f64) {
+) -> (
+    Option<std::sync::Arc<crate::duplication::DuplicationReport>>,
+    f64,
+) {
     let t = Instant::now();
     // `duplication.enabled: false` leaves the score without a duplication
     // measure and the targets without clone evidence. A run that names the
@@ -424,7 +427,7 @@ fn compute_health_duplication_report(
         let scoped_files = filter_files_to_paths(input.files, input.candidate_paths);
         let cache_dir = (!input.opts.flags.contains(HealthExecutionFlags::NO_CACHE))
             .then_some(input.config.cache_dir.as_path());
-        Some(
+        Some(std::sync::Arc::new(
             crate::duplication::find_duplication_with_defaults(
                 &input.config.root,
                 &scoped_files,
@@ -432,7 +435,7 @@ fn compute_health_duplication_report(
                 cache_dir,
             )
             .report,
-        )
+        ))
     } else {
         None
     };
