@@ -945,6 +945,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     "package(fallow-engine) & (test(changed_files::tests) | test(churn::tests) | test(repo_refs::tests) | test(write_guard::tests))",
     "binary_id(fallow-cli::integration) & test(/^exit_code_tests::.*null_device/)",
     "package(fallow-core) & test(symlink)",
+    "package(fallow-core) & kind(lib)",
     "package(fallow-lsp) & test(windows_initialization_publishes_uri_safe_diagnostics)",
     "package(fallow-mcp) & test(completed_success_cleans_descendant_process_tree)",
     "package(fallow-process) & test(windows_job_object_terminates_descendants_without_taskkill_lookup)",
