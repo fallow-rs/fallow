@@ -278,10 +278,7 @@ impl AnalysisSession {
                 discovery.source_diagnostics().to_vec(),
             );
         }
-        self.config.runtime = self
-            .config
-            .runtime
-            .without(fallow_config::ResolvedConfigFlags::FRESH_DISCOVERY);
+        self.clear_fresh_discovery();
         self.discovery = discovery;
         self.duplication.forget_files();
         !same_files
@@ -827,16 +824,7 @@ impl AnalysisSession {
         cancellation: Option<&AtomicBool>,
     ) -> SharedParsedModules {
         let read_started_ns = now_ns();
-        let retain_in_session_cache = !self
-            .config
-            .runtime
-            .contains(fallow_config::ResolvedConfigFlags::FRESH_DISCOVERY);
-        let need_fingerprints = retain_in_session_cache
-            || self.warm_parse.is_some()
-            || self.parsed_cache.lock().is_ok_and(|cache| cache.is_some());
-        let fingerprints = need_fingerprints
-            .then(|| source_fingerprints_for_files(self.files()))
-            .flatten();
+        let fingerprints = self.parse_fingerprints();
         if let Some(fingerprints) = fingerprints.as_ref()
             && let Some(parsed) = self.reparse_changed_modules(
                 need_complexity,
@@ -1165,7 +1153,10 @@ struct SourceProblems {
 mod duplication;
 #[path = "session_parse.rs"]
 mod parsing;
-use parsing::{ParseCacheWrite, parse_files_with_config, parse_needs, write_parse_cache};
+use parsing::{
+    ParseCacheWrite, parse_files_with_config, parse_needs, source_fingerprints_for_files,
+    write_parse_cache,
+};
 fn token_is_set(cancellation: Option<&AtomicBool>) -> bool {
     cancellation.is_some_and(|cancelled| cancelled.load(Ordering::SeqCst))
 }
@@ -1199,18 +1190,6 @@ fn reused_parse_metrics() -> core_backend::ParseMetrics {
         css_masked_bytes: 0,
         parse_cache_load_ms: 0.0,
     }
-}
-
-fn source_fingerprints_for_files(files: &[DiscoveredFile]) -> Option<Vec<SourceFingerprint>> {
-    files
-        .iter()
-        .map(|file| {
-            std::fs::metadata(&file.path)
-                .ok()
-                .map(|metadata| SourceFingerprint::from_metadata(&metadata))
-                .filter(|fingerprint| fingerprint.has_known_mtime())
-        })
-        .collect()
 }
 
 struct EngineDeadCodePipelineInput<'a> {

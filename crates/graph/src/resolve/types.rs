@@ -547,6 +547,14 @@ impl CanonicalizeCache {
     }
 }
 
+/// Result of looking up a directory in [`TsconfigCache::nearest`].
+pub(super) enum NearestTsconfig {
+    /// This directory has not been probed yet.
+    Unknown,
+    /// This directory was probed; `Some(path)` is the nearest `tsconfig.json`.
+    Found(Option<PathBuf>),
+}
+
 /// Session-local cache for tsconfig helper lookups used during import resolution.
 #[derive(Default)]
 pub(super) struct TsconfigCache {
@@ -635,8 +643,11 @@ impl TsconfigCache {
     }
 
     /// Look up a cached nearest `tsconfig.json` entry for `dir`.
-    pub fn get_nearest(&self, dir: &Path) -> Option<Option<PathBuf>> {
-        self.nearest.get(dir).map(|entry| entry.clone())
+    pub fn get_nearest(&self, dir: &Path) -> NearestTsconfig {
+        match self.nearest.get(dir) {
+            Some(entry) => NearestTsconfig::Found(entry.clone()),
+            None => NearestTsconfig::Unknown,
+        }
     }
 
     /// Cache the nearest `tsconfig.json` result for `dir`.

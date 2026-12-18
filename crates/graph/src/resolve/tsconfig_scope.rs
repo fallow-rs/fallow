@@ -13,7 +13,7 @@ use fallow_config::{MergedTsconfig, TsconfigFileSet, TsconfigPattern};
 
 use super::fallbacks::normalize_path_lexically;
 use super::specifier::{merged_tsconfig_cached, read_tsconfig_json_cached, same_path};
-use super::types::ResolveContext;
+use super::types::{NearestTsconfig, ResolveContext};
 use crate::read_trace::TracedPath;
 
 pub(super) fn local_tsconfig_chain(ctx: &ResolveContext<'_>, from_file: &Path) -> Arc<[PathBuf]> {
@@ -28,14 +28,14 @@ pub(super) fn local_tsconfig_chain(ctx: &ResolveContext<'_>, from_file: &Path) -
 
 fn nearest_tsconfig_path(ctx: &ResolveContext<'_>, from_file: &Path) -> Option<PathBuf> {
     let dir = from_file.parent()?;
-    if let Some(cached) = ctx.tsconfig_cache.get_nearest(dir) {
+    if let NearestTsconfig::Found(cached) = ctx.tsconfig_cache.get_nearest(dir) {
         return cached;
     }
     let root = ctx.root;
     let mut current = dir;
     let mut walked: Vec<&Path> = Vec::new();
     let found = loop {
-        if let Some(cached) = ctx.tsconfig_cache.get_nearest(current) {
+        if let NearestTsconfig::Found(cached) = ctx.tsconfig_cache.get_nearest(current) {
             break cached;
         }
         walked.push(current);

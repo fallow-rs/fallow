@@ -226,6 +226,9 @@ fn find_file_in_extra_roots(
 /// `.storybook/main.ts` or `.hooks` for `.hooks/**/*`). `None` when `pattern`
 /// has no leading literal directory component.
 fn literal_dir_prefix(pattern: &str) -> Option<PathBuf> {
+    if fallow_config::glob_validation::escapes_project_root(pattern) {
+        return None;
+    }
     let (parent, _) = pattern.rsplit_once('/')?;
     let literal: Vec<&str> = parent
         .split('/')
@@ -247,9 +250,9 @@ enum ExtraRootProbe {
         dir: Option<PathBuf>,
         matcher: fallow_config::PathMatcher,
     },
-    /// A pattern that only the filesystem can answer. `dir` is the literal
-    /// directory prefix of a glob pattern. One `is_dir` check on it skips a
-    /// root before the glob runs.
+    /// A pattern that only the filesystem can answer. `dir` is the leading
+    /// literal directory prefix of the pattern. One cached `is_dir` check on
+    /// it skips a root before probing files or expanding globs.
     Filesystem {
         pattern: String,
         dir: Option<PathBuf>,

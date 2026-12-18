@@ -2030,19 +2030,14 @@ fn workspace_dependency_map(
     workspaces: &[fallow_config::WorkspaceInfo],
     config: &ResolvedConfig,
 ) -> Vec<WorkspaceDependencies> {
-    let has_deno: Vec<bool> = workspaces
-        .iter()
-        .map(|ws| fallow_config::dir_has_deno_json(&ws.root))
-        .collect();
     let ambient_workspace_names: FxHashSet<String> = workspaces
         .iter()
-        .zip(&has_deno)
-        .filter(|(_, is_deno)| **is_deno)
-        .map(|(ws, _)| ws.name.clone())
+        .filter(|ws| fallow_config::dir_has_deno_json(&ws.root))
+        .map(|ws| ws.name.clone())
         .collect();
 
     let mut ws_dep_map = Vec::new();
-    for (ws, is_deno) in workspaces.iter().zip(has_deno) {
+    for ws in workspaces {
         let ws_pkg_path = ws.root.join("package.json");
         if is_package_json_ignored(&ws_pkg_path, config) && ws_pkg_path.is_file() {
             continue;
@@ -2055,7 +2050,7 @@ fn workspace_dependency_map(
 
         let mut ws_deps: FxHashSet<String> = ws_pkg.all_dependency_names().into_iter().collect();
         ws_deps.insert(ws.name.clone());
-        if is_deno {
+        if !ambient_workspace_names.is_empty() && fallow_config::dir_has_deno_json(&ws.root) {
             ws_deps.extend(ambient_workspace_names.iter().cloned());
         }
         ws_dep_map.push(WorkspaceDependencies {
