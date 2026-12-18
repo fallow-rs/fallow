@@ -2,6 +2,7 @@
 //! and project includes belong to other repositories.
 
 use super::support;
+use fallow_io::path_guard::outside_link;
 use std::path::{Component, Path, PathBuf};
 
 use support::yaml::YamlNode;
@@ -56,8 +57,13 @@ pub(super) fn local_files(
                 );
                 paths[before..].sort();
             }
-        } else if safe && root.join(path).is_file() {
-            paths.push(root.join(path));
+        } else if safe {
+            let file = root.join(path);
+            // A link in the project can name a network path. On Windows, a
+            // file check on it connects to that server.
+            if outside_link(root, &file).is_none() && file.is_file() {
+                paths.push(file);
+            }
         }
         if before == paths.len() {
             notes.push((line, format!("Check local include `{value}` for FALLOW_ONLY_RULES and the v4 analysis options")));
