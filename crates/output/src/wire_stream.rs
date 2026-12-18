@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 
 use crate::check::{HarmonizedComments, check_envelope, compute_harmonized_comments};
 use crate::combined_output::CombinedJsonOutputInput;
-use crate::duplication_output::{CloneGroupFinding, CloneMetadata, DuplicationReportPayload};
+use crate::duplication_output::{CloneMetadata, DuplicationReportPayload};
 use crate::exit_code::apply_ci_gates_and_exit_code;
 use crate::json_output::CheckJsonOutputInput;
 use crate::json_paths::{RootPrefix, strip_root_prefix_str};
@@ -1390,6 +1390,11 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
         (Some(set), list)
     };
     let group_index = crate::duplication_output::index_clone_groups(&report.clone_groups);
+    let suggested_names: Vec<Option<String>> = report
+        .clone_groups
+        .iter()
+        .map(M::dominant_identifier)
+        .collect();
     let total_findings: usize = counts.values().sum();
 
     obj.key("duplication")?;
@@ -1399,7 +1404,12 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
     sec.key("near_clone_groups")?;
     let mut near_arr = ArrWriter::open(sec.writer, sec.child_depth())?;
     for (group, fp) in report.near_clone_groups.iter().zip(near_ordered) {
-        let finding = CloneGroupFinding::<M>::with_fingerprint(group.clone(), fp);
+        let suggested_name = M::dominant_identifier(group).map(std::borrow::Cow::Owned);
+        let finding = crate::duplication_output::BorrowedCloneGroupFinding::new(
+            group,
+            std::borrow::Cow::Owned(fp),
+            suggested_name,
+        );
         near_arr.item(&relative(&finding, prefix))?;
     }
     near_arr.close()?;
@@ -1411,6 +1421,7 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
             family,
             &report.clone_groups,
             ordered,
+            &suggested_names,
             &group_index,
             fp_set,
         );
@@ -1428,11 +1439,39 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
 
     sec.key("findings")?;
     let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    write_combined_duplication_report_findings(
+        &mut arr,
+        report,
+        ordered,
+        &suggested_names,
+        prefix,
+    )?;
+    arr.close()?;
+    sec.field(
+        "summary",
+        &json!({ "by_rule": counts, "total_findings": total_findings }),
+    )?;
+    sec.close()
+}
+
+fn write_combined_duplication_report_findings<W: Write>(
+    arr: &mut ArrWriter<'_, W>,
+    report: &DuplicationReport,
+    ordered: &[String],
+    suggested_names: &[Option<String>],
+    prefix: &RootPrefix<'_>,
+) -> Result<(), serde_json::Error> {
     let mut dummy_counts = Counts::new();
-    for (group, fp) in report.clone_groups.iter().zip(ordered) {
-        let finding = CloneGroupFinding::<M>::with_fingerprint(group.clone(), fp.clone());
+    for ((group, fp), suggested_name) in
+        report.clone_groups.iter().zip(ordered).zip(suggested_names)
+    {
+        let finding = crate::duplication_output::BorrowedCloneGroupFinding::new(
+            group,
+            std::borrow::Cow::Borrowed(fp.as_str()),
+            suggested_name.as_deref().map(std::borrow::Cow::Borrowed),
+        );
         emit_projected_item(
-            &mut arr,
+            arr,
             "duplication",
             "clone_groups",
             "code-duplication",
@@ -1446,7 +1485,7 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
     }
     for problem in &report.range_marker_problems {
         emit_projected_item(
-            &mut arr,
+            arr,
             "duplication",
             "range_marker_problems",
             "invalid-suppression-marker",
@@ -1460,7 +1499,7 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
     }
     for supp in &report.stale_suppressions {
         emit_projected_item(
-            &mut arr,
+            arr,
             "duplication",
             "stale_suppressions",
             "stale-suppression",
@@ -1472,12 +1511,7 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
             &mut dummy_counts,
         )?;
     }
-    arr.close()?;
-    sec.field(
-        "summary",
-        &json!({ "by_rule": counts, "total_findings": total_findings }),
-    )?;
-    sec.close()
+    Ok(())
 }
 
 fn write_combined_duplication_from_payload<M: CloneMetadata, W: Write>(
