@@ -22,6 +22,7 @@ pub(super) const TEST_ENTRY_POINT_PLUGINS: &[&str] = &[
 
 pub(super) const RUNTIME_ENTRY_POINT_PLUGINS: &[&str] = &[
     "adonis",
+    "analog",
     "angular",
     "astro",
     "browser-extension",
@@ -60,6 +61,7 @@ pub(super) const RUNTIME_ENTRY_POINT_PLUGINS: &[&str] = &[
     "sanity",
     "sentry",
     "solid-start",
+    "strapi",
     "supabase",
     "sveltekit",
     "tanstack-router",

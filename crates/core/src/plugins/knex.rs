@@ -6,9 +6,12 @@ use super::Plugin;
 
 const ENABLERS: &[&str] = &["knex"];
 
-const ENTRY_PATTERNS: &[&str] = &["migrations/**/*.{ts,js}", "seeds/**/*.{ts,js}"];
+const ENTRY_PATTERNS: &[&str] = &[
+    "migrations/**/*.{ts,js,mjs,cjs}",
+    "seeds/**/*.{ts,js,mjs,cjs}",
+];
 
-const ALWAYS_USED: &[&str] = &["knexfile.{ts,js}"];
+const ALWAYS_USED: &[&str] = &["knexfile.{ts,js,mjs,cjs,mts,cts}"];
 
 const TOOLING_DEPENDENCIES: &[&str] = &["knex"];
 

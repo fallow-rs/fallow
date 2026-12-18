@@ -305,17 +305,22 @@ impl NamespaceResolutions {
     }
 
     fn effective(self, namespace: ExportNamespace) -> EffectiveExportResolution {
+        self.get(self.effective_lane(namespace))
+    }
+
+    /// The lane that answers a `namespace` query.
+    const fn effective_lane(self, namespace: ExportNamespace) -> ResolutionLane {
         match namespace {
-            ExportNamespace::Value => self.value,
+            ExportNamespace::Value => ResolutionLane::Value,
             // Where the fallback lane is not seeded it is also not needed: the
             // value lane then carries the same seeds over the same edges, so
             // it answers the type query unchanged.
             ExportNamespace::Type => match (self.r#type, self.type_fallback) {
                 (EffectiveExportResolution::Missing, EffectiveExportResolution::Missing) => {
-                    self.value
+                    ResolutionLane::Value
                 }
-                (EffectiveExportResolution::Missing, fallback) => fallback,
-                (resolution, _) => resolution,
+                (EffectiveExportResolution::Missing, _) => ResolutionLane::TypeFallback,
+                _ => ResolutionLane::Type,
             },
         }
     }
@@ -545,7 +550,8 @@ impl EffectiveExportIndex {
             .contains_key(&ExportKey::new(file_id, name))
     }
 
-    pub(super) fn resolves_through(
+    #[cfg(test)]
+    fn resolves_through(
         &self,
         barrel: FileId,
         barrel_name: &str,
@@ -562,6 +568,45 @@ impl EffectiveExportIndex {
                 EffectiveExportResolution::Unique(barrel_binding),
                 EffectiveExportResolution::Unique(source_binding),
             ) if barrel_binding == source_binding
+        )
+    }
+
+    /// Whether `export * from source` on `barrel` supplies `name`: the barrel
+    /// and the source resolve `name` to the same declaration, and no export
+    /// statement of the barrel itself names it. An explicit export shadows
+    /// every star, also a star whose source reaches the same declaration back
+    /// through a re-export cycle (issue #6715).
+    ///
+    /// The explicit flags exist only on an index that `build` made. The graph
+    /// build is the only caller, so a deserialized index never reaches here.
+    pub(super) fn star_supplies(
+        &self,
+        barrel: FileId,
+        source: FileId,
+        name: &str,
+        namespace: ExportNamespace,
+    ) -> bool {
+        let Some(name) = self.name_ids.get(name) else {
+            return false;
+        };
+        let Some(barrel_lanes) = self.resolutions.get(&ExportKey::new(barrel, *name)) else {
+            return false;
+        };
+        if barrel_lanes
+            .seeded
+            .is_explicit(barrel_lanes.effective_lane(namespace))
+        {
+            return false;
+        }
+        let EffectiveExportResolution::Unique(barrel_binding) = barrel_lanes.effective(namespace)
+        else {
+            return false;
+        };
+        matches!(
+            self.resolutions
+                .get(&ExportKey::new(source, *name))
+                .map(|source_lanes| source_lanes.effective(namespace)),
+            Some(EffectiveExportResolution::Unique(source_binding)) if source_binding == barrel_binding
         )
     }
 
