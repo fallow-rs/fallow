@@ -375,16 +375,23 @@ fn source_ancestor_has_tsconfig_with(
 }
 
 fn directory_has_tsconfig(directory: &Path) -> bool {
-    if directory.join("tsconfig.json").is_file() {
+    if crate::discover::project_read::is_probed_file(&directory.join("tsconfig.json")) {
         return true;
     }
     let Some(matcher) = tsconfig_variant_matcher() else {
         return false;
     };
-    std::fs::read_dir(directory).is_ok_and(|entries| {
+    crate::discover::project_read::with_listed_dir_entries(directory, |entries| {
         entries
-            .flatten()
-            .any(|entry| matcher.is_match(Path::new(&entry.file_name())))
+            .iter()
+            .any(|entry| matcher.is_match(Path::new(entry.name.as_ref())))
+    })
+    .unwrap_or_else(|| {
+        std::fs::read_dir(directory).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| matcher.is_match(Path::new(&entry.file_name())))
+        })
     })
 }
 

@@ -200,13 +200,20 @@ impl RootConfigScope<'_, '_> {
 /// inline config key of `plugin`.
 fn has_own_config(plugin: &dyn Plugin, dir: &Path, project_root: &Path) -> bool {
     let matchers = super::cached_plugin_config_matchers(plugin);
-    let has_config_file = std::fs::read_dir(dir).is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
-            entry.file_type().is_ok_and(|kind| !kind.is_dir())
-                && entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|file| matchers.iter().any(|m| m.is_match(file)))
+    let has_config_file = crate::discover::project_read::with_listed_dir_entries(dir, |entries| {
+        entries.iter().any(|entry| {
+            entry.is_non_dir && matchers.iter().any(|m| m.is_match(entry.name.as_ref()))
+        })
+    })
+    .unwrap_or_else(|| {
+        std::fs::read_dir(dir).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                entry.file_type().is_ok_and(|kind| !kind.is_dir())
+                    && entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|file| matchers.iter().any(|m| m.is_match(file)))
+            })
         })
     });
     has_config_file

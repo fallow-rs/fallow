@@ -94,7 +94,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
         workspace_pkgs: &workspace_pkgs,
         config_candidates: &discovery.config_candidates,
     };
-    let _listings = crate::discover::project_read::ListingScope::open();
+    let _listings = crate::discover::project_read::ListingScope::enter();
     let mut scripts = None;
     let mut plugins = None;
     run_beside(
@@ -125,7 +125,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
 pub fn run_plugins_and_scripts_staged(
     input: &PluginScriptInput<'_>,
 ) -> Result<(plugins::AggregatedPluginResult, f64, f64), FallowError> {
-    let _listings = crate::discover::project_read::ListingScope::open();
+    let _listings = crate::discover::project_read::ListingScope::enter();
     let (mut plugin_result, plugins_ms) = run_plugin_stage_in_scope(input)?;
     let t = Instant::now();
     analyze_all_scripts(

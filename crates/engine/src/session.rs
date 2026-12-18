@@ -765,7 +765,7 @@ impl AnalysisSession {
         retain_files: bool,
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.ensure_not_cancelled("parsing")?;
-        let _manifest_reads = fallow_config::begin_manifest_read_pass();
+        let _read_scopes = core_backend::begin_analysis_read_scopes();
         // The prelude reads only the discovery, so parse and script/plugin stages run beside each other.
         let parse = || self.parse_modules(need_complexity, self.cancellation.as_deref());
         let (parsed, prelude) = run_beside(parse, || {
@@ -1221,7 +1221,7 @@ fn run_engine_owned_dead_code_pipeline(
         retain_files,
         cancellation,
     } = input;
-    let _manifest_reads = fallow_config::begin_manifest_read_pass();
+    let _read_scopes = core_backend::begin_analysis_read_scopes();
     let stopped = |stage: &str| -> EngineResult<()> {
         if token_is_set(cancellation) {
             return Err(crate::EngineError::cancelled(stage));

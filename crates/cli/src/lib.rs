@@ -530,6 +530,7 @@ fn run_command() -> ExitCode {
         save_to_config,
         run_inputs: run_inputs.as_ref(),
     };
+    let _snapshot_guards = enter_readonly_snapshot_guards(command.as_ref());
     let exit_code = match dispatch
         .run
         .collect(|| dispatch_and_finalize(&dispatch, command))
@@ -544,6 +545,36 @@ fn run_command() -> ExitCode {
         cli.parent_run.as_deref(),
         hint_root,
     )
+}
+
+/// Open a snapshot manifest pass and directory-listing scope for one-shot
+/// read-only CLI commands from config load through analysis.
+fn enter_readonly_snapshot_guards(
+    command: Option<&Command>,
+) -> Option<(fallow_config::ManifestReadPass, fallow_engine::ListingScope)> {
+    matches!(
+        command,
+        None | Some(
+            Command::Check(_)
+                | Command::Architecture(_)
+                | Command::Duplication(_)
+                | Command::Health(_)
+                | Command::Flags(_)
+                | Command::Security(_)
+                | Command::Audit(_)
+                | Command::Inspect(_)
+                | Command::Trace(_)
+                | Command::Guard { .. }
+                | Command::Viz(_)
+                | Command::Project(_)
+        )
+    )
+    .then(|| {
+        (
+            fallow_config::begin_snapshot_manifest_read_pass(),
+            fallow_engine::open_listing_scope(),
+        )
+    })
 }
 
 /// Benchmark hook for the production fix dry-run pipeline. This is not a

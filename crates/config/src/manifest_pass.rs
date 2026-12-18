@@ -58,14 +58,24 @@ type DirProbeEntries = FxHashMap<PathBuf, (DirProbeStamp, Arc<CachedDirProbe>)>;
 /// checks only this counter, so it takes no lock.
 static ACTIVE_PASSES: AtomicUsize = AtomicUsize::new(0);
 
+/// The number of live snapshot [`ManifestReadPass`] guards. While positive,
+/// cache hits skip per-hit metadata stamp checks.
+static SNAPSHOT_PASSES: AtomicUsize = AtomicUsize::new(0);
+
+/// Cached sorted directory entries for disk glob expansion during an active
+/// pass. `None` means the directory could not be read or has non-UTF-8 names.
+type DirGlobEntries = FxHashMap<PathBuf, Option<(bool, Arc<[Box<str>]>)>>;
+
 static PASS_SOURCES: LazyLock<RwLock<Entries>> = LazyLock::new(RwLock::default);
 static PASS_DIR_PROBES: LazyLock<RwLock<DirProbeEntries>> = LazyLock::new(RwLock::default);
+static PASS_DIR_GLOBS: LazyLock<RwLock<DirGlobEntries>> = LazyLock::new(RwLock::default);
 
 /// Keeps the manifest read results until the guard drops. When the last
 /// live guard drops, the kept results go away.
 #[must_use = "the manifest reads are kept only while the guard is alive"]
 pub struct ManifestReadPass {
     _canonical_dir_pass: fallow_io::canonical_cache::CanonicalDirPass,
+    snapshot: bool,
 }
 
 /// Keep the manifest read results of this analysis pass until the returned
@@ -74,18 +84,97 @@ pub fn begin_manifest_read_pass() -> ManifestReadPass {
     ACTIVE_PASSES.fetch_add(1, Ordering::SeqCst);
     ManifestReadPass {
         _canonical_dir_pass: fallow_io::canonical_cache::begin_canonical_dir_pass(),
+        snapshot: false,
     }
+}
+
+/// Keep the manifest read results of one immutable CLI run until the returned
+/// guard drops. Cache hits skip per-hit metadata stamp checks while active.
+///
+/// Do not use in watch mode, LSP, or commands that edit files during the run.
+pub fn begin_snapshot_manifest_read_pass() -> ManifestReadPass {
+    SNAPSHOT_PASSES.fetch_add(1, Ordering::SeqCst);
+    ACTIVE_PASSES.fetch_add(1, Ordering::SeqCst);
+    ManifestReadPass {
+        _canonical_dir_pass: fallow_io::canonical_cache::begin_canonical_dir_pass(),
+        snapshot: true,
+    }
+}
+
+/// True when a snapshot [`ManifestReadPass`] is currently active.
+#[must_use]
+pub fn is_snapshot_active() -> bool {
+    SNAPSHOT_PASSES.load(Ordering::Acquire) > 0
+}
+
+fn clear_all_pass_caches() {
+    *PASS_SOURCES.write().unwrap_or_else(PoisonError::into_inner) = Entries::default();
+    *PASS_DIR_PROBES
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = DirProbeEntries::default();
+    *PASS_DIR_GLOBS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = DirGlobEntries::default();
 }
 
 impl Drop for ManifestReadPass {
     fn drop(&mut self) {
-        if ACTIVE_PASSES.fetch_sub(1, Ordering::SeqCst) == 1 {
-            *PASS_SOURCES.write().unwrap_or_else(PoisonError::into_inner) = Entries::default();
-            *PASS_DIR_PROBES
-                .write()
-                .unwrap_or_else(PoisonError::into_inner) = DirProbeEntries::default();
+        let clear_for_snapshot_end =
+            self.snapshot && SNAPSHOT_PASSES.fetch_sub(1, Ordering::SeqCst) == 1;
+        let clear_for_last_pass = ACTIVE_PASSES.fetch_sub(1, Ordering::SeqCst) == 1;
+        if clear_for_last_pass || clear_for_snapshot_end {
+            clear_all_pass_caches();
         }
     }
+}
+
+/// Return cached sorted UTF-8 entry names for `dir` while a snapshot pass is
+/// active.
+///
+/// Returns `Some((all_ascii, entries))` on success, or `None` when no snapshot
+/// pass is active, the directory fails to read, or an entry name is not UTF-8.
+pub fn cached_dir_entries(dir: &Path) -> Option<(bool, Arc<[Box<str>]>)> {
+    if !is_snapshot_active() {
+        return None;
+    }
+    if let Some(entry) = PASS_DIR_GLOBS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(dir)
+    {
+        return entry.clone();
+    }
+    let loaded = read_sorted_dir_entries(dir);
+    let mut entries = PASS_DIR_GLOBS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    if is_snapshot_active() {
+        entries.insert(dir.to_path_buf(), loaded.clone());
+    }
+    loaded
+}
+
+fn read_sorted_dir_entries(dir: &Path) -> Option<(bool, Arc<[Box<str>]>)> {
+    let read_dir = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some((true, Arc::from([])));
+        }
+        Err(_) => return None,
+    };
+    let mut all_ascii = true;
+    let mut names: Vec<Box<str>> = Vec::new();
+    for entry in read_dir {
+        let entry = entry.ok()?;
+        let file_name = entry.file_name();
+        let name = file_name.to_str()?;
+        if !name.is_ascii() {
+            all_ascii = false;
+        }
+        names.push(name.into());
+    }
+    names.sort_unstable();
+    Some((all_ascii, Arc::from(names)))
 }
 
 fn dir_probe_stamp(dir: &Path) -> DirProbeStamp {
@@ -99,8 +188,11 @@ fn dir_probe_stamp(dir: &Path) -> DirProbeStamp {
 /// Reuse a parsed directory manifest probe across stages while a
 /// [`ManifestReadPass`] is active and the manifest file stamps stay unchanged.
 pub fn probe_dir_kept(dir: &Path, load: impl FnOnce() -> CachedDirProbe) -> Arc<CachedDirProbe> {
-    if ACTIVE_PASSES.load(Ordering::SeqCst) == 0 || is_below_node_modules(dir) {
+    if ACTIVE_PASSES.load(Ordering::Acquire) == 0 || is_below_node_modules(dir) {
         return Arc::new(load());
+    }
+    if SNAPSHOT_PASSES.load(Ordering::Acquire) > 0 {
+        return probe_dir_kept_snapshot(dir, load);
     }
     let current = dir_probe_stamp(dir);
     if let Some((kept_stamp, kept)) = PASS_DIR_PROBES
@@ -116,8 +208,36 @@ pub fn probe_dir_kept(dir: &Path, load: impl FnOnce() -> CachedDirProbe) -> Arc<
         let mut entries = PASS_DIR_PROBES
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        if ACTIVE_PASSES.load(Ordering::SeqCst) > 0 {
+        if ACTIVE_PASSES.load(Ordering::Acquire) > 0 {
             entries.insert(dir.to_path_buf(), (current, Arc::clone(&arc)));
+        }
+    }
+    arc
+}
+
+fn probe_dir_kept_snapshot(
+    dir: &Path,
+    load: impl FnOnce() -> CachedDirProbe,
+) -> Arc<CachedDirProbe> {
+    if let Some((_, kept)) = PASS_DIR_PROBES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(dir)
+    {
+        return Arc::clone(kept);
+    }
+    let arc = Arc::new(load());
+    if arc.package_json.is_ok() {
+        let mut entries = PASS_DIR_PROBES
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if ACTIVE_PASSES.load(Ordering::Acquire) > 0 {
+            let empty_stamp = DirProbeStamp {
+                pkg: None,
+                deno_json: None,
+                deno_jsonc: None,
+            };
+            entries.insert(dir.to_path_buf(), (empty_stamp, Arc::clone(&arc)));
         }
     }
     arc
@@ -157,10 +277,13 @@ pub fn read_kept(
     path: &Path,
     read: impl FnOnce() -> Result<String, String>,
 ) -> Result<String, String> {
-    if ACTIVE_PASSES.load(Ordering::SeqCst) == 0 || is_below_node_modules(path) {
+    if ACTIVE_PASSES.load(Ordering::Acquire) == 0 || is_below_node_modules(path) {
         return read();
     }
     let key = (scope.map(Path::to_path_buf), path.to_path_buf());
+    if SNAPSHOT_PASSES.load(Ordering::Acquire) > 0 {
+        return read_kept_snapshot(key, path, read);
+    }
     let current = stamp(path);
     if let Some((kept_stamp, kept)) = PASS_SOURCES
         .read()
@@ -175,8 +298,30 @@ pub fn read_kept(
         let mut entries = PASS_SOURCES.write().unwrap_or_else(PoisonError::into_inner);
         // The last guard clears the map under this lock after it lowers the
         // count, so a check here keeps no entry past the end of the pass.
-        if ACTIVE_PASSES.load(Ordering::SeqCst) > 0 {
+        if ACTIVE_PASSES.load(Ordering::Acquire) > 0 {
             entries.insert(key, (current, result.clone()));
+        }
+    }
+    result
+}
+
+fn read_kept_snapshot(
+    key: (Option<PathBuf>, PathBuf),
+    path: &Path,
+    read: impl FnOnce() -> Result<String, String>,
+) -> Result<String, String> {
+    if let Some((_, kept)) = PASS_SOURCES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&key)
+    {
+        return kept.clone();
+    }
+    let result = read();
+    if result.is_ok() || stamp(path).is_none() {
+        let mut entries = PASS_SOURCES.write().unwrap_or_else(PoisonError::into_inner);
+        if ACTIVE_PASSES.load(Ordering::Acquire) > 0 {
+            entries.insert(key, (None, result.clone()));
         }
     }
     result
@@ -333,5 +478,38 @@ mod tests {
             });
         }
         assert_eq!(loads.get(), 4);
+    }
+
+    #[test]
+    fn snapshot_pass_reuses_without_stamp_check_and_clears_on_drop() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("package.json");
+        std::fs::write(&path, r#"{"name":"a"}"#).expect("write manifest");
+        let reads = Cell::new(0);
+        let read = || {
+            reads.set(reads.get() + 1);
+            std::fs::read_to_string(&path).map_err(|e| e.to_string())
+        };
+
+        let pass = begin_snapshot_manifest_read_pass();
+        assert_eq!(
+            read_kept(None, &path, read).as_deref(),
+            Ok(r#"{"name":"a"}"#)
+        );
+        std::fs::write(&path, r#"{"name":"bb"}"#).expect("rewrite manifest");
+        // Snapshot pass trusts cached entry without checking metadata until drop.
+        assert_eq!(
+            read_kept(None, &path, read).as_deref(),
+            Ok(r#"{"name":"a"}"#)
+        );
+        assert_eq!(reads.get(), 1);
+        drop(pass);
+
+        assert_eq!(
+            read_kept(None, &path, read).as_deref(),
+            Ok(r#"{"name":"bb"}"#)
+        );
+        assert_eq!(reads.get(), 2);
     }
 }

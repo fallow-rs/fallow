@@ -82,12 +82,17 @@ fn parse_segments(pattern: &str) -> Option<Vec<Segment>> {
                 segments.push(Segment::Recursive);
             }
         } else if text.contains(['*', '?', '[']) {
-            segments.push(Segment::Wildcard(glob::Pattern::new(text).ok()?));
+            segments.push(Segment::Wildcard(compile_disk_pattern(text)?));
         } else {
             segments.push(Segment::Literal(text.to_owned()));
         }
     }
     Some(segments)
+}
+
+/// Compile one `glob::Pattern` segment for on-disk glob expansion.
+pub(super) fn compile_disk_pattern(pattern: &str) -> Option<glob::Pattern> {
+    glob::Pattern::new(pattern).ok()
 }
 
 /// A folder that waits for the segment `segment`.
