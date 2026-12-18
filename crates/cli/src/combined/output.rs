@@ -920,16 +920,15 @@ fn print_combined_json(
         crate::json_style::JsonStyle::Compact | crate::json_style::JsonStyle::Pretty
     ) {
         let pretty = matches!(json_style, crate::json_style::JsonStyle::Pretty);
-        let fingerprints = input
-            .duplication_result
-            .map(|result| {
-                <EngineCloneMetadata as fallow_output::duplication_output::CloneMetadata>::fingerprints(
-                    &result.report.clone_groups,
-                )
-                .1
-            })
+        let duplication_fingerprints = input.duplication_result.map(|result| {
+            <EngineCloneMetadata as fallow_output::duplication_output::CloneMetadata>::fingerprints(
+                &result.report.clone_groups,
+            )
+        });
+        let fp_refs: Vec<&str> = duplication_fingerprints
+            .as_ref()
+            .map(|(_, ordered)| ordered.iter().map(String::as_str).collect())
             .unwrap_or_default();
-        let fp_refs: Vec<&str> = fingerprints.iter().map(String::as_str).collect();
         let next_steps = crate::report::suggestions::build_combined_next_steps_with_fingerprints(
             input.check_result.map(|result| &result.results),
             &fp_refs,
@@ -938,7 +937,6 @@ fn print_combined_json(
             crate::report::suggestions::setup_pointer_applicable(input.root),
             crate::report::suggestions::due_impact_digest(input.root),
         );
-        drop(fingerprints);
         let workspace_diagnostics = combined_workspace_diagnostics(&input);
         let duplication_baseline = input
             .duplication_result
@@ -986,11 +984,12 @@ fn print_combined_json(
             .duplication_result
             .map(|result| result.report.as_ref());
         return match crate::report::sink::write_streamed_line(|writer| {
-            fallow_output::combined_output::write_combined_json(
+            fallow_output::combined_output::write_combined_json_with_fingerprints(
                 writer,
                 output_input,
                 duplication_report,
                 duplication_baseline.as_ref(),
+                duplication_fingerprints.as_ref(),
                 pretty,
             )
         }) {

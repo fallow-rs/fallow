@@ -1002,15 +1002,33 @@ fn write_check_meta_field<W: Write>(
 /// # Errors
 ///
 /// Returns a `serde_json::Error` if serialization or writing fails.
+pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
+    writer: W,
+    input: CombinedJsonOutputInput<'_, M>,
+    duplication_report: Option<&DuplicationReport>,
+    duplication_baseline: Option<&BaselineStaleness>,
+    pretty: bool,
+) -> Result<(), serde_json::Error> {
+    write_combined_wire_json_with_fingerprints(
+        writer,
+        input,
+        duplication_report,
+        duplication_baseline,
+        None,
+        pretty,
+    )
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "sequential combined envelope emission preserves exact wire JSON key order"
 )]
-pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
+pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata, W: Write>(
     writer: W,
     mut input: CombinedJsonOutputInput<'_, M>,
     duplication_report: Option<&DuplicationReport>,
     duplication_baseline: Option<&BaselineStaleness>,
+    precomputed_fingerprints: Option<&(M::Fingerprints, Vec<String>)>,
     pretty: bool,
 ) -> Result<(), serde_json::Error> {
     let root_str = format!("{}/", input.root.display());
@@ -1093,6 +1111,7 @@ pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
         write_combined_duplication_from_report::<M, _>(
             &mut obj,
             report,
+            precomputed_fingerprints,
             &prefix,
             dup_counts.as_ref().unwrap_or(&Counts::new()),
         )?;
@@ -1352,11 +1371,24 @@ fn write_combined_architecture_section<W: Write>(
 fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
     obj: &mut ObjWriter<'_, W>,
     report: &DuplicationReport,
+    precomputed_fingerprints: Option<&(M::Fingerprints, Vec<String>)>,
     prefix: &RootPrefix<'_>,
     counts: &Counts,
 ) -> Result<(), serde_json::Error> {
-    let (fp_set, ordered) = M::fingerprints(&report.clone_groups);
-    let (_, near_ordered) = M::fingerprints(&report.near_clone_groups);
+    let owned_fps;
+    let (fp_set, ordered): (&M::Fingerprints, &[String]) = match precomputed_fingerprints {
+        Some((set, list)) if list.len() == report.clone_groups.len() => (set, list.as_slice()),
+        _ => {
+            owned_fps = M::fingerprints(&report.clone_groups);
+            (&owned_fps.0, owned_fps.1.as_slice())
+        }
+    };
+    let (_, near_ordered) = if report.near_clone_groups.is_empty() {
+        (None, Vec::new())
+    } else {
+        let (set, list) = M::fingerprints(&report.near_clone_groups);
+        (Some(set), list)
+    };
     let group_index = crate::duplication_output::index_clone_groups(&report.clone_groups);
     let total_findings: usize = counts.values().sum();
 
@@ -1378,9 +1410,9 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
         let finding = crate::duplication_output::build_clone_family_finding_for_stream::<M>(
             family,
             &report.clone_groups,
-            &ordered,
+            ordered,
             &group_index,
-            &fp_set,
+            fp_set,
         );
         fam_arr.item(&relative(&finding, prefix))?;
     }
@@ -1398,7 +1430,7 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
     let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
     let mut dummy_counts = Counts::new();
     for (group, fp) in report.clone_groups.iter().zip(ordered) {
-        let finding = CloneGroupFinding::<M>::with_fingerprint(group.clone(), fp);
+        let finding = CloneGroupFinding::<M>::with_fingerprint(group.clone(), fp.clone());
         emit_projected_item(
             &mut arr,
             "duplication",

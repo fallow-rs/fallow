@@ -103,6 +103,30 @@ pub fn write_combined_json<M: CloneMetadata, W: std::io::Write>(
     )
 }
 
+/// Stream a bare combined JSON report directly to `writer`, reusing
+/// precomputed duplication clone fingerprints when available.
+///
+/// # Errors
+///
+/// Returns a serde error when serialization or writing fails.
+pub fn write_combined_json_with_fingerprints<M: CloneMetadata, W: std::io::Write>(
+    writer: W,
+    input: CombinedJsonOutputInput<'_, M>,
+    duplication_report: Option<&fallow_types::duplication::DuplicationReport>,
+    duplication_baseline: Option<&crate::BaselineStaleness>,
+    precomputed_fingerprints: Option<&(M::Fingerprints, Vec<String>)>,
+    pretty: bool,
+) -> Result<(), serde_json::Error> {
+    crate::wire_stream::write_combined_wire_json_with_fingerprints(
+        writer,
+        input,
+        duplication_report,
+        duplication_baseline,
+        precomputed_fingerprints,
+        pretty,
+    )
+}
+
 /// Build and serialize bare combined JSON through the API output boundary.
 ///
 /// # Errors
