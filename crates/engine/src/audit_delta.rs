@@ -152,7 +152,9 @@ impl AuditDeadCodeDeltaState {
         if !configure_base_delta_rules(&mut base_config, head_results) {
             return None;
         }
-        let prelude = core_backend::prelude_from_owned_parts(&base_config, self.prelude_parts);
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude =
+            core_backend::prelude_from_owned_parts(&read_scopes, &base_config, self.prelude_parts);
         let mut resolved = match self.delta_resolve {
             Some(delta) => core_backend::resolve_dead_code_delta_imports(
                 &prelude,
@@ -639,9 +641,8 @@ impl AnalysisSession {
         self.ensure_not_cancelled("parsing")?;
         let cancellation = self.cancellation.as_deref();
         let parse = || self.parse_modules_sharing_parse(need_complexity, cancellation, tokens);
-        let (parsed, prelude) = run_beside(parse, || {
-            core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
-        });
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let (parsed, prelude) = run_beside(parse, || self.prelude_beside(&read_scopes));
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
         self.ensure_not_cancelled("the dead-code pipeline")?;
         let pipeline = || {
@@ -677,9 +678,8 @@ impl AnalysisSession {
         self.ensure_not_cancelled("parsing")?;
         let cancellation = self.cancellation.as_deref();
         let parse = || self.parse_modules(need_complexity, cancellation);
-        let (parsed, prelude) = run_beside(parse, || {
-            core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
-        });
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let (parsed, prelude) = run_beside(parse, || self.prelude_beside(&read_scopes));
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
         self.ensure_not_cancelled("the dead-code pipeline")?;
         run_dead_code_pipeline_capturing_delta(DeltaPipelineInput {

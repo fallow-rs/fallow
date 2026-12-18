@@ -325,7 +325,7 @@ fn resolve_all_imports_inner(
         )
     });
 
-    let _canonical_dir_pass = fallow_io::canonical_cache::begin_canonical_dir_pass();
+    let _canonical_dir_pass = fallow_io::canonical_cache::join_canonical_dir_pass();
     let tsconfig_warned: Mutex<FxHashSet<String>> = Mutex::new(FxHashSet::default());
     let tsconfig_cache = types::TsconfigCache::default();
     let canonicalize_cache = types::CanonicalizeCache::default();

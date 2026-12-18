@@ -83,8 +83,8 @@ pub use ignore_files::{
     readable_ignore_file,
 };
 pub use manifest_pass::{
-    ManifestReadPass, begin_manifest_read_pass, begin_snapshot_manifest_read_pass,
-    is_snapshot_active as is_snapshot_manifest_read_pass_active,
+    ManifestReadPass, begin_analysis_canonical_dirs, begin_manifest_read_pass,
+    begin_snapshot_manifest_read_pass, is_snapshot_active as is_snapshot_manifest_read_pass_active,
 };
 pub use package_manager::PackageManager;
 #[doc(hidden)]

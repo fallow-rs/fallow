@@ -498,6 +498,7 @@ fn collect_hidden_dir_scopes(
     workspaces: &[WorkspaceInfo],
 ) -> Vec<HiddenDirScope> {
     let _span = tracing::info_span!("collect_hidden_dir_scopes").entered();
+    let _read_scopes = crate::core_backend::begin_analysis_read_scopes();
     let registry = PluginRegistry::new(config.external_plugins.clone());
     let mut scopes = Vec::new();
 
@@ -1048,6 +1049,7 @@ fn collect_bin_scripts(
 /// change to one of these files can change the discovered source files.
 #[must_use]
 pub fn declared_bin_script_paths(config: &ResolvedConfig) -> Vec<PathBuf> {
+    let _read_scopes = crate::core_backend::begin_analysis_read_scopes();
     let root_pkg = fallow_config::load_dir_package_json(&config.root);
     let workspaces = fallow_config::discover_workspaces_for_patterns_and_ignores(
         &config.root,
@@ -1096,6 +1098,41 @@ mod tests {
         ALLOWED_HIDDEN_DIRS, collect_hidden_dir_scopes, extract_hidden_dir_paths,
         is_allowed_hidden_dir,
     };
+
+    /// The project root is a link that the user changes while another analysis
+    /// in the process holds its canonical directory pass open.
+    #[cfg(unix)]
+    #[test]
+    fn declared_bins_follow_a_root_link_changed_during_another_analysis() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for name in ["a", "b"] {
+            let package = dir.path().join(name);
+            std::fs::create_dir(&package).expect("package dir");
+            let manifest = format!(r#"{{"name":"{name}","bin":"bin/{name}"}}"#);
+            std::fs::write(package.join("package.json"), manifest).expect("manifest");
+        }
+        let link = dir.path().join("current");
+        std::os::unix::fs::symlink("a", &link).expect("link to a");
+        let config = fallow_config::FallowConfig::default().resolve(
+            link.clone(),
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+
+        let _other_analysis = fallow_io::canonical_cache::begin_canonical_dir_pass();
+        fallow_io::canonical_cache::canonicalize_dir(&link).expect("canonical root");
+        std::fs::remove_file(&link).expect("remove link");
+        std::os::unix::fs::symlink("b", &link).expect("link to b");
+
+        let declared = super::declared_bin_script_paths(&config);
+        assert!(
+            declared.iter().any(|path| path.ends_with("bin/b")),
+            "{declared:?}"
+        );
+    }
 
     #[test]
     fn hidden_dir_allowlist_is_engine_owned() {

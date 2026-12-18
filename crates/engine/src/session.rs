@@ -765,12 +765,10 @@ impl AnalysisSession {
         retain_files: bool,
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.ensure_not_cancelled("parsing")?;
-        let _read_scopes = core_backend::begin_analysis_read_scopes();
+        let read_scopes = core_backend::begin_analysis_read_scopes();
         // The prelude reads only the discovery, so parse and script/plugin stages run beside each other.
         let parse = || self.parse_modules(need_complexity, self.cancellation.as_deref());
-        let (parsed, prelude) = run_beside(parse, || {
-            core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
-        });
+        let (parsed, prelude) = run_beside(parse, || self.prelude_beside(&read_scopes));
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
         // The parse loop no-ops the files it has not reached yet, so a token
         // set during parsing leaves `modules` truncated. It must never reach
@@ -1221,7 +1219,7 @@ fn run_engine_owned_dead_code_pipeline(
         retain_files,
         cancellation,
     } = input;
-    let _read_scopes = core_backend::begin_analysis_read_scopes();
+    let read_scopes = core_backend::begin_analysis_read_scopes();
     let stopped = |stage: &str| -> EngineResult<()> {
         if token_is_set(cancellation) {
             return Err(crate::EngineError::cancelled(stage));
@@ -1231,7 +1229,7 @@ fn run_engine_owned_dead_code_pipeline(
     stopped("the dead-code prelude")?;
     let prelude = match prelude {
         Some(prelude) => prelude?,
-        None => core_backend::prepare_dead_code_backend_prelude(config, discovery)?,
+        None => core_backend::prepare_dead_code_backend_prelude(&read_scopes, config, discovery)?,
     };
     let prelude_timings = prelude.timings();
     stopped("dead-code entry-point discovery")?;
