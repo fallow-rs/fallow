@@ -25,7 +25,50 @@ pub(super) fn report(mut value: Value) -> Value {
             normalize_telemetry(run);
         }
     }
+    // MCP omits static documentation prose from `_meta` because MCP serves
+    // `explain` and `fallow://` resources. Strip the same keys before comparing
+    // CLI reports with MCP and Node reports.
+    normalize_static_meta(&mut value);
     value
+}
+
+const STATIC_META_KEYS: &[&str] = &["docs", "field_definitions", "metrics", "rules"];
+const NESTED_META_SECTIONS: &[&str] = &[
+    "dead_code",
+    "duplication",
+    "health",
+    "architecture",
+    "security",
+    "feature_flags",
+];
+
+fn normalize_static_meta(value: &mut Value) {
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+    if let Some(meta) = obj.get_mut("_meta").and_then(Value::as_object_mut) {
+        for key in STATIC_META_KEYS {
+            meta.remove(*key);
+        }
+        for section in NESTED_META_SECTIONS {
+            if let Some(nested) = meta.get_mut(*section).and_then(Value::as_object_mut) {
+                for key in STATIC_META_KEYS {
+                    nested.remove(*key);
+                }
+                if nested.is_empty() {
+                    meta.remove(*section);
+                }
+            }
+        }
+        if meta.is_empty() {
+            obj.remove("_meta");
+        }
+    }
+    for (key, child) in obj.iter_mut() {
+        if key != "_meta" {
+            normalize_static_meta(child);
+        }
+    }
 }
 
 fn normalize_run(run: &mut Value) {

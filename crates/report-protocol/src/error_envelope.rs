@@ -72,5 +72,6 @@ pub struct TypeAwareStatus {
     /// Whether this report uses type analysis.
     pub enabled: bool,
     /// Version of the analysis backend, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
 }

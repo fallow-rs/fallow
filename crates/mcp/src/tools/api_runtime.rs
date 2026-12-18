@@ -300,6 +300,8 @@ pub(super) fn json_success_with_limit(
     value: &serde_json::Value,
     max_output_bytes: usize,
 ) -> CallToolResult {
+    let mut value = value.clone();
+    super::strip_static_mcp_meta(&mut value);
     let text = value.to_string();
     if text.len() > max_output_bytes {
         return super::over_limit_result(
@@ -313,8 +315,9 @@ pub(super) fn json_success_with_limit(
             max_output_bytes,
         );
     }
-    let mut result = CallToolResult::structured(value.clone());
-    if matches!(value["exit_code"].as_u64(), Some(2 | 8)) {
+    let exit_code = value["exit_code"].as_u64();
+    let mut result = CallToolResult::structured(value);
+    if matches!(exit_code, Some(2 | 8)) {
         result.is_error = Some(true);
     }
     result
@@ -357,7 +360,10 @@ pub(super) fn typed_api_value(
     result: Result<serde_json::Value, ProgrammaticError>,
 ) -> Result<Option<serde_json::Value>, String> {
     match result {
-        Ok(value) => Ok(Some(value)),
+        Ok(mut value) => {
+            super::strip_static_mcp_meta(&mut value);
+            Ok(Some(value))
+        }
         Err(err) => Err(programmatic_error_body(&err)),
     }
 }

@@ -804,6 +804,18 @@ pass `0`); validation refusals, root-scope refusals, and retired v3 tool names
 for its own outcome and truncation state; host calls inside a snippet emit no
 separate events.
 
+## Lean response metadata
+
+MCP tool responses and Code Mode host calls strip the four static documentation
+keys (`docs`, `field_definitions`, `metrics`, and `rules`) from `_meta` objects
+at the report root and nested sub-reports (such as `dead_code`, `duplication`,
+`health`, `architecture`, `security`, and `evidence.*.data`). When stripping
+leaves a `_meta` object empty, the server omits `_meta` completely. Runtime
+metadata in `_meta`, including `_meta.type_aware` and `_meta.telemetry`, stays
+intact. MCP callers read rule and field documentation through `explain` and the
+`fallow://` resources instead of repeating static prose on each call. CLI
+`--format json` output keeps its self-documenting `_meta` unchanged.
+
 ## Verification
 
 ```bash
