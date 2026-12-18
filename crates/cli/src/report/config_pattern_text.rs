@@ -84,6 +84,20 @@ pub fn print_stderr_notes(diagnostics: &[WorkspaceDiagnostic], format: OutputFor
     }
 }
 
+/// Whether `format` carries section-only config notes in its stdout document.
+#[must_use]
+pub const fn section_document_carries(format: OutputFormat) -> bool {
+    matches!(
+        format,
+        OutputFormat::Json
+            | OutputFormat::GithubSummary
+            | OutputFormat::PrCommentGithub
+            | OutputFormat::PrCommentGitlab
+            | OutputFormat::ReviewGithub
+            | OutputFormat::ReviewGitlab
+    )
+}
+
 /// Print the stderr notes of a duplication or health run, unless `format`
 /// carries the entries in its document or `quiet` is set. The SARIF and
 /// Markdown documents of these runs have no config section, so they get a
@@ -93,16 +107,7 @@ pub fn print_section_stderr_notes(
     format: OutputFormat,
     quiet: bool,
 ) {
-    let carries = matches!(
-        format,
-        OutputFormat::Json
-            | OutputFormat::GithubSummary
-            | OutputFormat::PrCommentGithub
-            | OutputFormat::PrCommentGitlab
-            | OutputFormat::ReviewGithub
-            | OutputFormat::ReviewGitlab
-    );
-    if quiet || carries {
+    if quiet || section_document_carries(format) {
         return;
     }
     for note in stderr_notes(diagnostics) {

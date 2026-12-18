@@ -101,17 +101,26 @@ fn print_section_ignore_list_notes(
     dupes_result: Option<&DupesResult>,
     health_result: Option<&HealthResult>,
 ) {
+    if opts.quiet || report::config_pattern_text::section_document_carries(opts.output) {
+        return;
+    }
+    let dupes_diagnostics =
+        dupes_result.map_or(&[][..], |result| result.workspace_diagnostics.as_slice());
+    let health_diagnostics =
+        health_result.map_or(&[][..], |result| result.workspace_diagnostics.as_slice());
+    if dupes_diagnostics.is_empty() && health_diagnostics.is_empty() {
+        return;
+    }
     let stated = check_result.map_or(&[][..], |check| check.workspace_diagnostics.as_slice());
-    let sections: Vec<fallow_config::WorkspaceDiagnostic> = dupes_result
-        .map(|result| result.workspace_diagnostics.as_slice())
-        .into_iter()
-        .chain(health_result.map(|result| result.workspace_diagnostics.as_slice()))
-        .flatten()
-        .filter(|diagnostic| {
-            !stated
-                .iter()
-                .any(|own| own.kind == diagnostic.kind && own.path == diagnostic.path)
-        })
+    let stated_keys: rustc_hash::FxHashSet<(&fallow_config::WorkspaceDiagnosticKind, &Path)> =
+        stated
+            .iter()
+            .map(|own| (&own.kind, own.path.as_path()))
+            .collect();
+    let sections: Vec<fallow_config::WorkspaceDiagnostic> = dupes_diagnostics
+        .iter()
+        .chain(health_diagnostics)
+        .filter(|diagnostic| !stated_keys.contains(&(&diagnostic.kind, diagnostic.path.as_path())))
         .cloned()
         .collect();
     report::config_pattern_text::print_section_stderr_notes(&sections, opts.output, opts.quiet);
@@ -1063,23 +1072,18 @@ fn print_combined_json(
 fn combined_workspace_diagnostics(
     input: &CombinedJsonPrintInput<'_>,
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
-    [
+    let slices: [&[fallow_config::WorkspaceDiagnostic]; 3] = [
         input
             .check_result
-            .map(|result| result.workspace_diagnostics.clone()),
+            .map_or(&[][..], |result| result.workspace_diagnostics.as_slice()),
         input
             .health_result
-            .map(|result| result.workspace_diagnostics.clone()),
+            .map_or(&[][..], |result| result.workspace_diagnostics.as_slice()),
         input
             .dupes_result
-            .map(|result| result.workspace_diagnostics.clone()),
-    ]
-    .into_iter()
-    .flatten()
-    .fold(
-        Vec::new(),
-        fallow_types::workspace::merge_workspace_diagnostics,
-    )
+            .map_or(&[][..], |result| result.workspace_diagnostics.as_slice()),
+    ];
+    fallow_types::workspace::merge_workspace_diagnostic_slices(&slices)
 }
 
 fn build_combined_json_output(

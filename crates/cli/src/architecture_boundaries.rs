@@ -2001,7 +2001,7 @@ fn diagnostics_outputs_use_stage_owned_lists_after_the_session_fold() {
         (
             "crates/cli/src/combined/output.rs",
             "the CLI combined root fold",
-            "result.workspace_diagnostics.clone()",
+            "result.workspace_diagnostics.as_slice()",
         ),
         (
             "crates/api/src/runtime_json.rs",

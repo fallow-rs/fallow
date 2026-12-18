@@ -1,8 +1,8 @@
 //! The fold of two `workspace_diagnostics[]` lists into one.
 
-use std::path::PathBuf;
+use std::path::Path;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use super::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 
@@ -30,12 +30,65 @@ pub fn merge_workspace_diagnostics(
     primary: Vec<WorkspaceDiagnostic>,
     secondary: Vec<WorkspaceDiagnostic>,
 ) -> Vec<WorkspaceDiagnostic> {
-    let mut merged = Vec::with_capacity(primary.len() + secondary.len());
-    let mut seen: FxHashSet<(WorkspaceDiagnosticKind, PathBuf)> = FxHashSet::default();
-    for diagnostic in primary.into_iter().chain(secondary) {
-        let key = (diagnostic.kind.clone(), diagnostic.path.clone());
-        if seen.insert(key) {
+    let total = primary.len() + secondary.len();
+    if total <= 1 {
+        let mut merged = primary;
+        merged.extend(secondary);
+        return merged;
+    }
+    let (keep_primary, keep_secondary, all_primary_kept) = {
+        let mut seen: FxHashSet<(&WorkspaceDiagnosticKind, &Path)> =
+            FxHashSet::with_capacity_and_hasher(total, FxBuildHasher);
+        let mut all_primary_kept = true;
+        let keep_primary: Vec<bool> = primary
+            .iter()
+            .map(|diagnostic| {
+                let kept = seen.insert((&diagnostic.kind, diagnostic.path.as_path()));
+                all_primary_kept &= kept;
+                kept
+            })
+            .collect();
+        let keep_secondary: Vec<bool> = secondary
+            .iter()
+            .map(|diagnostic| seen.insert((&diagnostic.kind, diagnostic.path.as_path())))
+            .collect();
+        (keep_primary, keep_secondary, all_primary_kept)
+    };
+    if secondary.is_empty() && all_primary_kept {
+        return primary;
+    }
+    let mut merged = Vec::with_capacity(total);
+    for (diagnostic, keep) in primary.into_iter().zip(keep_primary) {
+        if keep {
             merged.push(diagnostic);
+        }
+    }
+    for (diagnostic, keep) in secondary.into_iter().zip(keep_secondary) {
+        if keep {
+            merged.push(diagnostic);
+        }
+    }
+    merged
+}
+
+/// Concatenate diagnostic slices, keeping the first occurrence of each
+/// `(kind, path)` pair and cloning only the entries kept.
+#[must_use]
+pub fn merge_workspace_diagnostic_slices(
+    slices: &[&[WorkspaceDiagnostic]],
+) -> Vec<WorkspaceDiagnostic> {
+    let max_len = slices.iter().map(|slice| slice.len()).max().unwrap_or(0);
+    if max_len == 0 {
+        return Vec::new();
+    }
+    let mut merged = Vec::with_capacity(max_len);
+    let mut seen: FxHashSet<(&WorkspaceDiagnosticKind, &Path)> =
+        FxHashSet::with_capacity_and_hasher(max_len, FxBuildHasher);
+    for slice in slices {
+        for diagnostic in *slice {
+            if seen.insert((&diagnostic.kind, diagnostic.path.as_path())) {
+                merged.push(diagnostic.clone());
+            }
         }
     }
     merged
