@@ -1,5 +1,6 @@
 mod absent_props;
 mod constant_parameters;
+mod line_suppression;
 mod low_signal_tests;
 mod namespace_escapes;
 mod quick_fix;
@@ -12,15 +13,13 @@ mod unicode_span_oracle;
 use std::path::Path;
 
 use crate::editor::EditorAnalysisResults as AnalysisResults;
+use line_suppression::SavedDocument;
 use ls_types::*;
 
-pub use absent_props::*;
-pub use constant_parameters::*;
-pub use low_signal_tests::*;
-pub use namespace_escapes::*;
+#[cfg(test)]
+pub use absent_props::build_suppress_absent_prop_actions;
 pub use quick_fix::*;
 pub use suppress::*;
-pub use test_only_exports::*;
 
 /// The text of the document of a code action request, as one string and as
 /// its lines.
@@ -102,22 +101,8 @@ pub fn build_code_action_response(input: CodeActionInput<'_>) -> Option<CodeActi
     }
 
     if let Some(source) = current_source {
-        actions.extend(build_suppress_absent_prop_actions(
-            results, file_path, uri, range, source,
-        ));
-        actions.extend(build_suppress_constant_parameter_actions(
-            results, file_path, uri, range, source,
-        ));
-        if let Some(root) = root {
-            actions.extend(build_suppress_namespace_escape_actions(
-                results, root, file_path, uri, range, source,
-            ));
-        }
-        actions.extend(build_suppress_test_only_export_actions(
-            results, file_path, uri, range, source,
-        ));
-        actions.extend(build_suppress_low_signal_test_actions(
-            results, file_path, uri, range, source,
+        actions.extend(line_suppression_actions(
+            results, root, file_path, uri, range, source,
         ));
         actions.extend(build_suppress_security_actions(
             SuppressSecurityActionInput::new(results, file_path, uri, range, file_lines),
@@ -125,4 +110,43 @@ pub fn build_code_action_response(input: CodeActionInput<'_>) -> Option<CodeActi
     }
 
     (!actions.is_empty()).then_some(actions)
+}
+
+/// Offer the `fallow-ignore-next-line` actions of each rule that reports a
+/// line. The saved file is read once, and only when a rule has a finding.
+fn line_suppression_actions(
+    results: &AnalysisResults,
+    root: Option<&Path>,
+    file_path: &Path,
+    uri: &Uri,
+    range: &Range,
+    source: &str,
+) -> Vec<CodeActionOrCommand> {
+    if results.absent_component_props.is_empty()
+        && results.constant_parameters.is_empty()
+        && results.namespace_escapes.is_empty()
+        && results.test_only_exports.is_empty()
+        && results.low_signal_tests.is_empty()
+    {
+        return Vec::new();
+    }
+    let Some(document) = SavedDocument::open(file_path, uri, range, source) else {
+        return Vec::new();
+    };
+    let mut actions = absent_props::absent_prop_actions(results, &document);
+    actions.extend(constant_parameters::constant_parameter_actions(
+        results, &document,
+    ));
+    if let Some(root) = root {
+        actions.extend(namespace_escapes::namespace_escape_actions(
+            results, root, &document,
+        ));
+    }
+    actions.extend(test_only_exports::test_only_export_actions(
+        results, &document,
+    ));
+    actions.extend(low_signal_tests::low_signal_test_actions(
+        results, &document,
+    ));
+    actions
 }
