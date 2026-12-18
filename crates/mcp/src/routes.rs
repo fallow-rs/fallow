@@ -13,7 +13,7 @@ mod validation;
 
 pub use validation::unknown_tool_message;
 
-use validation::compact;
+use validation::{compact, compact_for_discovery};
 
 pub type Arguments = serde_json::Map<String, Value>;
 type Schema = fn() -> Value;
@@ -196,6 +196,8 @@ impl Group {
             properties.insert(self.key.into(), selector);
         }
         for (_, variant) in &self.variants {
+            let mut variant = variant.clone();
+            compact_for_discovery(&mut variant);
             if let Some(fields) = variant["properties"].as_object() {
                 properties.extend(fields.clone());
             }

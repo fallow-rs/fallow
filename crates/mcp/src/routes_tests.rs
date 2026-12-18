@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::validation::{camel_to_snake, compact};
+use super::validation::{camel_to_snake, compact, compact_for_discovery};
 use super::{GROUPS, group, unknown_tool_message};
 
 fn validate_err(tool: &str, args: &Value) -> (String, String) {
@@ -494,4 +494,110 @@ fn no_group_schema_loses_properties_named_title_or_description() {
     }
     assert_eq!(camel_to_snake("maxCyclomatic"), "max_cyclomatic");
     assert_eq!(camel_to_snake("only-rules"), "only_rules");
+}
+
+/// Assert that no property below `node` publishes a null type or a numeric
+/// format. Property names such as `format` are keys of the `properties` map, so
+/// they do not count as schema keywords.
+fn assert_compact_properties(node: &Value, path: &str) {
+    if let Some(properties) = node["properties"].as_object() {
+        for (name, property) in properties {
+            let path = format!("{path}.{name}");
+            assert!(!property["type"].is_array(), "{path}: {property}");
+            assert!(property.get("anyOf").is_none(), "{path}: {property}");
+            assert!(
+                property.get("default").is_none_or(|value| !value.is_null()),
+                "{path}: {property}"
+            );
+            assert_compact_properties(property, &path);
+        }
+    }
+    assert!(node.get("format").is_none(), "{path}: {node}");
+    if let Some(definitions) = node["$defs"].as_object() {
+        for (name, definition) in definitions {
+            assert_compact_properties(definition, &format!("{path}.$defs.{name}"));
+        }
+    }
+    if let Some(items) = node.get("items") {
+        assert_compact_properties(items, &format!("{path}[]"));
+    }
+    for branch in node["oneOf"].as_array().into_iter().flatten() {
+        assert_compact_properties(branch, &format!("{path}.oneOf"));
+    }
+}
+
+#[test]
+fn published_schemas_omit_null_types_and_numeric_formats() {
+    for grp in GROUPS.iter() {
+        assert_compact_properties(&Value::Object(grp.schema()), grp.name);
+    }
+    let inspect = Value::Object(group("inspect").unwrap().schema());
+    assert_eq!(
+        inspect["properties"]["format"],
+        json!({"$ref": "#/$defs/InspectFormatParam"}),
+        "a parameter named format must stay"
+    );
+}
+
+#[test]
+fn discovery_compaction_keeps_constraints_and_required_nulls() {
+    let mut schema = json!({
+        "type": "object",
+        "required": ["must"],
+        "properties": {
+            "must": {"type": ["string", "null"]},
+            "count": {"type": ["integer", "null"], "format": "uint32", "minimum": 1, "maximum": 9},
+            "list": {"type": ["null", "array"], "items": {"type": "integer", "format": "int64"}, "default": null},
+            "mode": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/Mode"}], "description": "Pick one"},
+            "either": {"anyOf": [{"type": "string"}, {"type": "integer", "format": "uint8"}]},
+            "when": {"type": ["string", "null"], "format": "date-time", "minLength": 1}
+        }
+    });
+    compact_for_discovery(&mut schema);
+    assert_eq!(
+        schema["properties"],
+        json!({
+            "must": {"type": ["string", "null"]},
+            "count": {"type": "integer", "minimum": 1, "maximum": 9},
+            "list": {"type": "array", "items": {"type": "integer"}},
+            "mode": {"$ref": "#/$defs/Mode", "description": "Pick one"},
+            "either": {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+            "when": {"type": "string", "format": "date-time", "minLength": 1}
+        })
+    );
+    assert_eq!(schema["required"], json!(["must"]));
+}
+
+#[test]
+fn explicit_null_is_valid_only_for_optional_parameters() {
+    for (tool, args) in [
+        (
+            "analyze",
+            json!({"kind":"health","max_cyclomatic":null,"production":null,"workspace":null}),
+        ),
+        (
+            "analyze",
+            json!({"kind":"dead-code","type_aware_require":null}),
+        ),
+        ("inspect", json!({"kind":"file","file":"a.ts","root":null})),
+    ] {
+        group(tool)
+            .unwrap()
+            .validate_detailed(args.as_object().unwrap())
+            .unwrap_or_else(|error| panic!("{tool} {args}: {}", error.message));
+    }
+    assert_validation_cases(&[
+        (
+            "inspect",
+            json!({"kind":"file","file":null}),
+            &["Parameter 'file' must be a string, got null."],
+            "file",
+        ),
+        (
+            "trace",
+            json!({"kind":"import-path","from":"a.ts","to":null}),
+            &["Parameter 'to' must be a string, got null."],
+            "to",
+        ),
+    ]);
 }

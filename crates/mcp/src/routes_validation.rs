@@ -859,3 +859,96 @@ pub(super) fn compact(value: &mut Value) {
         _ => {}
     }
 }
+
+/// Shorten the schema that `tools/list` publishes for one operation.
+///
+/// A client can omit an optional property, so its published schema names only
+/// the type of a present value. Validation reads the full schema and accepts an
+/// explicit `null` for the same property.
+pub(super) fn compact_for_discovery(schema: &mut Value) {
+    let Some(object) = schema.as_object_mut() else {
+        return;
+    };
+    if object
+        .get("format")
+        .and_then(Value::as_str)
+        .is_some_and(is_numeric_format)
+    {
+        object.remove("format");
+    }
+    let required = object.get("required").cloned().unwrap_or_default();
+    if let Some(Value::Object(properties)) = object.get_mut("properties") {
+        for (name, property) in properties.iter_mut() {
+            let is_required = required
+                .as_array()
+                .is_some_and(|names| names.iter().any(|required| required == name));
+            if !is_required {
+                remove_null_type(property);
+            }
+            compact_for_discovery(property);
+        }
+    }
+    if let Some(Value::Object(definitions)) = object.get_mut("$defs") {
+        definitions.values_mut().for_each(compact_for_discovery);
+    }
+    if let Some(items) = object.get_mut("items") {
+        compact_for_discovery(items);
+    }
+    for key in ["anyOf", "oneOf"] {
+        if let Some(Value::Array(branches)) = object.get_mut(key) {
+            branches.iter_mut().for_each(compact_for_discovery);
+        }
+    }
+}
+
+/// Numeric width names that schemars adds to `integer` and `number` types.
+fn is_numeric_format(format: &str) -> bool {
+    matches!(
+        format,
+        "uint"
+            | "uint8"
+            | "uint16"
+            | "uint32"
+            | "uint64"
+            | "int"
+            | "int8"
+            | "int16"
+            | "int32"
+            | "int64"
+            | "float"
+            | "double"
+    )
+}
+
+/// Reduce a nullable property schema to its one non-null alternative. Keep a
+/// schema with two or more non-null alternatives as it is.
+fn remove_null_type(property: &mut Value) {
+    let Some(object) = property.as_object_mut() else {
+        return;
+    };
+    if let Some(Value::Array(types)) = object.get("type")
+        && let Some(only) = single_non_null(types, |ty| ty == "null")
+    {
+        object.insert("type".into(), only);
+    }
+    if let Some(Value::Array(branches)) = object.get("anyOf")
+        && let Some(Value::Object(only)) =
+            single_non_null(branches, |branch| branch["type"] == "null")
+    {
+        object.remove("anyOf");
+        for (key, value) in only {
+            object.entry(key).or_insert(value);
+        }
+    }
+    if object.get("default").is_some_and(Value::is_null) {
+        object.remove("default");
+    }
+}
+
+/// The other entry of a two-entry list with one null entry.
+fn single_non_null(entries: &[Value], is_null: impl Fn(&Value) -> bool) -> Option<Value> {
+    match entries {
+        [null, other] | [other, null] if is_null(null) && !is_null(other) => Some(other.clone()),
+        _ => None,
+    }
+}
