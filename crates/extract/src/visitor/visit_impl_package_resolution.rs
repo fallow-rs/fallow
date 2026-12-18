@@ -175,7 +175,7 @@ impl ModuleInfoExtractor {
     pub(super) fn record_triple_slash_references(&mut self, program: &Program<'_>) {
         self.triple_slash_reference_paths = triple_slash_reference_paths(program);
         for directive in triple_slash_type_references(program) {
-            self.imports.push(
+            self.push_import(
                 ImportInfo::new(directive.package, ImportedName::SideEffect, String::new())
                     .with_spans(
                         directive.span,

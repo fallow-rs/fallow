@@ -68,7 +68,7 @@ impl<'a> ModuleInfoExtractor {
         meta: &crate::visitor::helpers::AngularComponentMetadata,
     ) {
         if let Some(ref template_url) = meta.template_url {
-            self.imports.push(ImportInfo::new(
+            self.push_import(ImportInfo::new(
                 normalize_asset_url(template_url),
                 ImportedName::SideEffect,
                 String::new(),
@@ -78,7 +78,7 @@ impl<'a> ModuleInfoExtractor {
                 .with(VisitorFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL);
         }
         for style_url in &meta.style_urls {
-            self.imports.push(ImportInfo::new(
+            self.push_import(ImportInfo::new(
                 normalize_asset_url(style_url),
                 ImportedName::SideEffect,
                 String::new(),

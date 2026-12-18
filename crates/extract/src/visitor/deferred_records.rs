@@ -10,10 +10,7 @@ impl ModuleInfoExtractor {
         if self.local_declaration_names.contains(local_name) {
             return None;
         }
-        self.imports.iter().find_map(|import| {
-            if import.local_name() != local_name {
-                return None;
-            }
+        self.imports_for_local(local_name).find_map(|import| {
             let imported_name = match import.imported_name() {
                 ImportedName::Named(name) => name.to_owned(),
                 ImportedName::Default => "default".to_string(),
@@ -132,19 +129,22 @@ impl ModuleInfoExtractor {
         const LIT_DECORATOR_SOURCES: &[&str] =
             &["lit/decorators.js", "lit/decorators/custom-element.js"];
 
-        self.imports.iter().any(|import| {
+        if !self.has_import_flag(ImportPresenceFlags::HAS_LIT_DECORATOR) {
+            return false;
+        }
+        let local_name = match decorator {
+            LitCustomElementDecorator::Named { local_name }
+            | LitCustomElementDecorator::Namespace { local_name } => local_name.as_str(),
+        };
+        self.imports_for_local(local_name).any(|import| {
             LIT_DECORATOR_SOURCES.contains(&import.source.as_str())
                 && match decorator {
-                    LitCustomElementDecorator::Named { local_name } => {
-                        import.local_name() == *local_name
-                            && matches!(
-                                import.imported_name(),
-                                ImportedName::Named(name) if name == "customElement"
-                            )
-                    }
-                    LitCustomElementDecorator::Namespace { local_name } => {
-                        import.local_name() == *local_name
-                            && matches!(import.imported_name(), ImportedName::Namespace)
+                    LitCustomElementDecorator::Named { .. } => matches!(
+                        import.imported_name(),
+                        ImportedName::Named(name) if name == "customElement"
+                    ),
+                    LitCustomElementDecorator::Namespace { .. } => {
+                        matches!(import.imported_name(), ImportedName::Namespace)
                     }
                 }
         })
@@ -153,9 +153,11 @@ impl ModuleInfoExtractor {
     pub(super) fn is_node_module_register(&self, local_name: &str, via_namespace: bool) -> bool {
         const NODE_MODULE_SOURCES: &[&str] = &["node:module", "module"];
 
-        self.imports.iter().any(|import| {
+        if !self.has_import_flag(ImportPresenceFlags::HAS_NODE_MODULE) {
+            return false;
+        }
+        self.imports_for_local(local_name).any(|import| {
             NODE_MODULE_SOURCES.contains(&import.source.as_str())
-                && import.local_name() == local_name
                 && if via_namespace {
                     matches!(import.imported_name(), ImportedName::Namespace)
                 } else {

@@ -14,7 +14,7 @@ use oxc_ast::ast::*;
 
 use fallow_types::extract::{ImportedName, MemberNameProbeFact, SemanticFact};
 
-use super::super::ModuleInfoExtractor;
+use super::super::{ImportPresenceFlags, ModuleInfoExtractor};
 use super::visit_security_classifiers::static_string_literal_value;
 
 /// Member callees whose first value argument is an ORM entity class. These
@@ -52,12 +52,6 @@ const ENTITY_TYPE_ARGUMENT_METHODS: &[&str] = &[
     "getMongoRepository",
 ];
 
-/// Packages whose import makes the `find` family an ORM call.
-const ORM_PACKAGES: &[&str] = &["typeorm", "@nestjs/typeorm"];
-
-/// Scope whose packages make the `find` family an ORM call.
-const ORM_PACKAGE_SCOPE: &str = "@mikro-orm/";
-
 /// Packages whose `registerEnumType` exposes every value of the enum.
 const REGISTER_ENUM_TYPE_SOURCES: &[&str] = &["@nestjs/graphql", "type-graphql"];
 
@@ -85,10 +79,10 @@ impl ModuleInfoExtractor {
     /// Whether `local` is `registerEnumType` imported from a GraphQL schema
     /// package and not shadowed at the current position.
     fn is_register_enum_type(&self, local: &str) -> bool {
-        !self.nested_scope_shadows(local)
-            && self.imports.iter().any(|import| {
-                import.local_name() == local
-                    && !import.is_type_only
+        self.has_import_flag(ImportPresenceFlags::HAS_GRAPHQL_REGISTER_ENUM)
+            && !self.nested_scope_shadows(local)
+            && self.imports_for_local(local).any(|import| {
+                !import.is_type_only
                     && REGISTER_ENUM_TYPE_SOURCES.contains(&import.source.as_str())
                     && matches!(
                         import.imported_name(),
@@ -158,10 +152,7 @@ impl ModuleInfoExtractor {
 
     /// Whether the file imports from an ORM package before the current call.
     fn imports_orm_package(&self) -> bool {
-        self.imports.iter().any(|import| {
-            let source = import.source.as_str();
-            ORM_PACKAGES.contains(&source) || source.starts_with(ORM_PACKAGE_SCOPE)
-        })
+        self.has_import_flag(ImportPresenceFlags::HAS_ORM)
     }
 }
 

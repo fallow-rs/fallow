@@ -110,7 +110,7 @@ impl<'a> ModuleInfoExtractor {
         source: String,
         is_type_only: bool,
     ) {
-        self.imports.push(
+        self.push_import(
             ImportInfo::new(source, ImportedName::SideEffect, String::new())
                 .with_spans(decl.span, decl.source.span, decl.span)
                 .with_type_only(is_type_only),
@@ -147,7 +147,7 @@ impl<'a> ModuleInfoExtractor {
                 .or_default()
                 .declaration_span = Some(s.local.span);
         }
-        self.imports.push(
+        self.push_import(
             if s.imported.name() == s.local.name.as_str() {
                 ImportInfo::named(source.to_owned(), s.local.name.to_string())
             } else {
@@ -186,7 +186,7 @@ impl<'a> ModuleInfoExtractor {
             }
             ImportedName::Default
         };
-        self.imports.push(
+        self.push_import(
             ImportInfo::new(source.to_string(), imported_name, local)
                 .with_spans(s.span, decl.source.span, Span::default())
                 .with_type_only(is_type_only),
@@ -222,7 +222,7 @@ impl<'a> ModuleInfoExtractor {
                 .or_default()
                 .declaration_span = Some(s.local.span);
         }
-        self.imports.push(
+        self.push_import(
             ImportInfo::new(source.to_string(), ImportedName::Namespace, local)
                 .with_spans(s.span, source_span, Span::default())
                 .with_type_only(is_type_only),
@@ -464,14 +464,15 @@ impl<'a> ModuleInfoExtractor {
         {
             let source = self.qualify_this_scope(&source);
             for (local, path) in extract_object_pattern_bindings(pattern) {
+                let source_path = crate::visitor::join_dot(&source, &path);
                 self.copy_direct_binding_proof(
-                    &format!("{source}.{path}"),
+                    &source_path,
                     &local,
                     subclass_receiver_reference(unwrap_static_expr(init))
                         .map(|(reference, _)| reference.span),
                 );
                 if let Some(BindingTarget::Class(type_name)) =
-                    self.resolve_bound_object_name(&format!("{source}.{path}"))
+                    self.resolve_bound_object_name(&source_path)
                 {
                     self.insert_class_binding_target(local, type_name);
                 }
@@ -607,7 +608,10 @@ impl<'a> ModuleInfoExtractor {
                 .flags
                 .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
             {
-                let path = format!("{}.{}", callee_object.name, member.property.name);
+                let path = crate::visitor::join_dot(
+                    callee_object.name.as_str(),
+                    member.property.name.as_str(),
+                );
                 let awaited = !std::ptr::eq(static_call_init, init);
                 if let Some(value) =
                     self.capture_binding_producer_call(&path, callee_object.span, awaited)
@@ -754,6 +758,9 @@ impl<'a> ModuleInfoExtractor {
         let Expression::CallExpression(call) = unwrap_route_loader_data_expr(expr) else {
             return false;
         };
+        if !self.has_import_flag(crate::visitor::ImportPresenceFlags::HAS_ROUTE_LOADER_DATA) {
+            return false;
+        }
         match &call.callee {
             Expression::Identifier(callee) => ROUTE_LOADER_DATA_SOURCES
                 .iter()
@@ -764,13 +771,11 @@ impl<'a> ModuleInfoExtractor {
                 let Expression::Identifier(namespace) = &member.object else {
                     return false;
                 };
-                ROUTE_LOADER_DATA_SOURCES.iter().any(|source| {
-                    self.imports.iter().any(|import| {
-                        import.source == *source
-                            && import.local_name() == namespace.name.as_str()
+                self.imports_for_local(namespace.name.as_str())
+                    .any(|import| {
+                        ROUTE_LOADER_DATA_SOURCES.contains(&import.source.as_str())
                             && matches!(import.imported_name(), ImportedName::Namespace)
                     })
-                })
             }
             _ => false,
         }

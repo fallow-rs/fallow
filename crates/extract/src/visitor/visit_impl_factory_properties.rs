@@ -1018,9 +1018,8 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn factory_import_binding(&self, name: &str, declaration: Span) -> bool {
-        self.imports.iter().any(|import| {
+        self.imports_for_local(name).any(|import| {
             !import.is_type_only
-                && import.local_name() == name
                 && import.span.start <= declaration.start
                 && import.span.end >= declaration.end
         })

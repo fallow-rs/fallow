@@ -626,7 +626,13 @@ impl ModuleInfoExtractor {
     pub(super) fn record_function_type_flow(&mut self, name: &str, function: &Function<'_>) {
         let (whole, returned) = TypeFlow::of_function_parts(function);
         self.record_type_flow(name, whole);
-        self.record_type_flow(&format!("{name}{CALL_RESULT_SUFFIX}"), returned);
+        if !returned.refs.is_empty()
+            || !returned.held.is_empty()
+            || !returned.property_refs.is_empty()
+            || !returned.property_held.is_empty()
+        {
+            self.record_type_flow(&format!("{name}{CALL_RESULT_SUFFIX}"), returned);
+        }
     }
 
     /// Record public-API / local signature type references for a default

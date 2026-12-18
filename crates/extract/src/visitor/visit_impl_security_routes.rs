@@ -41,7 +41,10 @@ fn trpc_chain_has_procedure(expr: &Expression<'_>) -> bool {
 }
 
 pub(super) fn is_framework_route_receiver_path(callee_path: &str, method: &str) -> bool {
-    let Some(receiver_path) = callee_path.strip_suffix(&format!(".{method}")) else {
+    let Some(receiver_path) = callee_path
+        .strip_suffix(method)
+        .and_then(|prefix| prefix.strip_suffix('.'))
+    else {
         return false;
     };
     let Some(receiver) = receiver_path.rsplit('.').next() else {

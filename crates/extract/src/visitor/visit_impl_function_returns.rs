@@ -201,9 +201,8 @@ impl<'a> ModuleInfoExtractor {
     /// `resolve_imported_call_element_accesses` turns it into a fact that
     /// the analysis resolves through the array return type of the export.
     fn imported_call_element_receiver(&self, name: &str) -> Option<String> {
-        self.imports
-            .iter()
-            .any(|import| import.local_name() == name && !import.is_type_only)
+        self.imports_for_local(name)
+            .any(|import| !import.is_type_only)
             .then(|| format!("{name}(){IMPORTED_CALL_ELEMENT_SUFFIX}"))
     }
 
@@ -223,9 +222,8 @@ impl<'a> ModuleInfoExtractor {
                 continue;
             };
             if self
-                .imports
-                .iter()
-                .any(|import| import.local_name() == callee && !import.is_type_only)
+                .imports_for_local(callee)
+                .any(|import| !import.is_type_only)
             {
                 facts.push(FactoryFnMemberAccessFact {
                     callee_name: callee.to_string(),

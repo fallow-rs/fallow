@@ -138,8 +138,10 @@ impl ModuleInfoExtractor {
     ) {
         if static_imports {
             self.imports.retain(|import| keep(&import.source));
+            self.import_index.rebuild(&self.imports);
         } else {
             self.imports.clear();
+            self.import_index.clear();
         }
         self.dynamic_imports.retain(|import| keep(&import.source));
         self.dynamic_import_patterns

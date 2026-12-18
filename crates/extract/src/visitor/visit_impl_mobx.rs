@@ -77,12 +77,13 @@ impl ModuleInfoExtractor {
     }
 
     fn is_mobx_annotation_function(&self, local_name: &str) -> bool {
-        if self.local_declaration_names.contains(local_name) {
+        if !self.has_import_flag(super::super::ImportPresenceFlags::HAS_MOBX)
+            || self.local_declaration_names.contains(local_name)
+        {
             return false;
         }
-        self.imports.iter().any(|import| {
+        self.imports_for_local(local_name).any(|import| {
             import.source == MOBX_SOURCE
-                && import.local_name() == local_name
                 && matches!(
                     import.imported_name(),
                     ImportedName::Named(name) if MOBX_ANNOTATION_FUNCTIONS.contains(&name)

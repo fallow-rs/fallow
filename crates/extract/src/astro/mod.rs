@@ -962,12 +962,14 @@ fn analyze_template_scripts(
         .map(|m| (m.start(), m.end()))
         .collect();
 
+    let import_start = extractor.imports.len();
     extend_processed_script_src_imports(
         &mut extractor.imports,
         template,
         template_offset,
         &comment_ranges,
     );
+    extractor.sync_import_index_from(import_start);
     let mut degradation = crate::parse_degradation::ParseDegradation::default();
     for open in blocks::scan(template, &SCRIPT_PREFIX_RE, Some(&SCRIPT_CLOSE_RE)) {
         if pos_in_ranges(&comment_ranges, open.start) {

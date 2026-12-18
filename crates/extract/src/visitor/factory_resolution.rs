@@ -192,11 +192,7 @@ impl ModuleInfoExtractor {
                 continue;
             }
 
-            let has_import = self
-                .imports
-                .iter()
-                .any(|import| import.local_name() == callee_object);
-            if has_import {
+            if self.has_imported_local(&callee_object) {
                 self.binding_target_names.insert(
                     local_name,
                     BindingTarget::FactoryCall {
@@ -400,6 +396,8 @@ impl ModuleInfoExtractor {
         }
         let candidates = std::mem::take(&mut self.factory_return_candidates);
         let mut destructured_locals = self.uniform_destructured_locals(&candidates);
+        let mut member_access_index: Option<FxHashMap<&str, Vec<usize>>> = None;
+        let mut deferred_binding_targets: Vec<(String, String)> = Vec::new();
         let mut deferred_factory_facts: Vec<(String, String, bool)> = Vec::new();
         let mut deferred_object_property_facts: Vec<(String, String, String)> = Vec::new();
         let mut deferred_member_accesses: Vec<MemberAccess> = Vec::new();
@@ -413,6 +411,7 @@ impl ModuleInfoExtractor {
                 self.resolve_destructured_property_candidate(
                     &candidate,
                     property,
+                    &mut member_access_index,
                     &mut deferred_member_accesses,
                     &mut deferred_object_property_facts,
                 );
@@ -425,10 +424,7 @@ impl ModuleInfoExtractor {
                 if !self.call_result_is_returned_value(&candidate.callee_name, candidate.awaited) {
                     continue;
                 }
-                let class_name = class_name.clone();
-                self.binding_target_names
-                    .entry(candidate.local_name)
-                    .or_insert(BindingTarget::Class(class_name));
+                deferred_binding_targets.push((candidate.local_name, class_name.clone()));
                 continue;
             }
             // Same-file factory returning an OBJECT LITERAL (`const ui = createUi();
@@ -440,17 +436,22 @@ impl ModuleInfoExtractor {
                 .factory_return_object_shapes
                 .get(&candidate.callee_name)
             {
-                let prefix = format!("{}.", candidate.local_name);
-                for access in &self.member_accesses {
-                    let Some(property_path) = access.object.strip_prefix(&prefix) else {
-                        continue;
-                    };
-                    if let Some(property) = shape.iter().find(|p| p.property_path == property_path)
-                    {
-                        deferred_member_accesses.push(MemberAccess {
-                            object: property.class_local_name.clone(),
-                            member: access.member.clone(),
-                        });
+                let index = member_access_index
+                    .get_or_insert_with(|| index_member_accesses_by_root(&self.member_accesses));
+                if let Some(indices) = index.get(candidate.local_name.as_str()) {
+                    for &idx in indices {
+                        let access = &self.member_accesses[idx];
+                        let Some((_, property_path)) = access.object.split_once('.') else {
+                            continue;
+                        };
+                        if let Some(property) =
+                            shape.iter().find(|p| p.property_path == property_path)
+                        {
+                            deferred_member_accesses.push(MemberAccess {
+                                object: property.class_local_name.clone(),
+                                member: access.member.clone(),
+                            });
+                        }
                     }
                 }
                 continue;
@@ -464,32 +465,38 @@ impl ModuleInfoExtractor {
             // callee resolves to a proven exported factory return; for any other
             // callee (a real store, a plain helper) it is a harmless no-op.
             // See issue #1441 (Part A).
-            let callee_is_imported = self
-                .imports
-                .iter()
-                .any(|import| import.local_name() == candidate.callee_name);
-            if !callee_is_imported {
+            if !self.has_imported_local(&candidate.callee_name) {
                 continue;
             }
-            let object_prefix = format!("{}.", candidate.local_name);
-            for access in &self.member_accesses {
-                if access.object == candidate.local_name {
-                    deferred_factory_facts.push((
-                        candidate.callee_name.clone(),
-                        access.member.clone(),
-                        candidate.awaited,
-                    ));
-                } else if let Some(property_path) = access.object.strip_prefix(&object_prefix) {
-                    // `const ui = importedObjectFactory(); ui.orders.member`: emit a
-                    // fact the analyze layer joins against the factory's exported
-                    // object shape. The `<local>.` prefix is a segment boundary. #1858.
-                    deferred_object_property_facts.push((
-                        candidate.callee_name.clone(),
-                        property_path.to_string(),
-                        access.member.clone(),
-                    ));
+            let index = member_access_index
+                .get_or_insert_with(|| index_member_accesses_by_root(&self.member_accesses));
+            if let Some(indices) = index.get(candidate.local_name.as_str()) {
+                for &idx in indices {
+                    let access = &self.member_accesses[idx];
+                    if access.object == candidate.local_name {
+                        deferred_factory_facts.push((
+                            candidate.callee_name.clone(),
+                            access.member.clone(),
+                            candidate.awaited,
+                        ));
+                    } else if let Some((_, property_path)) = access.object.split_once('.') {
+                        // `const ui = importedObjectFactory(); ui.orders.member`: emit a
+                        // fact the analyze layer joins against the factory's exported
+                        // object shape. The `<local>.` prefix is a segment boundary. #1858.
+                        deferred_object_property_facts.push((
+                            candidate.callee_name.clone(),
+                            property_path.to_string(),
+                            access.member.clone(),
+                        ));
+                    }
                 }
             }
+        }
+        drop(member_access_index);
+        for (local_name, class_name) in deferred_binding_targets {
+            self.binding_target_names
+                .entry(local_name)
+                .or_insert(BindingTarget::Class(class_name));
         }
         self.member_accesses.extend(deferred_member_accesses);
         for (callee_name, member, awaited) in deferred_factory_facts {
@@ -514,10 +521,7 @@ impl ModuleInfoExtractor {
     fn name_has_one_fixed_binding(&self, name: &str) -> bool {
         self.binding_name_counts.get(name) == Some(&1)
             && !self.identifier_write_values.contains_key(name)
-            && !self
-                .imports
-                .iter()
-                .any(|import| import.local_name() == name)
+            && !self.has_imported_local(name)
     }
 
     /// The local names of destructured factory properties whose reads are safe
@@ -548,10 +552,7 @@ impl ModuleInfoExtractor {
                 *uniform
                     && self.binding_name_counts.get(*local) == Some(count)
                     && !self.identifier_write_values.contains_key(*local)
-                    && !self
-                        .imports
-                        .iter()
-                        .any(|import| import.local_name() == *local)
+                    && !self.has_imported_local(local)
             })
             .map(|(local, _)| local.to_string())
             .collect()
@@ -562,47 +563,66 @@ impl ModuleInfoExtractor {
     /// factory credits the class of the matching shape path. An imported callee
     /// emits the object-property fact that the analyze layer joins against the
     /// exported object shape of the factory.
-    fn resolve_destructured_property_candidate(
-        &self,
+    fn resolve_destructured_property_candidate<'a>(
+        &'a self,
         candidate: &FactoryReturnCandidate,
         property: &str,
+        member_access_index: &mut Option<FxHashMap<&'a str, Vec<usize>>>,
         member_accesses: &mut Vec<MemberAccess>,
         object_property_facts: &mut Vec<(String, String, String)>,
     ) {
-        let object_prefix = format!("{}.", candidate.local_name);
-        let paths = self.member_accesses.iter().filter_map(|access| {
-            if access.object == candidate.local_name {
-                return Some((property.to_string(), access.member.clone()));
-            }
-            let rest = access.object.strip_prefix(&object_prefix)?;
-            Some((format!("{property}.{rest}"), access.member.clone()))
-        });
-        if let Some(shape) = self
+        let same_file_shape = self
             .factory_return_object_shapes
-            .get(&candidate.callee_name)
-        {
+            .get(&candidate.callee_name);
+        if let Some(shape) = same_file_shape {
             if !self.call_result_is_returned_value(&candidate.callee_name, false) {
                 return;
             }
-            for (path, member) in paths {
+            let index = member_access_index
+                .get_or_insert_with(|| index_member_accesses_by_root(&self.member_accesses));
+            let Some(indices) = index.get(candidate.local_name.as_str()) else {
+                return;
+            };
+            for &idx in indices {
+                let access = &self.member_accesses[idx];
+                let path = if access.object == candidate.local_name {
+                    std::borrow::Cow::Borrowed(property)
+                } else if let Some((_, rest)) = access.object.split_once('.') {
+                    std::borrow::Cow::Owned(join_dot(property, rest))
+                } else {
+                    continue;
+                };
                 if let Some(entry) = shape.iter().find(|entry| entry.property_path == path) {
                     member_accesses.push(MemberAccess {
                         object: entry.class_local_name.clone(),
-                        member,
+                        member: access.member.clone(),
                     });
                 }
             }
             return;
         }
-        let callee_is_imported = self
-            .imports
-            .iter()
-            .any(|import| import.local_name() == candidate.callee_name);
-        if !callee_is_imported {
+        if !self.has_imported_local(&candidate.callee_name) {
             return;
         }
-        for (path, member) in paths {
-            object_property_facts.push((candidate.callee_name.clone(), path, member));
+        let index = member_access_index
+            .get_or_insert_with(|| index_member_accesses_by_root(&self.member_accesses));
+        let Some(indices) = index.get(candidate.local_name.as_str()) else {
+            return;
+        };
+        for &idx in indices {
+            let access = &self.member_accesses[idx];
+            let path = if access.object == candidate.local_name {
+                property.to_string()
+            } else if let Some((_, rest)) = access.object.split_once('.') {
+                join_dot(property, rest)
+            } else {
+                continue;
+            };
+            object_property_facts.push((
+                candidate.callee_name.clone(),
+                path,
+                access.member.clone(),
+            ));
         }
     }
 
@@ -626,13 +646,6 @@ impl ModuleInfoExtractor {
             return;
         }
         let inline_accesses = std::mem::take(&mut self.factory_unnamed_result_accesses);
-        // Indexed once: a file with many `helper().x` reads would otherwise rescan
-        // every import per access.
-        let imported_locals: FxHashSet<&str> = self
-            .imports
-            .iter()
-            .map(|import| import.local_name())
-            .collect();
         let mut deferred_facts = Vec::new();
         for (callee_name, member, awaited) in inline_accesses {
             if let Some(class_name) = self.factory_return_functions.get(&callee_name) {
@@ -643,7 +656,7 @@ impl ModuleInfoExtractor {
                 self.member_accesses.push(MemberAccess { object, member });
                 continue;
             }
-            if imported_locals.contains(callee_name.as_str()) {
+            if self.has_imported_local(&callee_name) {
                 deferred_facts.push((callee_name, member, awaited));
             }
         }
@@ -673,11 +686,7 @@ impl ModuleInfoExtractor {
             }
             // Cross-module: the analyze layer resolves the callee to the class it
             // returns and suppresses that export.
-            if self
-                .imports
-                .iter()
-                .any(|import| import.local_name() == callee_name)
-            {
+            if self.has_imported_local(&callee_name) {
                 self.semantic_facts.push(SemanticFact::FactoryFnWholeObject(
                     FactoryFnWholeObjectFact { callee_name },
                 ));
@@ -787,4 +796,17 @@ impl ModuleInfoExtractor {
         }
         out
     }
+}
+
+fn index_member_accesses_by_root(member_accesses: &[MemberAccess]) -> FxHashMap<&str, Vec<usize>> {
+    let mut index: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+    for (idx, access) in member_accesses.iter().enumerate() {
+        let root = access
+            .object
+            .split('.')
+            .next()
+            .unwrap_or(access.object.as_str());
+        index.entry(root).or_default().push(idx);
+    }
+    index
 }

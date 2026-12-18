@@ -578,8 +578,7 @@ impl ModuleInfoExtractor {
 
     /// Whether a bare-identifier callee is a Pinia store factory.
     fn is_store_factory_call(&self, name: &str) -> bool {
-        self.imports.iter().any(|i| i.local_name() == name)
-            || (name.starts_with("use") && name.ends_with("Store"))
+        self.has_imported_local(name) || (name.starts_with("use") && name.ends_with("Store"))
     }
 
     /// For an inline `useFooStore().member` receiver, return the factory name so

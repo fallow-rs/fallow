@@ -153,12 +153,14 @@ impl ModuleInfoExtractor {
     }
 
     fn has_package_evidence(&self, package: &str) -> bool {
-        self.imports.iter().any(|import| {
-            !import.is_type_only && import_source_matches_package(&import.source, package)
-        }) || self
-            .require_calls
-            .iter()
-            .any(|require| import_source_matches_package(&require.source, package))
+        (self.has_import_flag(crate::visitor::ImportPresenceFlags::HAS_SECURITY_VALIDATION_PKG)
+            && self.imports.iter().any(|import| {
+                !import.is_type_only && import_source_matches_package(&import.source, package)
+            }))
+            || self
+                .require_calls
+                .iter()
+                .any(|require| import_source_matches_package(&require.source, package))
     }
 
     pub(super) fn capture_declarative_validation_control(&mut self, expr: &CallExpression<'_>) {
