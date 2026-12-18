@@ -46,11 +46,13 @@ pub struct GlobExpansion {
 pub fn expand(base: &Path, pattern: &str, root: &Path) -> GlobExpansion {
     let expansion = expand_with_limit(base, pattern, root, MAX_VISITED_ENTRIES);
     if expansion.truncated {
-        tracing::warn!(
+        let message = format!(
             "the glob '{pattern}' in {} reads more than {MAX_VISITED_ENTRIES} entries; \
              the walk stopped and later matches are not used",
             base.display()
         );
+        crate::discover::project_read::record_traced_warning(Some(root), None, message.clone());
+        tracing::warn!("{message}");
     }
     expansion
 }
@@ -91,13 +93,22 @@ fn expand_with_limit(base: &Path, pattern: &str, root: &Path, max_visited: usize
         .collect();
     if rest.is_empty() {
         if walk_root.exists() {
+            if walk_root.is_dir() {
+                crate::discover::project_read::record_traced_dir_exists(&walk_root);
+            } else {
+                crate::discover::project_read::record_traced_file_exists(&walk_root);
+            }
             expansion.paths.push(walk_root);
+        } else {
+            crate::discover::project_read::record_traced_missing(&walk_root);
         }
         return expansion;
     }
     if !walk_root.is_dir() {
+        crate::discover::project_read::record_traced_missing(&walk_root);
         return expansion;
     }
+    crate::discover::project_read::record_traced_dir(&walk_root);
     // Resolve the root once. A symlink in the literal base, or a symlinked
     // directory in the walk, can point out of the project.
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -111,10 +122,12 @@ fn expand_with_limit(base: &Path, pattern: &str, root: &Path, max_visited: usize
         return expansion;
     };
     let Ok(matcher) = fallow_config::try_compile_matcher(&glob) else {
-        tracing::warn!(
+        let message = format!(
             "the glob '{pattern}' in {} does not compile; it matches no file",
             base.display()
         );
+        crate::discover::project_read::record_traced_warning(Some(&root), None, message.clone());
+        tracing::warn!("{message}");
         return expansion;
     };
     let max_depth = (!rest.contains(&"**")).then_some(rest.len());
@@ -131,7 +144,11 @@ fn expand_with_limit(base: &Path, pattern: &str, root: &Path, max_visited: usize
         }
         // A real directory below an accepted directory is inside the
         // root, so only a symlink needs the canonical check.
-        !entry.path_is_symlink() || resolves_inside(entry.path(), &root)
+        let allowed = !entry.path_is_symlink() || resolves_inside(entry.path(), &root);
+        if allowed {
+            crate::discover::project_read::record_traced_dir(entry.path());
+        }
+        allowed
     });
     builder
         .follow_links(true)

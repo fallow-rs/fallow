@@ -9,13 +9,16 @@
 
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+use dashmap::{DashMap, DashSet};
 use fallow_config::PackageJson;
 use fallow_io::read_guard::{
     DEFAULT_MAX_READ_BYTES, is_inside_resolved_root, is_inside_root, read_bytes_inside_resolved,
 };
+use rustc_hash::FxBuildHasher;
+use xxhash_rust::xxh3::xxh3_64;
 
 /// The read scope base of `root` (see [`fallow_config::project_scope_base`]).
 /// A link below the root may point at a shared file anywhere inside this
@@ -141,26 +144,45 @@ fn read_inside_scope_with_base(
         return None;
     }
     match joined.symlink_metadata() {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            record_traced_missing(&joined);
+            return None;
+        }
         Ok(meta) if !meta.file_type().is_symlink() => {
             if !meta.is_file() || meta.len() > DEFAULT_MAX_READ_BYTES {
+                record_traced_missing(&joined);
                 return None;
             }
             if plain_below
                 && let Some(dir) = joined.parent()
                 && dir_inside_scope_cached(base, dir)
             {
-                return fallow_io::read_guard::read_bytes_bounded_prechecked(
+                let bytes = fallow_io::read_guard::read_bytes_bounded_prechecked(
                     &joined,
                     DEFAULT_MAX_READ_BYTES,
                 )
                 .ok();
+                if let Some(ref data) = bytes {
+                    record_traced_file_bytes(&joined, data);
+                } else {
+                    record_traced_missing(&joined);
+                }
+                return bytes;
             }
         }
         Ok(_) | Err(_) => {}
     }
-    let resolved = resolved?;
-    read_bytes_inside_resolved(base, resolved, path, DEFAULT_MAX_READ_BYTES).ok()
+    let Some(resolved) = resolved else {
+        record_traced_missing(&joined);
+        return None;
+    };
+    let bytes = read_bytes_inside_resolved(base, resolved, path, DEFAULT_MAX_READ_BYTES).ok();
+    if let Some(ref data) = bytes {
+        record_traced_file_bytes(&joined, data);
+    } else {
+        record_traced_missing(&joined);
+    }
+    bytes
 }
 
 /// [`dir_inside_scope`] with a copy of its positive answers on this thread,
@@ -392,6 +414,7 @@ enum DirListing {
 
 impl DirListing {
     fn read(dir: &Path) -> Self {
+        record_traced_dir(dir);
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::Missing,
@@ -498,6 +521,7 @@ std::thread_local! {
 pub fn read_project_dir(root: &Path, dir: &Path) -> Option<std::fs::ReadDir> {
     #[cfg(test)]
     GUARDED_DIR_READS.with(|reads| reads.set(reads.get() + 1));
+    record_traced_dir(dir);
     if !is_inside_scope(root, dir) {
         return None;
     }
@@ -525,24 +549,64 @@ pub fn is_inside_scope(root: &Path, path: &Path) -> bool {
 /// True when `path` is a regular file that resolves inside the read scope of
 /// `root`.
 pub fn is_project_file(root: &Path, path: &Path) -> bool {
-    !is_listed_absent(path) && path.is_file() && is_inside_scope(root, path)
+    if is_listed_absent(path) {
+        return false;
+    }
+    let found = path.is_file() && is_inside_scope(root, path);
+    if found {
+        record_traced_file_exists(path);
+    } else {
+        record_traced_missing(path);
+    }
+    found
 }
 
 /// [`Path::is_file`] for a probe of a config name that most projects do not
 /// have. A name that the listing of its directory lacks costs no `stat` call
 /// (see [`is_listed_absent`]).
 pub fn is_probed_file(path: &Path) -> bool {
-    !is_listed_absent(path) && path.is_file()
+    if is_listed_absent(path) {
+        return false;
+    }
+    let found = path.is_file();
+    if found {
+        record_traced_file_exists(path);
+    } else {
+        record_traced_missing(path);
+    }
+    found
 }
 
 /// [`Path::is_dir`] for a probe, see [`is_probed_file`].
 pub fn is_probed_dir(path: &Path) -> bool {
-    !is_listed_absent(path) && path.is_dir()
+    if is_listed_absent(path) {
+        return false;
+    }
+    let found = path.is_dir();
+    if found {
+        record_traced_dir_exists(path);
+    } else {
+        record_traced_missing(path);
+    }
+    found
 }
 
 /// [`Path::exists`] for a probe, see [`is_probed_file`].
 pub fn probed_exists(path: &Path) -> bool {
-    !is_listed_absent(path) && path.exists()
+    if is_listed_absent(path) {
+        return false;
+    }
+    let found = path.exists();
+    if found {
+        if path.is_dir() {
+            record_traced_dir_exists(path);
+        } else {
+            record_traced_file_exists(path);
+        }
+    } else {
+        record_traced_missing(path);
+    }
+    found
 }
 
 /// [`is_project_file`] for one candidate of a probe. A missing candidate
@@ -557,19 +621,34 @@ pub fn is_probed_project_file(root: &Path, path: &Path) -> bool {
         return false;
     }
     let Ok(meta) = path.symlink_metadata() else {
+        record_traced_missing(path);
         return false;
     };
     if meta.file_type().is_symlink() {
-        return is_inside_scope(root, path) && path.is_file();
+        let found = is_inside_scope(root, path) && path.is_file();
+        if found {
+            record_traced_file_exists(path);
+        } else {
+            record_traced_missing(path);
+        }
+        return found;
     }
     if !meta.is_file() {
+        record_traced_missing(path);
         return false;
     }
     let Some(dir) = path.parent() else {
+        record_traced_missing(path);
         return false;
     };
     let (base, _) = resolved_scope_base(root);
-    dir_inside_scope_cached(&base, dir)
+    let found = dir_inside_scope_cached(&base, dir);
+    if found {
+        record_traced_file_exists(path);
+    } else {
+        record_traced_missing(path);
+    }
+    found
 }
 
 /// Whether the directory `dir` resolves inside the scope base `base`. A
@@ -632,26 +711,42 @@ impl ProjectReader {
             return None;
         }
         match joined.symlink_metadata() {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                record_traced_missing(&joined);
+                return None;
+            }
             Ok(meta) if !meta.file_type().is_symlink() => {
                 if !meta.is_file() || meta.len() > DEFAULT_MAX_READ_BYTES {
+                    record_traced_missing(&joined);
                     return None;
                 }
                 if plain_below
                     && let Some(dir) = joined.parent()
                     && dir_inside_scope_cached(&self.base, dir)
                 {
-                    let bytes = fallow_io::read_guard::read_bytes_bounded_prechecked(
+                    let content = fallow_io::read_guard::read_bytes_bounded_prechecked(
                         &joined,
                         DEFAULT_MAX_READ_BYTES,
                     )
-                    .ok()?;
-                    return String::from_utf8(bytes).ok();
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok());
+                    if let Some(ref text) = content {
+                        record_traced_file_bytes(&joined, text.as_bytes());
+                    } else {
+                        record_traced_missing(&joined);
+                    }
+                    return content;
                 }
             }
             Ok(_) | Err(_) => {}
         }
-        self.scope.read_to_string(path, DEFAULT_MAX_READ_BYTES).ok()
+        let content = self.scope.read_to_string(path, DEFAULT_MAX_READ_BYTES).ok();
+        if let Some(ref text) = content {
+            record_traced_file_bytes(&joined, text.as_bytes());
+        } else {
+            record_traced_missing(&joined);
+        }
+        content
     }
 
     /// [`read_project_dir`] with the root of this reader.
@@ -659,6 +754,7 @@ impl ProjectReader {
         if dir.is_absolute() && is_listed_absent(dir) {
             return None;
         }
+        record_traced_dir(dir);
         if !self.scope.is_inside(dir) {
             return None;
         }
@@ -671,30 +767,272 @@ impl ProjectReader {
             return false;
         }
         let Ok(meta) = path.symlink_metadata() else {
+            record_traced_missing(path);
             return false;
         };
-        if !meta.file_type().is_symlink() {
-            if !meta.is_file() {
-                return false;
-            }
-            if is_plain_below(&self.base, path)
-                && let Some(dir) = path.parent()
-                && dir_inside_scope_cached(&self.base, dir)
-            {
-                return true;
-            }
-            return self.scope.is_inside(path);
+        let found = if meta.file_type().is_symlink() {
+            path.is_file() && self.scope.is_inside(path)
+        } else if !meta.is_file() {
+            false
+        } else if is_plain_below(&self.base, path)
+            && let Some(dir) = path.parent()
+            && dir_inside_scope_cached(&self.base, dir)
+        {
+            true
+        } else {
+            self.scope.is_inside(path)
+        };
+        if found {
+            record_traced_file_exists(path);
+        } else {
+            record_traced_missing(path);
         }
-        path.is_file() && self.scope.is_inside(path)
+        found
+    }
+}
+
+/// One plugin-stage warning advisory captured for replay on warm cache hits.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TracedWarning {
+    /// Optional process-wide dedupe key (matches `plugins::registry::should_warn`).
+    pub dedupe_key: Option<String>,
+    /// Exact warning text emitted via `tracing::warn!`.
+    pub message: String,
+}
+
+/// Recorded filesystem accesses during one plugin and script stage run.
+struct PluginReadTrace {
+    scope_base: PathBuf,
+    files: DashMap<PathBuf, Option<u64>, FxBuildHasher>,
+    dirs: DashSet<PathBuf, FxBuildHasher>,
+    dir_exists: DashSet<PathBuf, FxBuildHasher>,
+    file_exists: DashSet<PathBuf, FxBuildHasher>,
+    missing: DashSet<PathBuf, FxBuildHasher>,
+    warnings: Mutex<Vec<TracedWarning>>,
+    poisoned: AtomicBool,
+}
+
+/// Extracted path sets and advisories from a completed [`PluginReadTrace`].
+pub struct RecordedReadTrace {
+    pub files: Vec<(PathBuf, Option<u64>)>,
+    pub dirs: Vec<PathBuf>,
+    pub dir_exists: Vec<PathBuf>,
+    pub file_exists: Vec<PathBuf>,
+    pub missing: Vec<PathBuf>,
+    pub warnings: Vec<TracedWarning>,
+    pub poisoned: bool,
+}
+
+static ACTIVE_TRACE_COUNT: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE_TRACES: OnceLock<RwLock<Vec<Arc<PluginReadTrace>>>> = OnceLock::new();
+
+/// Guard that records every project read, directory listing, and negative
+/// probe while open. Used by the plugin + script stage cache on a miss run.
+#[must_use = "the trace closes when the value drops"]
+pub struct ReadTraceScope {
+    trace: Arc<PluginReadTrace>,
+    active: bool,
+}
+
+impl ReadTraceScope {
+    /// Start recording filesystem accesses for `project_root`.
+    pub fn open(project_root: &Path) -> Self {
+        let trace = Arc::new(PluginReadTrace {
+            scope_base: scope_base(project_root),
+            files: DashMap::with_hasher(FxBuildHasher),
+            dirs: DashSet::with_hasher(FxBuildHasher),
+            dir_exists: DashSet::with_hasher(FxBuildHasher),
+            file_exists: DashSet::with_hasher(FxBuildHasher),
+            missing: DashSet::with_hasher(FxBuildHasher),
+            warnings: Mutex::new(Vec::new()),
+            poisoned: AtomicBool::new(false),
+        });
+        let registry = ACTIVE_TRACES.get_or_init(RwLock::default);
+        if let Ok(mut traces) = registry.write() {
+            traces.push(Arc::clone(&trace));
+        }
+        ACTIVE_TRACE_COUNT.fetch_add(1, Ordering::Release);
+        Self {
+            trace,
+            active: true,
+        }
+    }
+
+    /// Stop recording and return all captured paths and warnings.
+    pub fn finish(mut self) -> RecordedReadTrace {
+        self.unregister();
+        let warnings = self
+            .trace
+            .warnings
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        RecordedReadTrace {
+            files: self
+                .trace
+                .files
+                .iter()
+                .map(|entry| (entry.key().clone(), *entry.value()))
+                .collect(),
+            dirs: self.trace.dirs.iter().map(|entry| entry.clone()).collect(),
+            dir_exists: self
+                .trace
+                .dir_exists
+                .iter()
+                .map(|entry| entry.clone())
+                .collect(),
+            file_exists: self
+                .trace
+                .file_exists
+                .iter()
+                .map(|entry| entry.clone())
+                .collect(),
+            missing: self
+                .trace
+                .missing
+                .iter()
+                .map(|entry| entry.clone())
+                .collect(),
+            warnings,
+            poisoned: self.trace.poisoned.load(Ordering::Acquire),
+        }
+    }
+
+    fn unregister(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        ACTIVE_TRACE_COUNT.fetch_sub(1, Ordering::AcqRel);
+        if let Some(registry) = ACTIVE_TRACES.get()
+            && let Ok(mut traces) = registry.write()
+        {
+            traces.retain(|entry| !Arc::ptr_eq(entry, &self.trace));
+        }
+    }
+}
+
+impl Drop for ReadTraceScope {
+    fn drop(&mut self) {
+        self.unregister();
+    }
+}
+
+fn with_active_traces(path: &Path, record: impl Fn(&PluginReadTrace)) {
+    if ACTIVE_TRACE_COUNT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let Some(registry) = ACTIVE_TRACES.get() else {
+        return;
+    };
+    let Ok(traces) = registry.read() else {
+        return;
+    };
+    for trace in traces.iter() {
+        if path.starts_with(&trace.scope_base) {
+            record(trace);
+        }
+    }
+}
+
+/// Record a file whose content was read during plugin or script analysis, along
+/// with the `xxh3_64` hash of the bytes that were actually observed.
+pub fn record_traced_file_bytes(path: &Path, bytes: &[u8]) {
+    if ACTIVE_TRACE_COUNT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let hash = xxh3_64(bytes);
+    with_active_traces(path, |trace| {
+        if let Some(mut existing) = trace.files.get_mut(path) {
+            match *existing {
+                Some(prev) if prev != hash => {
+                    trace.poisoned.store(true, Ordering::Release);
+                }
+                None => *existing = Some(hash),
+                Some(_) => {}
+            }
+        } else {
+            trace.files.insert(path.to_path_buf(), Some(hash));
+        }
+    });
+}
+
+/// Record a file whose content was read during plugin or script analysis.
+pub fn record_traced_file(path: &Path) {
+    with_active_traces(path, |trace| {
+        trace.files.entry(path.to_path_buf()).or_insert(None);
+    });
+}
+
+/// Record a directory whose entry listing was inspected during plugin or script analysis.
+pub fn record_traced_dir(dir: &Path) {
+    with_active_traces(dir, |trace| {
+        trace.dirs.insert(dir.to_path_buf());
+    });
+}
+
+/// Record a directory whose existence was probed as present.
+pub fn record_traced_dir_exists(dir: &Path) {
+    with_active_traces(dir, |trace| {
+        trace.dir_exists.insert(dir.to_path_buf());
+    });
+}
+
+/// Record a file whose existence was probed as present.
+pub fn record_traced_file_exists(path: &Path) {
+    with_active_traces(path, |trace| {
+        trace.file_exists.insert(path.to_path_buf());
+    });
+}
+
+/// Record a path whose probe observed absence.
+pub fn record_traced_missing(path: &Path) {
+    with_active_traces(path, |trace| {
+        trace.missing.insert(path.to_path_buf());
+    });
+}
+
+/// Record a plugin-stage `tracing::warn!` advisory for replay on warm cache hits.
+pub fn record_traced_warning(
+    scope_hint: Option<&Path>,
+    dedupe_key: Option<String>,
+    message: String,
+) {
+    if ACTIVE_TRACE_COUNT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let Some(registry) = ACTIVE_TRACES.get() else {
+        return;
+    };
+    let Ok(traces) = registry.read() else {
+        return;
+    };
+    let entry = TracedWarning {
+        dedupe_key,
+        message,
+    };
+    for trace in traces.iter() {
+        let matches = scope_hint.map_or(traces.len() == 1, |hint| {
+            hint.starts_with(&trace.scope_base)
+        });
+        if matches && let Ok(mut warnings) = trace.warnings.lock() {
+            warnings.push(entry.clone());
+        }
     }
 }
 
 /// The `package.json` of the project directory `dir`, or `None` when it is
 /// missing or resolves outside the read scope of `root`.
 pub fn package_json(root: &Path, dir: &Path) -> Option<PackageJson> {
-    is_project_file(root, &dir.join("package.json"))
-        .then(|| fallow_config::load_dir_package_json(dir))
-        .flatten()
+    let manifest = dir.join("package.json");
+    if !is_project_file(root, &manifest) {
+        return None;
+    }
+    let pkg = fallow_config::load_dir_package_json(dir);
+    if pkg.is_some() {
+        record_traced_file(&manifest);
+    }
+    pkg
 }
 
 #[cfg(test)]

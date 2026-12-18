@@ -253,6 +253,7 @@ fn collect_nested_ng_package_configs(
     if depth > NG_PACKAGE_SCAN_MAX_DEPTH {
         return;
     }
+    crate::discover::project_read::record_traced_dir(dir);
     let Ok(read_dir) = std::fs::read_dir(dir) else {
         return;
     };

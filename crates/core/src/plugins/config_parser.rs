@@ -398,7 +398,7 @@ fn root_in_root(root: &Path) -> bool {
     let Some(stripped) = root_string.strip_prefix('/') else {
         return false;
     };
-    !stripped.is_empty() && root.join(stripped).is_dir()
+    !stripped.is_empty() && crate::discover::project_read::is_probed_dir(&root.join(stripped))
 }
 
 /// [`normalize_filesystem_config_path_buf`] as a project-root-relative

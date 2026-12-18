@@ -236,6 +236,7 @@ fn has_loader_header(path: &Path) -> bool {
     let Ok(file) = std::fs::File::open(path) else {
         return false;
     };
+    crate::discover::project_read::record_traced_file(path);
     let mut head = Vec::new();
     if file
         .take(LOADER_HEADER_SCAN_BYTES)

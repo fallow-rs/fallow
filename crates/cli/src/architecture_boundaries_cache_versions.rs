@@ -23,6 +23,10 @@ fn disk_cache_versions_stay_out_of_the_v3_range() {
         ),
         ("crates/graph/src/cache/mod.rs", "GRAPH_CACHE_VERSION"),
         (
+            "crates/core/src/plugin_cache.rs",
+            "PLUGIN_SCRIPT_CACHE_VERSION",
+        ),
+        (
             "crates/cli/src/audit_cache.rs",
             "AUDIT_BASE_SNAPSHOT_CACHE_VERSION",
         ),

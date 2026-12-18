@@ -16,7 +16,7 @@ pub struct FederationSource {
 }
 
 /// The thing a [`FederationSource`] names.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FederationSourceTarget {
     /// An `exposes` target, as the entry-point rule it became.
     Exposed(PathRule),

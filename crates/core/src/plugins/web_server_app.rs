@@ -80,7 +80,10 @@ pub(super) fn entered_app_dirs(command: &str, base: &Path, config_dir: &Path) ->
         .into_iter()
         .map(|dir| config_parser::lexical_normalize(&dir))
         .filter(|dir| dir != &config_dir && dir.starts_with(&config_dir))
-        .filter(|dir| dir.join("package.json").is_file())
+        .filter(|dir| {
+            crate::discover::project_read::is_probed_dir(dir)
+                && crate::discover::project_read::is_probed_file(&dir.join("package.json"))
+        })
         .collect();
     kept.sort_unstable();
     kept.dedup();
@@ -170,8 +173,14 @@ fn follow_scripts(
     depth: usize,
     dirs: &mut Vec<PathBuf>,
 ) {
-    let Some(scripts) = fallow_config::load_dir_package_json(dir).and_then(|pkg| pkg.scripts)
-    else {
+    let manifest = dir.join("package.json");
+    let loaded = fallow_config::load_dir_package_json(dir);
+    if loaded.is_some() {
+        crate::discover::project_read::record_traced_file(&manifest);
+    } else {
+        crate::discover::project_read::record_traced_missing(&manifest);
+    }
+    let Some(scripts) = loaded.and_then(|pkg| pkg.scripts) else {
         return;
     };
     let catalog = ScriptCatalog::from_scripts(&scripts);

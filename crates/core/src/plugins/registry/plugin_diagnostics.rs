@@ -173,23 +173,21 @@ pub(super) fn detect_enabler_typos(
 /// `plugin_warn_dedupe` set so combined-mode does not triple-warn.
 pub(super) fn emit_plugin_diagnostics(findings: &[PluginDiagnostic]) {
     for finding in findings {
-        match finding {
+        let (key, message) = match finding {
             PluginDiagnostic::PatternCollision { pattern, owners } => {
                 let key = format!("collision::{pattern}::{owners:?}");
-                if !should_warn(key) {
-                    continue;
-                }
                 let winner = &owners[0];
                 let others = owners[1..].join(", ");
-                tracing::warn!(
+                let joined = owners.join(", ");
+                let message = format!(
                     "plugin config_patterns collision: identical pattern \
                      '{pattern}' is claimed by plugins [{joined}]; '{winner}' \
                      runs first (registration order), others ({others}) \
                      follow. Rename one of the patterns or remove the \
                      duplicate plugin to make resolution explicit. A future \
-                     release may reject identical-pattern collisions.",
-                    joined = owners.join(", "),
+                     release may reject identical-pattern collisions."
                 );
+                (key, message)
             }
             PluginDiagnostic::EnablerTypo {
                 plugin,
@@ -197,16 +195,22 @@ pub(super) fn emit_plugin_diagnostics(findings: &[PluginDiagnostic]) {
                 suggestion,
             } => {
                 let key = format!("enabler::{plugin}::{enabler}");
-                if !should_warn(key) {
-                    continue;
-                }
-                tracing::warn!(
+                let message = format!(
                     "plugin '{plugin}' enabler '{enabler}' does not match any \
                      dependency in package.json; did you mean '{suggestion}'? \
                      The plugin will not activate. A future release may reject \
-                     unmatched enablers.",
+                     unmatched enablers."
                 );
+                (key, message)
             }
+        };
+        crate::discover::project_read::record_traced_warning(
+            None,
+            Some(key.clone()),
+            message.clone(),
+        );
+        if should_warn(key) {
+            tracing::warn!("{message}");
         }
     }
 }

@@ -1300,6 +1300,7 @@ dependencies = [
  "tempfile",
  "toml",
  "tracing",
+ "xxhash-rust",
 ]
 
 [[package]]

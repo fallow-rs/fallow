@@ -166,6 +166,14 @@ impl IgnorePatternSet {
         self.user.as_deref().map_or(0, |user| user.patterns.len())
     }
 
+    /// Raw user-configured `ignorePatterns` globs, in config order.
+    #[must_use]
+    pub fn user_patterns(&self) -> &[String] {
+        self.user
+            .as_deref()
+            .map_or(&[], |user| user.patterns.as_slice())
+    }
+
     /// Credit the project's own globs among `indices` (from
     /// [`Self::excluded_matches_into`] for one excluded path), unless a
     /// built-in glob is among them too: the built-in excludes the path anyway.

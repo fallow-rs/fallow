@@ -424,7 +424,7 @@ impl PluginToolingDependencies {
 }
 
 /// An alias prefix that points at a directory that a config names.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CheckedAliasPrefix {
     /// The workspace root that the alias applies to, relative to the project
     /// root. It is empty for an alias of the project root, which applies to
@@ -1233,7 +1233,9 @@ impl PluginRegistry {
                 Some(&abs_path),
             ) {
                 for error in errors {
-                    tracing::warn!("{error}");
+                    let message = error.to_string();
+                    project_read::record_traced_warning(Some(&abs_path), None, message.clone());
+                    tracing::warn!("{message}");
                 }
                 continue;
             }
@@ -1582,7 +1584,7 @@ fn process_resolved_plugin_config(input: ResolvedPluginConfigInput<'_, impl std:
 /// Insert `key` into the dedupe set and return `true` when it was newly
 /// inserted (caller should emit). Returns `true` on a poisoned mutex so
 /// over-warning beats swallowing.
-fn should_warn(key: String) -> bool {
+pub(crate) fn should_warn(key: String) -> bool {
     plugin_warn_dedupe()
         .lock()
         .map_or(true, |mut set| set.insert(key))
@@ -1677,16 +1679,20 @@ fn missing_meta_framework_prerequisites(
     active_plugins
         .iter()
         .filter_map(|plugin| match plugin.name() {
-            "nuxt" if !root.join(".nuxt/tsconfig.json").exists() => Some(MetaFrameworkWarning {
-                dedupe_key: "meta-prereq::nuxt",
-                message: "Nuxt project missing .nuxt/tsconfig.json: run `nuxt prepare` \
-                          before fallow for accurate analysis",
-            }),
-            "astro" if !root.join(".astro").exists() => Some(MetaFrameworkWarning {
-                dedupe_key: "meta-prereq::astro",
-                message: "Astro project missing .astro/ types: run `astro sync` \
-                          before fallow for accurate analysis",
-            }),
+            "nuxt" if !project_read::probed_exists(&root.join(".nuxt/tsconfig.json")) => {
+                Some(MetaFrameworkWarning {
+                    dedupe_key: "meta-prereq::nuxt",
+                    message: "Nuxt project missing .nuxt/tsconfig.json: run `nuxt prepare` \
+                              before fallow for accurate analysis",
+                })
+            }
+            "astro" if !project_read::probed_exists(&root.join(".astro")) => {
+                Some(MetaFrameworkWarning {
+                    dedupe_key: "meta-prereq::astro",
+                    message: "Astro project missing .astro/ types: run `astro sync` \
+                              before fallow for accurate analysis",
+                })
+            }
             _ => None,
         })
         .collect()
@@ -1703,6 +1709,11 @@ fn missing_meta_framework_prerequisites(
 /// so one line per process per framework is the right bound (issue #637).
 fn check_meta_framework_prerequisites(active_plugins: &[&dyn Plugin], root: &Path) {
     for warning in missing_meta_framework_prerequisites(active_plugins, root) {
+        project_read::record_traced_warning(
+            Some(root),
+            Some(warning.dedupe_key.to_owned()),
+            warning.message.to_owned(),
+        );
         if should_warn(warning.dedupe_key.to_owned()) {
             tracing::warn!("{}", warning.message);
         }
@@ -1788,7 +1799,8 @@ fn script_activation_packages(
 
     let mut nm_roots: Vec<&Path> = Vec::new();
     for nm_root in node_modules_roots {
-        if !nm_roots.contains(nm_root) && nm_root.join("node_modules").is_dir() {
+        if !nm_roots.contains(nm_root) && project_read::is_probed_dir(&nm_root.join("node_modules"))
+        {
             nm_roots.push(nm_root);
         }
     }

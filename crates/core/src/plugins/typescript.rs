@@ -375,6 +375,7 @@ fn source_ancestor_has_tsconfig_with(
 }
 
 fn directory_has_tsconfig(directory: &Path) -> bool {
+    crate::discover::project_read::record_traced_dir(directory);
     if directory.join("tsconfig.json").is_file() {
         return true;
     }

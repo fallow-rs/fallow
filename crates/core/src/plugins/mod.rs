@@ -30,7 +30,7 @@ fn entry_rules_match(result: &PluginResult, path: &str) -> bool {
 }
 
 /// Which workspace diagnostic kind a plugin-stage advisory becomes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PluginConfigEffect {
     /// The plugin could not read the key in full, so part of what it declares
     /// never reached the analysis.
@@ -767,7 +767,7 @@ fn normalize_entry_pattern(pattern: String) -> String {
 ///
 /// Exclusion regexes are matched against the project-relative path and should be
 /// anchored when generated dynamically so they can be safely workspace-prefixed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PathRule {
     pub pattern: String,
     pub exclude_globs: Vec<String>,
@@ -919,7 +919,7 @@ impl PathRule {
 }
 
 /// A file-scoped dependency provider rule contributed by a framework plugin.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProvidedDependencyRule {
     pub(crate) path: PathRule,
     exact_specifiers: Vec<String>,
