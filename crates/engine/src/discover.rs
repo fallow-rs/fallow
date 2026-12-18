@@ -498,6 +498,7 @@ fn collect_hidden_dir_scopes(
     workspaces: &[WorkspaceInfo],
 ) -> Vec<HiddenDirScope> {
     let _span = tracing::info_span!("collect_hidden_dir_scopes").entered();
+    let _read_scopes = crate::core_backend::begin_analysis_read_scopes();
     let registry = PluginRegistry::new(config.external_plugins.clone());
     let mut scopes = Vec::new();
 

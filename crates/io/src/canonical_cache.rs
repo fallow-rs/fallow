@@ -14,16 +14,19 @@
 //! Symlinks, missing paths, and paths with `.` or `..` components always fall
 //! back to full `dunce::canonicalize`.
 //!
-//! Call `begin_canonical_dir_pass` at the start of an analysis pass and drop
-//! the returned `CanonicalDirPass` guard when the pass ends. When the last
-//! active guard drops, the shared cache clears so watch and LSP modes never
-//! observe stale symlink targets across runs.
+//! Call `begin_canonical_dir_pass` at the start of an analysis, and
+//! `join_canonical_dir_pass` in a stage of it. Drop the returned
+//! `CanonicalDirPass` guard when the analysis or the stage ends. Two analyses
+//! can overlap, for example two calls of the MCP server. Each begin starts a
+//! new epoch, and an entry answers only in its own epoch. So an analysis does
+//! not see the symlink targets that an earlier analysis stored. When the last
+//! guard drops, the shared cache clears.
 
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
@@ -40,9 +43,17 @@ static PASS_CACHE: LazyLock<CanonicalDirCache> = LazyLock::new(CanonicalDirCache
 #[must_use = "cached canonical directories are retained only while the guard is alive"]
 pub struct CanonicalDirPass(());
 
-/// Activate the shared run-scoped canonical directory cache until the returned
-/// guard drops.
+/// Start the canonical directory cache of one analysis, until the returned
+/// guard drops. The entries of an analysis that still runs are not used.
 pub fn begin_canonical_dir_pass() -> CanonicalDirPass {
+    PASS_CACHE.start_epoch();
+    join_canonical_dir_pass()
+}
+
+/// Use the canonical directory cache of the active analysis in one of its
+/// stages, until the returned guard drops. Without an active analysis, the
+/// cache is empty.
+pub fn join_canonical_dir_pass() -> CanonicalDirPass {
     ACTIVE_PASSES.fetch_add(1, Ordering::SeqCst);
     CanonicalDirPass(())
 }
@@ -50,7 +61,7 @@ pub fn begin_canonical_dir_pass() -> CanonicalDirPass {
 impl Drop for CanonicalDirPass {
     fn drop(&mut self) {
         if ACTIVE_PASSES.fetch_sub(1, Ordering::SeqCst) == 1 {
-            PASS_CACHE.clear();
+            PASS_CACHE.start_epoch();
         }
     }
 }
@@ -110,7 +121,15 @@ pub fn canonicalize_dir(dir: &Path) -> io::Result<PathBuf> {
 /// paths (`None` for directories known not to exist).
 #[derive(Default)]
 pub struct CanonicalDirCache {
-    dirs: DashMap<PathBuf, Option<PathBuf>, FxBuildHasher>,
+    dirs: DashMap<PathBuf, CachedDir, FxBuildHasher>,
+    epoch: AtomicU64,
+}
+
+/// The canonical path of one directory, or `None` when it does not exist.
+struct CachedDir {
+    /// The epoch in which the lookup started.
+    epoch: u64,
+    canonical: Option<PathBuf>,
 }
 
 impl CanonicalDirCache {
@@ -119,12 +138,31 @@ impl CanonicalDirCache {
     pub fn new() -> Self {
         Self {
             dirs: DashMap::with_hasher(FxBuildHasher),
+            epoch: AtomicU64::new(0),
         }
     }
 
-    /// Remove all cached directory entries.
-    pub fn clear(&self) {
+    /// Drop the entries, and refuse the entry of each lookup that already
+    /// started.
+    fn start_epoch(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
         self.dirs.clear();
+    }
+
+    /// The result for `dir` that a lookup of `epoch` stored.
+    fn cached(&self, epoch: u64, dir: &Path) -> Option<io::Result<PathBuf>> {
+        let entry = self.dirs.get(dir)?;
+        (entry.epoch == epoch).then(|| {
+            entry
+                .canonical
+                .clone()
+                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+        })
+    }
+
+    fn store(&self, epoch: u64, dir: &Path, canonical: Option<PathBuf>) {
+        self.dirs
+            .insert(dir.to_path_buf(), CachedDir { epoch, canonical });
     }
 
     /// Return the number of cached directory entries.
@@ -150,11 +188,8 @@ impl CanonicalDirCache {
         if !cfg!(target_os = "linux") {
             return dunce::canonicalize(path);
         }
-        if let Some(entry) = self.dirs.get(path) {
-            return entry
-                .value()
-                .clone()
-                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound));
+        if let Some(cached) = self.cached(self.epoch.load(Ordering::SeqCst), path) {
+            return cached;
         }
         let meta = std::fs::symlink_metadata(path)?;
         self.canonicalize_with_meta(path, &meta)
@@ -193,18 +228,16 @@ impl CanonicalDirCache {
     /// Returns the filesystem error when `dir` does not exist or cannot be
     /// canonicalized.
     fn canonicalize_dir(&self, dir: &Path) -> io::Result<PathBuf> {
-        if let Some(entry) = self.dirs.get(dir) {
-            return entry
-                .value()
-                .clone()
-                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound));
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        if let Some(cached) = self.cached(epoch, dir) {
+            return cached;
         }
         #[cfg(target_os = "linux")]
         if let Some((parent, name)) = split_normal(dir) {
             match std::fs::symlink_metadata(dir) {
                 Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {
                     let canonical = self.canonicalize_dir(parent)?.join(name);
-                    self.dirs.insert(dir.to_path_buf(), Some(canonical.clone()));
+                    self.store(epoch, dir, Some(canonical.clone()));
                     return Ok(canonical);
                 }
                 Err(error)
@@ -213,7 +246,7 @@ impl CanonicalDirCache {
                         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
                     ) =>
                 {
-                    self.dirs.insert(dir.to_path_buf(), None);
+                    self.store(epoch, dir, None);
                     return Err(error);
                 }
                 _ => {}
@@ -222,7 +255,7 @@ impl CanonicalDirCache {
         let result = dunce::canonicalize(dir);
         match &result {
             Ok(canonical) => {
-                self.dirs.insert(dir.to_path_buf(), Some(canonical.clone()));
+                self.store(epoch, dir, Some(canonical.clone()));
             }
             Err(error)
                 if matches!(
@@ -230,7 +263,7 @@ impl CanonicalDirCache {
                     io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
                 ) =>
             {
-                self.dirs.insert(dir.to_path_buf(), None);
+                self.store(epoch, dir, None);
             }
             Err(_) => {}
         }
@@ -240,21 +273,19 @@ impl CanonicalDirCache {
     /// Canonicalize a directory that `symlink_metadata` already confirmed is a
     /// non-symlink directory, avoiding a duplicate `lstat`.
     fn canonicalize_plain_dir(&self, dir: &Path) -> io::Result<PathBuf> {
-        if let Some(entry) = self.dirs.get(dir) {
-            return entry
-                .value()
-                .clone()
-                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound));
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        if let Some(cached) = self.cached(epoch, dir) {
+            return cached;
         }
         #[cfg(target_os = "linux")]
         if let Some((parent, name)) = split_normal(dir) {
             let canonical = self.canonicalize_dir(parent)?.join(name);
-            self.dirs.insert(dir.to_path_buf(), Some(canonical.clone()));
+            self.store(epoch, dir, Some(canonical.clone()));
             return Ok(canonical);
         }
         let result = dunce::canonicalize(dir);
         if let Ok(canonical) = &result {
-            self.dirs.insert(dir.to_path_buf(), Some(canonical.clone()));
+            self.store(epoch, dir, Some(canonical.clone()));
         }
         result
     }
@@ -356,8 +387,9 @@ mod tests {
                 probe.display()
             );
         }
-        assert!(!cache.is_empty());
-        cache.clear();
+        // Other systems resolve each path in full and keep no entry.
+        assert_eq!(cache.is_empty(), !cfg!(target_os = "linux"));
+        cache.start_epoch();
         assert!(cache.is_empty());
     }
 
@@ -380,7 +412,7 @@ mod tests {
 
         {
             let _outer = begin_canonical_dir_pass();
-            let _inner = begin_canonical_dir_pass();
+            let _inner = join_canonical_dir_pass();
             assert_eq!(
                 canonicalize(&link.join("index.ts")).unwrap(),
                 dunce::canonicalize(&file_a).unwrap()
@@ -398,6 +430,32 @@ mod tests {
                 dunce::canonicalize(&file_b).unwrap()
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[cfg_attr(miri, ignore = "uses the real filesystem")]
+    #[test]
+    fn an_overlapping_pass_sees_a_retargeted_directory_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("current");
+        let target = |name: &str| dunce::canonicalize(dir.path().join(name)).unwrap();
+        for name in ["a", "b"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+            std::fs::write(dir.path().join(name).join("index.ts"), "").unwrap();
+        }
+
+        std::os::unix::fs::symlink("a", &link).unwrap();
+        let _first = begin_canonical_dir_pass();
+        assert_eq!(canonicalize_dir(&link).unwrap(), target("a"));
+
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink("b", &link).unwrap();
+        let _second = begin_canonical_dir_pass();
+        assert_eq!(canonicalize_dir(&link).unwrap(), target("b"));
+        assert_eq!(
+            canonicalize(&link.join("index.ts")).unwrap(),
+            target("b/index.ts")
+        );
     }
 
     #[cfg(unix)]

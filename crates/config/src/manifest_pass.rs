@@ -83,7 +83,7 @@ pub struct ManifestReadPass {
 pub fn begin_manifest_read_pass() -> ManifestReadPass {
     ACTIVE_PASSES.fetch_add(1, Ordering::SeqCst);
     ManifestReadPass {
-        _canonical_dir_pass: fallow_io::canonical_cache::begin_canonical_dir_pass(),
+        _canonical_dir_pass: fallow_io::canonical_cache::join_canonical_dir_pass(),
         snapshot: false,
     }
 }
@@ -96,7 +96,7 @@ pub fn begin_snapshot_manifest_read_pass() -> ManifestReadPass {
     SNAPSHOT_PASSES.fetch_add(1, Ordering::SeqCst);
     ACTIVE_PASSES.fetch_add(1, Ordering::SeqCst);
     ManifestReadPass {
-        _canonical_dir_pass: fallow_io::canonical_cache::begin_canonical_dir_pass(),
+        _canonical_dir_pass: fallow_io::canonical_cache::join_canonical_dir_pass(),
         snapshot: true,
     }
 }
@@ -105,6 +105,17 @@ pub fn begin_snapshot_manifest_read_pass() -> ManifestReadPass {
 #[must_use]
 pub fn is_snapshot_active() -> bool {
     SNAPSHOT_PASSES.load(Ordering::Acquire) > 0
+}
+
+/// Start the canonical directory cache of one analysis (see
+/// [`fallow_io::canonical_cache`]). A CLI run is one snapshot, so each
+/// analysis in it shares the entries.
+pub fn begin_analysis_canonical_dirs() -> fallow_io::canonical_cache::CanonicalDirPass {
+    if is_snapshot_active() {
+        fallow_io::canonical_cache::join_canonical_dir_pass()
+    } else {
+        fallow_io::canonical_cache::begin_canonical_dir_pass()
+    }
 }
 
 fn clear_all_pass_caches() {

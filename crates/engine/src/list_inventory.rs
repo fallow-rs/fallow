@@ -57,7 +57,9 @@ pub fn collect_listing_inventory(
     session: &AnalysisSession,
     with_entry_points: bool,
 ) -> Result<ListingInventory, ListInventoryError> {
+    let read_scopes = crate::core_backend::begin_analysis_read_scopes();
     let prelude = crate::core_backend::prepare_dead_code_backend_prelude(
+        &read_scopes,
         session.config(),
         session.discovery(),
     )
@@ -83,6 +85,7 @@ pub fn collect_entry_points(
     workspaces: &[WorkspaceInfo],
     plugin_result: Option<&AggregatedPluginResult>,
 ) -> Vec<EntryPoint> {
+    let _read_scopes = crate::core_backend::begin_analysis_read_scopes();
     let mut entries = crate::discover::discover_entry_points(config, discovered, workspaces);
     if let Some(plugin_result) = plugin_result {
         entries.extend(crate::discover::discover_plugin_entry_points(
@@ -104,6 +107,35 @@ mod tests {
 
     use super::*;
     use crate::discover::{EntryPointSource, FileId};
+
+    /// Another analysis in the process holds its listing scope open while the
+    /// user creates a config file. The next listing must see that file
+    /// (#6957).
+    #[test]
+    fn a_listing_sees_a_file_created_while_another_analysis_runs() {
+        let project = tempfile::tempdir().expect("tempdir");
+        let root = project.path();
+        write(
+            root,
+            "package.json",
+            r#"{"name":"app","main":"src/index.ts","scripts":{"test":"bun test"},"devDependencies":{"@types/bun":"1.0.0"}}"#,
+        );
+        write(root, "src/index.ts", "export const entry = 1;\n");
+        write(root, "src/setup.ts", "export const setup = 1;\n");
+        let names_setup = || {
+            collect_listing_inventory(&session_at(root), true)
+                .expect("inventory")
+                .entry_points
+                .expect("entry points")
+                .iter()
+                .any(|entry| entry.path.ends_with("src/setup.ts"))
+        };
+
+        let _other_analysis = crate::open_listing_scope();
+        assert!(!names_setup());
+        write(root, "bunfig.toml", "preload = [\"./src/setup.ts\"]\n");
+        assert!(names_setup());
+    }
 
     #[test]
     fn entry_points_include_root_and_workspace_entries() {

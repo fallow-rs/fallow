@@ -50,17 +50,36 @@ pub fn open_listing_scope() -> ListingScope {
     ListingScope::open()
 }
 
-/// Begin a manifest read pass and directory-listing scope for an analysis run.
+/// The caches of file system reads that one analysis run keeps open.
 ///
-/// Inside a CLI snapshot pass this joins the active listing scope. Outside a
-/// snapshot pass it opens a fresh epoch so overlapping runs see fresh listings.
-pub fn begin_analysis_read_scopes() -> (fallow_config::ManifestReadPass, ListingScope) {
+/// Each prelude function takes a reference to this value. A stage below the
+/// prelude joins the listing scope that is open in the process, which can
+/// belong to another analysis. Without a scope of its own, a run then reads a
+/// file as absent that the user created after the other analysis started
+/// (#6957).
+pub struct AnalysisReadScopes {
+    _manifests: fallow_config::ManifestReadPass,
+    _listings: ListingScope,
+    _canonical_dirs: fallow_io::canonical_cache::CanonicalDirPass,
+}
+
+/// Begin a manifest read pass, a directory-listing scope and a canonical
+/// directory pass for an analysis run.
+///
+/// Inside a CLI snapshot pass this joins the active scopes. Outside a
+/// snapshot pass it opens a fresh epoch so overlapping runs see fresh
+/// listings and fresh symlink targets.
+pub fn begin_analysis_read_scopes() -> AnalysisReadScopes {
     let listings = if fallow_config::is_snapshot_manifest_read_pass_active() {
         ListingScope::enter()
     } else {
         ListingScope::open()
     };
-    (fallow_config::begin_manifest_read_pass(), listings)
+    AnalysisReadScopes {
+        _canonical_dirs: fallow_config::begin_analysis_canonical_dirs(),
+        _listings: listings,
+        _manifests: fallow_config::begin_manifest_read_pass(),
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -98,10 +117,11 @@ impl DeadCodeBackendPrelude<'_> {
     }
 }
 
-pub fn prelude_from_owned_parts(
-    config: &ResolvedConfig,
+pub fn prelude_from_owned_parts<'a>(
+    _scopes: &AnalysisReadScopes,
+    config: &'a ResolvedConfig,
     parts: OwnedDeadCodePreludeParts,
-) -> DeadCodeBackendPrelude<'_> {
+) -> DeadCodeBackendPrelude<'a> {
     DeadCodeBackendPrelude {
         inner: parts.into_prelude(config),
         root: &config.root,
@@ -347,6 +367,7 @@ pub fn discover_plugin_entry_points(
 }
 
 pub fn prepare_dead_code_backend_prelude<'a>(
+    _scopes: &AnalysisReadScopes,
     config: &'a ResolvedConfig,
     discovery: &'a AnalysisDiscovery,
 ) -> EngineResult<DeadCodeBackendPrelude<'a>> {
@@ -361,6 +382,7 @@ pub fn prepare_dead_code_backend_prelude<'a>(
 /// Prepare the same prelude as [`prepare_dead_code_backend_prelude`], with
 /// the script stage on a helper thread beside plugin detection.
 pub fn prepare_dead_code_backend_prelude_beside<'a>(
+    _scopes: &AnalysisReadScopes,
     config: &'a ResolvedConfig,
     discovery: &'a AnalysisDiscovery,
 ) -> EngineResult<DeadCodeBackendPrelude<'a>> {
@@ -715,6 +737,7 @@ impl BackendUsedExportNames {
 /// The preload files of the root `bunfig.toml`. Bun runs them before the
 /// tests, also when no package enables the Bun plugin.
 pub fn bun_preload_files(root: &Path) -> Vec<PathBuf> {
+    let _scopes = begin_analysis_read_scopes();
     fallow_core::plugins::PluginRegistry::bun_preload_files(root)
 }
 
@@ -764,5 +787,6 @@ pub fn pnpm_catalog_files(
     config: &ResolvedConfig,
     workspaces: &[fallow_config::WorkspaceInfo],
 ) -> Vec<PathBuf> {
+    let _scopes = begin_analysis_read_scopes();
     fallow_core::analyze::pnpm_catalog_files(config, workspaces)
 }

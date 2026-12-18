@@ -26,7 +26,7 @@ pub use deno_json::{
     load_root_deno_workspace_patterns, probe_dir_manifest,
 };
 pub use diagnostics::*;
-use fallow_io::canonical_cache::{begin_canonical_dir_pass, canonicalize_dir};
+use fallow_io::canonical_cache::canonicalize_dir;
 #[cfg(test)]
 use ignore_filter::mark_internal_dependencies;
 use ignore_filter::mark_internal_dependencies_only;
@@ -239,7 +239,7 @@ fn collect_workspaces_and_diagnostics(
     ignore_workspaces: &crate::IgnoreWorkspacesMatcher,
     io: WorkspaceIo,
 ) -> Result<(Vec<WorkspaceInfo>, Vec<WorkspaceDiagnostic>), WorkspaceLoadError> {
-    let _canonical_dir_pass = begin_canonical_dir_pass();
+    let _canonical_dir_pass = crate::manifest_pass::begin_analysis_canonical_dirs();
     let mut diagnostics = Vec::new();
     let manifest_declares_workspaces = !collect_declared_patterns(root, &[])?.is_empty();
     let declared = collect_declared_patterns(root, extra_patterns)?;

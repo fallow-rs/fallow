@@ -147,9 +147,8 @@ impl AnalysisSession {
         self.ensure_not_cancelled("parsing")?;
         let cancellation = self.cancellation.as_deref();
         let parse = || self.parse_modules_sharing_parse(need_complexity, cancellation, tokens);
-        let (parsed, prelude) = run_beside(parse, || {
-            core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
-        });
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let (parsed, prelude) = run_beside(parse, || self.prelude_beside(&read_scopes));
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
         self.ensure_not_cancelled("the dead-code pipeline")?;
         let pipeline = || {
@@ -171,6 +170,19 @@ impl AnalysisSession {
             after_parse();
         }
         result
+    }
+
+    /// The plugin and script stage of this session, for a run that parses the
+    /// files at the same time.
+    pub(crate) fn prelude_beside(
+        &self,
+        scopes: &core_backend::AnalysisReadScopes,
+    ) -> EngineResult<core_backend::DeadCodeBackendPrelude<'_>> {
+        core_backend::prepare_dead_code_backend_prelude_beside(
+            scopes,
+            &self.config,
+            &self.discovery,
+        )
     }
 
     pub(crate) fn parse_modules_sharing_parse(

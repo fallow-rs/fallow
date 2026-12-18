@@ -128,8 +128,12 @@ impl AnalysisSession {
         let SharedParsedModules { modules, .. } =
             self.parse_modules(false, self.cancellation.as_deref());
         self.ensure_not_cancelled("the module graph")?;
-        let prelude =
-            core_backend::prepare_dead_code_backend_prelude(&self.config, &self.discovery)?;
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude = core_backend::prepare_dead_code_backend_prelude(
+            &read_scopes,
+            &self.config,
+            &self.discovery,
+        )?;
         let entry_points = core_backend::discover_dead_code_entry_points(&prelude);
         let (_resolved, graph, _rejection, _delta) =
             resolve_or_build_dead_code_graph(&prelude, &entry_points, &modules, false);
@@ -368,9 +372,13 @@ mod tests {
         std::fs::write(root.join("src/index.ts"), "export const entry = 1;\n").expect("entry");
         let session = AnalysisSession::load_default(root);
         let SharedParsedModules { modules, .. } = session.parse_modules(false, None);
-        let prelude =
-            core_backend::prepare_dead_code_backend_prelude(&session.config, &session.discovery)
-                .expect("prelude");
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude = core_backend::prepare_dead_code_backend_prelude(
+            &read_scopes,
+            &session.config,
+            &session.discovery,
+        )
+        .expect("prelude");
 
         for (no_cache, expected_stage) in [
             (true, "graph construction"),
@@ -418,9 +426,13 @@ mod tests {
         .expect("page");
         let session = AnalysisSession::load_default(root);
         let SharedParsedModules { modules, .. } = session.parse_modules(false, None);
-        let prelude =
-            core_backend::prepare_dead_code_backend_prelude(&session.config, &session.discovery)
-                .expect("prelude");
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude = core_backend::prepare_dead_code_backend_prelude(
+            &read_scopes,
+            &session.config,
+            &session.discovery,
+        )
+        .expect("prelude");
 
         for retain_traces in [true, false] {
             let run = discover_entry_points_and_graph(
@@ -450,9 +462,13 @@ mod tests {
         std::fs::write(root.join("src/index.ts"), "export const entry = 1;\n").expect("entry");
         let session = AnalysisSession::load_default(root);
         let SharedParsedModules { modules, .. } = session.parse_modules(false, None);
-        let prelude =
-            core_backend::prepare_dead_code_backend_prelude(&session.config, &session.discovery)
-                .expect("prelude");
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude = core_backend::prepare_dead_code_backend_prelude(
+            &read_scopes,
+            &session.config,
+            &session.discovery,
+        )
+        .expect("prelude");
 
         for no_cache in [true, false] {
             let mut config = session.config.clone();
@@ -487,9 +503,13 @@ mod tests {
         std::fs::write(root.join("src/index.ts"), "export const entry = 1;\n").expect("entry");
         let session = AnalysisSession::load_default(root);
         let SharedParsedModules { modules, .. } = session.parse_modules(false, None);
-        let prelude =
-            core_backend::prepare_dead_code_backend_prelude(&session.config, &session.discovery)
-                .expect("prelude");
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude = core_backend::prepare_dead_code_backend_prelude(
+            &read_scopes,
+            &session.config,
+            &session.discovery,
+        )
+        .expect("prelude");
         let config_rel = std::path::Path::new("vitest.config.ts");
         let entry_rel = std::path::Path::new("src/index.ts");
 
