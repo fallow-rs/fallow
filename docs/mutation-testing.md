@@ -93,7 +93,8 @@ read-only next steps. It never writes a test and never proposes a code change.
   a template block) is not served: the framework plugin makes it from the
   component that it compiled. A `?raw` or `?url` request of a script
   file is not served either: Vite gives the text or the address of the file on
-  disk, as in `vitest run`.
+  disk. A project plugin that returns code for such a request gets no copy, so
+  a mutant is not active in that code.
 - Spans, lines, columns and diff ranges use the coordinates of the whole
   file. A mutant id depends on the text of its function, not on the offset of
   the block, so an edit of the template keeps the ids.
