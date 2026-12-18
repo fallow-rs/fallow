@@ -89,7 +89,10 @@ pub use permutation::{PermutationSite, sort_permuted};
 pub use production_env::*;
 pub use rule_pack::*;
 pub use run_inputs::*;
-pub use source_walk::{parallel_walk_builder, source_walk_builder, source_walked_workspaces};
+pub use source_walk::{
+    parallel_walk_builder, source_walk_builder, source_walked_workspaces,
+    source_walked_workspaces_with_paths,
+};
 pub use workspace::*;
 pub use workspace_owners::WorkspaceOwners;
 

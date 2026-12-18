@@ -20,7 +20,7 @@ use super::predicates::{
     TestImporters, is_builtin_module, is_config_file, is_implicit_dependency, is_path_alias,
     is_virtual_module,
 };
-use super::{LineOffsetsMap, byte_offset_to_line_col};
+use super::{LineOffsetsMap, byte_offset_to_line_col, walked_workspaces};
 
 use crate::plugins::{CheckedAliasPrefix, CompiledPathRule, ProvidedDependencyRule};
 
@@ -1206,7 +1206,7 @@ pub fn find_unused_dependencies(
 
     let inputs = scan.workspace_inputs(config, &root_flagged);
     append_workspace_unused_dependencies(
-        &fallow_config::source_walked_workspaces(&config.root, workspaces),
+        &walked_workspaces(&config.root, workspaces, graph),
         &inputs,
         &mut unused_deps,
         &mut unused_dev_deps,

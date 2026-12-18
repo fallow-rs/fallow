@@ -511,4 +511,137 @@ mod orchestration {
             "suppressed file should not appear in unused_files"
         );
     }
+
+    #[test]
+    fn find_dead_code_full_preserves_boundary_crossings_in_security_ranking() {
+        use crate::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
+        use crate::graph::ModuleGraph;
+        use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
+        use fallow_config::{
+            BoundaryConfig, BoundaryRule, BoundaryZone, FallowConfig, OutputFormat, RulesConfig,
+            SecurityLevels, Severity,
+        };
+        use fallow_extract::parse_source_to_module;
+        use fallow_types::results::SecuritySeverity;
+        use rustc_hash::FxHashSet;
+        use std::path::PathBuf;
+
+        let root = PathBuf::from("/tmp/security-boundary-ranking-test");
+        let ui_path = root.join("src/ui/page.ts");
+        let db_path = root.join("src/db/query.ts");
+        let ui_src = "import { runQuery } from '../db/query';\nexport const out = runQuery('x');\n";
+        let db_src = "declare const userInput: string;\nexport function runQuery(q: string) { return eval(userInput + q); }\n";
+
+        let files = vec![
+            DiscoveredFile {
+                id: FileId(0),
+                path: ui_path.clone(),
+                size_bytes: ui_src.len() as u64,
+            },
+            DiscoveredFile {
+                id: FileId(1),
+                path: db_path.clone(),
+                size_bytes: db_src.len() as u64,
+            },
+        ];
+        let ui_module = parse_source_to_module(FileId(0), &ui_path, ui_src, 0, true);
+        let db_module = parse_source_to_module(FileId(1), &db_path, db_src, 0, true);
+        let ui_import = ui_module.imports[0].clone();
+        let modules = vec![ui_module, db_module];
+        let entry_points = vec![EntryPoint {
+            path: ui_path.clone(),
+            source: EntryPointSource::ManualEntry,
+        }];
+        let resolved = vec![
+            ResolvedModule {
+                file_id: FileId(0),
+                path: ui_path,
+                resolved_imports: vec![ResolvedImport {
+                    info: ui_import,
+                    target: ResolveResult::InternalModule(FileId(1)),
+                }],
+                ..Default::default()
+            },
+            ResolvedModule {
+                file_id: FileId(1),
+                path: db_path,
+                ..Default::default()
+            },
+        ];
+        let graph = ModuleGraph::build(&resolved, &entry_points, &files);
+
+        let boundaries = BoundaryConfig {
+            zones: vec![
+                BoundaryZone {
+                    name: "ui".to_string(),
+                    patterns: vec!["src/ui/**".to_string()],
+                    auto_discover: vec![],
+                    root: None,
+                    public_files: vec![],
+                },
+                BoundaryZone {
+                    name: "db".to_string(),
+                    patterns: vec!["src/db/**".to_string()],
+                    auto_discover: vec![],
+                    root: None,
+                    public_files: vec![],
+                },
+            ],
+            rules: vec![BoundaryRule {
+                from: "ui".to_string(),
+                allow: vec!["shared".to_string()],
+                allow_type_only: vec![],
+            }],
+            ..Default::default()
+        };
+        let config = FallowConfig {
+            rules: RulesConfig {
+                boundary_violation: Severity::Error,
+                security: SecurityLevels {
+                    code_injection: Some(Severity::Error),
+                    ..SecurityLevels::EMPTY
+                },
+                ..RulesConfig::default()
+            },
+            boundaries,
+            ..Default::default()
+        }
+        .resolve(root, OutputFormat::Json, 1, true, true, None);
+
+        let results = find_dead_code_full(
+            &graph,
+            &config,
+            &resolved,
+            None,
+            &[],
+            &modules,
+            false,
+            &FxHashSet::default(),
+        );
+
+        assert!(
+            !results.boundary_violations.is_empty(),
+            "expected ui -> db boundary violation"
+        );
+        assert_eq!(
+            results.security_findings.len(),
+            1,
+            "expected one code-injection finding, got {:?}",
+            results.security_findings
+        );
+        let finding = &results.security_findings[0];
+        let reachability = finding
+            .reachability
+            .as_ref()
+            .expect("security finding must be ranked");
+        assert!(
+            reachability.crosses_boundary,
+            "boundary-crossing security finding must preserve crosses_boundary: {finding:?}"
+        );
+        assert_eq!(
+            finding.severity,
+            SecuritySeverity::High,
+            "boundary-crossing security finding must keep High severity: {finding:?}"
+        );
+    }
 }

@@ -10,6 +10,7 @@ use fallow_types::extract::ModuleInfo;
 use fallow_types::results::{BinaryUseSite, UnlistedBinary};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::workspace_index::WorkspaceRootIndex;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::scripts;
 
@@ -535,9 +536,7 @@ fn collect_source_uses(
     manifests: &[Manifest<'_>],
     record: &mut impl FnMut(&str, &Path, BinaryUseSite),
 ) {
-    let mut package_dirs: Vec<&Path> = manifests.iter().map(|m| m.dir.as_path()).collect();
-    // The deepest directory that contains a file owns it.
-    package_dirs.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    let package_index = WorkspaceRootIndex::from_roots(manifests.iter().map(|m| m.dir.as_path()));
     for module in input.modules {
         if module.command_invocations().is_empty() {
             continue;
@@ -545,10 +544,8 @@ fn collect_source_uses(
         let Some(node) = input.graph.module(module.file_id) else {
             continue;
         };
-        let package_dir = package_dirs
-            .iter()
-            .copied()
-            .find(|dir| node.path.starts_with(dir))
+        let package_dir = package_index
+            .deepest_ancestor(&node.path)
             .unwrap_or(input.config.root.as_path());
         for invocation in module.command_invocations() {
             let (line, col) = byte_offset_to_line_col(

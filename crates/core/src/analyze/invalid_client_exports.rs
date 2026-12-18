@@ -28,7 +28,8 @@ use crate::graph::ModuleGraph;
 use crate::results::InvalidClientExport;
 use crate::suppress::{Rule, SuppressionContext};
 
-use super::route_tree::app_router_entry_stem;
+use super::route_tree::app_router_entry_stem_with_index;
+use super::workspace_index::WorkspaceRootIndex;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
 /// The file-level directive that marks a React Server Components client
@@ -105,7 +106,8 @@ pub fn find_invalid_client_exports(
     }
 
     let path_by_id = path_by_file_id(graph);
-    let pkg_roots: Vec<&Path> = pkg_roots.iter().map(std::path::PathBuf::as_path).collect();
+    let pkg_roots =
+        WorkspaceRootIndex::from_roots(pkg_roots.iter().map(std::path::PathBuf::as_path));
 
     let mut findings = Vec::new();
     for module in modules {
@@ -115,7 +117,7 @@ pub fn find_invalid_client_exports(
         let Some(path) = path_by_id.get(&module.file_id) else {
             continue;
         };
-        let Some(entry_stem) = app_router_entry_stem(path, &pkg_roots) else {
+        let Some(entry_stem) = app_router_entry_stem_with_index(path, &pkg_roots) else {
             continue;
         };
         append_invalid_client_exports_for_module(
