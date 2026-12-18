@@ -16,7 +16,7 @@ use std::path::Path;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, parse_json, run_fallow_raw};
 
 const BASE_CONFIG: &str = r#"{
   "entry": ["src/index.js"],
@@ -294,8 +294,6 @@ fn review_brief_keeps_every_sub_analysis() {
         "--quiet",
         "--no-cache",
         "--no-css",
-        "--skip-analyses",
-        "health",
     ]);
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
@@ -303,13 +301,60 @@ fn review_brief_keeps_every_sub_analysis() {
     assert!(json.get("dead_code").is_some(), "{json:#}");
     assert!(json.get("complexity").is_some(), "{json:#}");
     assert!(json.get("duplication").is_some(), "{json:#}");
-    assert!(
-        output
-            .stderr
-            .contains("--only-analyses and --skip-analyses have no effect on the review brief"),
-        "stderr: {}",
-        output.stderr
+}
+
+/// The brief views run every analysis and have no weakening gate. Only the
+/// brief views read a mutation report. An option that the selected report
+/// does not read stops the run, so a CI job cannot lose a gate in silence.
+#[test]
+fn each_audit_report_rejects_the_options_that_it_does_not_read() {
+    let tmp = fixture(BASE_CONFIG);
+    let rejected = |args: &[&str], option: &str, mode: &str| {
+        let output = audit(tmp.path(), args);
+        let json = parse_json(&output);
+        let message = json["message"].as_str().unwrap_or_default();
+        assert_eq!(output.code, 2, "{args:?}: {json:#}");
+        assert!(
+            message.contains(option) && message.contains(mode),
+            "{args:?}: {json:#}"
+        );
+    };
+    for view in [
+        &["--brief"][..],
+        &["--walkthrough"],
+        &["--walkthrough-guide"],
+        &["--walkthrough-file", "judgment.json"],
+    ] {
+        for option in [
+            &["--only-analyses", "duplication"][..],
+            &["--skip-analyses=health"],
+            &["--fail-on-weakening"],
+            &["--fail-on-weakening=test-weakened"],
+            &["--no-fail-on-weakening"],
+        ] {
+            let flag = option[0].split('=').next().unwrap();
+            rejected(&[view, option].concat(), flag, view[0]);
+            rejected(&[option, view].concat(), flag, view[0]);
+        }
+    }
+    rejected(
+        &["--mutation-report", "missing.json"],
+        "--mutation-report",
+        "`fallow audit` without --brief",
     );
+
+    // The check runs before the CLI opens the report file.
+    let report = tmp.path().join("report.json");
+    fs::write(&report, "existing").unwrap();
+    for option in [
+        ["--mutation-report", "missing.json"],
+        ["--critical-entry", "src/index.js"],
+    ] {
+        let file = ["--output-file", report.to_str().unwrap()];
+        let output = audit(tmp.path(), &[option, file].concat());
+        assert_eq!(output.code, 2, "{option:?}: {}", output.stderr);
+        assert_eq!(fs::read_to_string(&report).unwrap(), "existing");
+    }
 }
 
 #[test]

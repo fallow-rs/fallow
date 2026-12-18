@@ -68,8 +68,8 @@ use baselines_dispatch::dispatch_baselines_command;
 mod audit_inputs;
 use audit_inputs::{
     ResolvedAuditInputs, audit_css_deep_enabled, audit_css_enabled, audit_fail_on_findings,
-    audit_fail_on_weakening, audit_gate_test_files, audit_renders_brief, note_brief_flags,
-    note_inert_health_flags, resolve_audit_inputs,
+    audit_fail_on_weakening, audit_gate_test_files, audit_renders_brief, note_inert_health_flags,
+    resolve_audit_inputs,
 };
 #[path = "dispatch_audit_command.rs"]
 mod audit_command;
@@ -1314,7 +1314,6 @@ fn dispatch_audit(dispatch: &DispatchContext<'_>, args: &AuditDispatchArgs) -> E
     };
     // Drop writes the parse cache of a staged audit back to the checkout.
     let _staged_parse_cache = audit_staged::lend_parse_cache(dispatch, args, &mut inputs);
-    note_brief_flags(args);
     note_inert_health_flags(args, inputs.analyses);
 
     // The brief and the walkthrough cannot compare baseline growth.
@@ -1356,7 +1355,6 @@ fn run_resolved_audit(
     let mutation_report = match args
         .mutation_report
         .as_deref()
-        .filter(|_| audit_renders_brief(args))
         .map(crate::audit_focus::mutation::read_audit_mutation_report)
     {
         Some(Err(error)) => {

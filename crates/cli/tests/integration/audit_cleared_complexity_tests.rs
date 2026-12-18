@@ -174,9 +174,11 @@ fn audit_args<'a>(dir: &'a Path, extra: &[&'a str]) -> Vec<&'a str> {
         "--base",
         "main",
         "--no-css",
-        "--skip-analyses",
-        "duplication",
     ];
+    // The review brief runs every analysis and rejects a selector.
+    if !extra.contains(&"--brief") {
+        args.extend(["--skip-analyses", "duplication"]);
+    }
     args.extend_from_slice(extra);
     args
 }

@@ -5553,7 +5553,7 @@
           "name": "--only-analyses",
           "type": "string",
           "required": false,
-          "description": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.duplication`. Review briefs (`--brief`) always run every analysis",
+          "description": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.duplication`. Review briefs (`--brief`) and walkthroughs always run every analysis, so they reject this option",
           "possible_values": [
             "dead-code",
             "duplication",
@@ -5565,7 +5565,7 @@
           "name": "--skip-analyses",
           "type": "string",
           "required": false,
-          "description": "Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings",
+          "description": "Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings. Review briefs (`--brief`) and walkthroughs reject this option",
           "possible_values": [
             "dead-code",
             "duplication",
@@ -5641,7 +5641,7 @@
           "type": "string",
           "required": false,
           "description": "Fail the audit with exit code 1 when the change weakens a guardrail. Overrides `audit.failOnWeakening` in the config file",
-          "long_description": "Fail the audit with exit code 1 when the change weakens a guardrail. Overrides `audit.failOnWeakening` in the config file.\n\nWithout a value or with `all`, every kind fails the run. With a list, only the listed kinds fail it, for example `--fail-on-weakening=test-weakened,threshold-lowered`. The `guardrail-weakening` entry of `gate_outcomes` reports the result. The gate is independent of the audit verdict. The review brief never applies it.",
+          "long_description": "Fail the audit with exit code 1 when the change weakens a guardrail. Overrides `audit.failOnWeakening` in the config file.\n\nWithout a value or with `all`, every kind fails the run. With a list, only the listed kinds fail it, for example `--fail-on-weakening=test-weakened,threshold-lowered`. The `guardrail-weakening` entry of `gate_outcomes` reports the result. The gate is independent of the audit verdict. The review brief and the walkthrough views have no weakening gate and reject this option.",
           "possible_values": [
             "all",
             "test-weakened",
@@ -5656,7 +5656,7 @@
           "name": "--no-fail-on-weakening",
           "type": "bool",
           "required": false,
-          "description": "Turn the guardrail-weakening gate off for this run, also when the config sets `audit.failOnWeakening`",
+          "description": "Turn the guardrail-weakening gate off for this run, also when the config sets `audit.failOnWeakening`. The review brief and the walkthrough views have no weakening gate and reject this option",
           "possible_values": [
             "true",
             "false"
@@ -5700,7 +5700,7 @@
           "name": "--mutation-report",
           "type": "string",
           "required": false,
-          "description": "Path to a saved `fallow mutation --format json` report (such as `.fallow/mutation/last-report.json`). Used only by the review brief to count surviving mutants on added lines in the `mutation` focus score. Skips files modified since the mutation run and runs no tests"
+          "description": "Path to a saved `fallow mutation --format json` report (such as `.fallow/mutation/last-report.json`). The review brief counts surviving mutants on added lines in the `mutation` focus score. Skips files modified since the mutation run and runs no tests. Needs `--brief` or a walkthrough view"
         },
         {
           "name": "--gate-marker",

@@ -116,13 +116,6 @@ fn the_audit_brief_names_every_analysis() {
     let every = lists(&[DeadCode, Duplication, Health], &[], "--brief");
     for argv in [
         ["fallow", "audit", "--brief"].as_slice(),
-        &[
-            "fallow",
-            "audit",
-            "--brief",
-            "--skip-analyses",
-            "duplication",
-        ],
         &["fallow", "audit", "--walkthrough-guide"],
     ] {
         assert_eq!(inputs(argv).selection, every, "{argv:?}");

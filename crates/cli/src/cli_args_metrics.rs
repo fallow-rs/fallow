@@ -298,6 +298,15 @@ pub struct HealthArgs {
     pub path: Option<PathBuf>,
 }
 
+/// The audit views that run every analysis and have no weakening gate. The
+/// walkthrough views imply the review brief.
+const BRIEF_VIEWS: [&str; 4] = [
+    "brief",
+    "walkthrough",
+    "walkthrough_guide",
+    "walkthrough_file",
+];
+
 /// Audit arguments outside the standalone decision report.
 const AUDIT_ONLY_OPTIONS: [&str; 35] = [
     "production_dead_code",
@@ -402,18 +411,26 @@ pub struct AuditArgs {
 
     /// Run only these analyses (comma-separated: `dead-code`,
     /// `architecture`, `duplication`, `health`), replacing `audit.deadCode`,
-    /// `audit.health`, and `audit.duplication`. Review briefs (`--brief`) always run every analysis.
+    /// `audit.health`, and `audit.duplication`. Review briefs (`--brief`)
+    /// and walkthroughs always run every analysis, so they reject this option.
     #[arg(
         long = "only-analyses",
         value_delimiter = ',',
         conflicts_with = "skip",
+        conflicts_with_all = BRIEF_VIEWS,
         help_heading = "Scope"
     )]
     pub only: Vec<AnalysisKind>,
 
     /// Skip these analyses (comma-separated: `dead-code`, `architecture`,
     /// `duplication`, `health`) in addition to the `audit.*` config settings.
-    #[arg(long = "skip-analyses", value_delimiter = ',', help_heading = "Scope")]
+    /// Review briefs (`--brief`) and walkthroughs reject this option.
+    #[arg(
+        long = "skip-analyses",
+        value_delimiter = ',',
+        conflicts_with_all = BRIEF_VIEWS,
+        help_heading = "Scope"
+    )]
     pub skip: Vec<AnalysisKind>,
 
     /// Disable styling analytics in `audit`.
@@ -466,8 +483,8 @@ pub struct AuditArgs {
     /// list, only the listed kinds fail it, for example
     /// `--fail-on-weakening=test-weakened,threshold-lowered`. The
     /// `guardrail-weakening` entry of `gate_outcomes` reports the result.
-    /// The gate is independent of the audit verdict. The review brief
-    /// never applies it.
+    /// The gate is independent of the audit verdict. The review brief and
+    /// the walkthrough views have no weakening gate and reject this option.
     #[arg(
         long,
         value_enum,
@@ -476,13 +493,20 @@ pub struct AuditArgs {
         value_delimiter = ',',
         require_equals = true,
         default_missing_value = "all",
+        conflicts_with_all = BRIEF_VIEWS,
         help_heading = "Gates"
     )]
     pub fail_on_weakening: Option<Vec<WeakeningKindArg>>,
 
     /// Turn the guardrail-weakening gate off for this run, also when the
-    /// config sets `audit.failOnWeakening`.
-    #[arg(long, help_heading = "Gates", conflicts_with = "fail_on_weakening")]
+    /// config sets `audit.failOnWeakening`. The review brief and the
+    /// walkthrough views have no weakening gate and reject this option.
+    #[arg(
+        long,
+        conflicts_with = "fail_on_weakening",
+        conflicts_with_all = BRIEF_VIEWS,
+        help_heading = "Gates"
+    )]
     pub no_fail_on_weakening: bool,
 
     /// Gate complexity findings in test files like findings in other
@@ -512,10 +536,10 @@ pub struct AuditArgs {
     pub min_invocations_hot: u64,
 
     /// Path to a saved `fallow mutation --format json` report (such as
-    /// `.fallow/mutation/last-report.json`). Used only by the review brief
-    /// to count surviving mutants on added lines in the `mutation` focus
-    /// score. Skips files modified since the mutation run and runs no
-    /// tests.
+    /// `.fallow/mutation/last-report.json`). The review brief counts
+    /// surviving mutants on added lines in the `mutation` focus score. Skips
+    /// files modified since the mutation run and runs no tests. Needs
+    /// `--brief` or a walkthrough view.
     #[arg(long, value_name = "FILE", help_heading = "Coverage")]
     pub mutation_report: Option<PathBuf>,
 
@@ -601,4 +625,28 @@ pub struct AuditArgs {
     /// Fallow still builds the full project graph and narrows only the reported findings.
     #[arg(value_name = "PATH")]
     pub path: Option<PathBuf>,
+}
+
+impl AuditArgs {
+    /// The error for an option that only the review brief and the walkthrough
+    /// views read, on an audit without one of them.
+    ///
+    /// The check runs before the CLI opens `--output-file`, so a rejected run
+    /// does not empty an existing report.
+    pub fn brief_option_error(&self) -> Option<&'static str> {
+        if self.brief
+            || self.walkthrough
+            || self.walkthrough_guide
+            || self.walkthrough_file.is_some()
+        {
+            return None;
+        }
+        if self.mutation_report.is_some() {
+            return Some(
+                "--mutation-report has no effect on `fallow audit` without --brief. Add --brief or remove --mutation-report",
+            );
+        }
+        (!self.critical_entry.is_empty())
+            .then_some("--critical-entry needs the review brief: add --brief")
+    }
 }

@@ -24,11 +24,11 @@ pub struct BaselinesConfig {
     /// project root. Used by `fallow health`, bare `fallow`, `fallow audit`,
     /// and `fallow config baselines prune` if no baseline flag is passed.
     ///
-    /// Pass `--baseline` on `fallow health` (or `--health-baseline` on bare
-    /// `fallow` and `fallow audit`) to override it, or `--no-baseline` to
-    /// disable it for that run. A missing file fails the run unless you are
-    /// saving this baseline. Older fallow versions reject this key as unknown,
-    /// so pair it with `minimumVersion`.
+    /// Pass `--baseline` on `fallow health` (or `--health-baseline` on
+    /// `fallow audit`) to override it, or `--no-baseline` to disable it for
+    /// that run. Bare `fallow` has no flag for this file. A missing file fails
+    /// the run unless you are saving this baseline. Older fallow versions
+    /// reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<String>,
 
@@ -37,11 +37,11 @@ pub struct BaselinesConfig {
     /// root. Used by `fallow duplication`, bare `fallow`, `fallow audit`, and
     /// `fallow config baselines prune` if no baseline flag is passed.
     ///
-    /// Pass `--baseline` on `fallow duplication` (or `--duplication-baseline` on bare
-    /// `fallow` and `fallow audit`) to override it, or `--no-baseline` to
-    /// disable it for that run. A missing file fails the run unless you are
-    /// saving this baseline. Older fallow versions reject this key as unknown,
-    /// so pair it with `minimumVersion`.
+    /// Pass `--baseline` on `fallow duplication` (or `--duplication-baseline` on
+    /// `fallow audit`) to override it, or `--no-baseline` to disable it for
+    /// that run. Bare `fallow` has no flag for this file. A missing file fails
+    /// the run unless you are saving this baseline. Older fallow versions
+    /// reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplication: Option<String>,
 }

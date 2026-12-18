@@ -5635,14 +5635,14 @@
           ]
         },
         "health": {
-          "description": "Path to the health baseline file created by\n`fallow health --save-baseline <path>`, resolved relative to the\nproject root. Used by `fallow health`, bare `fallow`, `fallow audit`,\nand `fallow config baselines prune` if no baseline flag is passed.\n\nPass `--baseline` on `fallow health` (or `--health-baseline` on bare\n`fallow` and `fallow audit`) to override it, or `--no-baseline` to\ndisable it for that run. A missing file fails the run unless you are\nsaving this baseline. Older fallow versions reject this key as unknown,\nso pair it with `minimumVersion`.",
+          "description": "Path to the health baseline file created by\n`fallow health --save-baseline <path>`, resolved relative to the\nproject root. Used by `fallow health`, bare `fallow`, `fallow audit`,\nand `fallow config baselines prune` if no baseline flag is passed.\n\nPass `--baseline` on `fallow health` (or `--health-baseline` on\n`fallow audit`) to override it, or `--no-baseline` to disable it for\nthat run. Bare `fallow` has no flag for this file. A missing file fails\nthe run unless you are saving this baseline. Older fallow versions\nreject this key as unknown, so pair it with `minimumVersion`.",
           "type": [
             "string",
             "null"
           ]
         },
         "duplication": {
-          "description": "Path to the duplication baseline file created by\n`fallow duplication --save-baseline <path>`, resolved relative to the project\nroot. Used by `fallow duplication`, bare `fallow`, `fallow audit`, and\n`fallow config baselines prune` if no baseline flag is passed.\n\nPass `--baseline` on `fallow duplication` (or `--duplication-baseline` on bare\n`fallow` and `fallow audit`) to override it, or `--no-baseline` to\ndisable it for that run. A missing file fails the run unless you are\nsaving this baseline. Older fallow versions reject this key as unknown,\nso pair it with `minimumVersion`.",
+          "description": "Path to the duplication baseline file created by\n`fallow duplication --save-baseline <path>`, resolved relative to the project\nroot. Used by `fallow duplication`, bare `fallow`, `fallow audit`, and\n`fallow config baselines prune` if no baseline flag is passed.\n\nPass `--baseline` on `fallow duplication` (or `--duplication-baseline` on\n`fallow audit`) to override it, or `--no-baseline` to disable it for\nthat run. Bare `fallow` has no flag for this file. A missing file fails\nthe run unless you are saving this baseline. Older fallow versions\nreject this key as unknown, so pair it with `minimumVersion`.",
           "type": [
             "string",
             "null"

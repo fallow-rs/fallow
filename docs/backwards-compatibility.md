@@ -9,6 +9,49 @@ Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 | Bare `fallow --only dead-code` or `fallow --skip dead-code` | Selects or skips both dead code and architecture. | `dead-code` selects or skips only the dead-code report. Use `--only-analyses dead-code,architecture` or `--skip-analyses dead-code,architecture` to keep both together. The same applies to the GitHub Action and GitLab template with an empty command. |
 | Explicit type-aware settings with no selected analysis that uses them | Most options had no effect. | The CLI, MCP and Node reject the input with code 2. A combined run needs dead code, architecture or health. Audit needs its dead-code pass, including architecture. Baseline pruning needs a dead-code or health target. Inherited settings are ignored when no pass uses them. |
 
+## Audit report options in v4 (2026-12-18)
+
+`fallow audit` exits with code 2 for an option that the selected report does
+not read. Version 3 accepted these options and ignored them.
+
+| Report | Rejected options |
+| --- | --- |
+| `audit --brief`, `--walkthrough`, `--walkthrough-guide` and `--walkthrough-file` | `--only-analyses`, `--skip-analyses`, `--fail-on-weakening`, `--no-fail-on-weakening` |
+| `audit` without one of these flags | `--mutation-report` |
+
+The brief and the walkthrough views run every analysis and have no weakening
+gate. To limit the analyses or to fail on a weakened guardrail, run
+`fallow audit` in a separate command. The config key `audit.failOnWeakening`
+stays valid and gates only `fallow audit`. The brief still reads the
+type-aware options, and `--type-aware-require complete` still gates it.
+`fallow migrate v4` removes the ignored options from scripts and CI files.
+
+## Baselines of a bare run in v4 (2026-12-18)
+
+Bare `fallow` reads the health and duplication baselines from the config only.
+`--health-baseline`, `--dupes-baseline` and `--duplication-baseline` on a bare
+run exit with code 2 and give the replacement.
+
+| v3 option on bare `fallow` | v4 replacement |
+| --- | --- |
+| `--baseline <PATH>` | No change. The option holds the dead-code baseline. |
+| `--health-baseline <PATH>` | `baselines.health` in the config, or `fallow health --baseline <PATH>` |
+| `--dupes-baseline <PATH>` | `baselines.duplication` in the config, or `fallow duplication --baseline <PATH>` |
+
+On `fallow audit` and `fallow config baselines prune`, `--health-baseline`
+stays and `--dupes-baseline` becomes `--duplication-baseline`. Version 3.59.1
+and later accept both duplication names on these two commands.
+
+A config key applies to every command that reads that baseline, so
+`fallow migrate v4` does not move a path from a bare command to the config.
+It keeps the command unchanged and lists it for a manual edit.
+
+`fallow migrate v4` converts the baseline files that the config names. It does
+not convert a file that only a command option names, and version 4 rejects the
+version 3 format with exit code 2. The migration lists each such file. Set its
+path in `baselines` before the migration, or save the baseline again with
+version 4.
+
 ## Missing TypeScript projects in v4 (2026-12-17)
 
 | Input with type-aware analysis enabled | Previous result | v4 result |
@@ -2058,11 +2101,11 @@ These are documented for the rare CI script that depended on the old behavior. N
   a line or a row for the default rule, and the MCP tools that wrap the CLI
   add a `warnings` sentence when it fails. The duplication section always
   includes `duplication-findings`.
-- **Bare `fallow` applies duplication and health baselines.** Bare `fallow` now
-  accepts `--duplication-baseline` and `--health-baseline`, the names `audit`
-  uses, and applies them as `duplication --baseline` and `health --baseline` do.
-  The two flags configure bare `fallow` only. Before a subcommand they stop
-  the run with exit 2, as `--coverage` does.
+- **Bare `fallow` applies duplication and health baselines.** Bare `fallow`
+  reads `baselines.duplication` and `baselines.health` from the config, and
+  applies them as `duplication --baseline` and `health --baseline` do. Version 3
+  also accepted a flag for each file on a bare run. Version 4 removed these
+  flags: see "Baselines of a bare run in v4" above.
   The combined JSON carries `baseline_staleness` in its `duplication` section and
   in its `health` section `summary` when the baseline loaded.
   `--fail-on-stale-baseline` on a bare run now judges every loaded baseline,
