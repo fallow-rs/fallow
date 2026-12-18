@@ -12,7 +12,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, extname, join, parse, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, parse, relative, sep } from "node:path";
 
 import { plugin, Transpiler } from "bun";
 
@@ -81,17 +81,26 @@ const fillMirrorDir = (dir, from, insideRoot) => {
  * Gives a function that copies the instrumented file of an overlay entry into
  * a private mirror of the folder tree, and gives the path of the copy.
  *
- * Each folder from the file system root to the source file has a real folder
- * in the mirror. Each other entry of such a folder is a symbolic link to the
- * original entry. Above the project root, only the entries that the module
- * resolution reads get a link. Bun follows the links to the real paths, so a relative
- * import, a parent folder import or a package import of the copy loads the
- * same module as the import of the original file. The copy has a unique name,
- * so the link of the original file stays in the folder.
+ * Each folder from the file system root to each overlay source file becomes a
+ * real folder in the mirror before the first `require`. Each other entry of
+ * such a folder is a symbolic link to the original entry. Above the project
+ * root, only the entries that the module resolution reads get a link. Bun
+ * follows the links to the real paths. Relative, parent, and package imports
+ * of the copy then resolve to the same modules as the original file. Building
+ * the folder tree up front prevents Bun from caching a symlinked subfolder
+ * that a later overlay load replaces with a real folder (issue #6923). The
+ * copy has a unique name, so the link of the original file stays in the
+ * folder.
  */
-const createMirror = (overlayPath) => {
+const createMirror = (overlayPath, overlay) => {
   const mirror = mkdtempSync(join(dirname(overlayPath), "strict-"));
   const volumes = new Map();
+  const dirs = new Map();
+  const filledInside = new Set();
+  const isInside = (root, path) => {
+    const rel = relative(root, path);
+    return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+  };
   const volumeDir = (root) => {
     let dir = volumes.get(root);
     if (dir === undefined) {
@@ -103,6 +112,19 @@ const createMirror = (overlayPath) => {
     }
     return dir;
   };
+  const projectRootOf = (sourcePath, entry) => {
+    // `entry.source` is the path of the file below the project root. Derive the
+    // root from `entry.path` first so a symlinked file does not shrink it.
+    const below = entry.source.split("/").join(sep);
+    const original = entry.path ?? sourcePath;
+    if (original.endsWith(`${sep}${below}`)) {
+      const root = realPath(original.slice(0, original.length - below.length));
+      if (isInside(root, sourcePath)) return root;
+    }
+    return sourcePath.endsWith(`${sep}${below}`)
+      ? sourcePath.slice(0, sourcePath.length - below.length)
+      : parse(sourcePath).root;
+  };
   const realDir = (from, projectRoot) => {
     const { root } = parse(from);
     let dir = volumeDir(root);
@@ -110,7 +132,7 @@ const createMirror = (overlayPath) => {
     for (const part of relative(root, from).split(sep).filter(Boolean)) {
       dir = join(dir, part);
       current = join(current, part);
-      const insideRoot = !relative(projectRoot, current).startsWith("..");
+      const insideRoot = isInside(projectRoot, current);
       const stat = lstatSync(dir, { throwIfNoEntry: false });
       if (stat === undefined || stat.isSymbolicLink()) {
         // An entry above the project root has no link, and an entry of the
@@ -118,21 +140,23 @@ const createMirror = (overlayPath) => {
         if (stat !== undefined) unlinkSync(dir);
         mkdirSync(dir);
         fillMirrorDir(dir, current, insideRoot);
+        if (insideRoot) filledInside.add(dir);
+      } else if (insideRoot && !filledInside.has(dir)) {
+        // A later entry with a broader root can promote this folder inside it.
+        fillMirrorDir(dir, current, true);
+        filledInside.add(dir);
       }
     }
     return dir;
   };
+  for (const [sourcePath, entry] of overlay) {
+    const from = dirname(sourcePath);
+    dirs.set(from, realDir(from, projectRootOf(sourcePath, entry)));
+  }
   return (sourcePath, entry) => {
-    // `entry.source` is the path of the file below the project root. When the
-    // real path does not end with it, each folder counts as inside the root.
-    const below = entry.source.split("/").join(sep);
-    const projectRoot = sourcePath.endsWith(`${sep}${below}`)
-      ? sourcePath.slice(0, sourcePath.length - below.length)
-      : parse(sourcePath).root;
-    const copy = join(
-      realDir(dirname(sourcePath), projectRoot),
-      `.fallow-mutation.${basename(sourcePath)}`,
-    );
+    const from = dirname(sourcePath);
+    const dir = dirs.get(from) ?? realDir(from, projectRootOf(sourcePath, entry));
+    const copy = join(dir, `.fallow-mutation.${basename(sourcePath)}`);
     // A project file with this name has a link here. The copy replaces the
     // link and never writes through it.
     rmSync(copy, { force: true });
@@ -237,11 +261,11 @@ const commonJsExports = (value) => {
  *   the copy.
  * - A namespace import of a CommonJS file also has a `module.exports` name.
  */
-const objectLoader = (overlayPath) => {
+const objectLoader = (overlayPath, overlay) => {
   let copyOf;
   const served = new WeakSet();
   return (sourcePath, entry) => {
-    copyOf ??= createMirror(overlayPath);
+    copyOf ??= createMirror(overlayPath, overlay);
     const copy = copyOf(sourcePath, entry);
     // Bun asks for the file again for `require` after an ES import, and puts a
     // new entry in `require.cache` before a `require` after a delete. Only a
@@ -272,7 +296,7 @@ export const serveBunOverlay = (overlay, overlayPath) => {
   ];
   if (overlayPaths.length === 0) return loaded;
   const filter = new RegExp(`^(?:${overlayPaths.map(escapeRegExp).join("|")})$`, "u");
-  const objectLoad = objectLoader(overlayPath);
+  const objectLoad = objectLoader(overlayPath, overlay);
   const load = process.execArgv.includes(STRICT_FLAG)
     ? objectLoad
     : (sourcePath, entry) => {
