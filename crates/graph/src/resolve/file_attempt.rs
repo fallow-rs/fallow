@@ -202,7 +202,7 @@ pub(super) fn skip_platform_self_resolution(
     used_tsconfig_fallback: bool,
 ) -> Resolution {
     if !may_be_platform_self_resolution(from_file, specifier, resolution.path())
-        || !same_path(from_file, resolution.path())
+        || !same_path(ctx.canonicalize_cache, from_file, resolution.path())
     {
         return resolution;
     }

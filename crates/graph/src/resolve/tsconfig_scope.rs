@@ -13,7 +13,7 @@ use fallow_config::{MergedTsconfig, TsconfigFileSet, TsconfigPattern};
 
 use super::fallbacks::normalize_path_lexically;
 use super::specifier::{merged_tsconfig_cached, read_tsconfig_json_cached, same_path};
-use super::types::{NearestTsconfig, ResolveContext};
+use super::types::{CanonicalizeCache, NearestTsconfig, ResolveContext};
 use crate::read_trace::TracedPath;
 
 pub(super) fn local_tsconfig_chain(ctx: &ResolveContext<'_>, from_file: &Path) -> Arc<[PathBuf]> {
@@ -532,10 +532,14 @@ impl CompiledTsconfigScope {
         }
     }
 
-    fn matches(&self, from_file: &Path) -> bool {
+    fn matches(&self, from_file: &Path, cache: &CanonicalizeCache) -> bool {
         // `files` and `include` add up, as in TypeScript. An `exclude` does not
         // remove a listed file.
-        if self.files.iter().any(|file| same_path(file, from_file)) {
+        if self
+            .files
+            .iter()
+            .any(|file| same_path(cache, file, from_file))
+        {
             return true;
         }
 
@@ -692,7 +696,7 @@ pub(super) fn tsconfig_applies_to_file(
     }) else {
         return false;
     };
-    scope.matches(from_file)
+    scope.matches(from_file, ctx.canonicalize_cache)
 }
 
 #[cfg(test)]
@@ -767,20 +771,44 @@ mod tests {
             exclude_set: OnceLock::new(),
         };
 
+        let cache = CanonicalizeCache::default();
         assert!(scope.exclude_set.get().is_none());
-        assert!(!scope.matches(Path::new("/repo/other/file.ts")));
+        assert!(!scope.matches(Path::new("/repo/other/file.ts"), &cache));
         assert!(
             scope.exclude_set.get().is_none(),
             "exclude stays uncompiled until include matches"
         );
-        assert!(scope.matches(Path::new("/repo/pkg/src/generated/keep.ts")));
+        assert!(scope.matches(Path::new("/repo/pkg/src/generated/keep.ts"), &cache));
         assert!(
             scope.exclude_set.get().is_none(),
             "explicit files bypass exclude"
         );
-        assert!(scope.matches(Path::new("/repo/pkg/src/index.ts")));
+        assert!(scope.matches(Path::new("/repo/pkg/src/index.ts"), &cache));
         assert!(scope.exclude_set.get().is_some());
-        assert!(!scope.matches(Path::new("/repo/pkg/src/generated/skip.ts")));
+        assert!(!scope.matches(Path::new("/repo/pkg/src/generated/skip.ts"), &cache));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    fn listed_symlink_follows_its_target_in_each_analysis() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.ts");
+        let alias = dir.path().join("alias.ts");
+        let scope = CompiledTsconfigScope {
+            files: vec![alias.clone()],
+            include: IncludeScope::Never,
+            exclude_patterns: None,
+            exclude_set: OnceLock::new(),
+        };
+        assert!(!scope.matches(&source, &CanonicalizeCache::default()));
+
+        std::fs::write(&source, "").unwrap();
+        std::os::unix::fs::symlink(&source, &alias).unwrap();
+        let cache = CanonicalizeCache::default();
+        assert!(scope.matches(&source, &cache));
+        assert!(scope.matches(&source, &cache));
+        assert_eq!(cache.distinct_paths(), 2);
     }
 
     fn reference_globset_compile(
