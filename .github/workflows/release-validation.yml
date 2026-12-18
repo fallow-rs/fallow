@@ -189,7 +189,8 @@ jobs:
   arm64-verify:
     name: arm64 correctness (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    # The macOS job takes about 75 minutes on a hosted runner.
+    timeout-minutes: 110
     permissions:
       contents: read
     strategy:

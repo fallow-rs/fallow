@@ -438,17 +438,25 @@ mod tests {
 
     #[test]
     fn reads_nitro_plugin_options() {
-        let source = r#"
+        // `/project` has no drive letter, so Windows does not read it as absolute.
+        let root = if cfg!(windows) {
+            "C:/project"
+        } else {
+            "/project"
+        };
+        let source = format!(
+            r#"
             import analog from "@analogjs/platform";
-            import { nitro } from "@analogjs/vite-plugin-nitro";
-            export default {
+            import {{ nitro }} from "@analogjs/vite-plugin-nitro";
+            export default {{
                 plugins: [
                     analog(),
-                    nitro({ srcDir: "backend", analog: { entryServer: "/project/custom/ssr.ts" } }),
+                    nitro({{ srcDir: "backend", analog: {{ entryServer: "{root}/custom/ssr.ts" }} }}),
                 ],
-            };
-        "#;
-        let result = resolve("/project/vite.config.ts", source, "/project", "/project");
+            }};
+        "#
+        );
+        let result = resolve(&format!("{root}/vite.config.ts"), &source, root, root);
         let entries = patterns(&result);
         assert!(entries.contains(
             &"backend/{routes,api,middleware,plugins,modules,tasks}/**/*.{js,mjs,cjs,ts,mts,cts,tsx,jsx}"
