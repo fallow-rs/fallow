@@ -397,6 +397,19 @@ struct HealthDuplicationReportInput<'a> {
     pre_computed_duplication: Option<std::sync::Arc<DuplicationReport>>,
 }
 
+pub(super) fn health_needs_duplication(
+    options: &HealthExecutionOptions<'_>,
+    config: &ResolvedConfig,
+) -> bool {
+    // `duplication.enabled: false` leaves the score without a duplication
+    // measure and the targets without clone evidence. A run that names the
+    // duplication analysis does not change this, so the score of a project
+    // does not depend on the analyses that one run selects.
+    config.duplication.runs_by_default()
+        && (options.flags.contains(HealthExecutionFlags::SCORE)
+            || options.flags.contains(HealthExecutionFlags::TARGETS))
+}
+
 fn compute_health_duplication_report(
     input: HealthDuplicationReportInput<'_>,
 ) -> (
@@ -404,15 +417,7 @@ fn compute_health_duplication_report(
     f64,
 ) {
     let t = Instant::now();
-    // `duplication.enabled: false` leaves the score without a duplication
-    // measure and the targets without clone evidence. A run that names the
-    // duplication analysis does not change this, so the score of a project
-    // does not depend on the analyses that one run selects.
-    let measures_duplication = input.config.duplication.runs_by_default();
-    let duplication_report = if measures_duplication
-        && (input.opts.flags.contains(HealthExecutionFlags::SCORE)
-            || input.opts.flags.contains(HealthExecutionFlags::TARGETS))
-    {
+    let duplication_report = if health_needs_duplication(input.opts, input.config) {
         // A report over every file is the exact result: it covers the same
         // files with the same config as the detection below. A report over
         // more files than the health scope cannot be cut down to the scope,

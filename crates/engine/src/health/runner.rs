@@ -98,9 +98,7 @@ fn share_duplication_parse(
     options: &HealthExecutionOptions<'_>,
     config: &fallow_config::ResolvedConfig,
 ) -> bool {
-    config.duplication.runs_by_default()
-        && (options.flags.contains(super::HealthExecutionFlags::SCORE)
-            || options.flags.contains(super::HealthExecutionFlags::TARGETS))
+    super::derived_sections::health_needs_duplication(options, config)
         && options.changed_since.is_none()
         && options.changed_files.is_none()
         && options.workspace.is_none()
