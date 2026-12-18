@@ -115,8 +115,6 @@ const HINT_MAY_BE_TRANSITIVE_NPM: &str =
     "may target a transitive dependency; npm ci is the ground truth";
 const HINT_OVERRIDES_IGNORED_BY_YARN: &str =
     "yarn does not apply `overrides`; declare the pin under `resolutions` instead";
-/// Importer sections of the pnpm environment lockfile document.
-const PNPM_ENV_IMPORTER_SECTIONS: &[&str] = &["packageManagerDependencies", "configDependencies"];
 const LOCKFILE_DEPENDENCY_SECTIONS: &[&str] = &[
     "dependencies",
     "optionalDependencies",
@@ -359,83 +357,14 @@ fn collect_json_dependency_map_names(value: &serde_json::Value, packages: &mut F
 /// Returns `None` when the lockfile does not parse, for example when it still
 /// holds unresolved merge-conflict markers.
 fn collect_pnpm_lock_packages(source: &str) -> Option<FxHashSet<String>> {
-    let documents = yaml::parse_documents(source).ok()?;
-
-    let mut packages = FxHashSet::default();
-    for document in documents.iter().map(yaml::YamlDocument::root) {
-        if !is_pnpm_env_lock_document(document) {
-            collect_pnpm_lock_document_packages(document, &mut packages);
+    let scan = yaml::scan_pnpm_lock(source).ok()?;
+    let mut packages = scan.dependency_names;
+    for key in &scan.lock_keys {
+        if let Some(package_name) = package_name_from_lock_key(key) {
+            packages.insert(package_name);
         }
     }
     Some(packages)
-}
-
-fn collect_pnpm_lock_document_packages(
-    document: yaml::YamlNode<'_>,
-    packages: &mut FxHashSet<String>,
-) {
-    let Some(root) = document.as_mapping() else {
-        return;
-    };
-
-    for section in ["packages", "snapshots"] {
-        let Some(mapping) = root.get(section).and_then(yaml::YamlNode::as_mapping) else {
-            continue;
-        };
-        for key in mapping.str_keys() {
-            if let Some(package_name) = package_name_from_lock_key(key) {
-                packages.insert(package_name);
-            }
-        }
-    }
-
-    collect_dependency_map_names(document, packages);
-}
-
-/// A pnpm environment lockfile document has importers that declare only
-/// package manager and config dependencies. A project document declares
-/// project dependency sections, or has an importer with no sections at all.
-fn is_pnpm_env_lock_document(document: yaml::YamlNode<'_>) -> bool {
-    let Some(importers) = document
-        .get("importers")
-        .and_then(yaml::YamlNode::as_mapping)
-    else {
-        return false;
-    };
-    !importers.is_empty()
-        && importers.values().all(|importer| {
-            importer.as_mapping().is_some_and(|sections| {
-                !sections.is_empty()
-                    && sections.keys().all(|key| {
-                        key.as_str()
-                            .is_some_and(|name| PNPM_ENV_IMPORTER_SECTIONS.contains(&name))
-                    })
-            })
-        })
-}
-
-/// Walks with an explicit stack: the YAML parser has no depth limit, so a
-/// crafted lockfile must not overflow the thread stack.
-fn collect_dependency_map_names(value: yaml::YamlNode<'_>, packages: &mut FxHashSet<String>) {
-    let mut pending = vec![value];
-    while let Some(value) = pending.pop() {
-        if let Some(mapping) = value.as_mapping() {
-            for (key, child) in mapping.iter() {
-                if key
-                    .as_str()
-                    .is_some_and(|name| LOCKFILE_DEPENDENCY_SECTIONS.contains(&name))
-                    && let Some(dependencies) = child.as_mapping()
-                {
-                    for package_name in dependencies.str_keys() {
-                        packages.insert(package_name.to_string());
-                    }
-                }
-                pending.push(child);
-            }
-        } else if let Some(items) = value.as_sequence() {
-            pending.extend(items);
-        }
-    }
 }
 
 fn package_name_from_lock_key(raw_key: &str) -> Option<String> {
