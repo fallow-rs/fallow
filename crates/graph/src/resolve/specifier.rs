@@ -45,7 +45,7 @@ pub(super) use super::tsconfig_scope::local_tsconfig_chain;
 use super::tsconfig_scope::{
     collect_local_tsconfig_chain, resolve_tsconfig_reference_path, tsconfig_applies_to_file,
 };
-use super::types::{DenoImportMapEntry, ResolveContext, ResolveResult};
+use super::types::{CanonicalizeCache, DenoImportMapEntry, ResolveContext, ResolveResult};
 use super::url_suffix::{resolve_failed_bare_query_specifier, strip_bare_query, strip_url_suffix};
 use super::workspace_alias::{
     resolve_failed_bare_package_specifier, try_aliased_workspace_package_fallback,
@@ -177,15 +177,12 @@ fn find_yarn_pnp_manifest_dir(root: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-pub(super) fn same_path(left: &Path, right: &Path) -> bool {
-    if left == right {
-        return true;
-    }
-    super::work::note_canonicalize(2);
-    crate::read_trace::canonicalize(left)
-        .ok()
-        .zip(crate::read_trace::canonicalize(right).ok())
-        .is_some_and(|(left, right)| left == right)
+pub(super) fn same_path(cache: &CanonicalizeCache, left: &Path, right: &Path) -> bool {
+    left == right
+        || cache
+            .get(left)
+            .zip(cache.get(right))
+            .is_some_and(|(a, b)| a == b)
 }
 
 /// Only an HTML document names assets by URL path, so only one can resolve
