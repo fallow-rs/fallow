@@ -1,0 +1,4 @@
+### Fixed
+
+- **The agent gate script no longer skips a commit audit without a message on macOS with Homebrew bash.** Bash restored the locale in a forked child process, and the child crashed at random when the environment set no locale. The gate then read the command as "not a git write" and let it pass. The script now reads the command without a child process. It also prints a message when the hook input or the audit report is empty. Run `fallow agent install` again to update an installed script. (Closes [#6949](https://github.com/fallow-rs/fallow/issues/6949))
+- **`fallow audit`, `fallow audit --brief` and `fallow decision-surface` print one error when the head and the base fail for the same reason.** With `--format json`, stdout held two JSON documents, for example when the type-aware companion was missing under `--type-aware-require complete`. (Closes [#6950](https://github.com/fallow-rs/fallow/issues/6950))

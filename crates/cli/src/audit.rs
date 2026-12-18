@@ -903,6 +903,7 @@ fn execute_audit_for_host(
     host_root: &Path,
     head: &ResolvedRun,
 ) -> Result<AuditResult, ExitCode> {
+    let _single_error = crate::error::SingleError::start();
     let start = Instant::now();
 
     let base = resolve_base_ref(opts)?;
