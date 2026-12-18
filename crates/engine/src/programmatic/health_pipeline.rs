@@ -37,34 +37,16 @@ pub fn prepare_health_pipeline(
     drop(config);
     let session = run.open_session_adjusted(adjustments);
     let discover_ms = t.elapsed().as_secs_f64() * 1000.0;
-    let (parts, pre_computed_analysis) = crate::health::prepare_uncached_health(opts, &session)?;
-    let config = parts.config;
-    let files = parts.files;
-    let modules = parts.modules;
-    let workspaces = parts.workspaces;
-    let mut workspace_diagnostics = parts.workspace_diagnostics;
-    workspace_diagnostics.extend(crate::ignore_list_notes::health_ignore_diagnostics(
-        &config, &files,
-    ));
-    let parse_ms = parts.parse_ms;
-    let parse_cpu_ms = parts.parse_cpu_ms;
-
-    Ok(HealthPipelineInputs {
-        config,
-        files,
-        modules: modules.into(),
-        config_ms,
-        discover_ms,
-        parse_ms,
-        parse_cpu_ms,
-        shared_parse: false,
-        dead_code_results: None,
-        styling_artifacts: None,
-        pre_computed_analysis,
-        pre_computed_duplication: None,
-        workspaces,
-        workspace_diagnostics,
-    })
+    let mut parts = crate::health::prepare_uncached_health(opts, &session)?;
+    parts.config_ms = config_ms;
+    parts.discover_ms = discover_ms;
+    parts
+        .workspace_diagnostics
+        .extend(crate::ignore_list_notes::health_ignore_diagnostics(
+            &parts.config,
+            &parts.files,
+        ));
+    Ok(parts)
 }
 
 /// Run health with fresh or retained modules and an optional audit snapshot.

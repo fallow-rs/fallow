@@ -1016,6 +1016,73 @@ mod tests {
     }
 
     #[test]
+    fn standalone_health_uses_full_tokens_only_for_a_writable_token_cache() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let mut config = crate::project_config::default_project_config(project.path()).config;
+        let flags = HealthExecutionFlags::SCORE;
+        assert_eq!(runner::health_token_cache_dir(flags, &config, 4_999), None);
+        assert_eq!(
+            runner::health_token_cache_dir(flags, &config, 5_000),
+            Some(config.cache_dir.as_path())
+        );
+        config.duplication.min_corpus_size_for_token_cache = 2;
+        assert_eq!(runner::health_token_cache_dir(flags, &config, 1), None);
+        assert_eq!(
+            runner::health_token_cache_dir(flags, &config, 2),
+            Some(config.cache_dir.as_path())
+        );
+        let uncached = flags.with(HealthExecutionFlags::NO_CACHE);
+        assert_eq!(runner::health_token_cache_dir(uncached, &config, 2), None);
+    }
+
+    #[test]
+    fn standalone_health_defers_detection_on_a_full_parse_cache_hit() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        std::fs::write(root.join("a.ts"), "export const a = 1;").expect("write script");
+        let session = || {
+            crate::session::AnalysisSession::load_default_with_config(root, |config| {
+                config.override_cache_dir(root.join(".fallow"));
+            })
+        };
+        let fixture = HealthExecutionOptionsFixture::new();
+        let mut options = fixture.options(root);
+        options.flags = HealthExecutionFlags::SCORE;
+        let first = prepare_uncached_health(&options, &session()).expect("first run");
+        assert!(first.pre_computed_duplication.is_some());
+
+        let warm = session();
+        let second = prepare_uncached_health(&options, &warm).expect("warm run");
+        assert_eq!(warm.parse_counts().disk_cache_hits, 1);
+        assert!(second.pre_computed_duplication.is_none());
+    }
+
+    #[test]
+    fn standalone_health_shares_clone_groups_only_for_the_whole_project() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        let source = "export function total(a: number, b: number) {\n  return a + b;\n}\n";
+        for name in ["a.ts", "b.ts"] {
+            std::fs::write(root.join(name), source).expect("write clone");
+        }
+        let session = crate::session::AnalysisSession::load_default_with_config(root, |config| {
+            config.duplication.min_tokens = 5;
+            config.duplication.min_lines = 2;
+        });
+        let fixture = HealthExecutionOptionsFixture::new();
+        let mut options = fixture.options(root);
+        options.flags = options.flags.with(HealthExecutionFlags::SCORE);
+        let full = prepare_uncached_health(&options, &session).expect("whole project");
+        let report = full.pre_computed_duplication.expect("shared clone report");
+        assert_eq!(report.clone_groups.len(), 1);
+        assert_eq!(report.clone_groups[0].instances.len(), 2);
+
+        options.scope = Some(root.join("a.ts"));
+        let scoped = prepare_uncached_health(&options, &session).expect("one file");
+        assert!(scoped.pre_computed_duplication.is_none());
+    }
+
+    #[test]
     fn health_run_options_ownership_requires_hotspots() {
         let mut input = health_run_input();
         input.flags = input.flags.with(HealthRunOptionsInputFlags::COMPLEXITY);
