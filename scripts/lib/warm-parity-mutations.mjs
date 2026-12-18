@@ -109,7 +109,7 @@ const editSource = (context, change) => {
 /** Put `line` into a script block when the file has one. */
 const insertLine = (text, path, line, atEnd) => {
   if (/\.(?:vue|svelte)$/.test(path)) {
-    const tag = /<script[^>]*>/.exec(text);
+    const tag = /<script[^>]*>/i.exec(text);
     if (!tag) return `<script>\n${line}\n</script>\n${text}`;
     const at = tag.index + tag[0].length;
     return `${text.slice(0, at)}\n${line}${text.slice(at)}`;
