@@ -34,7 +34,7 @@ pub mod nx_targets;
 use manager_prefix::{ManagerPrefix, package_manager_exec_binary, package_manager_prefix};
 mod pnpm_flags;
 use pnpm_flags::skip_pnpm_flags;
-mod resolve;
+pub mod resolve;
 mod runner_packages;
 use runner_packages::collect_runner_package_flags;
 mod shell;

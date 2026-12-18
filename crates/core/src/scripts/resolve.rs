@@ -186,6 +186,19 @@ impl<'de> serde::Deserialize<'de> for PackageJsonBin {
 
 type BinFields = DashMap<PathBuf, Option<PackageBinField>, FxBuildHasher>;
 
+/// Retain the current scan across a second snapshot without control over thread scheduling.
+pub struct BinScanGuard {
+    _fields: Option<Arc<BinFields>>,
+}
+
+impl Default for BinScanGuard {
+    fn default() -> Self {
+        Self {
+            _fields: shared_bin_fields(),
+        }
+    }
+}
+
 /// Concurrent workspace scans read the same hoisted packages. Only scans in
 /// the same immutable CLI snapshot can share results. The last scan drops
 /// the fields, even if the process stays alive.
