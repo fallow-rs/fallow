@@ -149,6 +149,22 @@ narrow the report are listed. A request that writes a file beside the report,
 such as the SARIF document, changes nothing about the report's scope, and a
 failure there is reported by the SARIF warning instead.
 
+### Annotation lifetime
+
+With `annotations: true` (the default), the action writes each finding as a GitHub workflow annotation. GitHub attaches the annotation to the check run of one commit. The action cannot delete the annotations of an earlier run.
+
+The **Files changed** tab shows these annotations:
+
+| Event after a fix | Earlier annotations |
+|---|---|
+| A new commit, and its run finishes | GitHub hides them |
+| A re-run of the same workflow run | GitHub shows only the latest attempt |
+| A second workflow run on the same commit | GitHub shows the annotations of both runs |
+
+The last case occurs when a workflow starts more than one time for one commit. Examples are a `labeled` or `edited` pull request event, or a workflow with both the `push` and the `pull_request` trigger. An annotation of the first run then stays, also when the second run does not report the finding. To remove it, re-run the first workflow run or push a new commit.
+
+To keep the inline findings equal to the latest run, set `review-comments: true` and give the job the `pull-requests: write` permission. The action then posts review comments instead of annotations. It resolves the thread of a finding that a later run does not report.
+
 ### Upgrading from an earlier action
 
 The inline `Check threshold` step moved into the analyze step. Its gates are
