@@ -18,7 +18,7 @@ const EXTENSIONS: &str = "{ts,js,mts,mjs,cts,cjs}";
 const SCAN_DIRS: &[&str] = &["routes", "api", "middleware", "plugins", "modules"];
 
 /// Nitro detects a root `server.<ext>` file as the server entry.
-pub(super) const SERVER_ENTRY_PATTERN: &str = "server.{ts,js,mts,mjs,cts,cjs}";
+const SERVER_ENTRY_PATTERN: &str = "server.{ts,js,mts,mjs,cts,cjs}";
 
 const ENTRY_PATTERNS: &[&str] = &[
     SERVER_ENTRY_PATTERN,
