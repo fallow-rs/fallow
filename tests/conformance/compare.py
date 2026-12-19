@@ -24,7 +24,7 @@ FALLOW_TO_KNIP = {
     "unused_dev_dependencies": "devDependencies",
     "unresolved_imports": "unresolved",
     "unlisted_dependencies": "unlisted",
-    "duplicate_exports": "duplication",
+    "duplicate_exports": "duplicates",
     "unused_enum_members": "enumMembers",
     "unused_class_members": "classMembers",
 }
@@ -48,65 +48,71 @@ def normalize_path(path, project_root):
     return path
 
 
+def named_export(details):
+    return details["export_name"]
+
+
+def named_package(details):
+    return details["package_name"]
+
+
+def named_member(details):
+    return f"{details['parent_name']}.{details['member_name']}"
+
+
+# Rule of a v4 fallow finding -> (fallow key, name of the finding).
+FALLOW_RULES = {
+    "unused-file": ("unused_files", lambda details: ""),
+    "unused-export": ("unused_exports", named_export),
+    "unused-type": ("unused_types", named_export),
+    "unused-dependency": ("unused_dependencies", named_package),
+    "unused-dev-dependency": ("unused_dev_dependencies", named_package),
+    "unresolved-import": ("unresolved_imports", lambda details: details["specifier"]),
+    "unlisted-dependency": ("unlisted_dependencies", named_package),
+    "duplicate-export": ("duplicate_exports", named_export),
+    "unused-enum-member": ("unused_enum_members", named_member),
+    "unused-class-member": ("unused_class_members", named_member),
+}
+
+# Findings about a package have package.json as their file.
+PACKAGE_KEYS = {
+    "unused_dependencies",
+    "unused_dev_dependencies",
+    "unlisted_dependencies",
+}
+
+
+def fallow_rows(data):
+    """Return the findings of a v4 dead-code report, or exit on another shape.
+
+    A report in an unknown shape must not count as a report without findings.
+    """
+    if data.get("kind") != "dead-code" or data.get("protocol_version") != 1:
+        sys.exit("Error: the fallow output is not a v4 dead-code report")
+    findings = data["findings"]
+    total = data["summary"]["total_findings"]
+    if len(findings) != total:
+        sys.exit(f"Error: fallow reports {total} findings but lists {len(findings)}")
+    return findings
+
+
 def extract_fallow_findings(data, project_root):
     """Extract normalized (file, name, rule) tuples from fallow JSON."""
     issues = set()
-
-    # unused_files: [{path: "..."}]
-    for item in data.get("unused_files", []):
-        path = normalize_path(item["path"], project_root)
-        issues.add((path, "", "unused_files"))
-
-    # unused_exports: [{path: "...", export_name: "..."}]
-    for item in data.get("unused_exports", []):
-        path = normalize_path(item["path"], project_root)
-        issues.add((path, item["export_name"], "unused_exports"))
-
-    # unused_types: [{path: "...", export_name: "..."}]
-    for item in data.get("unused_types", []):
-        path = normalize_path(item["path"], project_root)
-        issues.add((path, item["export_name"], "unused_types"))
-
-    # unused_dependencies: [{package_name: "..."}]
-    for item in data.get("unused_dependencies", []):
-        pkg = item["package_name"]
-        issues.add(("package.json", pkg, "unused_dependencies"))
-
-    # unused_dev_dependencies: [{package_name: "..."}]
-    for item in data.get("unused_dev_dependencies", []):
-        pkg = item["package_name"]
-        issues.add(("package.json", pkg, "unused_dev_dependencies"))
-
-    # unresolved_imports: [{path: "...", specifier: "..."}]
-    for item in data.get("unresolved_imports", []):
-        path = normalize_path(item["path"], project_root)
-        issues.add((path, item["specifier"], "unresolved_imports"))
-
-    # unlisted_dependencies: [{package_name: "..."}]
-    for item in data.get("unlisted_dependencies", []):
-        pkg = item["package_name"]
-        issues.add(("package.json", pkg, "unlisted_dependencies"))
-
-    # duplicate_exports: [{export_name: "...", locations: [{path, line, col}]}]
-    for item in data.get("duplicate_exports", []):
-        name = item["export_name"]
-        for loc in item["locations"]:
-            loc_path = loc["path"] if isinstance(loc, dict) else loc
-            path = normalize_path(loc_path, project_root)
-            issues.add((path, name, "duplicate_exports"))
-
-    # unused_enum_members: [{path, parent_name, member_name}]
-    for item in data.get("unused_enum_members", []):
-        path = normalize_path(item["path"], project_root)
-        name = f"{item['parent_name']}.{item['member_name']}"
-        issues.add((path, name, "unused_enum_members"))
-
-    # unused_class_members: [{path, parent_name, member_name}]
-    for item in data.get("unused_class_members", []):
-        path = normalize_path(item["path"], project_root)
-        name = f"{item['parent_name']}.{item['member_name']}"
-        issues.add((path, name, "unused_class_members"))
-
+    for row in fallow_rows(data):
+        if row["rule"] not in FALLOW_RULES:
+            continue
+        key, name_of = FALLOW_RULES[row["rule"]]
+        details = row["details"]
+        name = name_of(details)
+        if key in PACKAGE_KEYS:
+            paths = ["package.json"]
+        elif key == "duplicate_exports":
+            paths = [location["path"] for location in details["locations"]]
+        else:
+            paths = [details["path"]]
+        for path in paths:
+            issues.add((normalize_path(path, project_root), name, key))
     return issues
 
 
@@ -125,7 +131,7 @@ def extract_knip_findings(data, project_root):
           "types": [...],
           "unresolved": [...],
           "unlisted": [...],
-          "duplication": [...],
+          "duplicates": [...],
           "enumMembers": {"EnumName": [{"name": "...", ...}]},
           "classMembers": {"ClassName": [{"name": "...", ...}]},
           ...
@@ -153,7 +159,7 @@ def extract_knip_findings(data, project_root):
             "types": "unused_types",
             "unresolved": "unresolved_imports",
             "unlisted": "unlisted_dependencies",
-            "duplication": "duplicate_exports",
+            "duplicates": "duplicate_exports",
         }
 
         for knip_key, fallow_type in named_types.items():

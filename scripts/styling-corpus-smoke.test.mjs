@@ -63,7 +63,19 @@ test("styling corpus smoke selects each repeated --project", () => {
 });
 
 // A fallow binary that answers --version. For an analysis command it prints
-// `{}` and exits with `healthStatus` for `health` and 2 for other commands.
+// a report with one styling finding. It exits with `healthStatus` for `health`
+// and 2 for other commands.
+const HEALTH_REPORT = JSON.stringify({
+  kind: "health",
+  protocol_version: 1,
+  summary: { total_findings: 1 },
+  findings: [
+    {
+      rule: "css-token-drift",
+      details: { code: "css-token-drift", sub_kind: "raw-value", confidence: "high" },
+    },
+  ],
+});
 const fakeFallow = (dir, healthStatus) => {
   const path = join(dir, "fallow");
   writeFileSync(
@@ -73,7 +85,7 @@ const command = process.argv[2];
 if (command === "--version") {
   console.log("fallow 0.0.0");
 } else {
-  process.stdout.write("{}");
+  process.stdout.write(${JSON.stringify(HEALTH_REPORT)});
   process.exitCode = command === "health" ? ${healthStatus} : 2;
 }
 `,
@@ -81,6 +93,9 @@ if (command === "--version") {
   chmodSync(path, 0o755);
   return path;
 };
+
+const readResults = (dir) =>
+  JSON.parse(readFileSync(join(dir, "out", "styling-corpus-smoke.json"), "utf8"));
 
 const runCachedProject = (dir, fallowBin) => {
   const cacheDir = join(dir, "cache");
@@ -112,12 +127,13 @@ test("styling corpus smoke passes when one fallow command of a project works", (
 
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(result.stderr, /no project gave a usable fallow result/);
+  const [project] = readResults(dir).projects;
+  const health = project.commands.find((command) => command.id === "health-css");
+  assert.equal(health.total_styling_findings, 1);
 });
 
-const tailwindCoverage = (dir) => {
-  const results = JSON.parse(readFileSync(join(dir, "out", "styling-corpus-smoke.json"), "utf8"));
-  return results.stack_coverage.find((item) => item.stack === "tailwind");
-};
+const tailwindCoverage = (dir) =>
+  readResults(dir).stack_coverage.find((item) => item.stack === "tailwind");
 
 test("styling corpus smoke does not mark a stack covered when its project gave no result", () => {
   const dir = makeTempDir("fallow-styling-corpus-smoke-");

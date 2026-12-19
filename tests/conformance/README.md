@@ -111,7 +111,7 @@ the unadjudicated count settles.
 | `unused_dev_dependencies` | `devDependencies`|
 | `unresolved_imports`      | `unresolved`    |
 | `unlisted_dependencies`   | `unlisted`      |
-| `duplicate_exports`       | `duplication`    |
+| `duplicate_exports`       | `duplicates`    |
 | `unused_enum_members`     | `enumMembers`   |
 | `unused_class_members`    | `classMembers`  |
 

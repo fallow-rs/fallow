@@ -118,15 +118,23 @@ test("summarizeAudit rejects JSON that is not an audit report", () => {
 });
 
 test("summarizeAudit accepts an audit report with a failed verdict", () => {
-  const run = classifyRun(
-    { status: 1, signal: null, stdout: '{"kind":"audit","verdict":"fail"}', stderr: "" },
-    AUDIT_STATUSES,
-  );
+  const details = { code: "css-token-drift", sub_kind: "raw-value", confidence: "high" };
+  const stdout = JSON.stringify({
+    kind: "audit",
+    protocol_version: 1,
+    verdict: "fail",
+    changed_files_count: 1,
+    health: {
+      summary: { total_findings: 1 },
+      findings: [{ rule: "css-token-drift", details }],
+    },
+  });
+  const run = classifyRun({ status: 1, signal: null, stdout, stderr: "" }, AUDIT_STATUSES);
   const audit = summarizeAudit(run);
 
   assert.equal(audit.usable, true);
   assert.equal(audit.verdict, "fail");
-  assert.equal(audit.styling_findings, 0);
+  assert.equal(audit.styling_findings, 1);
 });
 
 test("summarizeAudit keeps the message of a fallow error report", () => {

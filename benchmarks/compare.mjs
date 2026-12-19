@@ -7,6 +7,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join, resolve, dirname, isAbsolute, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { fallowFindings } from "../scripts/lib/fallow-report.mjs";
 import { inlineOption, readBenchCounts } from "../scripts/lib/options.mjs";
 import { runTool } from "../scripts/lib/tool-run.mjs";
 
@@ -62,59 +63,44 @@ const parseOutput = (tool, parse, result, dir) => {
   }
 };
 
+// Each compared fallow rule: the category in this report, and the key that
+// identifies one finding in it.
+const FALLOW_RULES = new Map([
+  ["unused-file", ["unused_files", (f, path) => path(f.path)]],
+  ["unused-export", ["unused_exports", (f, path) => `${path(f.path)}:${f.export_name}`]],
+  ["unused-type", ["unused_types", (f, path) => `${path(f.path)}:${f.export_name}`]],
+  ["unused-dependency", ["unused_dependencies", (f) => f.package_name]],
+  ["unused-dev-dependency", ["unused_dev_dependencies", (f) => f.package_name]],
+  ["unresolved-import", ["unresolved_imports", (f, path) => `${path(f.path)}:${f.specifier}`]],
+  ["unlisted-dependency", ["unlisted_dependencies", (f) => f.package_name]],
+  [
+    "unused-enum-member",
+    ["unused_enum_members", (f, path) => `${path(f.path)}:${f.parent_name}.${f.member_name}`],
+  ],
+  [
+    "duplicate-export",
+    ["duplicate_exports", (f, path) => `${f.export_name}@${f.locations.map(path).join(",")}`],
+  ],
+]);
+
+const emptyCategories = () =>
+  Object.fromEntries([...FALLOW_RULES.values()].map(([category]) => [category, new Set()]));
+
 function parseFallow(stdout, projectDir) {
-  const data = parseJsonOutput(stdout);
-  const result = {
-    unused_files: new Set(),
-    unused_exports: new Set(),
-    unused_types: new Set(),
-    unused_dependencies: new Set(),
-    unused_dev_dependencies: new Set(),
-    unresolved_imports: new Set(),
-    unlisted_dependencies: new Set(),
-    unused_enum_members: new Set(),
-    duplicate_exports: new Set(),
-  };
-  for (const f of data.unused_files ?? [])
-    result.unused_files.add(normalizeProjectPath(projectDir, f.path));
-  for (const e of data.unused_exports ?? [])
-    result.unused_exports.add(`${normalizeProjectPath(projectDir, e.path)}:${e.export_name}`);
-  for (const t of data.unused_types ?? [])
-    result.unused_types.add(`${normalizeProjectPath(projectDir, t.path)}:${t.export_name}`);
-  for (const d of data.unused_dependencies ?? [])
-    result.unused_dependencies.add(d.package_name ?? d.name);
-  for (const d of data.unused_dev_dependencies ?? [])
-    result.unused_dev_dependencies.add(d.package_name ?? d.name);
-  for (const u of data.unresolved_imports ?? [])
-    result.unresolved_imports.add(`${normalizeProjectPath(projectDir, u.path)}:${u.specifier}`);
-  for (const u of data.unlisted_dependencies ?? [])
-    result.unlisted_dependencies.add(
-      u.package_name ?? `${normalizeProjectPath(projectDir, u.path)}:${u.specifier}`,
-    );
-  for (const e of data.unused_enum_members ?? [])
-    result.unused_enum_members.add(
-      `${normalizeProjectPath(projectDir, e.path)}:${e.enum_name}.${e.member_name}`,
-    );
-  for (const d of data.duplicate_exports ?? [])
-    result.duplicate_exports.add(
-      `${d.export_name}@${(d.locations ?? d.files ?? []).map((f) => normalizeProjectPath(projectDir, f)).join(",")}`,
-    );
+  const result = emptyCategories();
+  const path = (value) => normalizeProjectPath(projectDir, value);
+  for (const { rule, details } of fallowFindings(parseJsonOutput(stdout), "dead-code")) {
+    const compared = FALLOW_RULES.get(rule);
+    if (compared === undefined) continue;
+    const [category, key] = compared;
+    result[category].add(key(details, path));
+  }
   return result;
 }
 
 function parseKnip(stdout, _projectDir) {
   const data = parseJsonOutput(stdout);
-  const result = {
-    unused_files: new Set(),
-    unused_exports: new Set(),
-    unused_types: new Set(),
-    unused_dependencies: new Set(),
-    unused_dev_dependencies: new Set(),
-    unresolved_imports: new Set(),
-    unlisted_dependencies: new Set(),
-    unused_enum_members: new Set(),
-    duplicate_exports: new Set(),
-  };
+  const result = emptyCategories();
   // Knip "files" = unused files
   for (const f of data.files ?? []) result.unused_files.add(f);
   // Knip "issues" = per-file issues
@@ -179,20 +165,8 @@ function compareProject(name, dir) {
   const fallow = fallowParsed.value;
   const knip = knipParsed.value;
 
-  const categories = [
-    "unused_files",
-    "unused_exports",
-    "unused_types",
-    "unused_dependencies",
-    "unused_dev_dependencies",
-    "unresolved_imports",
-    "unlisted_dependencies",
-    "unused_enum_members",
-    "duplicate_exports",
-  ];
-
   const summary = {};
-  for (const cat of categories) {
+  for (const cat of Object.keys(fallow)) {
     const { onlyFallow, onlyKnip, both } = diffSets(fallow[cat], knip[cat]);
     summary[cat] = { both: both.length, onlyFallow: onlyFallow.length, onlyKnip: onlyKnip.length };
     printCategory(cat, fallow[cat], knip[cat]);

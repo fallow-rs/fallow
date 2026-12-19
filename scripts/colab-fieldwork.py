@@ -449,20 +449,62 @@ def run_json_cmd(cmd: list[str], timeout: int = 120) -> tuple[int, dict[str, Any
     return rc, data, raw_stderr.strip()[:600], elapsed
 
 
-def finding_list_keys(data: dict[str, Any]) -> list[str]:
-    """Return every list-valued issue category key in a fallow dead-code payload."""
-    return sorted(
-        k for k, v in data.items()
-        if isinstance(v, list) and k not in NON_FINDING_LIST_KEYS and not k.startswith("_")
-    )
+# v3 report keys whose v4 rule ID is not the plain singular.
+IRREGULAR_V3_KEYS = {
+    "boundary_coverage_violations": "boundary-coverage",
+    "deprecated_exports_in_use": "deprecated-export-in-use",
+    "dev_dependencies_in_production": "dev-dependency-in-production",
+}
 
 
-def item_label(category: str, item: Any) -> str:
+def rule_from_v3_key(key: str) -> str:
+    """Return the v4 rule ID for a v3 report key, for example `unused_dependencies`."""
+    if key in IRREGULAR_V3_KEYS:
+        return IRREGULAR_V3_KEYS[key]
+    rule = key.replace("_", "-")
+    if rule.endswith("ies"):
+        return f"{rule[:-3]}y"
+    if rule.endswith("ases"):
+        return rule[:-2]
+    return rule.removesuffix("s")
+
+
+def dead_code_findings(data: dict[str, Any] | None) -> dict[str, list[Any]] | None:
+    """Group the findings of a dead-code report by rule.
+
+    A baseline binary can be a v3 release, so this reads both report shapes.
+    Returns None without a report or for a fallow error. Raises ValueError for
+    another shape, because it must not count as a report without findings.
+    """
+    if not data or data.get("error"):
+        return None
+    if "protocol_version" not in data and isinstance(data.get("total_issues"), int):
+        return {
+            rule_from_v3_key(key): value
+            for key, value in data.items()
+            if isinstance(value, list)
+            and value
+            and key not in NON_FINDING_LIST_KEYS
+            and not key.startswith("_")
+        }
+    rows = data.get("findings")
+    if data.get("kind") != "dead-code" or data.get("protocol_version") != 1 or not isinstance(rows, list):
+        raise ValueError("the dead-code report has an unknown shape")
+    total = (data.get("summary") or {}).get("total_findings")
+    if total != len(rows):
+        raise ValueError(f"the dead-code report lists {len(rows)} findings, but its total is {total}")
+    findings: dict[str, list[Any]] = {}
+    for row in rows:
+        findings.setdefault(row["rule"], []).append(row["details"])
+    return findings
+
+
+def item_label(rule: str, item: Any) -> str:
     if isinstance(item, str):
         return item
     if not isinstance(item, dict):
         return str(item)[:120]
-    if category in ("circular_dependencies", "re_export_cycles", "package_cycles"):
+    if rule in ("circular-dependency", "re-export-cycle", "package-cycle"):
         files = item.get("files") or item.get("packages")
         if isinstance(files, list) and files:
             return " -> ".join(str(f) for f in files[:4])
@@ -483,15 +525,13 @@ def item_label(category: str, item: Any) -> str:
 
 
 def summarize_dead_code(data: dict[str, Any] | None) -> dict[str, Any]:
-    if not data:
+    findings = dead_code_findings(data)
+    if data is None or findings is None:
         return {"parsed": False}
-    counts: dict[str, int] = {}
-    samples: dict[str, list[str]] = {}
-    for cat in finding_list_keys(data):
-        arr = data.get(cat)
-        if isinstance(arr, list) and arr:
-            counts[cat] = len(arr)
-            samples[cat] = [item_label(cat, x) for x in arr[:12]]
+    counts = {rule: len(items) for rule, items in sorted(findings.items())}
+    samples = {
+        rule: [item_label(rule, x) for x in items[:12]] for rule, items in sorted(findings.items())
+    }
     diags = data.get("workspace_diagnostics") or []
     degraded_codes: list[str] = []
     if isinstance(diags, list):
@@ -502,7 +542,7 @@ def summarize_dead_code(data: dict[str, Any] | None) -> dict[str, Any]:
                     degraded_codes.append(code)
     return {
         "parsed": True,
-        "total_findings": data.get("total_findings", sum(counts.values())),
+        "total_findings": sum(counts.values()),
         "elapsed_ms": data.get("elapsed_ms"),
         "counts": counts,
         "samples": samples,
@@ -517,17 +557,19 @@ def diff_dead_code(
     right: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
     """Compute items present in right but absent from left, and vice versa."""
-    if not left or not right:
+    left_findings = dead_code_findings(left)
+    right_findings = dead_code_findings(right)
+    if left_findings is None or right_findings is None:
         return None
     added_counts: dict[str, int] = {}
     added_samples: dict[str, list[str]] = {}
     removed_counts: dict[str, int] = {}
     removed_samples: dict[str, list[str]] = {}
 
-    all_cats = sorted(set(finding_list_keys(left)) | set(finding_list_keys(right)))
+    all_cats = sorted(left_findings.keys() | right_findings.keys())
     for cat in all_cats:
-        left_items = [item_label(cat, x) for x in (left.get(cat) or [])]
-        right_items = [item_label(cat, x) for x in (right.get(cat) or [])]
+        left_items = [item_label(cat, x) for x in left_findings.get(cat, [])]
+        right_items = [item_label(cat, x) for x in right_findings.get(cat, [])]
         left_set = set(left_items)
         right_set = set(right_items)
         only_right = [x for x in right_items if x not in left_set]
@@ -700,10 +742,10 @@ def scan_repo_fallow(
 
         # 1. Project metadata via fallow project info
         list_rc, list_data, list_err, _ = run_json_cmd(
-            [str(candidate_bin), "list", "--root", str(repo_dir), "--format", "json", "--quiet", "--no-cache"],
+            [str(candidate_bin), "project", "info", "--root", str(repo_dir), "--format", "json", "--quiet", "--no-cache"],
             timeout=60,
         )
-        if list_data:
+        if list_data and list_data.get("kind") == "project-info":
             plugins = list_data.get("plugins") or []
             plugin_names = [
                 p.get("name", str(p)) if isinstance(p, dict) else str(p)
@@ -773,6 +815,7 @@ def scan_repo_fallow(
             _, sup_data, _, _ = run_json_cmd(
                 [
                     str(candidate_bin),
+                    "project",
                     "suppressions",
                     "--root",
                     str(repo_dir),
@@ -783,7 +826,7 @@ def scan_repo_fallow(
                 ],
                 timeout=60,
             )
-            if sup_data:
+            if sup_data and sup_data.get("kind") == "suppression-inventory":
                 record["suppressions"] = sup_data.get("summary") or {}
 
             z_rc, z_data, z_err, z_ms = run_json_cmd(
@@ -1039,9 +1082,9 @@ def build_report(
         repo_deps = {
             extract_symbol_tail(d)
             for d in (
-                samples.get("unused_dependencies", [])
-                + samples.get("unused_dev_dependencies", [])
-                + samples.get("unused_optional_dependencies", [])
+                samples.get("unused-dependency", [])
+                + samples.get("unused-dev-dependency", [])
+                + samples.get("unused-optional-dependency", [])
             )
         }
         for dep in repo_deps:
@@ -1049,16 +1092,16 @@ def build_report(
 
         repo_unlisted = {
             extract_symbol_tail(d)
-            for d in (samples.get("unlisted_dependencies", []) + samples.get("unlisted_binaries", []))
+            for d in (samples.get("unlisted-dependency", []) + samples.get("unlisted-binary", []))
         }
         for dep in repo_unlisted:
             unlisted_counter[dep] += 1
 
-        repo_unresolved = {extract_symbol_tail(u) for u in samples.get("unresolved_imports", [])}
+        repo_unresolved = {extract_symbol_tail(u) for u in samples.get("unresolved-import", [])}
         for spec in repo_unresolved:
             unresolved_counter[spec] += 1
 
-        repo_file_pats = {normalize_pattern(x) for x in samples.get("unused_files", [])}
+        repo_file_pats = {normalize_pattern(x) for x in samples.get("unused-file", [])}
         for pat in repo_file_pats:
             file_pat_counter[pat] += 1
 
@@ -1069,27 +1112,27 @@ def build_report(
     lines += [
         "## Cross-Repo Recurring Signals (Candidate False-Positive Queue)",
         "",
-        "Counts below are deduplicated per repository (at most +1 per repo). Note that repos scanned without `node_modules` can inflate `unresolved_imports` and dependency counts.",
+        "Counts below are deduplicated per repository (at most +1 per repo). Note that repos scanned without `node_modules` can inflate `unresolved-import` and dependency counts.",
         "",
     ]
     if file_pat_counter:
         lines.append(
-            "- **Recurring `unused_files` patterns (repo count):** "
+            "- **Recurring `unused-file` patterns (repo count):** "
             + ", ".join(f"`{k}` ({v})" for k, v in file_pat_counter.most_common(12))
         )
     if dep_counter:
         lines.append(
-            "- **Recurring `unused_*_dependencies` (repo count):** "
+            "- **Recurring `unused-*dependency` (repo count):** "
             + ", ".join(f"`{k}` ({v})" for k, v in dep_counter.most_common(15))
         )
     if unresolved_counter:
         lines.append(
-            "- **Recurring `unresolved_imports` specifiers (repo count):** "
+            "- **Recurring `unresolved-import` specifiers (repo count):** "
             + ", ".join(f"`{k}` ({v})" for k, v in unresolved_counter.most_common(12))
         )
     if unlisted_counter:
         lines.append(
-            "- **Recurring `unlisted_dependencies/binaries` (repo count):** "
+            "- **Recurring `unlisted-dependency` and `unlisted-binary` (repo count):** "
             + ", ".join(f"`{k}` ({v})" for k, v in unlisted_counter.most_common(12))
         )
     if plugin_totals:
