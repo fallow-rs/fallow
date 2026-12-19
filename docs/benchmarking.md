@@ -126,7 +126,9 @@ so no other job uses walltime.
 
 - The release CLI on the pinned corpus of `benchmarks/cli-instructions.sh`,
   cold and warm. This is the real cost of file reads and other syscalls that
-  the simulation leaves out.
+  the simulation leaves out. Each benchmark writes its JSON report to a file in
+  `target/cli-instructions/reports`, not to the stdout of the CodSpeed runner.
+  See [Report files](#report-files).
 - The optional TypeScript semantic companion. Simulation cannot measure the
   interpreted Node.js process or its child process, so
   `tools/type-aware-sidecar/bench/session.mjs` uses the supported Tinybench
@@ -147,6 +149,38 @@ run. The release build runs on a free
 image, and the macro runner job only measures. On the release commit, the
 walltime jobs usually end before the slowest simulation shard, so the release gate
 does not wait longer.
+
+### Report files
+
+The CodSpeed runner copies the stdout of a benchmark to the job log. It reads
+1 KB at a time and scans the unfinished line again after each read. A JSON
+report is one line, so the read time grows with the square of the report size.
+Fallow waits when the pipe is full, and the walltime then includes that wait.
+A report of 1.8 MB added about two seconds to a run of 0.3 seconds.
+
+The walltime commands therefore start through `sh -c` with `exec` and send
+stdout to a file. `exec` replaces the shell, so the measured process is fallow.
+The exec harness stops the job when a run does not exit 0. After the
+measurement, the job checks the report of the last round of each benchmark and
+prints its size and `elapsed_ms`:
+
+```bash
+benchmarks/cli-instructions.sh check-reports --walltime --fallow-bin target/release/fallow
+```
+
+Compare `elapsed_ms` with the walltime to find large delays only, such as a
+wait for a slow reader. The two values differ in a normal run:
+
+- `elapsed_ms` of the bare command stops before fallow serializes and writes
+  the report. These costs grow with the report size.
+- The walltime also holds the start of `sh`, the open of the report file, and
+  the start and exit of fallow.
+- The report comes from the last round, and CodSpeed takes its value from all
+  rounds.
+
+The `cli ... (cold)` and `cli ... (warm)` walltime values dropped once when
+the reports moved to files, because the values no longer hold the wait for the
+reader. Do not compare a run from before that change with a run after it.
 
 ## Local walltime retain gates
 
