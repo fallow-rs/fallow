@@ -75,7 +75,7 @@ impl<'a, 'w> ObjWriter<'a, 'w> {
 struct ArrWriter<'a, 'w> {
     writer: &'a mut JsonOut<'w>,
     first: bool,
-    scratch: Option<crate::wire_capture::RowScratch>,
+    scratch: Option<crate::wire_row::RowScratch>,
 }
 
 impl<'a, 'w> ArrWriter<'a, 'w> {
@@ -103,11 +103,11 @@ impl<'a, 'w> ArrWriter<'a, 'w> {
 
     fn before_row(
         &mut self,
-    ) -> Result<(&mut JsonOut<'w>, &mut crate::wire_capture::RowScratch), serde_json::Error> {
+    ) -> Result<(&mut JsonOut<'w>, &mut crate::wire_row::RowScratch), serde_json::Error> {
         self.separate()?;
         let scratch = self
             .scratch
-            .get_or_insert_with(crate::wire_capture::RowScratch::new);
+            .get_or_insert_with(crate::wire_row::RowScratch::new);
         Ok((self.writer, scratch))
     }
 
@@ -164,7 +164,7 @@ fn emit_projected_item<T: Serialize>(
     lean_shared: Option<&Map<String, Value>>,
 ) -> Result<(), serde_json::Error> {
     let (writer, scratch) = arr.before_row()?;
-    crate::wire_capture::write_compact_wire_row(
+    crate::wire_row::write_compact_wire_row(
         writer,
         scratch,
         kind,
@@ -520,7 +520,7 @@ fn write_check_findings(
                         )?;
                     } else {
                         let (writer, scratch) = arr.before_row()?;
-                        crate::wire_capture::write_compact_unused_file_row(
+                        crate::wire_row::write_compact_unused_file_row(
                             writer, scratch, kind, item, prefix,
                         )?;
                     }

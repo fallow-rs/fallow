@@ -19,6 +19,30 @@ pub struct JsonOut<'w> {
     sink: Option<&'w mut (dyn Write + 'w)>,
 }
 
+impl JsonOut<'static> {
+    /// Keep all bytes in memory.
+    pub fn memory(capacity: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(capacity),
+            limit: usize::MAX,
+            indenter: None,
+            sink: None,
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    pub fn clear(&mut self) {
+        self.bytes.clear();
+    }
+}
+
 impl<'w> JsonOut<'w> {
     /// Send the bytes to `sink` each time the buffer is full, and indent them
     /// when `pretty` is set.
