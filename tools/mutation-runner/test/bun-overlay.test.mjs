@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,6 +39,21 @@ const COMMONJS_FILES = {
   "src/j.cjs": (n) => `export let j = 0;\nexport const inc = () => { j += ${n}; };\n`,
 };
 
+const SUBFOLDER_ESM_FILES = {
+  "src/parent.ts": () => 'import { b } from "./sub/b";\nexport const parent = () => b() + 1;\n',
+  "src/sub/b.ts": () =>
+    'import { c } from "./deep/c";\nimport { HELPER } from "./helper";\nexport const b = () => c() + HELPER;\n',
+  "src/sub/deep/c.ts": (n) => `export const c = () => ${n};\n`,
+};
+
+const SUBFOLDER_CJS_FILES = {
+  "src/cjs-parent.cjs": () =>
+    'const { b } = require("./sub/b.cjs");\nmodule.exports = { parent: () => b() + 1 };\n',
+  "src/sub/b.cjs": () =>
+    'const { c } = require("./deep/c.cjs");\nmodule.exports = { b: () => c() * 2 };\n',
+  "src/sub/deep/c.cjs": (n) => `module.exports = { c: () => ${n} };\n`,
+};
+
 /**
  * Writes a project and the instrumented copies of its files, and gives
  * the result of a Bun process with `flags` that serves the overlay and runs
@@ -48,26 +64,29 @@ const runOverlay = (t, flags, main, prefix = "") => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const project = join(dir, "project");
   const work = join(dir, "work");
-  mkdirSync(join(project, "src"), { recursive: true });
-  mkdirSync(join(work, "files/src"), { recursive: true });
+  mkdirSync(join(project, "src/sub/deep"), { recursive: true });
+  mkdirSync(join(work, "files/src/sub/deep"), { recursive: true });
   writeFileSync(join(project, "src/low.ts"), "export const LOW = 10;\n");
+  writeFileSync(join(project, "src/sub/helper.ts"), "export const HELPER = 10;\n");
   writeFileSync(
     join(project, "src/a.ts"),
     'import { LOW } from "./low";\nexport const a = () => LOW;\n',
   );
   // A project file with the name of the copy stays as it is.
   writeFileSync(join(project, "src/.fallow-mutation.a.ts"), "project file\n");
+  writeFileSync(join(project, "src/sub/.fallow-mutation.b.ts"), "subfolder project file\n");
   writeFileSync(
     join(work, "files/src/a.ts"),
     `${prefix}import { LOW } from "./low";\nexport const a = () => LOW + 1;\n`,
   );
-  for (const [source, code] of Object.entries(COMMONJS_FILES)) {
+  const allFiles = { ...COMMONJS_FILES, ...SUBFOLDER_ESM_FILES, ...SUBFOLDER_CJS_FILES };
+  for (const [source, code] of Object.entries(allFiles)) {
     writeFileSync(join(project, source), code("1"));
     writeFileSync(join(work, "files", source), code("2"));
   }
   const overlayPath = join(work, "overlay.json");
   const overlay = Object.fromEntries(
-    ["src/a.ts", ...Object.keys(COMMONJS_FILES)].map((source) => [
+    ["src/a.ts", ...Object.keys(allFiles)].map((source) => [
       join(project, source),
       { source, path: join(project, source), target: join(work, "files", source) },
     ]),
@@ -152,5 +171,112 @@ test(
     assert.notEqual(result.status, 0);
     // The test sees the error of the mutant. The run is not incomplete.
     assert.equal(existsSync(`${overlayPath}.errors`), false);
+  },
+);
+
+const SUBFOLDER_ESM_MAIN = `import { parent } from "./src/parent";
+console.log(JSON.stringify({ parent: parent(), loaded: [...globalThis.loaded] }));
+`;
+
+for (const [name, flags] of [
+  ["without a flag", []],
+  [`with ${STRICT_FLAG}`, [STRICT_FLAG]],
+]) {
+  test(
+    `a Bun process ${name} loads an instrumented ESM file from nested subfolders`,
+    { skip: SKIP },
+    (t) => {
+      const { result, project } = runOverlay(t, flags, SUBFOLDER_ESM_MAIN);
+      assert.equal(result.stderr, "");
+      assert.equal(result.status, 0);
+      assert.deepEqual(JSON.parse(result.stdout), {
+        parent: 13,
+        loaded: ["src/parent.ts", "src/sub/b.ts", "src/sub/deep/c.ts"],
+      });
+      assert.equal(
+        readFileSync(join(project, "src/sub/.fallow-mutation.b.ts"), "utf8"),
+        "subfolder project file\n",
+      );
+    },
+  );
+}
+
+const SUBFOLDER_CJS_MAIN = `import cjsParent from "./src/cjs-parent.cjs";
+console.log(JSON.stringify({ parent: cjsParent.parent(), loaded: [...globalThis.loaded] }));
+`;
+
+for (const [name, flags] of [
+  ["without a flag", []],
+  [`with ${STRICT_FLAG}`, [STRICT_FLAG]],
+]) {
+  test(
+    `a Bun process ${name} loads an instrumented CommonJS file from nested subfolders`,
+    { skip: SKIP },
+    (t) => {
+      const { result } = runOverlay(t, flags, SUBFOLDER_CJS_MAIN);
+      assert.equal(result.stderr, "");
+      assert.equal(result.status, 0);
+      assert.deepEqual(JSON.parse(result.stdout), {
+        parent: 5,
+        loaded: ["src/cjs-parent.cjs", "src/sub/b.cjs", "src/sub/deep/c.cjs"],
+      });
+    },
+  );
+}
+
+test(
+  `a Bun process with ${STRICT_FLAG} resolves parent siblings when a symlinked overlay entry comes first`,
+  { skip: SKIP },
+  (t) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "fallow-bun-symlink-")));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const project = join(dir, "project");
+    const work = join(dir, "work");
+    mkdirSync(join(project, "z"), { recursive: true });
+    mkdirSync(join(work, "files/z"), { recursive: true });
+    writeFileSync(join(project, "helper.ts"), "export const HELPER = 40;\n");
+    writeFileSync(join(project, "z/link.ts"), "export const linked = () => 1;\n");
+    symlinkSync(join(project, "z/link.ts"), join(project, "link.ts"));
+    writeFileSync(
+      join(project, "z/a.ts"),
+      'import { HELPER } from "../helper";\nexport const a = () => HELPER + 1;\n',
+    );
+    writeFileSync(join(work, "files/z/link.ts"), "export const linked = () => 2;\n");
+    writeFileSync(
+      join(work, "files/z/a.ts"),
+      'import { HELPER } from "../helper";\nexport const a = () => HELPER + 2;\n',
+    );
+    const overlayPath = join(work, "overlay.json");
+    const overlay = {
+      [join(project, "z/link.ts")]: {
+        source: "link.ts",
+        path: join(project, "link.ts"),
+        target: join(work, "files/z/link.ts"),
+      },
+      [join(project, "z/a.ts")]: {
+        source: "z/a.ts",
+        path: join(project, "z/a.ts"),
+        target: join(work, "files/z/a.ts"),
+      },
+    };
+    writeFileSync(overlayPath, JSON.stringify(overlay));
+    writeFileSync(
+      join(project, "preload.mjs"),
+      `import { serveBunOverlay } from ${JSON.stringify(OVERLAY)};
+const overlay = new Map(Object.entries(${JSON.stringify(overlay)}));
+globalThis.loaded = serveBunOverlay(overlay, ${JSON.stringify(overlayPath)});
+`,
+    );
+    writeFileSync(
+      join(project, "main.ts"),
+      'import { a } from "./z/a";\nconsole.log(JSON.stringify({ a: a(), loaded: [...globalThis.loaded] }));\n',
+    );
+    const result = spawnSync("bun", [STRICT_FLAG, "--preload", "./preload.mjs", "main.ts"], {
+      cwd: project,
+      encoding: "utf8",
+    });
+    assert.equal(result.stderr, "");
+    assert.equal(result.status, 0);
+    assert.deepEqual(JSON.parse(result.stdout), { a: 42, loaded: ["z/a.ts"] });
   },
 );

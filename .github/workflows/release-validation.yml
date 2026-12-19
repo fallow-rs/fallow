@@ -376,7 +376,8 @@ jobs:
     if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: arm64 correctness (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    # The macOS job takes about 75 minutes on a hosted runner.
+    timeout-minutes: 110
     permissions:
       contents: read
     strategy:
