@@ -17,6 +17,23 @@ pub(super) fn parse_needs(
     })
 }
 
+/// The metrics of a run that reuses parsed modules and parses no file.
+pub(super) fn reused_parse_metrics() -> core_backend::ParseMetrics {
+    core_backend::ParseMetrics {
+        parse_ms: 0.0,
+        cache_ms: 0.0,
+        cache_hits: 0,
+        cache_misses: 0,
+        parse_cpu_ms: 0.0,
+        cache_rejection: None,
+        files_read: 0,
+        source_bytes_read: 0,
+        parse_cache_bytes_read: 0,
+        css_masked_bytes: 0,
+        parse_cache_load_ms: 0.0,
+    }
+}
+
 pub(super) fn parse_files_with_config(
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
@@ -153,6 +170,7 @@ impl AnalysisSession {
         self.ensure_not_cancelled("the dead-code pipeline")?;
         let pipeline = || {
             run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
+                read_scopes: &read_scopes,
                 config: &self.config,
                 discovery: &self.discovery,
                 prelude: Some(prelude),
