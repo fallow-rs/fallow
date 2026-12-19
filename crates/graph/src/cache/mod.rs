@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 170;
+pub const GRAPH_CACHE_VERSION: u32 = 171;
 
 /// Cached form of a resolved target.
 ///
@@ -479,6 +479,7 @@ impl CachedResolvedProject {
         let start = std::time::Instant::now();
         let result = if self.missed_probes.key.changed(root)
             || self.missed_probes.any_exists(root)
+            || self.missed_probes.crossed.changed(root)
             || crate::missed_probes::any_missing(root, &self.external_targets)
         {
             Err(CacheRestoreError::ProbeChanged)
@@ -553,6 +554,9 @@ pub fn cache_resolved_project(
         .collect::<Option<Vec<_>>>()?;
     let mut missed_probes = resolved.missed_probes.clone();
     let external_targets = external_targets(root, resolved, &mut missed_probes.key);
+    for target in &external_targets {
+        missed_probes.crossed.add_target(root, target);
+    }
     let mut cached = CachedResolvedProject {
         modules,
         replaced_module_targets,

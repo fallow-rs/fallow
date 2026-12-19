@@ -26,8 +26,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use dashmap::DashSet;
-use rustc_hash::FxBuildHasher;
+use fallow_types::discover::DiscoveredFile;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 
+use crate::crossed_paths::{CrossedPaths, CrossedRecorder, Found};
 use crate::installed_versions::PARALLEL_MIN;
 
 thread_local! {
@@ -50,6 +52,7 @@ struct Active {
     /// Read package manifests below `node_modules`, spelled as
     /// [`crate::installed_versions::manifest_key`] gives them.
     package_manifests: DashSet<String, FxBuildHasher>,
+    crossed: CrossedRecorder,
 }
 
 /// Collects the missed paths below one project root until [`Self::finish`].
@@ -57,8 +60,9 @@ struct Active {
 pub(crate) struct MissRecorder(Option<Arc<Active>>);
 
 impl MissRecorder {
-    /// Start to record the missed paths below `root`.
-    pub(crate) fn start(root: &Path) -> Self {
+    /// Start to record the missed paths below `root`, where discovery found
+    /// `files`.
+    pub(crate) fn start(root: &Path, files: &[DiscoveredFile]) -> Self {
         let mut scopes = vec![root.to_path_buf()];
         if let Ok(canonical) = dunce::canonicalize(root)
             && canonical != root
@@ -69,6 +73,7 @@ impl MissRecorder {
             scopes,
             paths: DashSet::with_hasher(FxBuildHasher),
             package_manifests: DashSet::with_hasher(FxBuildHasher),
+            crossed: CrossedRecorder::new(root, files),
         })))
     }
 
@@ -79,20 +84,31 @@ impl MissRecorder {
         task()
     }
 
-    pub(crate) fn finish(self) -> RecordedProbes {
+    /// Stop, with the same `files` as [`Self::start`].
+    pub(crate) fn finish(self, files: &[DiscoveredFile]) -> RecordedProbes {
         let Some(active) = self.0 else {
             return RecordedProbes::default();
         };
+        let discovered: FxHashSet<&Path> = files
+            .iter()
+            .filter_map(|file| file.path.strip_prefix(&active.scopes[0]).ok())
+            .collect();
         let mut key = ProbeKey::default();
         let paths = active
             .paths
             .iter()
             .filter_map(|path| key.record(&active.scopes[0], &path))
             .collect();
-        let missed = MissedProbes {
+        let mut missed = MissedProbes {
             key,
+            crossed: active.crossed.finish(&discovered),
             ..MissedProbes::from_paths(paths)
         };
+        // The cache key lists each discovered file. Nothing can exist below
+        // one until it leaves that list.
+        missed
+            .dirs
+            .retain(|entry| !discovered.contains(Path::new(&entry.dir)));
         let mut package_manifests: Vec<String> = active
             .package_manifests
             .iter()
@@ -125,6 +141,8 @@ pub struct MissedProbes {
     /// Sorted by directory, each with sorted file names.
     dirs: Vec<MissedDir>,
     pub(crate) key: ProbeKey,
+    /// The directories and links on the way to each found path.
+    pub(crate) crossed: CrossedPaths,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -177,8 +195,8 @@ impl MissedProbes {
             let dir = root.join(&entry.dir);
             // A missing directory holds none of the names, and the creation
             // of the directory itself is a separate missed path when a
-            // resolution step checked it.
-            dir.metadata().is_ok()
+            // resolution step checked it. A file in its place holds no names.
+            dir.metadata().is_ok_and(|metadata| metadata.is_dir())
                 && entry
                     .names
                     .iter()
@@ -195,6 +213,7 @@ impl MissedProbes {
     /// root (see [`is_plain_relative`]) and each name is one component.
     pub(crate) fn has_plain_paths(&self) -> bool {
         self.key.has_plain_paths()
+            && self.crossed.has_plain_paths()
             && self.dirs.iter().all(|entry| {
                 (entry.dir.is_empty() || is_plain_relative(&entry.dir))
                     && entry.names.iter().all(|name| {
@@ -221,7 +240,8 @@ impl MissedProbes {
 ///
 /// A path below `node_modules` is not recorded: the graph cache key reads
 /// the lockfiles and install markers that a package manager writes on each
-/// install, and these cover the content of `node_modules`.
+/// install, and these cover the content of `node_modules`. A link or a file
+/// above such a path is recorded, because a repair of it is not an install.
 pub(crate) fn note(path: &Path) {
     CURRENT.with_borrow(|current| {
         let Some(active) = current else { return };
@@ -231,19 +251,43 @@ pub(crate) fn note(path: &Path) {
         let Some(relative) = active
             .scopes
             .iter()
-            .find_map(|scope| project_relative(scope, path))
+            .find_map(|scope| path.strip_prefix(scope).ok())
+            .filter(|relative| !relative.as_os_str().is_empty())
         else {
             return;
         };
+        if is_below_node_modules(relative) {
+            active.crossed.note_lost(&active.scopes, path);
+        }
+        if covered_by_install(relative) {
+            return;
+        }
         if !active.paths.contains(relative) {
             active.paths.insert(relative.to_path_buf());
         }
     });
 }
 
-/// Report `path` when `result` failed because the path does not exist.
+/// Report that a resolution step found `path`.
+pub(crate) fn note_found(path: &Path, found: Found) {
+    CURRENT.with_borrow(|current| {
+        if let Some(active) = current
+            && path.is_absolute()
+        {
+            active.crossed.note(&active.scopes, path, found);
+        }
+    });
+}
+
+/// Report `path` when `result` failed because the path leads to nothing.
+///
+/// A path below a file or through a link loop gives another error than "not
+/// found", and it can exist later. The second lookup is the check of
+/// [`MissedProbes::any_exists`], so an unreadable file is not a miss.
 pub(crate) fn note_if_missing<T>(path: &Path, result: &io::Result<T>) {
-    if result.as_ref().is_err_and(is_not_found) {
+    if let Err(error) = result
+        && (is_not_found(error) || path.metadata().is_err())
+    {
         note(path);
     }
 }
@@ -400,7 +444,7 @@ pub(crate) fn project_relative<'a>(root: &Path, path: &'a Path) -> Option<&'a Pa
 
 /// Only Windows uses backslashes as separators. A lossy conversion can
 /// turn a probe into a check of another file.
-fn portable(relative: &Path) -> Option<String> {
+pub(crate) fn portable(relative: &Path) -> Option<String> {
     let text = relative.to_str()?;
     Some(if cfg!(windows) {
         text.replace('\\', "/")
@@ -470,7 +514,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        let recorder = MissRecorder::start(&root);
+        let recorder = MissRecorder::start(&root, &[]);
         recorder.in_scope(|| {
             note(&root.join("src/util"));
             note(&root.join("src/util"));
@@ -478,7 +522,7 @@ mod tests {
             note(&temp.path().join("outside.ts"));
             note(Path::new("relative.ts"));
         });
-        let missed: Vec<String> = recorder.finish().missed.paths().collect();
+        let missed: Vec<String> = recorder.finish(&[]).missed.paths().collect();
         assert_eq!(missed, vec!["src/util".to_string()]);
     }
 
@@ -487,8 +531,8 @@ mod tests {
     fn concurrent_runs_on_one_root_record_only_their_own_tasks() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let first = MissRecorder::start(root);
-        let second = MissRecorder::start(root);
+        let first = MissRecorder::start(root, &[]);
+        let second = MissRecorder::start(root, &[]);
         let task = |recorder: &MissRecorder, name: &str| {
             recorder.in_scope(|| {
                 note(&root.join(name));
@@ -499,7 +543,7 @@ mod tests {
         rayon::join(|| task(&first, "first"), || task(&second, "second"));
         note(&root.join("outside"));
         for (recorder, name) in [(first, "first"), (second, "second")] {
-            let probes = recorder.finish();
+            let probes = recorder.finish(&[]);
             assert_eq!(probes.missed.paths().collect::<Vec<_>>(), [name]);
             assert_eq!(
                 probes.package_manifests,
@@ -515,10 +559,10 @@ mod tests {
         let root = temp.path();
         std::fs::write(root.join("file"), "").unwrap();
         for path in ["absent/../missing", "file/../missing", "../outside"] {
-            let recorder = MissRecorder::start(root);
+            let recorder = MissRecorder::start(root, &[]);
             recorder.in_scope(|| note(&root.join(path)));
             let project = crate::resolve::ResolvedProject {
-                missed_probes: recorder.finish().missed,
+                missed_probes: recorder.finish(&[]).missed,
                 ..Default::default()
             };
             assert!(
@@ -537,9 +581,9 @@ mod tests {
         let dir = root.join("pkg");
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let probe = || {
-            let recorder = MissRecorder::start(root);
+            let recorder = MissRecorder::start(root, &[]);
             recorder.in_scope(|| note(&dir.join("bin/../missing")));
-            recorder.finish().missed
+            recorder.finish(&[]).missed
         };
         let original = probe();
         assert_eq!(original.paths().collect::<Vec<_>>(), ["pkg/missing"]);
@@ -613,29 +657,22 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
-    fn only_a_not_found_error_is_a_miss() {
+    fn a_path_below_a_file_is_a_miss_and_an_existing_path_is_not() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let file = root.join("file.ts");
         std::fs::write(&file, "").unwrap();
-        let recorder = MissRecorder::start(root);
+        let recorder = MissRecorder::start(root, &[]);
         recorder.in_scope(|| {
             let below_file = file.join("child.ts");
             note_if_missing(&below_file, &std::fs::metadata(&below_file));
             let absent = root.join("absent.ts");
             note_if_missing(&absent, &std::fs::metadata(&absent));
+            let denied: io::Result<()> = Err(io::ErrorKind::PermissionDenied.into());
+            note_if_missing(&file, &denied);
         });
-        let missed: Vec<String> = recorder.finish().missed.paths().collect();
-        // Windows reports a path below a file as `ERROR_PATH_NOT_FOUND`, a
-        // `NotFound` error, where Unix reports `ENOTDIR`.
-        if cfg!(windows) {
-            assert_eq!(
-                missed,
-                vec!["absent.ts".to_string(), "file.ts/child.ts".to_string()]
-            );
-        } else {
-            assert_eq!(missed, vec!["absent.ts".to_string()]);
-        }
+        let missed: Vec<String> = recorder.finish(&[]).missed.paths().collect();
+        assert_eq!(missed, ["absent.ts", "file.ts/child.ts"]);
     }
 
     #[test]
@@ -666,13 +703,13 @@ mod tests {
         use oxc_resolver::FileSystem as _;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let recorder = MissRecorder::start(root);
+        let recorder = MissRecorder::start(root, &[]);
         recorder.in_scope(|| {
             let fs = crate::read_trace::ProbeFs::new(false);
             let absent = root.join("absent.ts");
             assert!(fs.metadata(&absent).is_err());
         });
-        let missed: Vec<String> = recorder.finish().missed.paths().collect();
+        let missed: Vec<String> = recorder.finish(&[]).missed.paths().collect();
         assert_eq!(missed, vec!["absent.ts".to_string()]);
     }
 
@@ -682,7 +719,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        let recorder = MissRecorder::start(&root);
+        let recorder = MissRecorder::start(&root, &[]);
         recorder.in_scope(|| {
             let found: io::Result<()> = Ok(());
             let lost: io::Result<()> = Err(io::ErrorKind::NotFound.into());
@@ -692,7 +729,7 @@ mod tests {
             note_read(&root.join("package.json"), &found);
             note_read(&root.join("node_modules/c/package.json"), &lost);
         });
-        let recorded = recorder.finish();
+        let recorded = recorder.finish(&[]);
         assert_eq!(
             recorded.package_manifests,
             vec![

@@ -21,6 +21,7 @@
 )]
 
 pub mod cache;
+mod crossed_paths;
 pub mod graph;
 pub mod installed_versions;
 pub mod missed_probes;
