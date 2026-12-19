@@ -754,7 +754,13 @@ The release workflow does these steps:
    build skips LTO through `-Clto=off` and `-Clinker-plugin-lto=no` in its
    rustflags. Do not move this switch into `profile.release.lto`: Cargo hashes
    the profile LTO value into the crate symbol names, and the profile then
-   matches almost no function.
+   matches almost no function. The macOS legs link the instrumented binary
+   with `.github/actions/pgo-train/link-keep-unused.sh`, which runs `cc`
+   without `-dead_strip`. The Apple linker otherwise removes each unused
+   function together with its profile record. Crates with `opt-level = "z"`
+   have many unused functions, because rustc shares their generic functions
+   with the crates that use them. Do not use `-Clink-dead-code` for this: it
+   changes the functions that rustc generates.
 3. The job runs `scripts/pgo-train.sh`. The script runs `dead-code`, `duplication`,
    and `health` on each fixture, plus one short `lsp-server` session and one short
    `mcp-server` session. It merges the raw profiles with the `llvm-profdata`
@@ -783,9 +789,8 @@ The release workflow does these steps:
    functions. Do not count the log of the second build: Cargo prints the
    stored warnings of each fresh crate again. The `fallow`, `fallow-lsp`, and
    `fallow-mcp` binaries link the crates of the first build, so the guard of
-   step 6 is the profile check for them. A local
-   `aarch64-apple-darwin` build that matched had 4%. A build of `fallow-cli`
-   alone with the same profile had 51%.
+   step 6 is the profile check for them. A build that matches has almost no
+   function without a record, on macOS because of the linker script of step 2.
 8. The `build` job fails when a release binary contains the LLVM profiler
    runtime.
 
@@ -929,8 +934,12 @@ rustup component add llvm-tools
 node benchmarks/download-fixtures.mjs --only preact,fastify,zod,vue-core,svelte
 triple="$(rustc -vV | sed -n 's/^host: //p')"
 mkdir -p target/pgo
-printf "[target.%s]\nrustflags = ['-Cprofile-generate=%s', '-Clto=off', '-Clinker-plugin-lto=no']\n" \
- "$triple" "$PWD/target/pgo-raw" > target/pgo/generate.toml
+linker=""
+case "$triple" in
+  *-apple-darwin) linker=", '-Clinker=$PWD/.github/actions/pgo-train/link-keep-unused.sh'" ;;
+esac
+printf "[target.%s]\nrustflags = ['-Cprofile-generate=%s', '-Clto=off', '-Clinker-plugin-lto=no'%s]\n" \
+ "$triple" "$PWD/target/pgo-raw" "$linker" > target/pgo/generate.toml
 cargo build --release --locked --target "$triple" -p fallow-multicall \
  --target-dir target/pgo-instr --config target/pgo/generate.toml
 scripts/pgo-train.sh "target/pgo-instr/$triple/release/fallow-multicall" \

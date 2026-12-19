@@ -2766,7 +2766,7 @@ const PGO_CONFIG_FLAG = "--config target/pgo-profile/pgo.toml";
 // profile LTO value into the crate symbol names, so a profile override makes
 // the profile match almost no function.
 const PGO_GENERATE_RUSTFLAGS =
-  "rustflags = ['-Cprofile-generate=/tmp/pgo-raw', '-Clto=off', '-Clinker-plugin-lto=no']";
+  "rustflags = ['-Cprofile-generate=/tmp/pgo-raw', '-Clto=off', '-Clinker-plugin-lto=no'%s]";
 const PROFILE_LTO_OVERRIDE = /profile\.release\.lto|CARGO_PROFILE_RELEASE_LTO/u;
 const PGO_RUST_BINARY_PACKAGES = ["fallow-cli", "fallow-lsp", "fallow-mcp", "fallow-multicall"];
 const RELEASE_CONTAINER = /container: rust:1\.97\.1-bullseye@sha256:[0-9a-f]{64}/u;
@@ -2922,6 +2922,14 @@ test("the PGO training action trains one target as the release build needs", () 
     PROFILE_LTO_OVERRIDE,
     "a profile LTO override breaks the profile match",
   );
+  // Without this linker, the profile of a macOS leg has no record for unused
+  // functions, and the profile match check counts each of them.
+  assert.match(
+    action,
+    /\*-apple-darwin\) linker=", '-Clinker=\$\{PWD\}\/\.github\/actions\/pgo-train\/link-keep-unused\.sh'" ;;/u,
+  );
+  // This flag also changes the functions that rustc generates.
+  assert.doesNotMatch(action, /link-dead-code/u);
   assert.match(action, /-p fallow-multicall --config target\/pgo-generate\.toml/u);
   assert.match(action, /scripts\/pgo-train\.sh/u);
   assert.match(action, /download-fixtures\.mjs --only preact,fastify,zod,vue-core,svelte/u);
