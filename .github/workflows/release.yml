@@ -197,6 +197,11 @@ jobs:
             exit 1
           fi
 
+      # Trusted publishing cannot create a crate. Without this check, the
+      # publish loop stops at a new name after it published other crates.
+      - name: Verify that each release crate exists on crates.io
+        run: node scripts/check-release-crates.mjs
+
       # Pull requests run only part of CI. The other checks run on push to
       # main, so a green PR does not prove a green release commit. This gate
       # waits for every push run on the release SHA and fails when a required

@@ -148,6 +148,13 @@ invariants in this file.
    dispatch then waits behind it and does not start. Thus, approve or cancel it
    before the publication dispatch.
 
+   Run `node scripts/check-release-crates.mjs`. Trusted publishing cannot
+   create a crate. For each name that the script reports, the maintainer
+   publishes a first version by hand. The maintainer then adds the trusted
+   publisher (`fallow-rs/fallow`, `release.yml`, environment `release`) and
+   requires trusted publishing. `release.yml` runs the same script before it
+   builds or publishes.
+
 4. Derive the semantic-version bump from every commit since the prior release
    unless the user supplied an explicit bump. Confirm a major bump before
    mutating versions unless the user explicitly requested it.
