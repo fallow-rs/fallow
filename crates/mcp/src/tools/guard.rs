@@ -77,6 +77,30 @@ mod tests {
     }
 
     #[test]
+    fn every_file_entry_reaches_the_report_in_order() {
+        let project = tempfile::tempdir().expect("temporary project");
+        std::fs::write(project.path().join("package.json"), r#"{"name":"guard"}"#)
+            .expect("package.json");
+        let files = ["src/new.ts", "src/domain/user.ts"];
+        let params = GuardParams {
+            files: files.map(str::to_string).to_vec(),
+            root: Some(project.path().display().to_string()),
+            allow_remote_extends: None,
+            max_output_bytes: None,
+        };
+
+        let report = run_guard_report(&params, None).expect("guard report");
+
+        let reported: Vec<_> = report["files"]
+            .as_array()
+            .expect("files")
+            .iter()
+            .map(|file| file["path"].as_str().expect("path"))
+            .collect();
+        assert_eq!(reported, files);
+    }
+
+    #[test]
     fn flag_like_file_entries_are_rejected_not_parsed_as_flags() {
         let params = GuardParams {
             files: vec!["--allow-remote-extends".to_string()],

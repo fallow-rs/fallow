@@ -79,17 +79,7 @@ fn run_mutation_inspect_report(
 ) -> super::embedded::Report {
     use super::embedded::*;
     validate_mutation_inspect(params).map_err(invalid)?;
-    let opts = report_options(
-        super::api_runtime::SharedParams {
-            root: params.root.as_deref(),
-            config: params.config.as_deref(),
-            allow_remote_extends: params.allow_remote_extends,
-            ..Default::default()
-        },
-        params.report.as_deref(),
-        params.mutants.as_deref(),
-        token,
-    );
+    let opts = inspect_options(params, token);
     fallow_output::serialize_mutation_inspect_json_output(fallow_mutation_runner::inspect_mutation(
         &opts,
         params.mutant_id.trim(),
@@ -108,7 +98,21 @@ fn run_mutation_tasks_report(
 ) -> super::embedded::Report {
     use super::embedded::*;
     validate_mutation_tasks(params).map_err(invalid)?;
-    let opts = report_options(
+    let opts = tasks_options(params, token);
+    fallow_output::serialize_mutation_tasks_json_output(
+        fallow_mutation_runner::list_mutation_tasks(
+            &opts,
+            fallow_mutation_runner::WitnessValues::Omit,
+        )?,
+    )
+    .map_err(serialization)
+}
+
+fn inspect_options(
+    params: &MutationInspectParams,
+    token: super::embedded::Token,
+) -> fallow_mutation_runner::MutationReportOptions {
+    report_options(
         super::api_runtime::SharedParams {
             root: params.root.as_deref(),
             config: params.config.as_deref(),
@@ -118,14 +122,24 @@ fn run_mutation_tasks_report(
         params.report.as_deref(),
         params.mutants.as_deref(),
         token,
-    );
-    fallow_output::serialize_mutation_tasks_json_output(
-        fallow_mutation_runner::list_mutation_tasks(
-            &opts,
-            fallow_mutation_runner::WitnessValues::Omit,
-        )?,
     )
-    .map_err(serialization)
+}
+
+fn tasks_options(
+    params: &MutationTasksParams,
+    token: super::embedded::Token,
+) -> fallow_mutation_runner::MutationReportOptions {
+    report_options(
+        super::api_runtime::SharedParams {
+            root: params.root.as_deref(),
+            config: params.config.as_deref(),
+            allow_remote_extends: params.allow_remote_extends,
+            ..Default::default()
+        },
+        params.report.as_deref(),
+        params.mutants.as_deref(),
+        token,
+    )
 }
 
 /// The report to read. Without `report`, the runner reads the report of the
@@ -451,42 +465,45 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
-    /// The report options that both report tools build for `root`.
+    /// The options that `inspect` and `tasks` build from the same params.
     fn options(
         root: Option<&str>,
         report: Option<&str>,
         mutants: Option<&str>,
-    ) -> fallow_mutation_runner::MutationReportOptions {
-        report_options(
-            super::super::api_runtime::SharedParams {
-                root,
-                config: Some("/repo/.fallowrc.json"),
-                allow_remote_extends: Some(true),
-                ..Default::default()
-            },
-            report,
-            mutants,
-            None,
-        )
+    ) -> [fallow_mutation_runner::MutationReportOptions; 2] {
+        let mut params = serde_json::json!({
+            "root": root,
+            "config": "/repo/.fallowrc.json",
+            "allow_remote_extends": true,
+            "report": report,
+            "mutants": mutants,
+        });
+        let tasks: MutationTasksParams = serde_json::from_value(params.clone()).unwrap();
+        params["mutant_id"] = "m_1".into();
+        [
+            inspect_options(&inspect_params(params), None),
+            tasks_options(&tasks, None),
+        ]
     }
 
     #[test]
     fn report_options_carry_the_shared_settings_and_the_authored_mutants() {
-        let options = options(Some("/repo"), None, Some("authored.json"));
-        assert_eq!(options.analysis.root.as_deref(), Some(Path::new("/repo")));
-        assert_eq!(
-            options.analysis.config_path.as_deref(),
-            Some(Path::new("/repo/.fallowrc.json"))
-        );
-        assert!(options.analysis.allow_remote_extends);
-        assert_eq!(
-            options.authored_mutants,
-            Some(Path::new("/repo").join("authored.json"))
-        );
-        assert_eq!(
-            options.report, None,
-            "without a report the runner reads the last run"
-        );
+        for options in options(Some("/repo"), None, Some("authored.json")) {
+            assert_eq!(options.analysis.root.as_deref(), Some(Path::new("/repo")));
+            assert_eq!(
+                options.analysis.config_path.as_deref(),
+                Some(Path::new("/repo/.fallowrc.json"))
+            );
+            assert!(options.analysis.allow_remote_extends);
+            assert_eq!(
+                options.authored_mutants,
+                Some(Path::new("/repo").join("authored.json"))
+            );
+            assert_eq!(
+                options.report, None,
+                "without a report the runner reads the last run"
+            );
+        }
     }
 
     #[test]
@@ -513,8 +530,11 @@ mod tests {
 
     #[test]
     fn a_relative_report_resolves_against_the_root() {
-        let report =
-            |root: Option<&str>, report: &str| options(root, Some(report), None).report.unwrap();
+        let report = |root: Option<&str>, report: &str| {
+            let [inspect, tasks] = options(root, Some(report), None).map(|options| options.report);
+            assert_eq!(inspect, tasks);
+            inspect.unwrap()
+        };
         let absolute = std::env::temp_dir().join("plan.json");
         let in_root = Path::new("/repo").join("reports/plan.json");
         assert_eq!(report(Some("/repo"), "reports/plan.json"), in_root);

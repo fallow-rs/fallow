@@ -49,3 +49,20 @@ pub(super) fn validate_impact_closure(params: &ImpactClosureParams) -> Result<()
 
     Ok(())
 }
+
+#[cfg(test)]
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
+    use super::analysis_from_params;
+    use fallow_engine::programmatic::run::EnvSnapshot;
+
+    #[test]
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
+            "impact_closure",
+            &serde_json::json!({ "file": "src/a.ts" }),
+            Scope::PRODUCTION,
+            |params| analysis_from_params(params, None, EnvSnapshot::capture()),
+        );
+    }
+}

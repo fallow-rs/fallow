@@ -41,7 +41,8 @@ impl Scope {
 }
 
 /// Params with every shared setting off its default, or with the string
-/// settings blank, merged with the fields the tool itself requires.
+/// settings blank, merged with the fields the tool itself requires. The string
+/// values contain spaces, because a path or a package name can contain them.
 fn params<P: DeserializeOwned>(
     required: &serde_json::Value,
     production: Option<bool>,
@@ -55,12 +56,12 @@ fn params<P: DeserializeOwned>(
         }
     };
     let mut value = serde_json::json!({
-        "root": text("/shared/root"),
-        "config": text("shared.json"),
+        "root": text("/shared root/with spaces"),
+        "config": text("my config.json"),
         "allow_remote_extends": true,
         "no_cache": true,
         "threads": 3,
-        "workspace": text("web, admin"),
+        "workspace": text("my package, admin"),
     });
     let fields = value.as_object_mut().expect("params object");
     if let Some(production) = production {
@@ -86,10 +87,14 @@ pub(super) fn assert_shared_settings<P: DeserializeOwned>(
             let analysis = options(&params(required, production, blank));
             let context = format!("{tool}: production {production:?}, blank strings {blank}");
             let path = |value: &str| (!blank).then(|| PathBuf::from(value));
-            assert_eq!(analysis.root, path("/shared/root"), "root, {context}");
+            assert_eq!(
+                analysis.root,
+                path("/shared root/with spaces"),
+                "root, {context}"
+            );
             assert_eq!(
                 analysis.config_path,
-                path("shared.json"),
+                path("my config.json"),
                 "config, {context}"
             );
             assert!(analysis.no_cache, "no_cache, {context}");
@@ -105,7 +110,8 @@ pub(super) fn assert_shared_settings<P: DeserializeOwned>(
             );
             assert_eq!(
                 analysis.workspace,
-                (scope.workspace && !blank).then(|| vec!["web".to_string(), "admin".to_string()]),
+                (scope.workspace && !blank)
+                    .then(|| vec!["my package".to_string(), "admin".to_string()]),
                 "workspace, {context}"
             );
         }

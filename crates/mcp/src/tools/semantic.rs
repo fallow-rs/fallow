@@ -18,12 +18,7 @@ pub(super) fn run_symbol_trace_report(
     use fallow_engine::programmatic as api;
     require_non_empty("file", &params.file).map_err(invalid)?;
     require_non_empty("export_name", &params.export_name).map_err(invalid)?;
-    let opts = semantic_analysis(
-        super::api_runtime::shared_params!(params),
-        params.type_aware_projects.as_deref(),
-        params.type_aware_require,
-        token,
-    );
+    let opts = symbol_analysis(params, token);
 
     api::inspect::run_focused_trace(
         &opts,
@@ -45,17 +40,36 @@ pub(super) fn run_symbol_impact_report(
     use super::embedded::*;
     use fallow_engine::programmatic as api;
     let name = impact_target(params).map_err(invalid)?;
-    let opts = semantic_analysis(
-        super::api_runtime::shared_params!(params),
-        params.type_aware_projects.as_deref(),
-        params.type_aware_require,
-        token,
-    );
+    let opts = impact_analysis(params, token);
     api::inspect::run_focused_trace(
         &opts,
         &params.file,
         api::inspect::FocusedTrace::SymbolImpact(&name),
         &fallow_type_aware::InspectCompanion(&opts, None),
+    )
+}
+
+fn symbol_analysis(
+    params: &SemanticSymbolParams,
+    token: super::embedded::Token,
+) -> fallow_engine::programmatic::AnalysisOptions {
+    semantic_analysis(
+        super::api_runtime::shared_params!(params),
+        params.type_aware_projects.as_deref(),
+        params.type_aware_require,
+        token,
+    )
+}
+
+fn impact_analysis(
+    params: &SemanticImpactParams,
+    token: super::embedded::Token,
+) -> fallow_engine::programmatic::AnalysisOptions {
+    semantic_analysis(
+        super::api_runtime::shared_params!(params),
+        params.type_aware_projects.as_deref(),
+        params.type_aware_require,
+        token,
     )
 }
 
@@ -97,7 +111,7 @@ fn impact_target(params: &SemanticImpactParams) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{impact_target, run_symbol_trace, semantic_analysis};
+    use super::{impact_analysis, impact_target, run_symbol_trace, symbol_analysis};
     use crate::params::{
         SemanticClassMethodSelector, SemanticExportSelector, SemanticImpactParams,
         SemanticImpactSelector, SemanticSymbolParams,
@@ -105,31 +119,36 @@ mod tests {
 
     #[test]
     fn semantic_symbol_tools_enable_type_aware_mode() {
-        let params = SemanticSymbolParams {
-            file: "src/api.ts".to_string(),
-            export_name: "load".to_string(),
-            root: Some("/project".to_string()),
-            config: None,
-            allow_remote_extends: None,
-            type_aware_projects: Some(vec!["tsconfig.json".to_string()]),
-            type_aware_require: None,
-            no_cache: None,
-            threads: None,
-            max_output_bytes: None,
-        };
-        let options = semantic_analysis(
-            super::super::api_runtime::shared_params!(params),
-            params.type_aware_projects.as_deref(),
-            params.type_aware_require,
-            None,
-        );
+        let params = serde_json::json!({
+            "file": "src/api.ts",
+            "export_name": "load",
+            "root": "/project",
+            "type_aware_projects": ["tsconfig.json"],
+            "type_aware_require": "complete",
+        });
+        let symbol: SemanticSymbolParams = serde_json::from_value(params.clone()).unwrap();
+        let impact: SemanticImpactParams = serde_json::from_value(params).unwrap();
 
-        assert_eq!(options.type_aware.enabled, Some(true));
-        assert_eq!(
-            options.type_aware.projects,
-            [std::path::PathBuf::from("tsconfig.json")]
-        );
-        assert!(options.explain);
+        for options in [
+            symbol_analysis(&symbol, None),
+            impact_analysis(&impact, None),
+        ] {
+            assert_eq!(
+                options.root.as_deref(),
+                Some(std::path::Path::new("/project"))
+            );
+            assert_eq!(options.type_aware.enabled, Some(true));
+            assert_eq!(
+                options.type_aware.projects,
+                [std::path::PathBuf::from("tsconfig.json")]
+            );
+            assert_eq!(
+                options.type_aware.require,
+                fallow_config::TypeAwareRequire::Complete
+            );
+            assert!(options.type_aware_require_explicit);
+            assert!(options.explain);
+        }
     }
 
     #[tokio::test]

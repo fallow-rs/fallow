@@ -90,7 +90,19 @@ fn run_inspect_similar_code_report(
             "snapshot exceeds the 16 MiB limit",
         )));
     }
-    let analysis = analysis(
+    let result = fallow_similar::inspect_similar_code_input(
+        inspect_analysis_from_params(params, token),
+        params.candidate_id.trim(),
+        fallow_similar::SimilarCodeInspectInput::Snapshot(&snapshot),
+    )?;
+    fallow_output::serialize_similar_code_inspect_json_output(result).map_err(serialization)
+}
+
+pub(super) fn inspect_analysis_from_params(
+    params: &InspectSimilarCodeParams,
+    token: super::embedded::Token,
+) -> fallow_engine::programmatic::AnalysisOptions {
+    super::embedded::analysis(
         super::api_runtime::SharedParams {
             root: params.root.as_deref(),
             config: params.config.as_deref(),
@@ -100,13 +112,7 @@ fn run_inspect_similar_code_report(
         None,
         None,
         token,
-    );
-    let result = fallow_similar::inspect_similar_code_input(
-        analysis,
-        params.candidate_id.trim(),
-        fallow_similar::SimilarCodeInspectInput::Snapshot(&snapshot),
-    )?;
-    fallow_output::serialize_similar_code_inspect_json_output(result).map_err(serialization)
+    )
 }
 
 /// Deserialize the open `snapshot` object into the typed candidate handoff.

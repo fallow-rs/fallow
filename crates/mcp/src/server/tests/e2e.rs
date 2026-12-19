@@ -1251,14 +1251,17 @@ async fn e2e_mutation_inspect_without_a_report_reads_the_last_run_report() {
         .expect("the plan has a mutant");
 
     let (is_error, packet) = mutation_inspect_result(serde_json::json!({
-        "mutant_id": mutant_id,
+        "mutant_id": format!(" {mutant_id} "),
         "root": root.to_string_lossy(),
     }))
     .await;
     assert!(!is_error, "{packet}");
     assert_eq!(packet["kind"], "mutation-inspect", "{packet}");
     assert_eq!(packet["status"], "fresh", "{packet}");
-    assert_eq!(packet["mutant_id"], mutant_id, "{packet}");
+    assert_eq!(
+        packet["mutant_id"], mutant_id,
+        "the outer spaces of the ID are removed: {packet}"
+    );
 }
 
 /// The plan tool output is a valid `--report` input of the inspect tool, and

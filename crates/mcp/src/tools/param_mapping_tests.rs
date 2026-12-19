@@ -137,11 +137,12 @@ fn type_aware_params_reach_analyze_health_and_audit() {
     assert!(health.type_coupling);
     assert!(health.shallow_directories);
 
-    let audit = audit(json!({ "type_aware": true, "type_aware_require": "best-effort" }))
+    // `best-effort` is the default, so only `complete` shows that the value arrives.
+    let audit = audit(json!({ "type_aware": true, "type_aware_require": "complete" }))
         .expect("audit options")
         .analysis;
     assert_eq!(audit.type_aware.enabled, Some(true));
-    assert_eq!(audit.type_aware.require, TypeAwareRequire::BestEffort);
+    assert_eq!(audit.type_aware.require, TypeAwareRequire::Complete);
     assert!(audit.type_aware_require_explicit);
 }
 
@@ -358,6 +359,7 @@ fn audit_params_reach_the_options() {
     assert_eq!(options.gate, Some(AuditGate::All));
     assert_eq!(options.worsened, Some(AuditWorsened::Error));
     assert_eq!(options.fail_on_findings, Some(true));
+    assert!(gates.fail_on_findings);
     assert_eq!(options.gate_test_files, Some(false));
     assert_eq!(options.max_crap, Some(42.5));
     assert_eq!(options.coverage, Some(path("coverage/coverage-final.json")));
@@ -593,6 +595,9 @@ fn similar_code_inspect_needs_the_candidate_of_the_snapshot() {
         similar_code::validate_inspect_similar_code(&params, &snapshot)
     };
     validate(" sc_abc123 ").expect("the candidate matches the snapshot");
+    let params = parse(json!({ "candidate_id": "sc_abc123", "snapshot": {}, "root": "/repo" }));
+    let analysis = similar_code::inspect_analysis_from_params(&params, None);
+    assert_eq!(analysis.root, Some(path("/repo")));
     for (candidate_id, expected) in [
         ("  ", "candidate_id must not be empty"),
         ("sc_other", "must match candidate_id"),
