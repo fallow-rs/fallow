@@ -1,5 +1,5 @@
 use crate::check::CheckFlags;
-use std::io::{BufWriter, Write};
+use std::io::BufWriter;
 use std::process::ExitCode;
 
 use fallow_config::{OutputFormat, ResolvedConfig};
@@ -434,14 +434,14 @@ impl SarifWriteFailure {
                  directory exists and is writable."
             ),
             Self::Serialize { error } => format!(
-                "failed to serialize SARIF output for '{path}': {error}. The file is incomplete \
-                 or absent, so anything reading that path receives no findings from this run. \
-                 Rerun, and report this if it persists."
+                "failed to serialize SARIF output for '{path}': {error}. The report \
+                 is not in that file, so anything reading that path receives no findings from \
+                 this run. Rerun, and report this if it persists."
             ),
             Self::Flush { error } => format!(
-                "failed to write SARIF file '{path}': {error}. The file is incomplete, so \
-                 anything reading that path, including code scanning, receives no findings from \
-                 this run. Check the available disk space and the directory permissions."
+                "failed to write SARIF file '{path}': {error}. The report is not in that \
+                 file, so anything reading that path, including code scanning, receives no \
+                 findings from this run. Check the available disk space and the directory permissions."
             ),
         }
     }
@@ -449,10 +449,13 @@ impl SarifWriteFailure {
 
 fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFailure> {
     let mut sarif =
-        report::api_sarif_document(input.results, &input.config.root, &input.config.rules);
-    crate::report::sarif::annotate_type_aware_sarif(&mut sarif, input.type_aware);
-    crate::report::sarif::annotate_config_pattern_sarif(&mut sarif, input.workspace_diagnostics);
-    let file = fallow_engine::write_guard::create_file(
+        report::dead_code_sarif_document(input.results, &input.config.root, &input.config.rules);
+    crate::report::sarif::annotate_type_aware_sarif(sarif.envelope_mut(), input.type_aware);
+    crate::report::sarif::annotate_config_pattern_sarif(
+        sarif.envelope_mut(),
+        input.workspace_diagnostics,
+    );
+    let file = fallow_engine::write_guard::stage_file(
         input.sarif_path,
         fallow_engine::write_guard::WriteTarget::Path,
     )
@@ -461,15 +464,20 @@ fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFail
         error: e.to_string(),
     })?;
     let mut writer = BufWriter::new(file);
+    // The document reads source lines while it is written, and the file can
+    // be one of those sources. The file gets its new content at the commit.
     fallow_output::write_json(&mut writer, &sarif, true).map_err(|e| {
         SarifWriteFailure::Serialize {
             error: e.to_string(),
         }
     })?;
-    writer.flush().map_err(|e| SarifWriteFailure::Flush {
-        error: e.to_string(),
-    })?;
-    Ok(())
+    writer
+        .into_inner()
+        .map_err(std::io::IntoInnerError::into_error)
+        .and_then(|mut file| file.commit())
+        .map_err(|e| SarifWriteFailure::Flush {
+            error: e.to_string(),
+        })
 }
 
 /// Run duplication cross-reference and print combined findings.

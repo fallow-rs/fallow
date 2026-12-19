@@ -7,7 +7,7 @@ use fallow_config::Severity;
 use fallow_config::{OutputFormat, RulesConfig};
 use fallow_output::{
     CodeClimateFinding, CodeClimateFindingKind, CodeClimateLines, CodeClimateLocation,
-    CodeClimateSeverity, HealthReport, codeclimate_findings_to_value, codeclimate_fingerprint_hash,
+    CodeClimateSeverity, HealthReport, codeclimate_fingerprint_hash,
 };
 use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::AnalysisResults;
@@ -54,8 +54,7 @@ pub fn rebase_codeclimate_paths(cc_rows: &mut [CodeClimateFinding]) {
 /// paths so diff lookups and CODEOWNERS resolution stay in one namespace.
 fn emit_codeclimate(mut cc_rows: Vec<CodeClimateFinding>) -> ExitCode {
     rebase_codeclimate_paths(&mut cc_rows);
-    let value = codeclimate_findings_to_value(&cc_rows);
-    emit_json(&value, "CodeClimate")
+    emit_json(&cc_rows, "CodeClimate")
 }
 
 /// Re-render a stored JSON envelope as a CodeClimate finding array without

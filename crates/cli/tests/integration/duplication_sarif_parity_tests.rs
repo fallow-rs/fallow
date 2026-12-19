@@ -224,16 +224,25 @@ fn multi_run_sarif_writers_take_the_duplication_run_from_output() {
             .join("../..");
     let owner = fs::read_to_string(workspace.join("crates/output/src/analysis_sarif.rs"))
         .expect("read the owner module");
-    assert!(owner.contains("pub fn extend_sarif_runs_with_duplication"));
-    for source_path in [
-        "crates/cli/src/combined/output.rs",
-        "crates/cli/src/report/sarif.rs",
-        "crates/output/src/audit_output.rs",
+    for (source_path, builder) in [
+        (
+            "crates/cli/src/combined/output.rs",
+            "duplication_run_sarif_document",
+        ),
+        (
+            "crates/cli/src/report/sarif.rs",
+            "duplication_run_sarif_document",
+        ),
+        (
+            "crates/output/src/audit_output.rs",
+            "extend_sarif_runs_with_duplication",
+        ),
     ] {
+        assert!(owner.contains(&format!("pub fn {builder}(")));
         let source = fs::read_to_string(workspace.join(source_path))
             .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
         assert!(
-            source.contains("extend_sarif_runs_with_duplication"),
+            source.contains(builder),
             "{source_path} must build its duplication SARIF run with fallow-output"
         );
         assert!(

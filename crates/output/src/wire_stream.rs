@@ -135,7 +135,7 @@ impl Formatter for BasePrettyFormatter {
     }
 }
 
-fn write_json_at_depth<W: Write, T: Serialize + ?Sized>(
+pub(crate) fn write_json_at_depth<W: Write, T: Serialize + ?Sized>(
     writer: &mut W,
     value: &T,
     pretty_depth: Option<usize>,

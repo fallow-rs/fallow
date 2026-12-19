@@ -11,9 +11,9 @@
 //! device (`NUL`) is allowed for the same reason.
 //!
 //! The command line layer checks each path before the analysis starts and
-//! then records the scope with [`confine`]. The writers call [`create_file`]
-//! or [`write_file`], which resolve and check the path again right before the
-//! write and do not follow a symlink at the final component.
+//! then records the scope with [`confine`]. The writers call [`create_file`],
+//! [`write_file`] or [`stage_file`], which resolve and check the path again
+//! right before the write and do not follow a symlink at the final component.
 //!
 //! This narrows the window for a path that another local user swaps for a
 //! symlink, from the whole analysis to the moment of the write. It does not
@@ -32,6 +32,7 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
+use fallow_io::staged_file::StagedFile;
 use fallow_types::display_text::display_path;
 
 /// The directories a run may write into.
@@ -635,6 +636,28 @@ pub fn replace_file(path: &Path, contents: &[u8], target: WriteTarget) -> Result
     fallow_io::atomic_file::replace_user_file(&resolved, contents).map_err(WriteFailure::File)
 }
 
+/// Start a report for `path` after the checks of [`create_file`]. The file
+/// keeps its content until [`StagedFile::commit`], which writes in place.
+///
+/// # Errors
+///
+/// Returns the errors of [`create_file`].
+pub fn stage_file(path: &Path, target: WriteTarget) -> Result<StagedFile, WriteFailure> {
+    let (absolute, scope) = absolute_and_scope(path, target);
+    match check_target(path, &absolute, scope)? {
+        CheckedTarget::NullDevice => open_null_device().map(StagedFile::direct),
+        CheckedTarget::Stream(resolved) => open_stream(&resolved).map(StagedFile::direct),
+        CheckedTarget::File(resolved) => {
+            let is_new = resolved
+                .symlink_metadata()
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+            open_file_no_follow(&resolved, false)
+                .map(|file| StagedFile::replacing(file, is_new.then_some(resolved)))
+        }
+    }
+    .map_err(WriteFailure::File)
+}
+
 fn write_contents(file: io::Result<File>, contents: &[u8]) -> Result<(), WriteFailure> {
     let mut file = file.map_err(WriteFailure::File)?;
     file.write_all(contents).map_err(WriteFailure::File)?;
@@ -697,8 +720,12 @@ fn ensure_stream_handle(file: &File, path: &Path) -> io::Result<()> {
 /// component. On Unix the open call refuses the link itself. Elsewhere the
 /// final component is checked right before the open.
 fn open_no_follow(path: &Path) -> io::Result<File> {
+    open_file_no_follow(path, true)
+}
+
+fn open_file_no_follow(path: &Path, truncate: bool) -> io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create(true).truncate(truncate);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -862,6 +889,42 @@ mod tests {
     use std::path::Path;
 
     use super::{WriteScope, create_checked, names_windows_null_device, resolve};
+
+    /// A report must not change who can read or write its file, also when the
+    /// file refuses a read.
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_report_keeps_the_mode_and_the_hard_links() {
+        use std::io::Write as _;
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+        use super::{WriteTarget, stage_file};
+
+        for mode in [0o640, 0o200] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("report.sarif");
+            let link = dir.path().join("link.sarif");
+            std::fs::write(&path, "old").unwrap();
+            std::fs::hard_link(&path, &link).unwrap();
+            let set_mode =
+                |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
+            set_mode(mode).unwrap();
+            let before = std::fs::metadata(&path).unwrap();
+
+            let mut staged = stage_file(&path, WriteTarget::Path).unwrap();
+            staged.write_all(b"new").unwrap();
+            staged.commit().unwrap();
+
+            let after = std::fs::metadata(&path).unwrap();
+            assert_eq!(
+                (before.ino(), before.mode()),
+                (after.ino(), after.mode()),
+                "{mode:o}"
+            );
+            set_mode(0o600).unwrap();
+            assert_eq!(std::fs::read_to_string(&link).unwrap(), "new", "{mode:o}");
+        }
+    }
 
     #[cfg(unix)]
     #[test]

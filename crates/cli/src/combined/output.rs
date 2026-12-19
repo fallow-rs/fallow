@@ -13,9 +13,9 @@ use std::process::ExitCode;
 
 use crate::report::colorize::Colorize;
 use fallow_config::OutputFormat;
+use fallow_output::CodeClimateFinding;
 use fallow_output::combined_output::{CombinedCheckJsonSection, CombinedJsonOutputInput};
 use fallow_output::duplication_output::DuplicationReportPayload;
-use fallow_output::{CodeClimateFinding, codeclimate_findings_to_value};
 
 use crate::check::CheckResult;
 use crate::duplication::DuplicationResult;
@@ -1363,49 +1363,41 @@ fn print_combined_sarif(
     duplication: Option<&DuplicationResult>,
     health: Option<&HealthResult>,
 ) -> ExitCode {
-    let mut all_runs = Vec::new();
+    let mut combined = fallow_output::SarifDocument::without_runs();
 
     if let Some(result) = check {
-        let mut sarif =
-            report::api_sarif_document(&result.results, &result.config.root, &result.config.rules);
-        let combined_meta = combined_check_type_aware_meta(Some(result), health);
-        report::sarif::annotate_type_aware_sarif(&mut sarif, combined_meta.as_ref());
-        report::sarif::annotate_config_pattern_sarif(&mut sarif, &result.workspace_diagnostics);
-        fallow_output::extend_sarif_runs_with_category(
-            &mut all_runs,
-            &sarif,
-            fallow_output::SARIF_CATEGORY_DEAD_CODE,
+        let mut sarif = report::dead_code_sarif_document(
+            &result.results,
+            &result.config.root,
+            &result.config.rules,
         );
+        let combined_meta = combined_check_type_aware_meta(Some(result), health);
+        report::sarif::annotate_type_aware_sarif(sarif.envelope_mut(), combined_meta.as_ref());
+        report::sarif::annotate_config_pattern_sarif(
+            sarif.envelope_mut(),
+            &result.workspace_diagnostics,
+        );
+        combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DEAD_CODE);
     }
 
-    if let Some(result) = duplication {
-        fallow_output::extend_sarif_runs_with_duplication(
-            &mut all_runs,
-            report::api_duplication_sarif_input(&result.report, &result.config.root),
-            fallow_output::SARIF_CATEGORY_DUPLICATION,
-        );
+    if let Some(sarif) = duplication.and_then(|result| {
+        fallow_output::duplication_run_sarif_document(report::api_duplication_sarif_input(
+            &result.report,
+            &result.config.root,
+        ))
+    }) {
+        combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DUPLICATION);
     }
 
     if let Some(result) = health {
-        let sarif = report::api_health_sarif_document(&result.report, &result.config.root);
-        fallow_output::extend_sarif_runs_with_category(
-            &mut all_runs,
-            &sarif,
+        combined.append_runs(
+            report::health_sarif_document(&result.report, &result.config.root),
             fallow_output::SARIF_CATEGORY_HEALTH,
         );
     }
 
-    let combined = serde_json::json!({
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-        "version": "2.1.0",
-        "runs": all_runs,
-    });
-
-    match serde_json::to_string_pretty(&combined) {
-        Ok(json) => {
-            outln!("{json}");
-            ExitCode::SUCCESS
-        }
+    match report::write_pretty_report(&combined) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => emit_input_error(
             &format!("SARIF serialization error: {e}"),
             OutputFormat::Sarif,
@@ -1419,12 +1411,9 @@ fn print_combined_codeclimate(
     duplication: Option<&DuplicationResult>,
     health: Option<&HealthResult>,
 ) -> ExitCode {
-    let value = build_combined_codeclimate(check, duplication, health);
-    match serde_json::to_string_pretty(&value) {
-        Ok(json) => {
-            outln!("{json}");
-            ExitCode::SUCCESS
-        }
+    let findings = build_combined_codeclimate(check, duplication, health);
+    match report::write_pretty_report(&findings) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => emit_input_error(
             &format!("CodeClimate serialization error: {e}"),
             OutputFormat::CodeClimate,
@@ -1436,12 +1425,12 @@ fn build_combined_codeclimate(
     check: Option<&CheckResult>,
     duplication: Option<&DuplicationResult>,
     health: Option<&HealthResult>,
-) -> serde_json::Value {
+) -> Vec<CodeClimateFinding> {
     let mut all_findings = build_combined_codeclimate_findings(check, duplication, health);
     // Rebase at the wire boundary only: the same findings feed the sticky summary,
     // whose diff filter matches on analysis-root-relative paths.
     crate::report::codeclimate::rebase_codeclimate_paths(&mut all_findings);
-    codeclimate_findings_to_value(&all_findings)
+    all_findings
 }
 
 /// Analysis-root-relative CodeClimate issues for every enabled analysis.
@@ -1507,7 +1496,9 @@ mod tests {
     #[test]
     fn empty_combined_codeclimate_output_is_an_empty_finding_list() {
         assert_eq!(
-            build_combined_codeclimate(None, None, None),
+            fallow_output::codeclimate_findings_to_value(&build_combined_codeclimate(
+                None, None, None
+            )),
             serde_json::json!([])
         );
     }

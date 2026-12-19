@@ -94,7 +94,7 @@ mod json_writer;
 pub mod released_skills;
 #[cfg(feature = "text-diff")]
 pub mod text_diff;
-pub use json_writer::write_json;
+pub use json_writer::{write_json, write_pretty_json};
 mod lean_pass;
 mod lean_profile;
 mod list_envelopes;
@@ -162,6 +162,9 @@ mod review_envelopes;
 mod root_envelopes;
 pub mod runtime_output;
 mod sarif;
+mod sarif_document;
+#[cfg(test)]
+mod sarif_parity_tests;
 mod saved_health;
 mod security;
 pub mod security_output;
@@ -184,7 +187,9 @@ pub use affected_tests::{
 };
 pub use analysis_sarif::{
     DuplicationSarifInput, annotate_sarif_results, build_duplication_sarif,
-    build_grouped_duplication_sarif, build_health_sarif, extend_sarif_runs_with_duplication,
+    build_grouped_duplication_sarif, build_health_sarif, duplication_run_sarif_document,
+    duplication_sarif_document, extend_sarif_runs_with_duplication,
+    grouped_duplication_sarif_document, health_sarif_document,
 };
 pub use audit_branching::{
     BranchingCognitive, BranchingFileDelta, BranchingMetric, BranchingReport, BranchingScope,
@@ -289,7 +294,7 @@ pub use coverage_envelopes::{
     serialize_coverage_analyze_json_output, serialize_coverage_setup_json_output,
 };
 pub use dead_code_codeclimate::{audit_review_context, build_dead_code_codeclimate};
-pub use dead_code_sarif::build_dead_code_sarif;
+pub use dead_code_sarif::{build_dead_code_sarif, dead_code_sarif_document};
 pub use diff::{DiffIndex, MAX_ADDED_LINES, MAX_DIFF_BYTES, relative_to_diff_path};
 pub use doctor::{
     DOCTOR_SCHEMA_VERSION, DoctorCheck, DoctorCheckCategory, DoctorCheckId, DoctorCheckStatus,
@@ -577,11 +582,12 @@ pub use sarif::{
     GHAS_SARIF_FINGERPRINT_KEY, SARIF_CATEGORY_AUDIT_DEAD_CODE, SARIF_CATEGORY_AUDIT_DIFF_RISK,
     SARIF_CATEGORY_AUDIT_DUPLICATION, SARIF_CATEGORY_AUDIT_HEALTH, SARIF_CATEGORY_DEAD_CODE,
     SARIF_CATEGORY_DUPLICATION, SARIF_CATEGORY_HEALTH, SARIF_FINDING_ID_KEY, SARIF_FINGERPRINT_KEY,
-    SarifDocumentInput, SarifFindingFields, SarifFindingInput, SarifResultInput, SarifRuleInput,
-    SarifSourceSnippetCache, append_sarif_findings, build_sarif_document, build_sarif_result,
-    build_sarif_result_with_snippet, build_sarif_rule, ensure_unique_result_fingerprints,
+    SarifDocumentInput, SarifFindingFields, SarifFindingInput, SarifRelatedLocation,
+    SarifResultInput, SarifRuleInput, SarifSourceSnippetCache, append_sarif_findings,
+    build_sarif_document, build_sarif_result, build_sarif_rule, ensure_unique_result_fingerprints,
     extend_sarif_runs_with_category, sarif_finding_fingerprint,
 };
+pub use sarif_document::{SarifDocument, SarifResultSink};
 pub use saved_health::health_report_from_saved_value;
 pub use security::{
     SECURITY_SCHEMA_VERSION, SecurityBlindSpotFile, SecurityBlindSpotGroup,

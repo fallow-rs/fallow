@@ -301,6 +301,18 @@ incomparable scopes. A valid empty diff passes.
   dependencies and duplicate exports do not write it.
   `ensure_unique_result_fingerprints` rewrites only the two location-based
   keys. Do not change their inputs: a change reopens every GitHub alert.
+- `SarifDocument` (`crates/output/src/sarif_document.rs`) is the one SARIF
+  report type. It holds the document without its results and gives the results
+  one at a time while a writer serializes it. Print it with `emit_json`. Call
+  `to_value` only when a caller must change a finished result. To add run
+  members, change `envelope_mut()`. The results read source lines during the
+  write, so write a report file through `write_guard::stage_file`: the
+  destination can be one of those sources. The report stays in memory or in a
+  temp file until `StagedFile::commit` (`crates/io/src/staged_file.rs`) writes
+  it into the open destination. Do not rename a temp file over a report file:
+  a rename loses its access control list and its hard links. `sarif_parity_tests.rs` compares the
+  bytes with a tree that a separate test builder makes, and the results and
+  rules with the analysis results.
 - The canonical key of a dead-code finding (`IdentifiedFinding::canonical_key`
   in `fallow_types::identity`) is the readable input of its `finding_id`:
   `<rule>:<path>:<name>...`, never a line or a suppression reason. The

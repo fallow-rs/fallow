@@ -4,7 +4,7 @@ use super::*;
 
 /// Push SARIF results for Svelte events, server actions, and load-data keys.
 pub(super) fn push_component_framework_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {

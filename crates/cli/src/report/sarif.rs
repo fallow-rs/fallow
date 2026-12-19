@@ -8,8 +8,8 @@ use fallow_config::RulesConfig;
 #[cfg(test)]
 use fallow_config::Severity;
 use fallow_output::{
-    SarifDocumentInput, SarifResultInput, SarifRuleInput, build_sarif_document, build_sarif_result,
-    build_sarif_rule,
+    SarifDocument, SarifDocumentInput, SarifResultInput, SarifRuleInput, build_sarif_document,
+    build_sarif_result, build_sarif_rule,
 };
 use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::{AnalysisResults, SecurityFinding};
@@ -43,7 +43,18 @@ pub fn api_sarif_document(
     root: &Path,
     rules: &RulesConfig,
 ) -> serde_json::Value {
-    fallow_output::build_dead_code_sarif(results, root, rules, &sarif_rule)
+    dead_code_sarif_document(results, root, rules).to_value()
+}
+
+/// The dead-code SARIF document, with the rule definitions of the explain
+/// module.
+#[must_use]
+pub fn dead_code_sarif_document<'a>(
+    results: &'a AnalysisResults,
+    root: &'a Path,
+    rules: &'a RulesConfig,
+) -> SarifDocument<'a> {
+    fallow_output::dead_code_sarif_document(results, root, rules, &sarif_rule)
 }
 
 /// The duplication input of a multi-run SARIF document, with the rule
@@ -591,41 +602,30 @@ fn saved_combined_sarif(
         None => None,
     };
 
-    let mut runs = Vec::new();
-    if let Some(results) = dead_code {
-        let mut sarif = api_sarif_document(&results, root, &rules);
+    let mut combined = SarifDocument::without_runs();
+    if let Some(results) = &dead_code {
+        let mut sarif = dead_code_sarif_document(results, root, &rules);
         if let Some(type_aware) = envelope_type_aware(envelope) {
-            annotate_type_aware_sarif_value(&mut sarif, type_aware);
+            annotate_type_aware_sarif_value(sarif.envelope_mut(), type_aware);
         }
         annotate_config_pattern_sarif(
-            &mut sarif,
+            sarif.envelope_mut(),
             &super::config_pattern_text::envelope_diagnostics(envelope),
         );
-        fallow_output::extend_sarif_runs_with_category(
-            &mut runs,
-            &sarif,
-            fallow_output::SARIF_CATEGORY_DEAD_CODE,
-        );
+        combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DEAD_CODE);
     }
-    if let Some(report) = duplication {
-        fallow_output::extend_sarif_runs_with_duplication(
-            &mut runs,
-            api_duplication_sarif_input(&report, root),
-            fallow_output::SARIF_CATEGORY_DUPLICATION,
-        );
+    if let Some(sarif) = duplication.as_ref().and_then(|report| {
+        fallow_output::duplication_run_sarif_document(api_duplication_sarif_input(report, root))
+    }) {
+        combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DUPLICATION);
     }
-    if let Some(report) = health {
-        fallow_output::extend_sarif_runs_with_category(
-            &mut runs,
-            &api_health_sarif_document(&report, root),
+    if let Some(report) = &health {
+        combined.append_runs(
+            health_sarif_document(report, root),
             fallow_output::SARIF_CATEGORY_HEALTH,
         );
     }
-    Some(serde_json::json!({
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-        "version": "2.1.0",
-        "runs": runs,
-    }))
+    Some(combined.to_value())
 }
 
 fn parse_optional_section<T: serde::de::DeserializeOwned>(
@@ -650,10 +650,7 @@ fn annotate_saved_sarif_grouping(
         EnvelopeKind::Health | EnvelopeKind::Duplication => "group",
         _ => "owner",
     };
-    fallow_output::annotate_sarif_results(sarif, property, |uri| {
-        let decoded = uri.replace("%5B", "[").replace("%5D", "]");
-        grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
-    });
+    fallow_output::annotate_sarif_results(sarif, property, owner_of_uri(resolver));
 }
 
 pub(super) fn envelope_rule_level_with_config(
@@ -775,11 +772,14 @@ fn envelope_sarif_base_with_config(
             );
             document
         }
-        EnvelopeKind::Security | EnvelopeKind::Fix => build_sarif_document(SarifDocumentInput {
-            results: &[],
-            rules: &[],
-            tool_version: env!("CARGO_PKG_VERSION"),
-        }),
+        EnvelopeKind::Security | EnvelopeKind::Fix => build_sarif_document(
+            SarifDocumentInput {
+                rules: Vec::new(),
+                tool_version: env!("CARGO_PKG_VERSION"),
+            },
+            |_| {},
+        )
+        .to_value(),
     }
 }
 
@@ -841,6 +841,14 @@ fn envelope_type_aware(envelope: &serde_json::Value) -> Option<&serde_json::Valu
         .or_else(|| envelope.pointer("/_meta/check/type_aware"))
 }
 
+/// Resolves the owner of a result from its URI.
+fn owner_of_uri(resolver: &OwnershipResolver) -> impl Fn(&str) -> String + '_ {
+    |uri| {
+        let decoded = uri.replace("%5B", "[").replace("%5D", "]");
+        grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
+    }
+}
+
 pub(super) fn print_sarif(
     results: &AnalysisResults,
     root: &Path,
@@ -848,9 +856,9 @@ pub(super) fn print_sarif(
     type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
     workspace_diagnostics: &[fallow_config::WorkspaceDiagnostic],
 ) -> ExitCode {
-    let mut sarif = api_sarif_document(results, root, rules);
-    annotate_type_aware_sarif(&mut sarif, type_aware);
-    annotate_config_pattern_sarif(&mut sarif, workspace_diagnostics);
+    let mut sarif = dead_code_sarif_document(results, root, rules);
+    annotate_type_aware_sarif(sarif.envelope_mut(), type_aware);
+    annotate_config_pattern_sarif(sarif.envelope_mut(), workspace_diagnostics);
     emit_json(&sarif, "SARIF")
 }
 
@@ -863,19 +871,15 @@ pub(super) fn print_grouped_sarif(
     type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
     workspace_diagnostics: &[fallow_config::WorkspaceDiagnostic],
 ) -> ExitCode {
-    let mut sarif = api_sarif_document(results, root, rules);
-    annotate_type_aware_sarif(&mut sarif, type_aware);
-    annotate_config_pattern_sarif(&mut sarif, workspace_diagnostics);
-    fallow_output::annotate_sarif_results(&mut sarif, "owner", |uri| {
-        let decoded = uri.replace("%5B", "[").replace("%5D", "]");
-        grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
-    });
-
+    let mut sarif = dead_code_sarif_document(results, root, rules)
+        .with_result_property("owner", owner_of_uri(resolver));
+    annotate_type_aware_sarif(sarif.envelope_mut(), type_aware);
+    annotate_config_pattern_sarif(sarif.envelope_mut(), workspace_diagnostics);
     emit_json(&sarif, "SARIF")
 }
 
 pub(super) fn print_duplication_sarif(report: &DuplicationReport, root: &Path) -> ExitCode {
-    let sarif = fallow_output::build_duplication_sarif(report, root, &sarif_rule);
+    let sarif = fallow_output::duplication_sarif_document(report, root, &sarif_rule);
     emit_json(&sarif, "SARIF")
 }
 
@@ -885,7 +889,7 @@ pub(super) fn print_grouped_duplication_sarif(
     resolver: &OwnershipResolver,
 ) -> ExitCode {
     let sarif =
-        fallow_output::build_grouped_duplication_sarif(report, root, &sarif_rule, |group| {
+        fallow_output::grouped_duplication_sarif_document(report, root, &sarif_rule, |group| {
             super::duplication_grouping::largest_owner(group, root, resolver)
         });
     emit_json(&sarif, "SARIF")
@@ -896,7 +900,17 @@ pub fn api_health_sarif_document(
     report: &fallow_output::HealthReport,
     root: &Path,
 ) -> serde_json::Value {
-    fallow_output::build_health_sarif(report, root, &sarif_rule)
+    health_sarif_document(report, root).to_value()
+}
+
+/// The health SARIF document, with the rule definitions of the explain
+/// module.
+#[must_use]
+pub fn health_sarif_document<'a>(
+    report: &'a fallow_output::HealthReport,
+    root: &'a Path,
+) -> SarifDocument<'a> {
+    fallow_output::health_sarif_document(report, root, &sarif_rule)
 }
 
 pub(super) fn print_health_sarif(
@@ -904,8 +918,8 @@ pub(super) fn print_health_sarif(
     root: &Path,
     type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
 ) -> ExitCode {
-    let mut sarif = api_health_sarif_document(report, root);
-    annotate_type_aware_sarif(&mut sarif, type_aware);
+    let mut sarif = health_sarif_document(report, root);
+    annotate_type_aware_sarif(sarif.envelope_mut(), type_aware);
     emit_json(&sarif, "SARIF")
 }
 
@@ -915,13 +929,9 @@ pub(super) fn print_grouped_health_sarif(
     resolver: &OwnershipResolver,
     type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
 ) -> ExitCode {
-    let mut sarif = api_health_sarif_document(report, root);
-    annotate_type_aware_sarif(&mut sarif, type_aware);
-    fallow_output::annotate_sarif_results(&mut sarif, "group", |uri| {
-        let decoded = uri.replace("%5B", "[").replace("%5D", "]");
-        grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
-    });
-
+    let mut sarif =
+        health_sarif_document(report, root).with_result_property("group", owner_of_uri(resolver));
+    annotate_type_aware_sarif(sarif.envelope_mut(), type_aware);
     emit_json(&sarif, "SARIF")
 }
 
