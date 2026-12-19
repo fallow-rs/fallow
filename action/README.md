@@ -166,6 +166,37 @@ Grant `permissions: checks: write` to publish the native Check Run. without that
 
 Set `comment-layout: gate-only` to use the native Check Run for the full result and keep the PR timeline compact.
 
+### Annotation lifetime
+
+With `annotations: true` (the default), the action writes findings as GitHub workflow annotations, up to `max-annotations`. GitHub attaches an annotation to the check run of one commit. The action cannot delete the annotations of an earlier run.
+
+GitHub does not document when the **Files changed** tab hides an old annotation. A test in December 2026 showed this behavior:
+
+| Event | Earlier annotations |
+|---|---|
+| A new commit, and its run finishes | Hidden |
+| A re-run of all jobs of the same run | Only the latest attempt shows |
+| A second workflow run on the same commit | The annotations of both runs show |
+
+The last case occurs when a workflow starts more than one time for one commit. Examples are a `labeled` or `edited` pull request event, or a workflow with both the `push` and the `pull_request` trigger. An annotation of the first run then stays, also when the second run does not report the finding. Start the workflow one time for each commit to prevent this.
+
+To keep the inline findings equal to the latest run, use review comments:
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+steps:
+  - uses: fallow-rs/fallow@v4
+    with:
+      review-comments: true
+      check-run: false
+```
+
+- `review-comments: true` posts review comments instead of workflow annotations. The action resolves the thread of a finding that a later run does not report.
+- `check-run: false` is necessary when `comment: true` is set and the job has `checks: write`. The Fallow check run otherwise holds its own annotations.
+- A pull request from a fork normally has a read-only token, so the action cannot post review comments there. It prints a warning and writes no annotations instead.
+
 ## Mutation testing
 
 Set `mutation: true` to run `fallow mutation` before the analysis. The step runs the tests of the project, so install the dependencies in an earlier step. The default scope is the lines that the PR adds, with a time budget of `10m`.

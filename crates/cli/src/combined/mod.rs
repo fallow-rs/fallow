@@ -320,12 +320,19 @@ fn execute_sections(
             Ok((check, Some(duplication.finish()?)))
         }
     });
+    // Without a shared parse, the two passes run at the same time. One cause can
+    // fail both passes, and each pass reports it.
+    let single_error = std::cell::Cell::new(
+        (shared.is_none() && plan.contains(CombinedPlan::CHECK.with(CombinedPlan::DUPLICATION)))
+            .then(crate::error::SingleError::start),
+    );
     fallow_engine::programmatic::run_combined(fallow_engine::programmatic::CombinedPasses {
         plan,
         shared: shared_pass.as_ref().map(|pass| pass as &_),
         check: &|| check(&WalkedFilesSlot::new(None), None),
         duplication: &|_| worker.collect(|| run_combined_duplication(opts)),
         finish: &|results| {
+            drop(single_error.take());
             if report {
                 record_combined_cache_state(opts, results.check.as_ref());
                 print_combined_deferred_performance(

@@ -913,6 +913,43 @@ A fix of an observed wrong result also covers the other shapes with the same
 root cause, also when only fixtures show those shapes. A different root cause
 in the same code path needs its own observed reach.
 
+### Demand evidence for a new surface
+
+A new surface is a command, flag, config key, environment variable, finding
+rule or MCP tool that a user can see. Each one stays a compatibility promise
+(see [Backwards compatibility](../backwards-compatibility.md)), and each flag
+or key adds a state that other code must support. Its demand has one of two
+levels:
+
+- shown: the maintainer or a user asked for this surface, or asked for a
+  result that Fallow cannot give today. A run on a real project that shows
+  the missing result also counts;
+- assumed: only the author of the change expects that a user wants it.
+
+An open issue is not demand by itself, because an agent can write one from an
+idea. Look in the issue for the person or the project that has the need. A
+sentence such as "teams that want this have no way to do it" names neither,
+so the demand is assumed. Ask the maintainer before you build such an issue.
+
+A request for a result is not a request for a flag. Use the first option that
+gives the result:
+
+1. a better default, with no new surface;
+2. an existing command, flag, key or rule;
+3. a new surface.
+
+Do not add a surface with assumed demand, and do not add a surface when option
+1 or 2 gives the result. Remove it from the change. Do not file an issue for
+it. In review, such a surface is a `BLOCK`.
+
+These surfaces need no separate demand:
+
+- the same option on another host, for example an MCP parameter for a CLI flag
+  that has shown demand;
+- a replacement or a migration path for a surface that a release removes;
+- an opt-out that keeps an existing workflow possible after a default changes;
+- a control that a security fix needs.
+
 ### Test evidence
 
 - Proof is not a permanent test. Record fix proof in the pull request test
