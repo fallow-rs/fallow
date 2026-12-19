@@ -328,7 +328,9 @@ fn report_code<'a>(key: &str, code: &'a str, row: &'a Value) -> Option<&'a str> 
 }
 
 /// Project one raw finding JSON object into its wire `ReportRow` and tally its rule count.
-/// Shared by both the `Value` path and the streaming wire writer so every rule has one implementation.
+///
+/// The `Value` path uses this function. The streaming writer builds the same row
+/// in [`crate::wire_row`], and a test there compares both rows.
 pub(crate) fn project_finding(
     kind: &str,
     key: &str,
