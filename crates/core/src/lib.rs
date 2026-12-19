@@ -96,6 +96,7 @@ pub struct AnalysisDiscovery {
     workspaces: Vec<fallow_config::WorkspaceInfo>,
     root_pkg: Option<PackageJson>,
     config_candidates: Vec<std::path::PathBuf>,
+    source_diagnostics: Vec<fallow_config::WorkspaceDiagnostic>,
     symlinks: fallow_types::discover::DiscoveredSymlinks,
     discover_ms: f64,
     workspaces_ms: f64,
@@ -117,6 +118,7 @@ impl AnalysisDiscovery {
             workspaces,
             root_pkg,
             config_candidates,
+            source_diagnostics: Vec::new(),
             symlinks: fallow_types::discover::DiscoveredSymlinks::Unknown,
             discover_ms,
             workspaces_ms,
@@ -126,6 +128,17 @@ impl AnalysisDiscovery {
     #[must_use]
     pub fn with_symlinks(mut self, symlinks: fallow_types::discover::DiscoveredSymlinks) -> Self {
         self.symlinks = symlinks;
+        self
+    }
+
+    /// Add the diagnostics of the source walk that found the files. The
+    /// registry of the run can hold those of another walk.
+    #[must_use]
+    pub fn with_source_diagnostics(
+        mut self,
+        diagnostics: Vec<fallow_config::WorkspaceDiagnostic>,
+    ) -> Self {
+        self.source_diagnostics = diagnostics;
         self
     }
 
@@ -383,6 +396,7 @@ impl<'a> DeadCodeBackendPrelude<'a> {
             progress: &self.progress,
             files: self.discovery.files(),
             discovered_symlinks: &self.discovery.symlinks,
+            source_diagnostics: &self.discovery.source_diagnostics,
             workspaces: &self.discovery.workspaces,
             root_pkg: self.discovery.root_pkg.as_ref(),
             workspace_pkgs: &self.workspace_pkgs,
@@ -396,6 +410,7 @@ struct AnalysisCoreSharedInput<'a> {
     progress: &'a progress::AnalysisProgress,
     files: &'a [discover::DiscoveredFile],
     discovered_symlinks: &'a fallow_types::discover::DiscoveredSymlinks,
+    source_diagnostics: &'a [fallow_config::WorkspaceDiagnostic],
     workspaces: &'a [fallow_config::WorkspaceInfo],
     root_pkg: Option<&'a PackageJson>,
     workspace_pkgs: &'a [LoadedWorkspacePackage],
@@ -546,6 +561,7 @@ fn analyze_dead_code_timed(
         modules,
         collect_usages,
         &excluded,
+        input.source_diagnostics,
     );
     production_scope::hide_findings(&mut result, input.files, &excluded);
     result.entry_point_summary = Some(entry_points.summary.clone());

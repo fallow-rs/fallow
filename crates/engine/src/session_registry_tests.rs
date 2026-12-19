@@ -273,3 +273,44 @@ fn later_session_drops_stale_plugin_stage_diagnostic_after_plugin_rerun() {
         "the plugin rerun replaced the entry, so the session must not keep it: {current:?}"
     );
 }
+
+/// A combined run with a production mode for one analysis walks the project two
+/// times, and the registry keeps the skips of the walk that ended last (issue
+/// #7022). `huge.test.ts` is outside the production walk.
+#[test]
+fn a_finding_gets_the_caveats_of_the_walk_of_its_own_analysis() {
+    let project = tempfile::tempdir().expect("project");
+    let root = project.path();
+    write_single_source_project(
+        root,
+        r#"{"name":"issue-7022","private":true,"main":"src/index.ts"}"#,
+    );
+    std::fs::write(root.join("src/orphan.ts"), "export const orphan = 1;\n").expect("orphan");
+    std::fs::write(root.join("src/huge.test.ts"), "// large\n".repeat(64)).expect("large test");
+
+    for production in [false, true] {
+        let mut own = crate::project_config::default_project_config(root).config;
+        own.max_file_size_bytes = Some(128);
+        own.runtime = own
+            .runtime
+            .with_value(fallow_config::ResolvedConfigFlags::PRODUCTION, production);
+        let mut other = own.clone();
+        other.runtime = other
+            .runtime
+            .with_value(fallow_config::ResolvedConfigFlags::PRODUCTION, !production);
+
+        let session = AnalysisSession::from_resolved_config(own).expect("session loads");
+        AnalysisSession::from_resolved_config(other).expect("the second walk ends last");
+        let results = session.analyze_dead_code().expect("analysis").results;
+
+        let orphan = results
+            .unused_files
+            .iter()
+            .find(|finding| finding.file.path.ends_with("orphan.ts"))
+            .expect("orphan.ts is unused");
+        let incomplete = orphan
+            .reachability_caveats
+            .contains(&fallow_types::output_dead_code::ReachabilityCaveat::IncompleteImportGraph);
+        assert_eq!(incomplete, !production, "production {production}");
+    }
+}
