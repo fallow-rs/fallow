@@ -931,6 +931,8 @@ impl AuditAnalyses for StubAnalyses {
     }
 
     fn record_type_aware_warning(&mut self, _warning: &str) {}
+
+    fn record_dead_code_diagnostic(&mut self, _diagnostic: WorkspaceDiagnostic) {}
 }
 
 struct StubCheckout(PathBuf);

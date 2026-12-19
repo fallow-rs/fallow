@@ -13,6 +13,10 @@ pub(super) fn print_run_notes(
     head: &fallow_engine::resolved_run::ResolvedRun,
 ) {
     crate::report::notices::print_run_notices(head.notices(), opts.output, opts.quiet);
+    // The base comparison adds its notices to the result. A notice that
+    // already printed prints no second time.
+    let notices = crate::report::notices::audit_run_notices(result);
+    crate::report::notices::print_run_notices(&notices, opts.output, opts.quiet);
     note_stale_baseline_gate_inert(opts);
     note_type_aware_require_inert(opts, type_aware);
     note_empty_audit_scope(result);

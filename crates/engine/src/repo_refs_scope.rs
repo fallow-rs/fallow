@@ -1,11 +1,11 @@
 //! The materialization scope of a base worktree: the committed-tree paths
 //! that the snapshot writes to disk.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use xxhash_rust::xxh3::xxh3_64;
 
-use super::{git_command, run_git};
+use super::{git_command, git_toplevel, run_git};
 
 /// Which committed-tree paths a base worktree actually needs on disk.
 ///
@@ -24,7 +24,10 @@ use super::{git_command, run_git};
 /// The scope restores the old working set without reintroducing checkout:
 /// - a subdirectory analysis root materializes only that subtree, plus the
 ///   files directly inside each ancestor directory (ignore files and parent
-///   configs such as a shared `tsconfig.base.json`),
+///   configs such as a shared `tsconfig.base.json`). Each workspace package
+///   that the root links through `node_modules` gives the files directly
+///   inside it and its JSON files (the manifest and shared configs such as a
+///   tsconfig preset),
 /// - a repository-root run on a sparse checkout materializes what git cone
 ///   mode checks out: the listed cone directories, plus the files directly
 ///   inside each ancestor of a cone directory, including the root,
@@ -36,6 +39,10 @@ pub(super) struct MaterializationScope {
     /// Forward-slash repo-relative analysis subdir (e.g. `apps/web`), or
     /// `None` when the requested root is the repository top level.
     subdir_prefix: Option<String>,
+    /// Forward-slash repo-relative directories of the workspace packages
+    /// outside the subdir that a `node_modules` directory of the subdir or
+    /// of one of its ancestors links, sorted. Empty without a subdir.
+    linked_packages: Vec<String>,
     /// Cone-mode sparse directories (forward-slash, no trailing slash), or
     /// `None` when sparse-checkout is off, non-cone, or unreadable.
     sparse_dirs: Option<Vec<String>>,
@@ -54,7 +61,7 @@ impl MaterializationScope {
             // as a root `.gitignore` or a parent `tsconfig.base.json` that the
             // subtree extends, shape the analysis of the subtree. They are few
             // and a sparse checkout of the subtree has them too.
-            return is_in_ancestor_dir(&relative, prefix);
+            return is_in_ancestor_dir(&relative, prefix) || self.is_linked_package_file(&relative);
         }
         if let Some(dirs) = self.sparse_dirs.as_deref() {
             // Git cone mode checks out the cone directories in full and the
@@ -67,6 +74,26 @@ impl MaterializationScope {
         true
     }
 
+    /// True for a file directly inside a linked package, and for a JSON file
+    /// at any depth of it, such as `configs/base.json`.
+    fn is_linked_package_file(&self, relative: &str) -> bool {
+        if self.linked_packages.is_empty() {
+            return false;
+        }
+        let is_linked = |dir: &str| {
+            self.linked_packages
+                .binary_search_by(|package| package.as_str().cmp(dir))
+                .is_ok()
+        };
+        let is_json = Path::new(relative)
+            .extension()
+            .is_some_and(|extension| extension == "json" || extension == "jsonc");
+        let mut dirs =
+            std::iter::successors(relative.rsplit_once('/'), |(dir, _)| dir.rsplit_once('/'))
+                .map(|(dir, _)| dir);
+        dirs.next().is_some_and(is_linked) || (is_json && dirs.any(is_linked))
+    }
+
     /// A stable key of the materialized working set. Two snapshots of one
     /// commit hold the same files only when their keys are equal.
     fn key(&self) -> String {
@@ -75,6 +102,11 @@ impl MaterializationScope {
         if let Some(prefix) = self.subdir_prefix.as_deref() {
             identity.push_str("subdir\0");
             identity.push_str(prefix);
+            identity.push('\0');
+        }
+        for package in &self.linked_packages {
+            identity.push_str("linked\0");
+            identity.push_str(package);
             identity.push('\0');
         }
         match self.sparse_dirs.as_deref() {
@@ -98,7 +130,7 @@ impl MaterializationScope {
 /// and binary-asset stubbing. A change to these rules changes the files of a
 /// snapshot with equal inputs, so it needs a new version, and the scope key
 /// then rebuilds old snapshots.
-const SCOPE_RULES_VERSION: &str = "rules-3";
+const SCOPE_RULES_VERSION: &str = "rules-4";
 
 /// A stable key of the files that [`create_detached_base_worktree`](super::create_detached_base_worktree)
 /// materializes for `repo_root`: the analysis subdirectory and the sparse
@@ -127,21 +159,30 @@ fn is_in_ancestor_dir(relative: &str, dir: &str) -> bool {
 }
 
 pub(super) fn materialization_scope(repo_root: &Path) -> MaterializationScope {
+    let toplevel = git_toplevel(repo_root);
+    let root = dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+    let subdir_prefix = toplevel
+        .as_deref()
+        .and_then(|toplevel| analysis_subdir_prefix(toplevel, &root));
+    let linked_packages = match (&subdir_prefix, &toplevel) {
+        (Some(_), Some(toplevel)) => crate::base_worktree_links::linked_package_dirs(
+            toplevel,
+            root.ancestors().take_while(|dir| dir.starts_with(toplevel)),
+        ),
+        _ => Vec::new(),
+    };
     MaterializationScope {
-        subdir_prefix: analysis_subdir_prefix(repo_root),
+        subdir_prefix,
+        linked_packages,
         sparse_dirs: sparse_cone_dirs(repo_root),
     }
 }
 
-/// Repo-relative forward-slash subdir of the requested analysis root, or
-/// `None` when it is the repository top level (or the top level cannot be
-/// resolved, which fails open to full materialization).
-fn analysis_subdir_prefix(repo_root: &Path) -> Option<String> {
-    let toplevel = run_git(repo_root, &["rev-parse", "--show-toplevel"])?;
-    let toplevel = PathBuf::from(toplevel);
-    let canonical_toplevel = dunce::canonicalize(&toplevel).unwrap_or(toplevel);
-    let canonical_root = dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
-    let relative = canonical_root.strip_prefix(&canonical_toplevel).ok()?;
+/// Repo-relative forward-slash subdir of the resolved analysis root `root`,
+/// or `None` when it is the repository top level `toplevel`, which gives full
+/// materialization.
+fn analysis_subdir_prefix(toplevel: &Path, root: &Path) -> Option<String> {
+    let relative = root.strip_prefix(toplevel).ok()?;
     if relative.as_os_str().is_empty() {
         return None;
     }
@@ -202,6 +243,7 @@ mod tests {
     fn materialization_scope_filters_to_the_needed_working_set() {
         let subdir = MaterializationScope {
             subdir_prefix: Some("apps/web".to_string()),
+            linked_packages: vec!["libs/tsconfig".to_string()],
             sparse_dirs: None,
         };
         assert!(subdir.should_materialize(Path::new("apps/web/a.ts")));
@@ -211,9 +253,14 @@ mod tests {
         assert!(!subdir.should_materialize(Path::new("apps/other/b.ts")));
         assert!(subdir.should_materialize(Path::new("apps/tsconfig.base.json")));
         assert!(!subdir.should_materialize(Path::new("apps/other/.gitignore")));
+        assert!(subdir.should_materialize(Path::new("libs/tsconfig/base.json")));
+        assert!(subdir.should_materialize(Path::new("libs/tsconfig/configs/lib/base.json")));
+        assert!(!subdir.should_materialize(Path::new("libs/tsconfig/src/a.ts")));
+        assert!(!subdir.should_materialize(Path::new("libs/other/base.json")));
 
         let sparse = MaterializationScope {
             subdir_prefix: None,
+            linked_packages: Vec::new(),
             sparse_dirs: Some(vec!["apps/web".to_string()]),
         };
         assert!(sparse.should_materialize(Path::new("apps/web/a.ts")));
@@ -225,6 +272,7 @@ mod tests {
 
         let nested = MaterializationScope {
             subdir_prefix: None,
+            linked_packages: Vec::new(),
             sparse_dirs: Some(vec!["apps/web/sub".to_string()]),
         };
         assert!(nested.should_materialize(Path::new("apps/web/package.json")));
@@ -234,6 +282,7 @@ mod tests {
 
         let empty = MaterializationScope {
             subdir_prefix: None,
+            linked_packages: Vec::new(),
             sparse_dirs: Some(Vec::new()),
         };
         assert!(empty.should_materialize(Path::new("top.ts")));
@@ -241,6 +290,7 @@ mod tests {
 
         let full = MaterializationScope {
             subdir_prefix: None,
+            linked_packages: Vec::new(),
             sparse_dirs: None,
         };
         assert!(full.should_materialize(Path::new("apps/other/b.ts")));
@@ -252,6 +302,7 @@ mod tests {
     fn materialization_scope_key_follows_the_working_set() {
         let scope = |subdir: Option<&str>, dirs: Option<&[&str]>| MaterializationScope {
             subdir_prefix: subdir.map(str::to_owned),
+            linked_packages: Vec::new(),
             sparse_dirs: dirs.map(|dirs| dirs.iter().map(|dir| (*dir).to_owned()).collect()),
         };
         let full = scope(None, None).key();
@@ -264,5 +315,10 @@ mod tests {
         assert_eq!(both, reversed);
         assert_ne!(full, subdir);
         assert_ne!(subdir, web);
+        let linked = MaterializationScope {
+            linked_packages: vec!["libs/tsconfig".to_owned()],
+            ..scope(Some("apps/web"), None)
+        };
+        assert_ne!(subdir, linked.key());
     }
 }

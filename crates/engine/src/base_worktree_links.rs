@@ -221,6 +221,20 @@ fn collect_workspace_links_in(
     }
 }
 
+/// The directories of the checkout at `top` that the `node_modules` entries
+/// of `dirs` link, as forward-slash paths relative to `top`. Each directory
+/// of `dirs` is resolved and inside `top`. The result is sorted.
+pub fn linked_package_dirs<'p>(top: &Path, dirs: impl Iterator<Item = &'p Path>) -> Vec<String> {
+    let mut links = Vec::new();
+    for dir in dirs {
+        collect_workspace_links_in("", &dir.join("node_modules"), top, &mut links);
+    }
+    let mut packages: Vec<String> = links.into_iter().map(|link| link.target).collect();
+    packages.sort_unstable();
+    packages.dedup();
+    packages
+}
+
 fn collect_scoped_workspace_links(
     slot: &str,
     scope_name: &OsStr,

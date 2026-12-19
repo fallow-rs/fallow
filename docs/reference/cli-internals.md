@@ -986,6 +986,24 @@ line states exit code 0.
   `introduced` flags read them as inherited. An inherited base adds its
   classes to the set. A real new finding of such a class is also inherited in
   that run; the head run cannot tell it apart.
+- Audit base and installed packages (issue #6984): the base snapshot links the
+  `node_modules` directories of the checkout, so an installed package resolves
+  outside the snapshot. The read guards of `crates/io/src/read_guard.rs` ask
+  `fallow_io::snapshot_checkout::checkout_path` before they refuse such a
+  path. An installed or generated file is read from the checkout, so both
+  sides read the same installed version. A tracked file, such as a tsconfig
+  preset in a workspace package, is read in its base version from the
+  snapshot. The base pass gets no path that the head pass may not read. For
+  an analysis root below the Git top level, the snapshot also links the
+  `node_modules` of each directory above the root, and it holds the files
+  directly inside each linked workspace package.
+- Audit base with a tsconfig that does not load: `unused-type` keeps a type
+  that only a signature uses when the tsconfig chain is incomplete
+  (`SignatureBackedType::assumed`). The base records the keys of these types
+  as `AuditKeySnapshot::assumed_used_types`. `attribute` counts a head finding
+  with such a key as inherited, and records one
+  `audit-base-tsconfig-unresolved` diagnostic for each tsconfig. A new type
+  has no such key, so it stays introduced.
 - Narrowing requests report their own fate (issues #2687, #2688). Two channels
   can be asked for and refused: `--changed-since` and the opt-in shared diff.
   Both widen the report rather than failing the run, so the fact travels on the

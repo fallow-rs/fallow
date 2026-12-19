@@ -2439,6 +2439,11 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
             .collect(),
         unscoped_dead_code: std::iter::once("unlisted-dependency:left-pad".to_string()).collect(),
         unprovable_dead_code: std::iter::once("unused_catalog_entries".to_string()).collect(),
+        assumed_used_types: std::iter::once((
+            "unused-type:src/a.ts:Shape".to_string(),
+            "tsconfig.json".to_string(),
+        ))
+        .collect(),
         health: std::iter::once((
             "complexity:src/a.ts:f".to_string(),
             vec![sample_complexity_metrics()],
@@ -2574,6 +2579,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
     assert_eq!(decoded.dead_code, snapshot.dead_code);
     assert_eq!(decoded.unscoped_dead_code, snapshot.unscoped_dead_code);
     assert_eq!(decoded.unprovable_dead_code, snapshot.unprovable_dead_code);
+    assert_eq!(decoded.assumed_used_types, snapshot.assumed_used_types);
     assert_eq!(
         decoded.dupe_groups, snapshot.dupe_groups,
         "clone instance locations survive the cache round trip"
@@ -3072,6 +3078,7 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         dead_code: vec!["dead:a".to_string()],
         unscoped_dead_code: vec![],
         unprovable_dead_code: vec![],
+        assumed_used_types: vec![],
         health: vec![],
         styling: vec![],
         dupes: vec![],

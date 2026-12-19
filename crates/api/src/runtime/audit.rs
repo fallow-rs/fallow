@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use fallow_config::{PlannedAnalysis, ResolvedConfig};
+use fallow_config::{PlannedAnalysis, ResolvedConfig, WorkspaceDiagnostic};
 use fallow_engine::change_scope::{ChangeScope, ChangeScopeOwner};
 use fallow_engine::{
     dead_code::DeadCodeAnalysisArtifacts,
@@ -408,6 +408,12 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
         {
             meta.warnings.push(warning.to_owned());
             meta.warning_count = meta.warnings.len();
+        }
+    }
+
+    fn record_dead_code_diagnostic(&mut self, diagnostic: WorkspaceDiagnostic) {
+        if let Some(dead_code) = self.subanalyses.dead_code.as_mut() {
+            dead_code.output.workspace_diagnostics.push(diagnostic);
         }
     }
 }

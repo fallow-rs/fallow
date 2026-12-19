@@ -14995,6 +14995,24 @@
             "name"
           ],
           "description": "An environment variable that the run reads has a value that fallow\ncannot read, so the run ignores the variable. The entry holds the name\nof the variable and never its value. `path` is the root."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "audit-base-tsconfig-unresolved"
+            },
+            "finding_count": {
+              "type": "integer",
+              "description": "The number of `unused-type` findings that the audit counts as\ninherited for this reason."
+            }
+          },
+          "required": [
+            "kind",
+            "finding_count"
+          ],
+          "description": "The base pass of an audit could not load a tsconfig, or a config that\nit extends, for example because the base extends a preset that is no\nlonger installed. The base then assumes that the project emits\ndeclarations and does not report a type that only a signature in its\nfile uses. So the audit cannot tell whether such a finding is new, and\ncounts it as inherited. `path` is the tsconfig."
         }
       ],
       "description": "A diagnostic about a workspace-discovery candidate.\n\nThe `message` field is a human-readable rendering derived from `kind`. It\nalways ends with a concrete next step (\"fix the JSON syntax\", \"remove from\n`workspaces`\", \"add to `ignorePatterns`\") so first-time users have a path\nforward."

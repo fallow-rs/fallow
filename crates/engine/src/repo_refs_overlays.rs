@@ -13,6 +13,15 @@ use crate::base_worktree_links::{
     ignored_output_links, workspace_entries,
 };
 
+const AUDIT_LOCKFILES: &[&str] = &[
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+];
+
 #[derive(Debug)]
 pub(super) struct AuditMaterializedContextSlot {
     pub(super) kind: &'static str,
@@ -58,6 +67,47 @@ pub(super) fn audit_materialized_context_slots(
     slots.sort_by(|left, right| left.relative.cmp(&right.relative));
     slots.dedup_by(|left, right| left.relative == right.relative);
     slots
+}
+
+/// The `node_modules` directories of the directories above the analysis root
+/// `root`, up to the Git top level. `relative` is relative to the top level.
+/// Empty when the root is the top level or is not in a Git checkout.
+///
+/// npm, Yarn and Bun install the packages of a workspace member in the
+/// `node_modules` of the workspace root. When the analysis root is the
+/// member, the base view needs that directory too.
+pub(super) fn ancestor_dependency_slots(root: &Path) -> Vec<AuditMaterializedContextSlot> {
+    let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let inside = root_inside_checkout(&root);
+    inside
+        .ancestors()
+        .skip(1)
+        .zip(root.ancestors().skip(1))
+        .map(|(relative, dir)| AuditMaterializedContextSlot {
+            kind: "node_modules",
+            relative: relative.join("node_modules"),
+            source: dir.join("node_modules"),
+        })
+        .collect()
+}
+
+/// The lockfile paths that the context of `root` depends on: each known name
+/// at the root, and each existing lockfile above it. The lockfile of a
+/// workspace member is in a directory of `ancestors`.
+pub(super) fn lockfile_paths(
+    root: &Path,
+    ancestors: &[AuditMaterializedContextSlot],
+) -> Vec<PathBuf> {
+    let above = ancestors
+        .iter()
+        .filter_map(|slot| slot.source.parent())
+        .flat_map(|dir| AUDIT_LOCKFILES.iter().map(move |name| dir.join(name)))
+        .filter(|path| path.symlink_metadata().is_ok());
+    AUDIT_LOCKFILES
+        .iter()
+        .map(|name| root.join(name))
+        .chain(above)
+        .collect()
 }
 
 /// Fingerprint workspace links and Git-ignored outputs inside workspace
@@ -356,6 +406,15 @@ impl OverlayPlan {
         if ignored_outputs == IgnoredOutputs::Skip {
             return plan;
         }
+        let ancestors = ancestor_dependency_slots(&plan.root);
+        plan.slots.extend(ancestors.into_iter().filter_map(|slot| {
+            Some(PlannedSlot {
+                kind: slot.kind,
+                source: canonical_context_directory(&slot.source).ok()?,
+                relative: slot.relative,
+                entries: None,
+            })
+        }));
         let mut linked: Vec<PathBuf> = plan
             .slots
             .iter()

@@ -428,17 +428,34 @@ pub fn dir_inside_scope_base(base: &Path, dir: &Path, check: impl FnOnce() -> bo
 /// missing file below it, never follows a link out of the scope. A path
 /// that fails the check gets the same answer whether its target exists or
 /// not.
+///
+/// In an audit base snapshot, an installed package resolves to the checkout,
+/// and its path passes too (see [`fallow_io::snapshot_checkout`]).
 #[must_use]
 pub fn may_probe_project_path(root: &Path, path: &Path) -> bool {
     let Some(scope) = probe_scope(root) else {
         return false;
     };
-    project_path_entry(
+    let entry = project_path_entry(
         &scope.canonical_base,
         &scope.base_as_given,
         &scope.canonical_root,
         path,
-    ) != ProjectEntry::Outside
+    );
+    entry != ProjectEntry::Outside || is_shared_snapshot_path(&scope, path)
+}
+
+/// Whether `path` is below the scope base by its text and an audit base
+/// snapshot shares its target with the checkout.
+fn is_shared_snapshot_path(scope: &ProbeScope, path: &Path) -> bool {
+    if fallow_io::audit_snapshot::snapshot_root(&scope.canonical_base).is_none() {
+        return false;
+    }
+    let absolute = scope.canonical_root.join(path);
+    absolute_path_text_inside(&absolute, &scope.canonical_base, &scope.base_as_given)
+        && dunce::canonicalize(&absolute).is_ok_and(|target| {
+            fallow_io::snapshot_checkout::is_shared_with_checkout(&scope.canonical_base, &target)
+        })
 }
 
 /// The probe scope of `root`, resolved once per root until the next

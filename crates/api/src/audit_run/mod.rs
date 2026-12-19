@@ -34,7 +34,10 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::{AuditGate, AuditWorsened, ResolvedConfig, RulesConfig};
+use fallow_config::{
+    AuditGate, AuditWorsened, ResolvedConfig, RulesConfig, WorkspaceDiagnostic,
+    WorkspaceDiagnosticKind,
+};
 use fallow_engine::changed_files::RenamedFile;
 use fallow_engine::repo_refs::{BaseAnalysisRoot, resolve_base_analysis_root};
 use fallow_output::HealthReport;
@@ -214,6 +217,9 @@ pub trait AuditAnalyses {
     /// Record the warning of a degraded type-aware comparison on the
     /// type-aware metadata of the run.
     fn record_type_aware_warning(&mut self, warning: &str);
+    /// Add a diagnostic of the base comparison to the dead-code diagnostics
+    /// of the run.
+    fn record_dead_code_diagnostic(&mut self, diagnostic: WorkspaceDiagnostic);
 }
 
 /// A checkout of the base commit.
@@ -1036,10 +1042,7 @@ pub fn attribute<A: AuditAnalyses>(
         for inherited in inherited {
             snapshot.absorb_inherited(inherited);
         }
-        if let Some(dead_code) = analyses.view().dead_code.as_ref() {
-            snapshot.forget_unused_code_used_under_own_config(dead_code);
-            snapshot.inherit_unprovable_dead_code(dead_code);
-        }
+        apply_base_gaps(analyses, snapshot, root);
     }
     scope_unchanged_unused_code_of(analyses, changed_files, base_snapshot.as_ref());
     let degrade_reason = {
@@ -1111,6 +1114,32 @@ pub fn attribute<A: AuditAnalyses>(
         type_aware_degrade_warning,
         diff_risk: fallow_output::DiffRiskReport::default(),
         manifests: AuditManifestDeltas::default(),
+    }
+}
+
+/// Align the base key sets with what the base pass could prove: forget the
+/// unused code that its own config used, and treat the head findings that the
+/// base could not check as inherited. Records one diagnostic for each tsconfig
+/// that did not load at the base and that affects a head finding.
+fn apply_base_gaps<A: AuditAnalyses>(
+    analyses: &mut A,
+    snapshot: &mut AuditKeySnapshot,
+    root: &Path,
+) {
+    let unchecked = {
+        let view = analyses.view();
+        let Some(dead_code) = view.dead_code.as_ref() else {
+            return;
+        };
+        snapshot.forget_unused_code_used_under_own_config(dead_code);
+        snapshot.inherit_unprovable_dead_code(dead_code);
+        snapshot.inherit_assumed_used_types(dead_code)
+    };
+    for (config, finding_count) in unchecked {
+        let kind = WorkspaceDiagnosticKind::AuditBaseTsconfigUnresolved { finding_count };
+        analyses.record_dead_code_diagnostic(
+            WorkspaceDiagnostic::new(root, root.join(config), kind).into_root_relative(root),
+        );
     }
 }
 

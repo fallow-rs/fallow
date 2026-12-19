@@ -112,7 +112,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 36 removes React hook-density and prop-count weight from cognitive
 /// complexity (#6653). A version-35 snapshot holds the old React cognitive
 /// scores for base complexity findings.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 36;
+/// Version 37 reads installed packages from the checkout and stores the types
+/// that a base kept because a tsconfig did not load (#6984). A version-36
+/// snapshot lacks the findings that an unread installed package hid.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 37;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -154,6 +157,9 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) unscoped_dead_code: Vec<String>,
     /// Dead-code collections that the base could not prove, sorted.
     pub(super) unprovable_dead_code: Vec<String>,
+    /// The `unused-type` keys that the base could not check, each with the
+    /// tsconfig that did not load, sorted by key.
+    pub(super) assumed_used_types: Vec<(String, String)>,
     /// Base complexity findings, sorted by key and line.
     pub(super) health: Vec<CachedComplexityFinding>,
     pub(super) styling: Vec<String>,
@@ -369,6 +375,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         dead_code: cached.dead_code.into_iter().collect(),
         unscoped_dead_code: cached.unscoped_dead_code.into_iter().collect(),
         unprovable_dead_code: cached.unprovable_dead_code.into_iter().collect(),
+        assumed_used_types: cached.assumed_used_types.into_iter().collect(),
         health: complexity_from_cached(cached.health)?,
         styling: cached.styling.into_iter().collect(),
         dupes: cached.dupes.into_iter().collect(),
@@ -448,6 +455,15 @@ pub(super) fn cached_from_snapshot(
         dead_code: sorted_keys(&snapshot.dead_code),
         unscoped_dead_code: sorted_keys(&snapshot.unscoped_dead_code),
         unprovable_dead_code: sorted_keys(&snapshot.unprovable_dead_code),
+        assumed_used_types: {
+            let mut types: Vec<(String, String)> = snapshot
+                .assumed_used_types
+                .iter()
+                .map(|(key, config)| (key.clone(), config.clone()))
+                .collect();
+            types.sort_unstable();
+            types
+        },
         health: sorted_complexity(&snapshot.health),
         styling: sorted_keys(&snapshot.styling),
         dupes: sorted_keys(&snapshot.dupes),

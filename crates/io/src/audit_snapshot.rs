@@ -15,7 +15,7 @@ use std::path::{Component, Path};
 pub const SNAPSHOT_DIR_PREFIX: &str = "fallow-audit-snapshots-";
 
 /// The name prefix of each snapshot directory.
-pub const SNAPSHOT_NAME_PREFIX: &str = "fallow-audit-base-";
+pub(crate) const SNAPSHOT_NAME_PREFIX: &str = "fallow-audit-base-";
 
 /// The names that a lookup above a project probes in each directory.
 const LOOKUP_NAMES: &[&str] = &[

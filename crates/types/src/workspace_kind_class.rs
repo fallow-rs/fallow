@@ -73,6 +73,7 @@ impl WorkspaceDiagnosticKind {
             Self::ConfigFileNameUnrecognized { .. } => "config-file-name-unrecognized",
             Self::UnknownSecurityCategory { .. } => "unknown-security-category",
             Self::EnvValueIgnored { .. } => "env-value-ignored",
+            Self::AuditBaseTsconfigUnresolved { .. } => "audit-base-tsconfig-unresolved",
         }
     }
 
@@ -172,7 +173,8 @@ impl WorkspaceDiagnosticKind {
             | Self::ConfigLoadFellBack { .. }
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
-            | Self::EnvValueIgnored { .. } => true,
+            | Self::EnvValueIgnored { .. }
+            | Self::AuditBaseTsconfigUnresolved { .. } => true,
         }
     }
 
@@ -330,7 +332,8 @@ impl WorkspaceDiagnosticKind {
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
-            | Self::EnvValueIgnored { .. } => false,
+            | Self::EnvValueIgnored { .. }
+            | Self::AuditBaseTsconfigUnresolved { .. } => false,
         }
     }
 
@@ -413,7 +416,8 @@ impl WorkspaceDiagnosticKind {
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
-            | Self::EnvValueIgnored { .. } => false,
+            | Self::EnvValueIgnored { .. }
+            | Self::AuditBaseTsconfigUnresolved { .. } => false,
         }
     }
 
@@ -498,7 +502,8 @@ impl WorkspaceDiagnosticKind {
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
-            | Self::EnvValueIgnored { .. } => false,
+            | Self::EnvValueIgnored { .. }
+            | Self::AuditBaseTsconfigUnresolved { .. } => false,
         }
     }
 
@@ -584,14 +589,16 @@ impl WorkspaceDiagnosticKind {
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
-            | Self::EnvValueIgnored { .. } => false,
+            | Self::EnvValueIgnored { .. }
+            | Self::AuditBaseTsconfigUnresolved { .. } => false,
         }
     }
 }
 
 impl WorkspaceDiagnosticKind {
-    /// Whether this kind is a notice of the run: a decision of the resolver
-    /// or a flag of the request, not a finding of a discovery or an analysis.
+    /// Whether this kind is a notice of the run: a decision of the resolver,
+    /// a flag of the request or a gap of the audit base, not a finding of a
+    /// discovery or an analysis.
     /// A surface shows these as one note each.
     #[must_use]
     pub const fn is_run_notice(&self) -> bool {
@@ -603,6 +610,7 @@ impl WorkspaceDiagnosticKind {
                 | Self::ConfigFileNameUnrecognized { .. }
                 | Self::UnknownSecurityCategory { .. }
                 | Self::EnvValueIgnored { .. }
+                | Self::AuditBaseTsconfigUnresolved { .. }
         )
     }
 }

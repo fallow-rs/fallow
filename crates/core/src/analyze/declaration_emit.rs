@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::project_read::{read_project_dir, read_project_file};
 
@@ -21,6 +21,8 @@ pub struct DeclarationEmit {
     by_dir: FxHashMap<PathBuf, Option<PathBuf>>,
     tsconfig_by_dir: FxHashMap<PathBuf, FolderVerdict>,
     package_by_dir: FxHashMap<PathBuf, FolderVerdict>,
+    /// The configs that [`FolderVerdict::Unknown`] names.
+    assumed: FxHashSet<PathBuf>,
     parsed: std::cell::RefCell<FxHashMap<PathBuf, Option<Arc<serde_json::Value>>>>,
 }
 
@@ -31,6 +33,9 @@ enum FolderVerdict {
     Absent,
     /// The config emits or publishes declarations.
     Emits(PathBuf),
+    /// The config, or a config that it extends, did not load. The project
+    /// counts as emitting, unless a config with a clear answer says so too.
+    Unknown(PathBuf),
     /// The folder has a config of this kind and it emits none.
     NoEmit,
 }
@@ -42,6 +47,7 @@ impl DeclarationEmit {
             by_dir: FxHashMap::default(),
             tsconfig_by_dir: FxHashMap::default(),
             package_by_dir: FxHashMap::default(),
+            assumed: FxHashSet::default(),
             parsed: std::cell::RefCell::default(),
         }
     }
@@ -65,9 +71,16 @@ impl DeclarationEmit {
         found
     }
 
+    /// Whether `config`, a result of [`Self::config_for`], counts as emitting
+    /// only because it did not load in full.
+    pub fn is_assumed(&self, config: &Path) -> bool {
+        self.assumed.contains(config)
+    }
+
     fn lookup(&mut self, start: &Path) -> Option<PathBuf> {
         let mut tsconfig_decided = false;
         let mut package_decided = false;
+        let mut unknown = None;
         let dirs: Vec<PathBuf> = start
             .ancestors()
             .take_while(|dir| dir.starts_with(&self.root))
@@ -77,6 +90,10 @@ impl DeclarationEmit {
             if !tsconfig_decided {
                 match self.tsconfig_verdict(&dir) {
                     FolderVerdict::Emits(config) => return Some(config),
+                    FolderVerdict::Unknown(config) => {
+                        unknown = Some(config);
+                        tsconfig_decided = true;
+                    }
                     FolderVerdict::NoEmit => tsconfig_decided = true,
                     FolderVerdict::Absent => {}
                 }
@@ -84,7 +101,7 @@ impl DeclarationEmit {
             if !package_decided {
                 match self.package_verdict(&dir) {
                     FolderVerdict::Emits(manifest) => return Some(manifest),
-                    FolderVerdict::NoEmit => package_decided = true,
+                    FolderVerdict::Unknown(_) | FolderVerdict::NoEmit => package_decided = true,
                     FolderVerdict::Absent => {}
                 }
             }
@@ -92,7 +109,7 @@ impl DeclarationEmit {
                 break;
             }
         }
-        None
+        unknown
     }
 
     fn tsconfig_verdict(&mut self, dir: &Path) -> FolderVerdict {
@@ -103,14 +120,30 @@ impl DeclarationEmit {
         let verdict = if configs.is_empty() {
             FolderVerdict::Absent
         } else {
-            configs
-                .into_iter()
-                .find(|config| self.emits(config))
-                .map_or(FolderVerdict::NoEmit, FolderVerdict::Emits)
+            self.folder_verdict(configs)
         };
+        if let FolderVerdict::Unknown(config) = &verdict {
+            self.assumed.insert(config.clone());
+        }
         self.tsconfig_by_dir
             .insert(dir.to_path_buf(), verdict.clone());
         verdict
+    }
+
+    /// The verdict of the tsconfig files of one folder. A config that emits
+    /// declarations decides before a config that did not load.
+    fn folder_verdict(&self, configs: Vec<PathBuf>) -> FolderVerdict {
+        let mut unknown = None;
+        for config in configs {
+            match self.emits(&config) {
+                Some(true) => return FolderVerdict::Emits(config),
+                Some(false) => {}
+                None => {
+                    unknown.get_or_insert(config);
+                }
+            }
+        }
+        unknown.map_or(FolderVerdict::NoEmit, FolderVerdict::Unknown)
     }
 
     fn package_verdict(&mut self, dir: &Path) -> FolderVerdict {
@@ -128,31 +161,28 @@ impl DeclarationEmit {
         verdict
     }
 
-    /// Whether the merged config emits declarations. A config that does not
-    /// read or parse, or whose `extends` chain does not fully resolve, counts
-    /// as emitting unless a known option says otherwise, so an unclear
-    /// project keeps the export.
-    fn emits(&self, config: &Path) -> bool {
-        let Some(merged) =
-            fallow_config::MergedTsconfig::read_with_loader(config, &|path| self.load(path))
-        else {
-            return true;
-        };
+    /// Whether the merged config emits declarations. `None` when the config,
+    /// or a config that it extends, does not read or parse and no known option
+    /// turns the output off. A config that did not load can override a
+    /// `declaration` of another parent, or set `noEmit`.
+    fn emits(&self, config: &Path) -> Option<bool> {
+        let merged =
+            fallow_config::MergedTsconfig::read_with_loader(config, &|path| self.load(path))?;
         let flag = |name: &str| {
             merged
                 .compiler_option(name)
                 .and_then(|value| value.value().as_bool())
         };
         if flag("noEmit") == Some(true) {
-            return false;
+            return Some(false);
         }
         if flag("declaration") == Some(true) || flag("composite") == Some(true) {
-            return true;
+            return merged.is_complete().then_some(true);
         }
         if flag("declaration") == Some(false) {
-            return false;
+            return Some(false);
         }
-        !merged.is_complete()
+        merged.is_complete().then_some(false)
     }
 
     fn load(&self, path: &Path) -> Option<Arc<serde_json::Value>> {
@@ -338,6 +368,44 @@ mod tests {
             config_for(&files, "src/a.ts").as_deref(),
             Some("tsconfig.json")
         );
+    }
+
+    /// Only a config without a clear answer counts as an assumption, and a
+    /// config with a clear answer names the reason.
+    #[test]
+    fn a_clear_config_decides_before_one_that_did_not_load() {
+        let unresolved = ("tsconfig.json", r#"{ "extends": "@missing/tsconfig" }"#);
+        let build = (
+            "tsconfig.lib.json",
+            r#"{ "compilerOptions": { "declaration": true } }"#,
+        );
+        let published = ("package.json", r#"{ "types": "./dist/index.d.ts" }"#);
+        let emitting_parent = (
+            "base.json",
+            r#"{ "compilerOptions": { "declaration": true } }"#,
+        );
+        let last_parent_unresolved = (
+            "tsconfig.json",
+            r#"{ "extends": ["./base.json", "@missing/tsconfig"] }"#,
+        );
+        let cases = [
+            (vec![unresolved], "tsconfig.json", true),
+            (vec![unresolved, build], "tsconfig.lib.json", false),
+            (vec![unresolved, published], "package.json", false),
+            (
+                vec![last_parent_unresolved, emitting_parent],
+                "tsconfig.json",
+                true,
+            ),
+        ];
+        for (files, config, assumed) in cases {
+            let dir = project(&files);
+            let root = dir.path().canonicalize().expect("canonical root");
+            let mut emit = DeclarationEmit::new(&root);
+            let found = emit.config_for(&root.join("a.ts")).expect("a config");
+            assert_eq!(found, root.join(config));
+            assert_eq!(emit.is_assumed(&found), assumed, "{config}");
+        }
     }
 
     #[test]
