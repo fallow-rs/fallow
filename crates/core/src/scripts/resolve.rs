@@ -89,17 +89,42 @@ fn installed_package(
     bin_map: &FxHashMap<String, String>,
 ) -> Option<String> {
     let mapped = bin_map.get(binary);
-    if let Some(command) = super::bin_paths::installed_bin(&[root], binary)
-        && let Some(package) = command.package
-        // A store path can name the original package of an alias.
-        // Keep the map's owner unless the script directory installs this name.
-        && (command.shim_target.is_none()
-            || mapped == Some(&package)
-            || (is_package_directory_name(&package) && root.join("node_modules").join(&package).is_dir()))
-    {
-        return Some(package);
+    let Some(command) = super::bin_paths::installed_bin(&[root], binary) else {
+        return mapped.cloned();
+    };
+    let Some(target) = command.shim_target else {
+        return command.package.or_else(|| mapped.cloned());
+    };
+    if mapped.is_some() && mapped == command.package.as_ref() {
+        return command.package;
     }
-    mapped.cloned()
+
+    // The shim can name a store package or a workspace folder instead of
+    // the dependency that the script declares.
+    if let Ok(script) = target.canonicalize() {
+        let owns_script = |name: &str| {
+            is_package_directory_name(name) && package_contains_script(&[root], name, &script)
+        };
+        if mapped.is_some_and(|name| owns_script(name)) {
+            return mapped.cloned();
+        }
+        if let Ok(manifest) =
+            fallow_config::PackageJson::load_inside(root, Path::new("package.json"))
+            && let Some(name) = all_dependency_names(&[&manifest])
+                .into_iter()
+                .rev()
+                .find(|name| owns_script(name))
+        {
+            return Some(name);
+        }
+    }
+
+    command
+        .package
+        .filter(|name| {
+            is_package_directory_name(name) && root.join("node_modules").join(name).is_dir()
+        })
+        .or_else(|| mapped.cloned())
 }
 
 #[derive(Clone)]
@@ -342,8 +367,15 @@ pub fn build_bin_to_package_map(
     map
 }
 
-/// Only shared commands need real paths. An alias and a workspace link can
-/// both point to a package whose directory does not match its declared name.
+/// Check the first installed copy of a package in the command search order.
+fn package_contains_script(roots: &[&Path], name: &str, script: &Path) -> bool {
+    roots
+        .iter()
+        .find_map(|root| root.join("node_modules").join(name).canonicalize().ok())
+        .is_some_and(|dir| script.starts_with(dir))
+}
+
+/// Prefer the package that contains the script, then the name in the command.
 fn prefer_bin_owner(roots: &[&Path], binary: &str, candidate: &str, current: &str) -> bool {
     let Some(command) = super::bin_paths::installed_bin(roots, binary) else {
         return candidate > current;
@@ -352,12 +384,9 @@ fn prefer_bin_owner(roots: &[&Path], binary: &str, candidate: &str, current: &st
         .shim_target
         .and_then(|path| path.canonicalize().ok());
     let rank = |name: &str| {
-        let owns_script = script.as_ref().is_some_and(|target| {
-            roots
-                .iter()
-                .find_map(|root| root.join("node_modules").join(name).canonicalize().ok())
-                .is_some_and(|dir| target.starts_with(dir))
-        });
+        let owns_script = script
+            .as_ref()
+            .is_some_and(|target| package_contains_script(roots, name, target));
         (owns_script, command.package.as_deref() == Some(name))
     };
     (rank(candidate), candidate) > (rank(current), current)

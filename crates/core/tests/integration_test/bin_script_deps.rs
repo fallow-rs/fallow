@@ -215,3 +215,79 @@ fn shared_bin_without_a_link_activates_only_the_last_package_plugin() {
         results.unused_files
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn shared_bin_uses_the_local_workspace_link_when_the_root_has_another_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"root","private":true,"workspaces":["packages/*"],"devDependencies":{"pkg-a":"1"},"scripts":{"run":"shared"}}"#,
+    );
+    install(root, "pkg-a");
+    write(
+        root,
+        "node_modules/.bin/shared",
+        "# cmd-shim-target=../pkg-a/cli.js\n",
+    );
+    write(
+        root,
+        "packages/tool/package.json",
+        r#"{"name":"pkg-b","bin":{"shared":"./cli.js"}}"#,
+    );
+    write(root, "packages/tool/cli.js", "console.log(1)");
+    let workspace = root.join("packages/p");
+    write(
+        &workspace,
+        "package.json",
+        r#"{"name":"p","main":"index.js","devDependencies":{"pkg-b":"workspace:*"},"scripts":{"run":"shared"}}"#,
+    );
+    write(&workspace, "index.js", "console.log(1)");
+    write(
+        &workspace,
+        "node_modules/.bin/shared",
+        r#"exec node "$basedir/../../../tool/cli.js" "$@""#,
+    );
+    std::os::unix::fs::symlink("../../tool", workspace.join("node_modules/pkg-b")).unwrap();
+
+    let results = crate::run(&create_config(root.to_owned())).unwrap();
+    assert!(
+        results.unused_dev_dependencies.is_empty(),
+        "{:?}",
+        results.unused_dev_dependencies
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_bin_keeps_the_alias_when_the_original_package_is_also_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"root","private":true,"devDependencies":{"pkg":"1","next":"npm:pkg@2"},"scripts":{"run":"shared"}}"#,
+    );
+    install(root, "pkg");
+    install(&root.join("node_modules/.pnpm/pkg@2"), "pkg");
+    std::os::unix::fs::symlink(
+        ".pnpm/pkg@2/node_modules/pkg",
+        root.join("node_modules/next"),
+    )
+    .unwrap();
+    write(
+        root,
+        "node_modules/.bin/shared",
+        r#"exec node "$basedir/../.pnpm/pkg@2/node_modules/pkg/cli.js" "$@""#,
+    );
+
+    let results = crate::run(&create_config(root.to_owned())).unwrap();
+    let names: Vec<_> = results
+        .unused_dev_dependencies
+        .iter()
+        .map(|d| d.dep.package_name.as_str())
+        .collect();
+    assert_eq!(names, ["pkg"]);
+}
