@@ -173,7 +173,8 @@ pub fn serialize_decision_surface_programmatic_json(
         telemetry_analysis_run_id,
     } = output;
     let payload = build_decision_surface_output(&surface);
-    serialize_decision_surface_json_output(payload, telemetry_analysis_run_id.as_deref())
+    // The programmatic comparison reads only syntactic facts.
+    serialize_decision_surface_json_output(payload, None, telemetry_analysis_run_id.as_deref())
         .map_err(|err| {
             ProgrammaticError::new(format!("failed to serialize decision surface: {err}"), 2)
                 .with_code("FALLOW_SERIALIZE_DECISION_SURFACE")
@@ -800,7 +801,13 @@ pub(super) fn render_brief(
     };
     let err = |error: serde_json::Error| ProgrammaticError::new(error.to_string(), 2);
     let mut document = crate::programmatic::brief::render(brief, header, sections).map_err(err)?;
-    document = fallow_output::serialize_review_brief_json_output(document, None).map_err(err)?;
+    let type_aware = output
+        .dead_code
+        .as_ref()
+        .and_then(|check| check.output.meta.as_ref())
+        .and_then(|meta| meta.type_aware.as_ref());
+    document = fallow_output::serialize_review_brief_json_output(document, type_aware, None)
+        .map_err(err)?;
     Ok(fallow_output::wire::into_report(document))
 }
 

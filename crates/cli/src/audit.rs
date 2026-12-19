@@ -107,6 +107,13 @@ pub struct AuditResult {
     pub critical_entries: Option<fallow_output::CriticalEntriesReport>,
 }
 
+impl AuditResult {
+    /// The metadata of the type-aware pass, when this run executed one.
+    pub fn type_aware_meta(&self) -> Option<&fallow_types::envelope::TypeAwareMeta> {
+        self.check.as_ref()?.type_aware_meta.as_ref()
+    }
+}
+
 fallow_types::flag_set! {
     /// Flags for [`AuditOptions`].
     pub(crate) struct AuditFlags {
@@ -1413,8 +1420,9 @@ fn benchmark_audit_review_brief_started_at(
     // They must not change the rendered size between two runs of one corpus.
     result.elapsed = Duration::ZERO;
     let output = crate::audit_brief::build_brief_json(&result, result.diff_index.as_ref())?;
-    let value = fallow_output::serialize_review_brief_json_output(output, None)
-        .map_err(|_| exit_invalid_input())?;
+    let value =
+        fallow_output::serialize_review_brief_json_output(output, result.type_aware_meta(), None)
+            .map_err(|_| exit_invalid_input())?;
     if value.get("kind").and_then(serde_json::Value::as_str) != Some("audit-brief") {
         return Err(exit_invalid_input());
     }
@@ -1807,12 +1815,7 @@ fn type_aware_require_exit(result: &AuditResult) -> ExitCode {
 }
 
 fn audit_type_aware_completeness_failed(result: &AuditResult) -> bool {
-    type_aware_meta_completeness_failed(
-        result
-            .check
-            .as_ref()
-            .and_then(|check| check.type_aware_meta.as_ref()),
-    )
+    type_aware_meta_completeness_failed(result.type_aware_meta())
 }
 
 fn type_aware_meta_completeness_failed(

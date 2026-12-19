@@ -126,15 +126,12 @@ pub fn build_brief_json(
     let brief = build_brief_output_with_diff(result, diff_index);
     let audit_header = crate::audit::audit_json_header_input(result);
     let subtract = build_brief_subtract_sections(result)?;
-    let output = fallow_engine::programmatic::brief::render(brief, audit_header, subtract)
-        .map_err(|err| {
-            crate::error::emit_input_error(
-                &format!("JSON serialization error: {err}"),
-                fallow_config::OutputFormat::Json,
-            )
-        })?;
-
-    Ok(output)
+    fallow_engine::programmatic::brief::render(brief, audit_header, subtract).map_err(|err| {
+        crate::error::emit_input_error(
+            &format!("JSON serialization error: {err}"),
+            fallow_config::OutputFormat::Json,
+        )
+    })
 }
 
 /// Render the brief as JSON. Always returns `SUCCESS`; a serialization failure
@@ -148,6 +145,7 @@ fn print_brief_json(
         Ok(output) => {
             let Ok(output) = fallow_output::serialize_review_brief_json_output(
                 output,
+                result.type_aware_meta(),
                 crate::output_runtime::telemetry_analysis_run_id().as_deref(),
             ) else {
                 return ExitCode::SUCCESS;
@@ -1272,24 +1270,21 @@ pub fn print_decision_surface_result(
     match result.output {
         OutputFormat::Json => {
             let output = fallow_output::build_decision_surface_output(&surface);
-            match fallow_output::serialize_decision_surface_json_output(
+            if let Ok(value) = fallow_output::serialize_decision_surface_json_output(
                 output,
+                result.type_aware_meta(),
                 crate::output_runtime::telemetry_analysis_run_id().as_deref(),
             ) {
-                Ok(value) => {
-                    let _ = crate::report::emit_report_json(&value, "decision-surface", json_style);
-                    ExitCode::SUCCESS
-                }
-                Err(_) => ExitCode::SUCCESS,
+                let _ = crate::report::emit_report_json(&value, "decision-surface", json_style);
             }
         }
         _ => {
             if !quiet {
                 print_decision_surface_human(&surface);
             }
-            ExitCode::SUCCESS
         }
     }
+    ExitCode::SUCCESS
 }
 
 /// Render the agent-contract WALKTHROUGH GUIDE: the digest (brief +
@@ -1303,15 +1298,17 @@ pub fn print_walkthrough_guide_result(
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     let guide = crate::audit_walkthrough::build_guide_from_result(result);
-    print_walkthrough_guide(guide, json_style)
+    print_walkthrough_guide(guide, result.type_aware_meta(), json_style)
 }
 
 fn print_walkthrough_guide(
     guide: crate::audit_walkthrough::WalkthroughGuide,
+    type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     if let Ok(value) = fallow_output::serialize_walkthrough_guide_json_output(
         guide,
+        type_aware,
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
     ) {
         let _ = crate::report::emit_report_json(&value, "review-walkthrough-guide", json_style);
@@ -1355,6 +1352,7 @@ pub fn print_walkthrough_file_result(
     );
     if let Ok(value) = fallow_output::serialize_walkthrough_validation_json_output(
         validation,
+        result.type_aware_meta(),
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
     ) {
         let _ =
@@ -1396,7 +1394,7 @@ pub fn print_walkthrough_human_result(
     let guide = crate::audit_walkthrough::build_guide_from_result(result);
     crate::walkthrough_state::record_guide_marks(&guide, root, cache_dir, mark_viewed);
     if matches!(result.output, OutputFormat::Json) {
-        return print_walkthrough_guide(guide, json_style);
+        return print_walkthrough_guide(guide, result.type_aware_meta(), json_style);
     }
 
     // Load the viewed-state ledger ONCE and share it across both surfaces, so the
@@ -1510,6 +1508,7 @@ mod tests {
         let result = audit_result(AuditVerdict::Fail, OutputFormat::Json);
         let value = fallow_output::serialize_review_brief_json_output(
             build_brief_json(&result, None).expect("brief json must build"),
+            result.type_aware_meta(),
             crate::output_runtime::telemetry_analysis_run_id().as_deref(),
         )
         .expect("brief json must serialize");

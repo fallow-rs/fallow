@@ -5858,6 +5858,26 @@ and must keep the type-aware comparison: {warnings:#?}"
             .any(|finding| finding["path"] == "src/newfile.ts" && finding["introduced"] == true),
         "the new file should be attributed as introduced: {unused_files:#?}"
     );
+
+    // The review documents carry no `_meta.type_aware`, so only the root
+    // status tells a reader that this pass ran.
+    let audit = crate::common::parse_json(&output);
+    assert_eq!(audit["type_aware"]["enabled"], true);
+    let payload = dir.join("package.json");
+    let payload = payload.to_str().unwrap();
+    for view in [
+        &["--brief"][..],
+        &["--walkthrough-guide"],
+        &["--walkthrough-file", payload],
+        &["--decisions"],
+    ] {
+        let mut args = vec!["audit", "--root", dir.to_str().unwrap(), "--base", "main"];
+        args.extend(["--format", "json", "--quiet"]);
+        args.extend(view);
+        let output = crate::common::run_fallow_raw_with_type_aware_sidecar(&args);
+        let document = crate::common::parse_json(&output);
+        assert_eq!(document["type_aware"], audit["type_aware"], "{view:?}");
+    }
 }
 
 /// Negative control for the audit base-snapshot cache under type-aware
