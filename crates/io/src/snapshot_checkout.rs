@@ -173,6 +173,28 @@ pub fn checkout_path(canonical_root: &Path, target: &Path) -> Option<CheckoutPat
         .then(shared)
 }
 
+/// The path of the checkout that `path`, a path in a registered audit
+/// snapshot, stands for. The result keeps the links of `path`, so it names the
+/// lookup and not the file that the lookup gives. `None` when `path` is outside
+/// the directory of the snapshot that stands for the checkout.
+#[must_use]
+pub fn path_in_checkout(path: &Path) -> Option<PathBuf> {
+    CHECKOUTS.get()?;
+    let place = |path: &Path| {
+        let relation = relation_of(path)?;
+        let tree = relation.tree.as_ref()?;
+        let inside = path.strip_prefix(&tree.snapshot).ok()?;
+        Some(tree.checkout.join(inside))
+    };
+    // The registry has resolved directories. The snapshot of an audit has such
+    // a path already, so the common case makes no system call.
+    place(path).or_else(|| {
+        let snapshot = crate::audit_snapshot::snapshot_root(path)?;
+        let resolved = dunce::canonicalize(snapshot).ok()?;
+        place(&resolved.join(path.strip_prefix(snapshot).ok()?))
+    })
+}
+
 /// True when the base pass reads `target`, a resolved path outside
 /// `canonical_root`, from the checkout (see [`CheckoutPath::Shared`]).
 #[must_use]

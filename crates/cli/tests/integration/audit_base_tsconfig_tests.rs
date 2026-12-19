@@ -235,3 +235,169 @@ fn a_base_preset_that_is_not_installed_gives_a_notice_and_no_new_finding() {
         assert_eq!(result.notices, [("tsconfig.json".to_owned(), 1)]);
     }
 }
+
+/// A linked preset finds its parents in its own `node_modules` first. The
+/// preset here comes through a second linked package. A copy of the parent
+/// above both packages has the other answer.
+#[cfg(unix)]
+#[test]
+fn the_base_of_a_member_root_reads_the_dependencies_of_a_linked_preset() {
+    const EMIT: &str = r#"{"compilerOptions": {"declaration": true}}"#;
+    const NO_EMIT: &str = r#"{"compilerOptions": {"declaration": false}}"#;
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path();
+    let app = repo.join("packages/app");
+    let link = |from: &str, to: &str| {
+        let scope = repo.join(from).join("node_modules/@acme");
+        fs::create_dir_all(&scope).unwrap();
+        std::os::unix::fs::symlink(format!("../../../{to}"), scope.join(to)).unwrap();
+    };
+    write(
+        &repo.join("package.json"),
+        r#"{"name": "mono", "private": true, "workspaces": ["packages/*"]}"#,
+    );
+    write_app(&app, "@acme/tsconfig/tsconfig.json");
+    for (name, parent) in [
+        ("tsconfig", "@acme/base/tsconfig.json"),
+        ("base", "inner/base.json"),
+    ] {
+        let package = repo.join("packages").join(name);
+        write(
+            &package.join("package.json"),
+            &format!(r#"{{"name": "@acme/{name}"}}"#),
+        );
+        write(
+            &package.join("tsconfig.json"),
+            &format!(r#"{{"extends": "{parent}"}}"#),
+        );
+    }
+    link("packages/app", "tsconfig");
+    link("packages/tsconfig", "base");
+    write(
+        &repo.join("packages/base/node_modules/inner/base.json"),
+        EMIT,
+    );
+    write(&repo.join("node_modules/inner/base.json"), NO_EMIT);
+    commit_base(repo);
+    write(&app.join("tsconfig.json"), NO_EMIT);
+    commit_head(repo, &app);
+
+    let result = audit(&app, &["--no-cache"]);
+
+    assert_eq!(result.types, types(&[("Shape", true), ("Fresh", true)]));
+    assert_eq!(result.notices, []);
+}
+
+/// A lockfile does not show an edit of an installed preset. The cached base
+/// names the files that the run read, so the edit makes it stale, for a base
+/// in a snapshot and for a base that the head pass computes in memory.
+#[test]
+fn an_edit_of_an_installed_preset_makes_the_cached_base_stale() {
+    for snapshot_base in [true, false] {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path();
+        let preset = repo.join("node_modules/@acme/tsconfig/base.json");
+        write_app(repo, "@acme/tsconfig/base.json");
+        write(&preset, r#"{"compilerOptions": {"declaration": true}}"#);
+        commit_base(repo);
+        commit_head(repo, repo);
+        if !snapshot_base {
+            write(&repo.join("package.json"), &manifest("1.0.0"));
+            commit_all(repo, "keep the manifest");
+        }
+
+        let emitting = audit(repo, &[]);
+        assert_eq!(emitting.types, [], "snapshot base: {snapshot_base}");
+        write(&preset, STRICT);
+        let cached = audit(repo, &[]);
+
+        assert_eq!(
+            cached.types,
+            types(&[("Shape", false), ("Fresh", true)]),
+            "snapshot base: {snapshot_base}"
+        );
+    }
+}
+
+/// The cached base also names each lookup. So it is stale when an installed
+/// preset appears, and when a link on the way to the preset gets another
+/// target, also when the target has no `node_modules` in its path.
+#[cfg(unix)]
+#[test]
+fn a_cached_base_is_stale_when_a_preset_lookup_gives_another_file() {
+    use std::os::unix::fs::symlink;
+
+    const EMIT: &str = r#"{"compilerOptions": {"declaration": true}}"#;
+    let kept = types(&[]);
+    let reported = types(&[("Shape", false), ("Fresh", true)]);
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path();
+    write_app(repo, "preset/base.json");
+    commit_base(repo);
+    commit_head(repo, repo);
+    let modules = repo.join("node_modules");
+    let preset = repo.join("vendor/a/preset/base.json");
+    write(&repo.join("vendor/a/preset/package.json"), "{}");
+    write(&repo.join("vendor/b/preset/base.json"), STRICT);
+
+    symlink("vendor/a", &modules).unwrap();
+    assert_eq!(audit(repo, &[]).types, kept, "the preset is missing");
+
+    write(&preset, STRICT);
+    let appeared = audit(repo, &[]);
+    assert_eq!(appeared.types, reported, "the preset appears");
+    assert_eq!(appeared.notices, [], "the base loads the preset");
+
+    write(&preset, EMIT);
+    assert_eq!(audit(repo, &[]).types, kept, "the preset changes");
+
+    fs::remove_file(&modules).unwrap();
+    symlink("vendor/b", &modules).unwrap();
+    assert_eq!(audit(repo, &[]).types, reported, "the link changes");
+}
+
+/// A workspace package that only the head has must not hide an installed
+/// package of the same name in the base, also when the link to it is outside
+/// the analysis root.
+#[cfg(unix)]
+#[test]
+fn the_base_of_a_member_root_does_not_see_a_package_that_only_the_head_has() {
+    use std::os::unix::fs::symlink;
+
+    const NO_EMIT: &str = r#"{"compilerOptions": {"declaration": false}}"#;
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path();
+    let app = repo.join("packages/app");
+    let preset = repo.join("packages/tsconfig");
+    write(
+        &repo.join("package.json"),
+        r#"{"name": "mono", "private": true, "workspaces": ["packages/*"]}"#,
+    );
+    write(&preset.join("package.json"), r#"{"name": "shared"}"#);
+    write(
+        &preset.join("tsconfig.json"),
+        r#"{"extends": "inner/base.json"}"#,
+    );
+    write(
+        &repo.join("node_modules/inner/base.json"),
+        r#"{"compilerOptions": {"declaration": true}}"#,
+    );
+    write_app(&app, "shared/tsconfig.json");
+    fs::create_dir_all(app.join("node_modules")).unwrap();
+    symlink("../../tsconfig", app.join("node_modules/shared")).unwrap();
+    commit_base(repo);
+    write(
+        &repo.join("packages/inner/package.json"),
+        r#"{"name": "inner"}"#,
+    );
+    write(&repo.join("packages/inner/base.json"), NO_EMIT);
+    fs::create_dir_all(preset.join("node_modules")).unwrap();
+    symlink("../../inner", preset.join("node_modules/inner")).unwrap();
+    write(&app.join("tsconfig.json"), NO_EMIT);
+    commit_head(repo, &app);
+
+    let result = audit(&app, &["--no-cache"]);
+
+    assert_eq!(result.types, types(&[("Shape", true), ("Fresh", true)]));
+    assert_eq!(result.notices, []);
+}

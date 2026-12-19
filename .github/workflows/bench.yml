@@ -443,6 +443,9 @@ jobs:
           mode: walltime
           config: target/cli-instructions/codspeed.yml
 
+      - name: Check the reports of the measured runs
+        run: benchmarks/cli-instructions.sh check-reports --walltime --fallow-bin target/release/fallow
+
   type-aware:
     name: CodSpeed walltime (type-aware cold and warm)
     needs: benchmark-harness

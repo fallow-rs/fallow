@@ -322,3 +322,68 @@ fn newly_reachable_gate_reads_the_head_config_when_the_base_config_does_not_load
     assert_eq!(code, 0, "stdout: {stdout}");
     assert_eq!(parse_gate(&stdout)["gate"]["verdict"], "pass");
 }
+
+/// The base reads `paths` from an installed tsconfig preset. An edit of the
+/// preset in place, with no lockfile change, makes the cached base stale.
+#[test]
+fn newly_reachable_gate_drops_a_cached_base_when_an_installed_preset_changes() {
+    let repo = newly_reachable_repo(true, true);
+    let root = repo.path();
+    let write = |path: &str, content: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, content).expect("write");
+    };
+    let preset = "node_modules/preset/base.json";
+    write(".gitignore", "node_modules\n.fallow\n");
+    write("tsconfig.json", r#"{"extends": "preset/base.json"}"#);
+    write(
+        "src/index.ts",
+        "import { Markup } from '@app/component';\n\nexport const render = Markup;\n",
+    );
+    commit_all(root, "alias base");
+    write("src/change.ts", "export const marker = 'alias';\n");
+    commit_all(root, "alias head");
+    let gate = || {
+        run_security_gate(
+            root,
+            "newly-reachable",
+            &["--changed-since", "HEAD~1"],
+            None,
+        )
+    };
+
+    write(preset, r#"{"compilerOptions": {"jsx": "react-jsx"}}"#);
+    let (code, stdout) = gate();
+    assert_eq!(code, 0, "no alias, not reachable; stdout: {stdout}");
+    write(
+        preset,
+        r#"{"compilerOptions": {"jsx": "react-jsx", "paths": {"@app/*": ["${configDir}/src/*"]}}}"#,
+    );
+    let (code, stdout) = gate();
+
+    assert_eq!(code, 0, "reachable on both sides; stdout: {stdout}");
+}
+
+/// An override can turn on a rule that is off for the project. The base of a
+/// run that skips this rule has no finding for it, so a later run that selects
+/// the rule must not use that base.
+#[test]
+fn newly_reachable_gate_does_not_share_a_cached_base_between_rule_selections() {
+    let repo = newly_reachable_repo(true, true);
+    let root = repo.path();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules": {"dangerous-html": "off"}, "overrides": [{"files": ["src/component.tsx"], "rules": {"dangerous-html": "warn"}}]}"#,
+    )
+    .expect("head config");
+    let gate = |args: &[&str]| {
+        let args = [&["--candidates", "--changed-since", "HEAD~1"], args].concat();
+        run_security_gate(root, "newly-reachable", &args, None)
+    };
+
+    gate(&["--skip-rules", "dangerous-html"]);
+    let (code, stdout) = gate(&[]);
+
+    assert_eq!(code, 0, "reachable on both sides; stdout: {stdout}");
+}

@@ -14,6 +14,7 @@ use fallow_output::{ExceededThreshold, FindingSeverity};
 use fallow_types::audit_cache::{
     AuditCacheKeyBuilder, AuditConfigFingerprint, AuditCoverageFileFingerprint,
     AuditCoverageFingerprint, AuditRulePackFingerprint, AuditTypeAwareFingerprint,
+    InstalledContextRecord,
 };
 use fallow_types::source_fingerprint::SourceFingerprint;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -121,7 +122,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// snapshot lacks the findings that an unread installed package hid.
 /// Version 4003 drops the snapshots of a second base commit that an audit
 /// built from the directory listings and manifests of the first one (#7015).
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4003;
+/// Version 4004 stores the installed files that the run read (#7016). A
+/// version-4003 snapshot has no such record, so an edit of an installed preset
+/// in place could reuse a stale base snapshot.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4004;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -196,6 +200,9 @@ pub(super) struct CachedAuditKeySnapshot {
     /// The match of each `--critical-entry` selector, in selector order.
     /// `None` when the base pass had no selector.
     pub(super) critical_entries: Option<Vec<CachedCriticalEntry>>,
+    /// The installed files that the run used. The snapshot is valid only
+    /// while each record holds.
+    pub(super) installed: InstalledContextRecord,
 }
 
 /// The match of one `--critical-entry` selector in the cached snapshot.
@@ -533,6 +540,7 @@ pub(super) fn cached_from_snapshot(
             .critical_entries
             .as_ref()
             .map(cached_critical_entries),
+        installed: InstalledContextRecord::default(),
     })
 }
 
@@ -710,6 +718,7 @@ pub(super) fn load_cached_base_snapshot(
         || cached.cli_version != env!("CARGO_PKG_VERSION")
         || cached.key_hash != key.hash
         || cached.base_sha != key.base_sha
+        || !fallow_engine::installed_reads::installed_context_is_current(&cached.installed)
     {
         return None;
     }
@@ -843,16 +852,19 @@ pub fn sweep_base_snapshot_cache(
 
 /// Save the base snapshot into the cache directory of the audit. The writes
 /// are checked from `host_root`, the checkout that the user runs in, which
-/// is not `opts.root` for `--staged`.
+/// is not `opts.root` for `--staged`. `installed` has the installed files
+/// that the run used.
 pub(super) fn save_cached_base_snapshot(
     opts: &AuditOptions<'_>,
     host_root: &Path,
     key: &AuditBaseSnapshotCacheKey,
     snapshot: &AuditKeySnapshot,
+    installed: InstalledContextRecord,
 ) {
-    let Some(cached) = cached_from_snapshot(key, snapshot) else {
+    let Some(mut cached) = cached_from_snapshot(key, snapshot) else {
         return;
     };
+    cached.installed = installed;
     let dir = audit_base_snapshot_cache_dir(opts.cache_dir);
     let target = audit_base_snapshot_cache_file(opts.cache_dir, key);
     let cache = CacheTarget::new(host_root, opts.cache_dir);

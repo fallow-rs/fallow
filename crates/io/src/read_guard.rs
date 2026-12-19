@@ -320,10 +320,10 @@ fn read_bytes_in(
                 Some(CheckoutPath::Shared {
                     root,
                     path: resolved,
-                }) => read_resolved_inside(path, &root, &resolved, max_bytes),
+                }) => read_resolved_inside(path, &joined, &root, &resolved, max_bytes),
                 Some(CheckoutPath::BaseVersion(resolved)) => {
                     let root = dunce::simplified(canonical_root);
-                    read_resolved_inside(path, root, &resolved, max_bytes)
+                    read_resolved_inside(path, &joined, root, &resolved, max_bytes)
                 }
                 None => Err(outside()),
             };
@@ -334,7 +334,7 @@ fn read_bytes_in(
         }
         Err(Stop::Unreadable(source)) => return Err(io(source)),
     };
-    read_resolved_inside(path, canonical_root, &resolved, max_bytes)
+    read_resolved_inside(path, &joined, canonical_root, &resolved, max_bytes)
 }
 
 /// The `NotFound` error of `joined` when no entry, not even a link, has that
@@ -445,7 +445,7 @@ pub fn read_bytes_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRe
 ///
 /// Returns a [`ReadRefusal`] when a check fails or the read fails.
 pub fn read_bytes_bounded_prechecked(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRefusal> {
-    read_resolved_inner(path, None, path, max_bytes, false)
+    read_resolved_inner(path, path, None, path, max_bytes, false)
 }
 
 /// Whether `path` is a regular file with at most `max_bytes` bytes, after a
@@ -740,20 +740,30 @@ fn open_relative_inside_resolved(
 }
 
 fn read_resolved(path: &Path, resolved: &Path, max_bytes: u64) -> Result<Vec<u8>, ReadRefusal> {
-    read_resolved_inner(path, None, resolved, max_bytes, true)
+    read_resolved_inner(path, path, None, resolved, max_bytes, true)
 }
 
+/// `lookup` is `path` joined to the root that the caller gave.
 fn read_resolved_inside(
     path: &Path,
+    lookup: &Path,
     canonical_root: &Path,
     resolved: &Path,
     max_bytes: u64,
 ) -> Result<Vec<u8>, ReadRefusal> {
-    read_resolved_inner(path, Some(canonical_root), resolved, max_bytes, true)
+    read_resolved_inner(
+        path,
+        lookup,
+        Some(canonical_root),
+        resolved,
+        max_bytes,
+        true,
+    )
 }
 
 fn read_resolved_inner(
     path: &Path,
+    lookup: &Path,
     canonical_root: Option<&Path>,
     resolved: &Path,
     max_bytes: u64,
@@ -770,6 +780,7 @@ fn read_resolved_inner(
         path: path.to_path_buf(),
         max_bytes,
     };
+    let recorded = crate::installed_reads::start_read(lookup, resolved);
     // The check before the open skips a device or a FIFO without opening it.
     // The path can change between that check and the open, so the opened
     // file is checked again. The open does not wait for a FIFO writer.
@@ -807,6 +818,9 @@ fn read_resolved_inner(
         .map_err(io)?;
     if bytes.len() as u64 > max_bytes {
         return Err(too_large());
+    }
+    if let Some(started) = recorded {
+        crate::installed_reads::record(lookup, resolved, meta, started, &bytes);
     }
     Ok(bytes)
 }

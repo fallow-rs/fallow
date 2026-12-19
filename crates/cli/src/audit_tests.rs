@@ -1,6 +1,7 @@
 use super::cache::{BaseKeyRequest, config_file_fingerprint};
 use super::*;
 use crate::audit::AuditFlags;
+use fallow_types::audit_cache::InstalledContextRecord;
 use std::fmt::Write as _;
 
 /// Write the review-benchmark fixture, build its corpus, and remove the
@@ -2826,7 +2827,13 @@ fn base_snapshot_save_bounds_the_cache_directory() {
         base_sha: "abc123".to_string(),
     };
 
-    save_cached_base_snapshot(&opts, opts.root, &key, &AuditKeySnapshot::default());
+    save_cached_base_snapshot(
+        &opts,
+        opts.root,
+        &key,
+        &AuditKeySnapshot::default(),
+        InstalledContextRecord::default(),
+    );
 
     let dir = audit_base_snapshot_cache_dir(&cache_root);
     let snapshots = fs::read_dir(&dir)
@@ -2873,7 +2880,13 @@ fn staged_base_snapshot_save_is_checked_from_the_host_checkout() {
         base_sha: "abc123".to_string(),
     };
 
-    save_cached_base_snapshot(&opts, &host, &key, &AuditKeySnapshot::default());
+    save_cached_base_snapshot(
+        &opts,
+        &host,
+        &key,
+        &AuditKeySnapshot::default(),
+        InstalledContextRecord::default(),
+    );
 
     assert_eq!(
         fs::read_dir(&other)
@@ -2901,7 +2914,13 @@ fn staged_base_snapshot_save_writes_into_the_host_checkout() {
         base_sha: "abc123".to_string(),
     };
 
-    save_cached_base_snapshot(&opts, &host, &key, &AuditKeySnapshot::default());
+    save_cached_base_snapshot(
+        &opts,
+        &host,
+        &key,
+        &AuditKeySnapshot::default(),
+        InstalledContextRecord::default(),
+    );
 
     assert!(audit_base_snapshot_cache_file(&cache_root, &key).exists());
 }
@@ -2940,7 +2959,13 @@ fn staged_base_snapshot_save_writes_in_a_worktree_of_a_bare_repository() {
         base_sha: "abc123".to_string(),
     };
 
-    save_cached_base_snapshot(&opts, &host, &key, &AuditKeySnapshot::default());
+    save_cached_base_snapshot(
+        &opts,
+        &host,
+        &key,
+        &AuditKeySnapshot::default(),
+        InstalledContextRecord::default(),
+    );
 
     assert!(audit_base_snapshot_cache_file(&host.join("build/cache"), &key).exists());
 }
@@ -2960,7 +2985,13 @@ fn base_snapshot_link_out_of_the_cache_dir_is_not_read() {
         base_sha: "abc123".to_string(),
     };
     let outside_opts = audit_review_benchmark_options(&outside, &config_path, &outside_root, 1);
-    save_cached_base_snapshot(&outside_opts, &outside, &key, &AuditKeySnapshot::default());
+    save_cached_base_snapshot(
+        &outside_opts,
+        &outside,
+        &key,
+        &AuditKeySnapshot::default(),
+        InstalledContextRecord::default(),
+    );
     assert!(load_cached_base_snapshot(&outside_opts, &outside, &key).is_some());
 
     let opts = audit_review_benchmark_options(&root, &config_path, &cache_root, 1);
@@ -2984,7 +3015,13 @@ fn base_snapshot_cache_hit_refreshes_the_file_age() {
         hash: 0xfeed_beef,
         base_sha: "abc123".to_string(),
     };
-    save_cached_base_snapshot(&opts, opts.root, &key, &AuditKeySnapshot::default());
+    save_cached_base_snapshot(
+        &opts,
+        opts.root,
+        &key,
+        &AuditKeySnapshot::default(),
+        InstalledContextRecord::default(),
+    );
     let path = audit_base_snapshot_cache_file(&cache_root, &key);
     let old = std::time::SystemTime::now() - Duration::from_hours(20 * 24);
     fs::File::options()

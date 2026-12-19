@@ -44,7 +44,6 @@ use fallow_types::results::{
     SecurityUnresolvedCalleeDiagnostic, TaintConfidence,
 };
 use rustc_hash::FxHashSet;
-use xxhash_rust::xxh3::xxh3_64;
 
 const UNRESOLVED_CALLEE_SAMPLE_LIMIT: usize = 25;
 const UNRESOLVED_CALLEE_TOP_FILES_LIMIT: usize = 10;
@@ -77,7 +76,7 @@ mod survivors_input;
 #[path = "security_survivors_join.rs"]
 mod survivors_join;
 
-use base_cache::{load_cached_security_base_snapshot, save_cached_security_base_snapshot};
+use base_cache::cached_or_computed_base;
 pub use gate_new::retain_gate_new;
 pub use survivors_join::{SecuritySurvivorsOptions, run_survivors};
 
@@ -731,16 +730,14 @@ fn apply_security_gate(
 
 /// Version 4001 reads installed packages from the checkout (#6984). A version-4000
 /// snapshot can miss a module that an unread installed tsconfig preset resolves.
-const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4001;
+/// Version 4002 covers the installed packages of the base run (#7016): the key
+/// has the dependency context, and the entry has the installed files that the
+/// run read.
+const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4002;
 
 #[derive(Debug, Clone, Default)]
 struct SecurityKeySnapshot {
     reachable: FxHashSet<String>,
-}
-
-struct SecurityBaseSnapshotCacheKey {
-    hash: u64,
-    base_sha: String,
 }
 
 fn retain_gate_newly_reachable(
@@ -759,14 +756,9 @@ fn retain_gate_newly_reachable(
             "fallow security --gate newly-reachable could not resolve base ref '{base_ref}'."
         )));
     };
-    let cache_key = security_base_snapshot_cache_key(opts, config, &base_sha)?;
-    let base = if let Some(snapshot) = load_cached_security_base_snapshot(config, &cache_key) {
-        snapshot
-    } else {
-        let snapshot = compute_base_security_snapshot(opts, config, base_ref, &base_sha)?;
-        save_cached_security_base_snapshot(config, &cache_key, &snapshot);
-        snapshot
-    };
+    let base = cached_or_computed_base(opts, config, &base_sha, || {
+        compute_base_security_snapshot(opts, config, base_ref, &base_sha)
+    })?;
     results.security_findings.retain(|finding| {
         security_reachability_key(finding, opts.root())
             .is_some_and(|key| !base.reachable.contains(&key))
@@ -868,28 +860,6 @@ pub fn security_kind_key(kind: SecurityFindingKind) -> &'static str {
         SecurityFindingKind::ClientServerLeak => "client-server-leak",
         SecurityFindingKind::TaintedSink => "tainted-sink",
     }
-}
-
-fn security_base_snapshot_cache_key(
-    opts: &PreparedSecurity<'_>,
-    config: &fallow_config::ResolvedConfig,
-    base_sha: &str,
-) -> Result<SecurityBaseSnapshotCacheKey, ProgrammaticError> {
-    let payload = serde_json::json!({
-        "cache_version": SECURITY_BASE_SNAPSHOT_CACHE_VERSION,
-        "cli_version": env!("CARGO_PKG_VERSION"),
-        "base_sha": base_sha,
-        "config_hash": format!("{:016x}", config.cache_config_hash),
-        "security_rules": config.rules.security,
-        "workspace": opts.options.analysis.workspace,
-        "changed_workspaces": opts.options.analysis.changed_workspaces,
-    });
-    let bytes = serde_json::to_vec(&payload)
-        .map_err(|err| input_error(format!("failed to build security gate cache key: {err}")))?;
-    Ok(SecurityBaseSnapshotCacheKey {
-        hash: xxh3_64(&bytes),
-        base_sha: base_sha.to_owned(),
-    })
 }
 
 struct SecurityAnalysisState {

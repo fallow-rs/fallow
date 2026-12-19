@@ -128,6 +128,9 @@ pub mod flags;
 pub mod ignore_list_notes;
 #[cfg(feature = "analysis")]
 pub mod import_bindings;
+/// The installed files that a cached base result depends on.
+#[cfg(feature = "analysis")]
+pub mod installed_reads;
 #[cfg(feature = "analysis")]
 pub(crate) mod graph {
     pub use fallow_graph::graph::*;
