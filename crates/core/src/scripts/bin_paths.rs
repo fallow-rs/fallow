@@ -2,7 +2,7 @@
 //! `node_modules/<package>/...` paths from shell command arguments.
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashSet;
 
@@ -120,6 +120,51 @@ impl<'a> NodeModulesBinPath<'a> {
 fn read_link_package(link: &Path) -> Option<String> {
     let target = std::fs::read_link(link).ok()?;
     resolve::extract_package_from_bin_path(&target)
+}
+
+/// A pnpm shim can name a store or workspace path instead of the installed package.
+pub(super) struct InstalledBin {
+    pub(super) package: Option<String>,
+    pub(super) shim_target: Option<PathBuf>,
+}
+
+/// Read the first installed command in workspace and project search order.
+pub(super) fn installed_bin(roots: &[&Path], name: &str) -> Option<InstalledBin> {
+    if !is_valid_bin_name(name) || name.contains(':') {
+        return None;
+    }
+    let (path, metadata) = roots.iter().find_map(|root| {
+        let path = root.join(BIN_DIR_SEGMENT).join(name);
+        let metadata = path.symlink_metadata().ok()?;
+        Some((path, metadata))
+    })?;
+    if metadata.is_symlink() {
+        return Some(InstalledBin {
+            package: read_link_package(&path),
+            shim_target: None,
+        });
+    }
+    if !metadata.is_file() {
+        return None;
+    }
+    let bytes = fallow_io::read_guard::read_bytes_bounded_prechecked(&path, 64 * 1024).ok()?;
+    let shim = std::str::from_utf8(&bytes).ok()?;
+    let target = shim
+        .lines()
+        .find_map(|line| line.strip_prefix("# cmd-shim-target="))
+        .or_else(|| {
+            // Older shims name the script only in the exec command.
+            shim.lines().find_map(|line| {
+                let exec = line.trim_start().strip_prefix("exec ")?;
+                let (_, script) = exec.rsplit_once("\"$basedir/")?;
+                let script = script.split_once('"')?.0;
+                script.starts_with("../").then_some(script)
+            })
+        })?;
+    Some(InstalledBin {
+        package: resolve::extract_package_from_bin_path(Path::new(target)),
+        shim_target: Some(path.parent()?.join(target)),
+    })
 }
 
 /// Rebase a relative `node_modules/.bin/<name>` path against `dir`.
@@ -266,7 +311,7 @@ fn strip_windows_bin_extension(name: &str) -> &str {
 }
 
 /// Split `path` around the rightmost `node_modules<sep>` segment.
-fn split_package_dir_segment(path: &str) -> Option<(&str, &str)> {
+pub(super) fn split_package_dir_segment(path: &str) -> Option<(&str, &str)> {
     const NODE_MODULES: &str = "node_modules";
     for (start, _) in path.rmatch_indices(NODE_MODULES) {
         let base = &path[..start];

@@ -4,6 +4,7 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",
     "@j178/prek": "^0.2.0",
+    "a-other-cli": "1.0.0",
     "is-ci": "^4.0.0",
     "publint": "^0.3.0",
     "varlock": "^1.18.0"
