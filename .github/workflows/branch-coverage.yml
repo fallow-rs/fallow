@@ -78,7 +78,12 @@ jobs:
           LLVM_PROFILE_FILE_NAME: fallow-%8m.profraw
         run: |
           mkdir -p coverage
-          cargo +"$NIGHTLY_TOOLCHAIN" llvm-cov --workspace --branch --lcov --output-path coverage/lcov.info
+          # The MCP tests look for the extensions next to their own binary.
+          # The clean step removes them, so it runs before the copy.
+          cargo +"$NIGHTLY_TOOLCHAIN" llvm-cov clean --workspace
+          mkdir -p target/llvm-cov-target/debug
+          cp target/debug/fallow-connect target/debug/fallow-coverage target/llvm-cov-target/debug/
+          cargo +"$NIGHTLY_TOOLCHAIN" llvm-cov --no-clean --workspace --branch --lcov --output-path coverage/lcov.info
 
       - name: Report coverage
         run: |
