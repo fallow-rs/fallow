@@ -137,6 +137,8 @@ runs:
     # the hash. `-Clinker-plugin-lto=no` makes the crates emit object code,
     # because a build without LTO cannot link bitcode-only crates. The
     # aarch64 gnu leg uses the cross linker and the job limit of its build leg.
+    # The macOS legs link with link-keep-unused.sh, so the profile also holds
+    # a record for each unused function, as on the other targets.
     - name: Build instrumented multicall binary
       if: inputs.stage != 'train'
       shell: bash
@@ -149,7 +151,12 @@ runs:
           export CARGO_BUILD_JOBS=1
         fi
         mkdir -p target
-        printf "[target.%s]\nrustflags = ['-Cprofile-generate=/tmp/pgo-raw', '-Clto=off', '-Clinker-plugin-lto=no']\n" "$FALLOW_TARGET" > target/pgo-generate.toml
+        linker=""
+        case "$FALLOW_TARGET" in
+          *-apple-darwin) linker=", '-Clinker=${PWD}/.github/actions/pgo-train/link-keep-unused.sh'" ;;
+        esac
+        printf "[target.%s]\nrustflags = ['-Cprofile-generate=/tmp/pgo-raw', '-Clto=off', '-Clinker-plugin-lto=no'%s]\n" "$FALLOW_TARGET" "$linker" > target/pgo-generate.toml
+        cat target/pgo-generate.toml
         cargo build --release --locked --target "$FALLOW_TARGET" -p fallow-multicall --config target/pgo-generate.toml
 
     # The x86_64 macOS leg builds on the arm64 runner of its build leg and
