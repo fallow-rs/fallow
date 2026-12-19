@@ -249,6 +249,11 @@ jobs:
       - name: Test Windows child-process wiring
         run: node --test tools/type-aware-sidecar/test/windows-child-process.test.mjs
 
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
+
       # Without --no-fail-fast, cargo stops at the first failing test binary,
       # so one Windows failure hides the failures in later binaries.
       - name: Run workspace tests
@@ -400,6 +405,11 @@ jobs:
 
       - name: Install type-aware sidecar dependencies
         run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
+
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
 
       # Without --no-fail-fast, cargo stops at the first failing test binary.
       - name: Run workspace tests
