@@ -291,10 +291,18 @@ struct ModeUse {
     rejects: bool,
     /// The mapping holds the pipeline variables, which serve many jobs.
     defaults: bool,
+    definition: Definition,
+}
+
+/// Where the settings of one mapping come from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Definition {
+    /// No other definition changes the mapping.
+    Single,
     /// Another definition can replace a part of the mapping.
-    split: bool,
+    Split,
     /// The mapping is split, and some job selects a rejecting mode.
-    split_rejects: bool,
+    SplitRejectingMode,
 }
 
 impl ModeUse {
@@ -305,11 +313,12 @@ impl ModeUse {
     /// Arguments that the migration cannot read stop the removal of the
     /// setting. A split mapping already has its note.
     fn needs_error_note(self) -> bool {
-        self.rejects_locally() && !self.split_rejects
+        self.rejects_locally() && self.definition != Definition::SplitRejectingMode
     }
 
     fn needs_note(self, unresolved: bool) -> bool {
-        self.split_rejects || (self.rejects && (self.defaults || unresolved))
+        self.definition == Definition::SplitRejectingMode
+            || (self.rejects && (self.defaults || unresolved))
     }
 }
 
@@ -488,8 +497,11 @@ impl Pipeline {
                 },
             ),
             defaults,
-            split,
-            split_rejects: split && self.any_mode_rejects_type_aware,
+            definition: match (split, self.any_mode_rejects_type_aware) {
+                (false, _) => Definition::Single,
+                (true, false) => Definition::Split,
+                (true, true) => Definition::SplitRejectingMode,
+            },
         }
     }
 
@@ -902,7 +914,7 @@ impl CommandMode {
         (mode, unused): (ModeUse, UnusedSettings),
         notes: &mut Vec<Note>,
     ) {
-        if mode.split {
+        if mode.definition != Definition::Single {
             // The other definition can select a command that reads the setting.
             if unused.readers || unused.brief {
                 note_shared_selection(lines, indices, unused.brief, notes);
