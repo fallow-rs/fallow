@@ -468,6 +468,30 @@ test("public skill parity checks the published main contract for v4 and the exac
   assert.match(jsJob, /run: npm run check:agent-adapters/u);
 });
 
+test("the docs parity steps read main for v4 and for the pull request that merges v4", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const job = indentedBlock(readWorkflow(".github/workflows/ci.yml"), "js-lint", 2);
+  const directory = job.match(/^ +DOCS_CONTRACT_DIR: \$\{\{ (.+) \}\}$/mu)[1];
+  const repository = "fallow-rs/fallow";
+  for (const [ref, base_ref, head_ref, headRepository, expected] of [
+    ["refs/heads/main", "", "", "", "."],
+    ["refs/heads/v4", "", "", "", ".companion/fallow-main"],
+    ["refs/pull/1/merge", "main", "fix/a", repository, "."],
+    ["refs/pull/1/merge", "v4", "fix/a", repository, ".companion/fallow-main"],
+    ["refs/pull/1/merge", "main", "v4", repository, ".companion/fallow-main"],
+    ["refs/pull/1/merge", "main", "v4", "someone/fallow", "."],
+  ]) {
+    const event = { pull_request: { head: { repo: { full_name: headRepository } } } };
+    const github = { ref, base_ref, head_ref, repository, event };
+    assert.equal(runInNewContext(directory, { github }), expected, `${ref} ${head_ref}`);
+  }
+  assert.match(
+    job,
+    /if: env\.DOCS_CONTRACT_DIR != '\.'\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+ref: refs\/heads\/main\n\s+path: \.companion\/fallow-main\n/u,
+  );
+  assert.equal(job.match(/working-directory: \$\{\{ env\.DOCS_CONTRACT_DIR \}\}/gu).length, 2);
+});
+
 /** The `run: |` script of the step `name` in `job`, without its indent. */
 const stepScript = (job, name) => {
   const step = job.match(
@@ -2336,9 +2360,11 @@ test("coverage publication is isolated to trusted events and write permissions",
 
   assert.match(publishJob, /permissions:\n\s+contents: write/);
   assert.match(publishJob, /needs: coverage/);
-  assert.match(publishJob, /github\.event_name == 'push'/);
-  assert.match(publishJob, /github\.ref == 'refs\/heads\/main'/);
-  assert.match(publishJob, /github\.event_name == 'workflow_dispatch'/);
+  assert.match(
+    publishJob,
+    /github\.ref == 'refs\/heads\/main' &&\n\s+\(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)\n/,
+    "a manual run on another branch must not write the badge",
+  );
   assert.match(publishJob, /BADGE_COLOR: \$\{\{ needs\.coverage\.outputs\.badge_color \}\}/);
   assert.doesNotMatch(publishJob, /store-benchmark|gh-pages/);
   assert.match(publishJob, /name: Update coverage badge/);

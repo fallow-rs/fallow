@@ -125,6 +125,80 @@ test("a sync that leaves the moved security cache at the base version fails", (t
   assert.match(result.output, /runtime\/security\.rs: SECURITY_BASE_SNAPSHOT_CACHE_VERSION/u);
 });
 
+// The branch resets the duplication schema, and a later commit renames the
+// constant together with its file. Git reports the old constant as removed
+// from the new path, so the reset stays recorded under the old path.
+const checkRenamedSchema = (t, { mainVersion, version }) => {
+  const oldFile = "crates/output/src/dupes.rs";
+  const newFile = "crates/output/src/duplication.rs";
+  const body = Array.from({ length: 20 }, (_, line) => `fn part_${line}() {}\n`).join("");
+  const source = (name, value) => `${body}pub const ${name}: u32 = ${value};\n`;
+  const repo = forkRepo(t, {
+    base: { [oldFile]: source("DUPES_SCHEMA_VERSION", 10) },
+    onMain: (r) => {
+      if (mainVersion === null) {
+        r.commit("fix: main change", { "src/other.rs": "fn main() {}\n" });
+        return;
+      }
+      r.git("mv", oldFile, newFile);
+      r.commit("refactor: rename schema on main", {
+        [newFile]: source("DUPLICATION_SCHEMA_VERSION", mainVersion),
+      });
+    },
+    onBranch: (r) => {
+      r.commit("feat: reset schema", { [oldFile]: source("DUPES_SCHEMA_VERSION", 1) });
+      r.git("mv", oldFile, newFile);
+      r.commit("refactor: rename schema", {
+        [newFile]: source("DUPLICATION_SCHEMA_VERSION", version),
+      });
+    },
+  });
+  return check(repo);
+};
+
+test("a schema reset under a renamed constant passes", (t) => {
+  const result = checkRenamedSchema(t, { mainVersion: null, version: 1 });
+  assert.equal(result.status, 0, result.output);
+});
+
+test("a renamed schema with the value of the base fails", (t) => {
+  const result = checkRenamedSchema(t, { mainVersion: 1, version: 1 });
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /duplication\.rs: DUPLICATION_SCHEMA_VERSION 10 -> 1/u);
+});
+
+// A commit copies the constant to a new file, and a later commit empties the
+// old file. Git then shows the constant as new in the first commit.
+test("a move of an unchanged constant to a new file passes", (t) => {
+  const repo = forkRepo(t, {
+    base: { "crates/cli/src/setup.rs": schemaSource(1) },
+    onMain: (r) => r.commit("fix: main change", { "src/other.rs": "fn main() {}\n" }),
+    onBranch: (r) => {
+      r.commit("refactor: copy setup", { "crates/engine/src/setup.rs": schemaSource(1) });
+      r.git("rm", "--quiet", "crates/cli/src/setup.rs");
+      r.git("commit", "--quiet", "-m", "refactor: drop old setup");
+    },
+  });
+
+  const result = check(repo);
+
+  assert.equal(result.status, 0, result.output);
+});
+
+test("a new constant that the base also added fails the check", (t) => {
+  const added = { "src/analyze.rs": schemaSource(1) };
+  const repo = forkRepo(t, {
+    base: { "src/other.rs": "fn main() {}\n" },
+    onMain: (r) => r.commit("feat: main schema", added),
+    onBranch: (r) => r.commit("feat: branch schema", added),
+  });
+
+  const result = check(repo);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /RUNTIME_COVERAGE_SCHEMA_VERSION \(new\) -> "1"/u);
+});
+
 test("the same removal on both sides passes the check", (t) => {
   const repo = forkRepo(t, {
     base: { "src/check.rs": `${schemaSource(1)}fn main() {}\n` },

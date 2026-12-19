@@ -93,8 +93,9 @@ the publish commands.
 Pull requests to `main` compare the published companion with the exact base
 commit. Pushes to `main` compare it with the pushed commit. For pull requests
 and pushes to `v4`, CI compares the companion with `main` because only `main`
-publishes the skill. On `v4`, CI also checks the public audit example against
-the schema versions on `main`. The generation checks validate the proposed
+publishes the skill. For `v4`, CI also checks the public telemetry and audit
+docs against the contracts on `main`. The pull request that merges `v4` into
+`main` does the same, because the docs for `v4` land after that merge. The generation checks validate the proposed
 contracts and adapters on both branches.
 Protocol consumers pin the public crate in their lockfile and verify published
 sidecar parity.

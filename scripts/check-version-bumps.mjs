@@ -28,6 +28,10 @@ const MOVED_VERSIONS = new Map([
       name: "SECURITY_BASE_SNAPSHOT_CACHE_VERSION",
     },
   ],
+  [
+    "crates/output/src/dupes.rs\0DUPES_SCHEMA_VERSION",
+    { file: "crates/output/src/duplication.rs", name: "DUPLICATION_SCHEMA_VERSION" },
+  ],
 ]);
 
 const USAGE = `Usage: node scripts/check-version-bumps.mjs --base <ref> [--head <ref>]
@@ -68,7 +72,11 @@ export const branchVersionBumps = (cwd, base, head) => {
  * The bumps of the branch for which `head` has the same value as `base`.
  */
 export const staleVersionBumps = (cwd, base, head) =>
-  lostVersionChanges(branchVersionBumps(cwd, base, head), versionChanges(cwd, base, head));
+  lostVersionChanges(branchVersionBumps(cwd, base, head), versionChanges(cwd, base, head)).filter(
+    // A commit that moves a constant to a new file shows it as new. The base
+    // has no such file, so the base cannot have made the same bump there.
+    ({ file, from }) => from !== null || git(cwd, ["ls-tree", base, "--", file]) !== "",
+  );
 
 const main = () => {
   const { values } = parseArgs({
