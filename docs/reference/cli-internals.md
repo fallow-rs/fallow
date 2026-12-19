@@ -996,10 +996,33 @@ line states exit code 0.
   snapshot. The base pass gets no path that the head pass may not read. For
   an analysis root below the Git top level, the snapshot also links the
   `node_modules` of each directory above the root, and it holds the files
-  directly inside each linked workspace package.
+  directly inside each linked workspace package. It also links the
+  `node_modules` of each linked package, so a preset in that package finds its
+  own parents. A linked package can link more packages, and the same rules
+  apply to them (`linked_package_dirs`). A link to a workspace package that
+  the base commit does not have is left out of each `node_modules` directory
+  (`head_only_packages`), so it cannot hide an installed package of the same
+  name.
+- Cached audit base and installed files (issue #7016): the cache key has the
+  lockfiles and the package manager markers, which do not show an edit of an
+  installed file in place. So the run records each installed file that a
+  guarded read opens (`fallow_io::installed_reads`), and the cache entry
+  stores the path, the metadata and the content hash of each one. The path is
+  the one that the reader asked for, with its links, so a link with a new
+  target is noticed. The entry also stores the result of each `extends` lookup
+  of an installed preset, so a preset that appears later is noticed. A load
+  reads a file again when its metadata changed or does not prove the content:
+  on Windows, and for a file that changed shortly before the run read it. One
+  file with other content, or one lookup with another result, makes the entry
+  stale. A run that saw two versions of one file stores no entry. The load
+  refuses a path with `..` and a Windows share or device path. The base cache of
+  `fallow security --gate newly-reachable` uses the same record. A read that
+  does not go through the read guards, such as one of the type-aware
+  companion, is not in the record.
 - Audit base with a tsconfig that does not load: `unused-type` keeps a type
-  that only a signature uses when the tsconfig chain is incomplete
-  (`SignatureBackedType::assumed`). The base records the keys of these types
+  that only a signature uses when the tsconfig chain is incomplete and no
+  option decides (`SignatureBackedType::assumed`). An option decides when no
+  config that did not load can override it (`MergedTsconfig::settled_option`). The base records the keys of these types
   as `AuditKeySnapshot::assumed_used_types`. `attribute` counts a head finding
   with such a key as inherited, and records one
   `audit-base-tsconfig-unresolved` diagnostic for each tsconfig. A new type

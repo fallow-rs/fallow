@@ -163,26 +163,27 @@ impl DeclarationEmit {
 
     /// Whether the merged config emits declarations. `None` when the config,
     /// or a config that it extends, does not read or parse and no known option
-    /// turns the output off. A config that did not load can override a
-    /// `declaration` of another parent, or set `noEmit`.
+    /// decides. A config that did not load can override a `declaration` of
+    /// another parent, or set `noEmit`. It cannot override an option that a
+    /// config after it sets, such as the config that extends it.
     fn emits(&self, config: &Path) -> Option<bool> {
         let merged =
             fallow_config::MergedTsconfig::read_with_loader(config, &|path| self.load(path))?;
         let flag = |name: &str| {
             merged
-                .compiler_option(name)
+                .settled_option(name)
                 .and_then(|value| value.value().as_bool())
         };
-        if flag("noEmit") == Some(true) {
+        let no_emit = flag("noEmit");
+        if no_emit == Some(true) {
             return Some(false);
         }
         if flag("declaration") == Some(true) || flag("composite") == Some(true) {
-            return merged.is_complete().then_some(true);
+            return (merged.is_complete() || no_emit == Some(false)).then_some(true);
         }
-        if flag("declaration") == Some(false) {
-            return Some(false);
-        }
-        merged.is_complete().then_some(false)
+        let decided = flag("declaration") == Some(false)
+            && merged.compiler_option_bool("composite") != Some(true);
+        (merged.is_complete() || decided).then_some(false)
     }
 
     fn load(&self, path: &Path) -> Option<Arc<serde_json::Value>> {
@@ -384,16 +385,48 @@ mod tests {
             "base.json",
             r#"{ "compilerOptions": { "declaration": true } }"#,
         );
+        let silent_parent = (
+            "base.json",
+            r#"{ "compilerOptions": { "declaration": true, "noEmit": true } }"#,
+        );
         let last_parent_unresolved = (
             "tsconfig.json",
             r#"{ "extends": ["./base.json", "@missing/tsconfig"] }"#,
         );
+        let own_options = (
+            "tsconfig.json",
+            r#"{ "extends": "@missing/tsconfig", "compilerOptions": { "declaration": true, "noEmit": false } }"#,
+        );
+        let own_declaration = (
+            "tsconfig.json",
+            r#"{ "extends": "@missing/tsconfig", "compilerOptions": { "declaration": true } }"#,
+        );
+        let deciding_parent = (
+            "base.json",
+            r#"{ "extends": "@missing/a", "compilerOptions": { "composite": true, "noEmit": false } }"#,
+        );
+        let deciding_parent_last = (
+            "tsconfig.json",
+            r#"{ "extends": ["@missing/b", "./base.json"] }"#,
+        );
         let cases = [
             (vec![unresolved], "tsconfig.json", true),
+            (vec![own_options], "tsconfig.json", false),
+            (vec![own_declaration], "tsconfig.json", true),
+            (
+                vec![deciding_parent_last, deciding_parent],
+                "tsconfig.json",
+                false,
+            ),
             (vec![unresolved, build], "tsconfig.lib.json", false),
             (vec![unresolved, published], "package.json", false),
             (
                 vec![last_parent_unresolved, emitting_parent],
+                "tsconfig.json",
+                true,
+            ),
+            (
+                vec![last_parent_unresolved, silent_parent],
                 "tsconfig.json",
                 true,
             ),

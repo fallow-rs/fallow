@@ -41,7 +41,6 @@ use fallow_types::results::{
     SecurityUnresolvedCalleeDiagnostic, TaintConfidence, TraceHop, TraceHopRole,
 };
 use rustc_hash::FxHashSet;
-use xxhash_rust::xxh3::xxh3_64;
 
 use crate::base_worktree::{BaseWorktree, git_rev_parse};
 use crate::error::emit_input_error;
@@ -935,18 +934,16 @@ fn apply_security_gate(
     Ok(Some(mode))
 }
 
-use base_cache::{load_cached_security_base_snapshot, save_cached_security_base_snapshot};
+use base_cache::cached_or_computed_base;
 
-const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u8 = 2;
+/// Version 3 covers the installed packages of the base run (#7016): the key
+/// has the dependency context, and the entry has the installed files that the
+/// run read.
+const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u8 = 3;
 
 #[derive(Debug, Clone, Default)]
 struct SecurityKeySnapshot {
     reachable: FxHashSet<String>,
-}
-
-struct SecurityBaseSnapshotCacheKey {
-    hash: u64,
-    base_sha: String,
 }
 
 fn retain_gate_newly_reachable(
@@ -969,14 +966,9 @@ fn retain_gate_newly_reachable(
             opts.output,
         ));
     };
-    let cache_key = security_base_snapshot_cache_key(opts, config, &base_sha)?;
-    let base = if let Some(snapshot) = load_cached_security_base_snapshot(config, &cache_key) {
-        snapshot
-    } else {
-        let snapshot = compute_base_security_snapshot(opts, config, base_ref, &base_sha)?;
-        save_cached_security_base_snapshot(config, &cache_key, &snapshot);
-        snapshot
-    };
+    let base = cached_or_computed_base(opts, config, &base_sha, || {
+        compute_base_security_snapshot(opts, config, base_ref, &base_sha)
+    })?;
     results.security_findings.retain(|finding| {
         security_reachability_key(finding, opts.root)
             .is_some_and(|key| !base.reachable.contains(&key))
@@ -1094,29 +1086,6 @@ fn security_kind_key(kind: SecurityFindingKind) -> &'static str {
         SecurityFindingKind::ClientServerLeak => "client-server-leak",
         SecurityFindingKind::TaintedSink => "tainted-sink",
     }
-}
-
-fn security_base_snapshot_cache_key(
-    opts: &SecurityOptions<'_>,
-    config: &fallow_config::ResolvedConfig,
-    base_sha: &str,
-) -> Result<SecurityBaseSnapshotCacheKey, ExitCode> {
-    let payload = crate::security_rule_selection::base_snapshot_cache_payload(
-        SECURITY_BASE_SNAPSHOT_CACHE_VERSION,
-        opts,
-        config,
-        base_sha,
-    );
-    let bytes = serde_json::to_vec(&payload).map_err(|err| {
-        emit_input_error(
-            &format!("failed to build security gate cache key: {err}"),
-            opts.output,
-        )
-    })?;
-    Ok(SecurityBaseSnapshotCacheKey {
-        hash: xxh3_64(&bytes),
-        base_sha: base_sha.to_owned(),
-    })
 }
 
 struct SecurityAnalysisState {

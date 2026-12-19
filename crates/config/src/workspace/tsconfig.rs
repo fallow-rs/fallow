@@ -520,6 +520,69 @@ fn is_local_extends(extends: &str) -> bool {
 }
 
 fn resolve_extends_path(config_path: &Path, extends: &str) -> Option<PathBuf> {
+    let target = find_extends_path(config_path, extends);
+    if fallow_io::installed_reads::is_recording() {
+        record_installed_lookup(config_path, extends, target.as_deref());
+    }
+    target
+}
+
+/// Record how an installed preset resolved, for the owner of a cached result.
+/// A specifier with a file path is recorded only for a config that is
+/// installed itself. Each other config with such a specifier is a file of the
+/// project.
+fn record_installed_lookup(config_path: &Path, extends: &str, target: Option<&Path>) {
+    use fallow_io::audit_snapshot::snapshot_root;
+    use fallow_io::installed_reads::{is_installed_path, record_lookup};
+
+    if Path::new(extends).is_absolute()
+        || (is_local_extends(extends) && !is_installed_path(config_path))
+    {
+        return;
+    }
+    let Some(config_dir) = config_path.parent() else {
+        return;
+    };
+    let resolved = target.and_then(|target| dunce::canonicalize(target).ok());
+    if snapshot_root(config_dir).is_none() {
+        // A reader can open the real path of the preset. When that path does
+        // not show the `node_modules` directory, this read records the file.
+        if let (Some(target), Some(real)) = (target, &resolved)
+            && !is_installed_path(real)
+        {
+            let _ = fallow_io::read_guard::read_to_string_bounded(
+                target,
+                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+            );
+        }
+        record_lookup(config_dir.to_path_buf(), extends, resolved);
+        return;
+    }
+    // The snapshot holds the target itself, so it comes from the base commit.
+    if resolved
+        .as_deref()
+        .is_some_and(|target| snapshot_root(target).is_some())
+    {
+        return;
+    }
+    // The snapshot has no link to a package that only the head has. So the
+    // record has the result of the checkout, which a later run can compare.
+    if let Some(dir) = fallow_io::snapshot_checkout::path_in_checkout(config_dir) {
+        let target = installed_extends_target(&dir, extends);
+        record_lookup(dir, extends, target);
+    }
+}
+
+/// The resolved file that the `extends` specifier `specifier` of a config in
+/// `config_dir` gives now. The owner of a cached result compares it with the
+/// recorded lookup.
+#[must_use]
+pub fn installed_extends_target(config_dir: &Path, specifier: &str) -> Option<PathBuf> {
+    find_extends_path(&config_dir.join("tsconfig.json"), specifier)
+        .and_then(|target| dunce::canonicalize(target).ok())
+}
+
+fn find_extends_path(config_path: &Path, extends: &str) -> Option<PathBuf> {
     let path = Path::new(extends);
     let config_dir = config_path.parent()?;
     if !is_local_extends(extends) {

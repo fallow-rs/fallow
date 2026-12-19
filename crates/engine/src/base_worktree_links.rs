@@ -51,7 +51,8 @@ pub enum ManagedEntry {
 ///
 /// A workspace link whose package the snapshot does not have, such as a
 /// package that only the head adds, gets no entry. The base commit has no
-/// such package.
+/// such package. `head_only` names such packages outside `root` (see
+/// [`shared_entries`]).
 ///
 /// The result is `None` when no entry is a workspace link. The snapshot then
 /// links the whole directory, as before.
@@ -60,10 +61,46 @@ pub fn workspace_entries(
     root: &Path,
     worktree: &Path,
     packages: &FxHashSet<PathBuf>,
+    head_only: &FxHashSet<PathBuf>,
+) -> Option<Vec<ManagedEntry>> {
+    managed_entries(source, &|entry| {
+        if is_head_only(entry, head_only) {
+            LinkTarget::Omitted
+        } else {
+            workspace_target(entry, root, worktree, packages)
+        }
+    })
+}
+
+/// The entries of the managed directory that replaces the link of `source`, a
+/// `node_modules` directory outside the analysis root. Each entry links to the
+/// checkout, and a link to a package of `head_only` gets no entry. `head_only`
+/// holds the resolved directories of the workspace packages that the base
+/// commit does not have. `None` when `source` links no such package.
+pub fn shared_entries(source: &Path, head_only: &FxHashSet<PathBuf>) -> Option<Vec<ManagedEntry>> {
+    if head_only.is_empty() {
+        return None;
+    }
+    managed_entries(source, &|entry| {
+        if is_head_only(entry, head_only) {
+            LinkTarget::Omitted
+        } else {
+            LinkTarget::Checkout
+        }
+    })
+}
+
+fn is_head_only(entry: &Path, head_only: &FxHashSet<PathBuf>) -> bool {
+    !head_only.is_empty()
+        && dunce::canonicalize(entry).is_ok_and(|target| head_only.contains(&target))
+}
+
+fn managed_entries(
+    source: &Path,
+    target_of: &dyn Fn(&Path) -> LinkTarget,
 ) -> Option<Vec<ManagedEntry>> {
     let mut plan = Vec::new();
     let mut found = false;
-    let target_of = |entry: &Path| workspace_target(entry, root, worktree, packages);
     for entry in fs::read_dir(source).ok()?.flatten() {
         let name = PathBuf::from(entry.file_name());
         let path = entry.path();
@@ -223,16 +260,33 @@ fn collect_workspace_links_in(
 
 /// The directories of the checkout at `top` that the `node_modules` entries
 /// of `dirs` link, as forward-slash paths relative to `top`. Each directory
-/// of `dirs` is resolved and inside `top`. The result is sorted.
+/// of `dirs` is resolved and inside `top`. A linked package can link other
+/// packages, so the result has those packages too. The result is sorted.
 pub fn linked_package_dirs<'p>(top: &Path, dirs: impl Iterator<Item = &'p Path>) -> Vec<String> {
-    let mut links = Vec::new();
-    for dir in dirs {
+    let mut packages = std::collections::BTreeSet::new();
+    let mut visited = FxHashSet::default();
+    let mut queue: Vec<PathBuf> = dirs.map(Path::to_path_buf).collect();
+    while let Some(dir) = queue.pop() {
+        if !visited.insert(dir.clone()) {
+            continue;
+        }
+        let mut links = Vec::new();
         collect_workspace_links_in("", &dir.join("node_modules"), top, &mut links);
+        for link in links {
+            if packages.insert(link.target.clone()) {
+                queue.extend(lookup_dirs(&link.target).map(|relative| top.join(relative)));
+            }
+        }
     }
-    let mut packages: Vec<String> = links.into_iter().map(|link| link.target).collect();
-    packages.sort_unstable();
-    packages.dedup();
-    packages
+    packages.into_iter().collect()
+}
+
+/// The directories whose `node_modules` a lookup from the package directory
+/// `package` reads, relative to the Git top level and without that directory.
+pub fn lookup_dirs(package: &str) -> impl Iterator<Item = &Path> {
+    Path::new(package)
+        .ancestors()
+        .filter(|dir| !dir.as_os_str().is_empty())
 }
 
 fn collect_scoped_workspace_links(
@@ -846,6 +900,7 @@ mod tests {
                 &root.join("node_modules"),
                 &root,
                 &worktree,
+                &FxHashSet::default(),
                 &FxHashSet::default()
             ),
             None
@@ -879,7 +934,8 @@ mod tests {
             .collect();
 
         let mut plan =
-            workspace_entries(&modules, &root, &worktree, &packages).expect("a workspace link");
+            workspace_entries(&modules, &root, &worktree, &packages, &FxHashSet::default())
+                .expect("a workspace link");
         plan.sort_by(|left, right| format!("{left:?}").cmp(&format!("{right:?}")));
 
         let link = |relative: &str, target: PathBuf| ManagedEntry::Link {

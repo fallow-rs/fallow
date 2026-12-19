@@ -113,14 +113,14 @@ pub fn audit_materialized_context_fingerprint(
     workspace_patterns: &[String],
 ) -> AuditMaterializedContextFingerprint {
     let slots = overlays::audit_materialized_context_slots(root, workspace_patterns);
-    let ancestors = overlays::ancestor_dependency_slots(root);
-    let lockfiles = overlays::lockfile_paths(root, &ancestors)
+    let outer = overlays::outer_dependencies(root, &slots);
+    let lockfiles = overlays::lockfile_paths(root, &outer.ancestors)
         .iter()
         .map(|path| fingerprint_context_file(root, path))
         .collect();
     let directories = slots
         .iter()
-        .chain(&ancestors)
+        .chain(outer.ancestors.iter().chain(&outer.linked))
         .map(fingerprint_context_directory)
         .collect();
     let (workspace_links, ignored_outputs) =

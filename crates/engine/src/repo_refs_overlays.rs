@@ -10,7 +10,7 @@ use crate::base_worktree_context::{
 };
 use crate::base_worktree_links::{
     IgnoredOutputLink, ManagedEntry, apply_ignored_output_link, fingerprint_ignored_outputs,
-    ignored_output_links, workspace_entries,
+    ignored_output_links, linked_package_dirs, lookup_dirs, shared_entries, workspace_entries,
 };
 
 const AUDIT_LOCKFILES: &[&str] = &[
@@ -76,7 +76,7 @@ pub(super) fn audit_materialized_context_slots(
 /// npm, Yarn and Bun install the packages of a workspace member in the
 /// `node_modules` of the workspace root. When the analysis root is the
 /// member, the base view needs that directory too.
-pub(super) fn ancestor_dependency_slots(root: &Path) -> Vec<AuditMaterializedContextSlot> {
+fn ancestor_dependency_slots(root: &Path) -> Vec<AuditMaterializedContextSlot> {
     let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let inside = root_inside_checkout(&root);
     inside
@@ -89,6 +89,107 @@ pub(super) fn ancestor_dependency_slots(root: &Path) -> Vec<AuditMaterializedCon
             source: dir.join("node_modules"),
         })
         .collect()
+}
+
+/// The dependency directories that a base view needs beyond the slots of the
+/// analysis root.
+#[derive(Default)]
+pub(super) struct OuterDependencies {
+    /// The `node_modules` directories above the analysis root.
+    pub(super) ancestors: Vec<AuditMaterializedContextSlot>,
+    /// The `node_modules` directories of the linked packages.
+    pub(super) linked: Vec<AuditMaterializedContextSlot>,
+    /// The directories of the linked packages, relative to the Git top level.
+    packages: Vec<String>,
+}
+
+pub(super) fn outer_dependencies(
+    root: &Path,
+    slots: &[AuditMaterializedContextSlot],
+) -> OuterDependencies {
+    let ancestors = ancestor_dependency_slots(root);
+    let (packages, linked) = linked_dependency_slots(root, slots, &ancestors);
+    OuterDependencies {
+        ancestors,
+        linked,
+        packages,
+    }
+}
+
+impl OuterDependencies {
+    /// The resolved directories of the linked workspace packages that the base
+    /// view at `view` does not have. A lookup in the base view must not find
+    /// such a package, because it would hide an installed package of the same
+    /// name. Another linked directory, such as an ignored tool folder, is not
+    /// in the result. Empty for an analysis root at the Git top level.
+    ///
+    /// The discovery of the workspace runs only when a linked directory is
+    /// absent.
+    fn head_only_packages(&self, view: &Path) -> rustc_hash::FxHashSet<PathBuf> {
+        let Some(top) = self.ancestors.last().and_then(|slot| slot.source.parent()) else {
+            return rustc_hash::FxHashSet::default();
+        };
+        let mut absent: rustc_hash::FxHashSet<PathBuf> = self
+            .packages
+            .iter()
+            .filter(|package| !view.join(package).is_dir())
+            .map(|package| top.join(package))
+            .collect();
+        if !absent.is_empty() {
+            let members: rustc_hash::FxHashSet<PathBuf> =
+                crate::discover::discover_workspace_packages(top)
+                    .into_iter()
+                    .filter_map(|workspace| dunce::canonicalize(workspace.root).ok())
+                    .collect();
+            absent.retain(|package| members.contains(package));
+        }
+        absent
+    }
+}
+
+/// The directories of the linked packages, and the `node_modules` directories
+/// that a lookup from them reads and that `slots` and `ancestors` do not have.
+/// `relative` is relative to the
+/// Git top level.
+///
+/// A package that the analysis links, such as a shared tsconfig preset, can
+/// have its own installed packages. Without its `node_modules`, the base view
+/// finds another version above the package, or none.
+fn linked_dependency_slots(
+    root: &Path,
+    slots: &[AuditMaterializedContextSlot],
+    ancestors: &[AuditMaterializedContextSlot],
+) -> (Vec<String>, Vec<AuditMaterializedContextSlot>) {
+    let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let top = ancestors
+        .last()
+        .and_then(|slot| slot.source.parent())
+        .unwrap_or(&root);
+    let known: rustc_hash::FxHashSet<&Path> = slots
+        .iter()
+        .chain(ancestors)
+        .filter(|slot| slot.kind == "node_modules")
+        .filter_map(|slot| slot.source.parent())
+        .collect();
+    let packages = linked_package_dirs(top, known.iter().copied());
+    let mut linked: Vec<PathBuf> = packages
+        .iter()
+        .flat_map(|package| lookup_dirs(package))
+        .map(Path::to_path_buf)
+        .filter(|dir| !known.contains(top.join(dir).as_path()))
+        .collect();
+    linked.sort();
+    linked.dedup();
+    let linked = linked
+        .into_iter()
+        .map(|dir| AuditMaterializedContextSlot {
+            kind: "node_modules",
+            source: top.join(&dir).join("node_modules"),
+            relative: dir.join("node_modules"),
+        })
+        .filter(|slot| slot.source.is_dir())
+        .collect();
+    (packages, linked)
 }
 
 /// The lockfile paths that the context of `root` depends on: each known name
@@ -376,6 +477,13 @@ impl OverlayPlan {
             return plan;
         }
         let all_slots = audit_materialized_context_slots(repo_root, workspace_patterns);
+        let outer = if ignored_outputs == IgnoredOutputs::Skip {
+            OuterDependencies::default()
+        } else {
+            outer_dependencies(&plan.root, &all_slots)
+        };
+        // For a root at the top level, `packages` gives the same answer.
+        let head_only = outer.head_only_packages(&plan.top);
         let packages: rustc_hash::FxHashSet<PathBuf> = all_slots
             .iter()
             .filter(|slot| slot.kind == "node_modules")
@@ -393,7 +501,15 @@ impl OverlayPlan {
                 let relative = inside.join(&slot.relative);
                 validate_materialized_path(&relative).ok()?;
                 let entries = (slot.kind == "node_modules")
-                    .then(|| workspace_entries(&source, &plan.root, &plan.base_root, &packages))
+                    .then(|| {
+                        workspace_entries(
+                            &source,
+                            &plan.root,
+                            &plan.base_root,
+                            &packages,
+                            &head_only,
+                        )
+                    })
                     .flatten();
                 Some(PlannedSlot {
                     kind: slot.kind,
@@ -406,22 +522,40 @@ impl OverlayPlan {
         if ignored_outputs == IgnoredOutputs::Skip {
             return plan;
         }
-        let ancestors = ancestor_dependency_slots(&plan.root);
-        plan.slots.extend(ancestors.into_iter().filter_map(|slot| {
-            Some(PlannedSlot {
-                kind: slot.kind,
-                source: canonical_context_directory(&slot.source).ok()?,
-                relative: slot.relative,
-                entries: None,
+        let linked = outer.linked.into_iter().filter(|slot| {
+            base_has_slot_parent(&plan.top, slot.kind, &slot.relative)
+                && validate_materialized_path(&slot.relative).is_ok()
+        });
+        let shared: Vec<PlannedSlot> = outer
+            .ancestors
+            .into_iter()
+            .chain(linked)
+            .filter_map(|slot| {
+                let source = canonical_context_directory(&slot.source).ok()?;
+                Some(PlannedSlot {
+                    kind: slot.kind,
+                    entries: shared_entries(&source, &head_only),
+                    relative: slot.relative,
+                    source,
+                })
             })
-        }));
-        let mut linked: Vec<PathBuf> = plan
+            .collect();
+        plan.slots.extend(shared);
+        plan.ignored = plan.ignored_outputs(&inside, previous);
+        plan
+    }
+
+    /// The ignored paths of the packages that a managed slot links. `inside` is
+    /// the analysis root relative to the top, and `previous` has the overlays of
+    /// an earlier run.
+    fn ignored_outputs(&self, inside: &Path, previous: &[PathBuf]) -> Vec<IgnoredOutputLink> {
+        let mut linked: Vec<PathBuf> = self
             .slots
             .iter()
             .filter_map(|planned| planned.entries.as_deref())
             .flatten()
             .filter_map(|entry| match entry {
-                ManagedEntry::Link { target, .. } => target.strip_prefix(&plan.base_root).ok(),
+                ManagedEntry::Link { target, .. } => target.strip_prefix(&self.base_root).ok(),
                 ManagedEntry::Directory(_) => None,
             })
             .filter(|package| !package.as_os_str().is_empty())
@@ -431,18 +565,16 @@ impl OverlayPlan {
         linked.dedup();
         let previous: rustc_hash::FxHashSet<PathBuf> = previous
             .iter()
-            .filter_map(|path| path.strip_prefix(&inside).ok())
+            .filter_map(|path| path.strip_prefix(inside).ok())
             .map(Path::to_path_buf)
             .collect();
-        plan.ignored =
-            ignored_output_links(&plan.root, &plan.base_root, &linked, &plan.scope, &previous)
-                .into_iter()
-                .map(|link| IgnoredOutputLink {
-                    relative: inside.join(&link.relative),
-                    ..link
-                })
-                .collect();
-        plan
+        ignored_output_links(&self.root, &self.base_root, &linked, &self.scope, &previous)
+            .into_iter()
+            .map(|link| IgnoredOutputLink {
+                relative: inside.join(&link.relative),
+                ..link
+            })
+            .collect()
     }
 }
 
