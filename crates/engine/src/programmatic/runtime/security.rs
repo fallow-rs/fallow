@@ -729,7 +729,9 @@ fn apply_security_gate(
     Ok(Some(mode))
 }
 
-const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4000;
+/// Version 4001 reads installed packages from the checkout (#6984). A version-4000
+/// snapshot can miss a module that an unread installed tsconfig preset resolves.
+const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4001;
 
 #[derive(Debug, Clone, Default)]
 struct SecurityKeySnapshot {

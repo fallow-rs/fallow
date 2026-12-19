@@ -1,17 +1,21 @@
 //! The attribution key snapshot of one audit side, and the rules that make a
 //! base snapshot comparable with the head run.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::changed_files::RenamedFile;
 use crate::module_graph::relative_key_path;
+use fallow_types::identity::{IdentityPaths, dead_code_canonical_key};
+use fallow_types::trace::SignatureBackingReason;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{AuditAnalysesView, DeadCodeView, UnscopedKeys};
 use crate::audit::audit_keys::{
     ComplexityBaseline, collection_keys, complexity_baseline, complexity_baseline_keys,
     dead_code_audit_ledger, dead_code_keys, remap_complexity_baseline_for_renames,
-    remap_keys_for_renames, remap_public_export_key, remap_unscoped_dead_code_keys, styling_keys,
+    remap_key_for_renames, remap_keys_for_renames, remap_public_export_key,
+    remap_unscoped_dead_code_keys, styling_keys,
 };
 use crate::programmatic::public_signature_coverage::PublicSignatureSide;
 use fallow_output::runtime_output::AuditProgrammaticKeySnapshot;
@@ -52,6 +56,11 @@ pub struct AuditKeySnapshot {
     /// [`crate::unprovable::unprovable_dead_code_collections`]). A
     /// head finding of such a collection is inherited.
     pub unprovable_dead_code: FxHashSet<String>,
+    /// The `unused-type` keys that this side did not report because a
+    /// tsconfig did not load, each with the root-relative path of that
+    /// tsconfig. The side then assumes that the project emits declarations
+    /// and keeps the type. A head finding with such a key is inherited.
+    pub assumed_used_types: FxHashMap<String, String>,
     /// Complexity findings by identity key, with their metric values. The
     /// new-only gate compares the metric values of matched findings.
     pub health: ComplexityBaseline,
@@ -159,6 +168,7 @@ impl AuditKeySnapshot {
                     .into_iter()
                     .map(str::to_owned)
                     .collect();
+            snapshot.assumed_used_types = assumed_used_types(dead_code);
             let UnscopedKeys {
                 boundary_edges,
                 cycles,
@@ -299,6 +309,7 @@ impl AuditKeySnapshot {
         self.dead_code.extend(inherited_unscoped);
         self.unprovable_dead_code
             .extend(inherited.unprovable_dead_code);
+        self.assumed_used_types.extend(inherited.assumed_used_types);
         self.styling.extend(inherited.styling);
         self.invalid_thresholds.extend(inherited.invalid_thresholds);
         self.invalid_markers.extend(inherited.invalid_markers);
@@ -350,6 +361,37 @@ impl AuditKeySnapshot {
         self.dead_code.extend(keys);
     }
 
+    /// Treat each head `unused-type` finding that this side could not check,
+    /// because a tsconfig did not load, as inherited.
+    ///
+    /// Returns the number of such findings for each tsconfig, by its
+    /// root-relative path. A finding that this side reports anyway does not
+    /// count.
+    #[must_use]
+    pub fn inherit_assumed_used_types(
+        &mut self,
+        head: &DeadCodeView<'_>,
+    ) -> BTreeMap<String, usize> {
+        let mut by_config = BTreeMap::new();
+        if self.assumed_used_types.is_empty() {
+            return by_config;
+        }
+        for key in collection_keys(&head.results.unused_types, head.root) {
+            let Some(config) = self.assumed_used_types.get(&key) else {
+                continue;
+            };
+            if self.reports_dead_code(&key) {
+                continue;
+            }
+            *by_config.entry(config.clone()).or_default() += 1;
+            if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
+                syntactic.insert(key.clone());
+            }
+            self.dead_code.insert(key);
+        }
+        by_config
+    }
+
     /// Relocate the keys of renamed files onto their head paths.
     ///
     /// Applies to every path-keyed family (dead code, syntactic dead code,
@@ -372,6 +414,11 @@ impl AuditKeySnapshot {
         if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
             *syntactic = remap_keys_for_renames(syntactic, &rename_map);
         }
+        self.assumed_used_types = self
+            .assumed_used_types
+            .drain()
+            .map(|(key, config)| (remap_key_for_renames(&key, &rename_map), config))
+            .collect();
         self.unscoped_dead_code =
             remap_unscoped_dead_code_keys(&self.unscoped_dead_code, &rename_map);
         if let Some(own) = self.own_config_unused_code.as_mut() {
@@ -439,6 +486,27 @@ impl AuditKeySnapshot {
                 .collect(),
         }
     }
+}
+
+/// The `unused-type` keys of the types that the analysis kept because a
+/// tsconfig did not load, each with the root-relative path of that tsconfig.
+fn assumed_used_types(dead_code: &DeadCodeView<'_>) -> FxHashMap<String, String> {
+    dead_code
+        .results
+        .signature_backed_types
+        .iter()
+        .filter(|kept| kept.assumed)
+        .filter_map(|kept| {
+            let SignatureBackingReason::DeclarationEmit { config } = &kept.backing.reason else {
+                return None;
+            };
+            let path = IdentityPaths::new(dead_code.root).key(&kept.path);
+            Some((
+                dead_code_canonical_key("unused-type", &[&path, &kept.export_name]),
+                relative_key_path(config, dead_code.root),
+            ))
+        })
+        .collect()
 }
 
 /// Re-key absolute branching paths into the root-relative key space of the

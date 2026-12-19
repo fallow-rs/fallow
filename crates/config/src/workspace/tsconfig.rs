@@ -564,6 +564,7 @@ fn resolve_package_extends(config_dir: &Path, extends: &str) -> Option<PathBuf> 
     for _ in 0..MAX_EXTENDS_DEPTH {
         let package_root = directory.join("node_modules").join(&package_name);
         if package_root.is_dir() {
+            let package_root = base_package_dir(&scope, package_root);
             if let Some(subpath) = subpath.as_deref() {
                 return package_subpath_tsconfig(&scope, &package_root, subpath);
             }
@@ -574,6 +575,26 @@ fn resolve_package_extends(config_dir: &Path, extends: &str) -> Option<PathBuf> 
         }
     }
     None
+}
+
+/// The directory to read an installed package from. In an audit base snapshot,
+/// a link to a workspace package of the checkout gives the directory of that
+/// package in the snapshot. Then a config that the head renamed or removed
+/// still resolves at the base.
+fn base_package_dir(scope: &Path, package_root: PathBuf) -> PathBuf {
+    if fallow_io::audit_snapshot::snapshot_root(scope).is_none() {
+        return package_root;
+    }
+    let Ok(target) = dunce::canonicalize(&package_root) else {
+        return package_root;
+    };
+    if target.starts_with(scope) {
+        return package_root;
+    }
+    match fallow_io::snapshot_checkout::checkout_path(scope, &target) {
+        Some(fallow_io::snapshot_checkout::CheckoutPath::BaseVersion(base)) => base,
+        _ => package_root,
+    }
 }
 
 fn package_subpath_tsconfig(scope: &Path, package_root: &Path, subpath: &str) -> Option<PathBuf> {

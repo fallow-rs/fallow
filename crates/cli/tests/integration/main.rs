@@ -25,6 +25,7 @@ mod architecture_tests;
 mod audit_analysis_selection_tests;
 mod audit_base_identity_tests;
 mod audit_base_rule_pack_tests;
+mod audit_base_tsconfig_tests;
 mod audit_cache_orphan_sweep_tests;
 mod audit_cleared_complexity_tests;
 mod audit_clone_added_tests;

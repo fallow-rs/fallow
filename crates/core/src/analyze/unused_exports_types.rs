@@ -321,6 +321,7 @@ pub fn suppress_signature_backing_types(
                     backers,
                     reason: reason.clone(),
                 },
+                assumed: false,
             });
         }
     }

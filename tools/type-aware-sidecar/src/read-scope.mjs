@@ -18,7 +18,7 @@ const SCOPE_ROOT_ENV = "FALLOW_TYPE_AWARE_SCOPE_ROOT";
  * The environment variable that gives the checkout relation of an audit base
  * snapshot as JSON: `{"links": [[snapshot, checkout], ...], "tree":
  * [snapshot, checkout] | null}`. fallow sets it only when the root is inside
- * a base snapshot (see `crates/config/src/snapshot_checkout.rs`). Each link
+ * a base snapshot (see `crates/io/src/snapshot_checkout.rs`). Each link
  * is a `node_modules` or generated-context directory of the snapshot and the
  * checkout directory that it links to. The tree pair is the top of the
  * snapshot and the Git top level of the checkout.

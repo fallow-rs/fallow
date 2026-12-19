@@ -542,7 +542,9 @@ pub struct AnalysisResults {
     pub export_usages: Vec<ExportUsage>,
     /// The type exports that `unused-type` keeps because a same-file
     /// signature uses them. Internal: the trace reads it to give the same
-    /// reason as the report. Skipped in machine output.
+    /// reason as the report. A run without a trace keeps only the assumed
+    /// ones, which the base comparison of an audit reads. Skipped in machine
+    /// output.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub signature_backed_types: Vec<crate::trace::SignatureBackedType>,

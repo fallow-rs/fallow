@@ -1,0 +1,305 @@
+//! The checkout of an audit base snapshot.
+//!
+//! An audit analyzes its base in a snapshot directory below the temp dir
+//! (see [`crate::audit_snapshot`]). The snapshot links its
+//! `node_modules` directories (and copies or links its generated context) to
+//! the checkout of the user. A reader that follows such a link must read the
+//! link target in the checkout, and must see the target at its path in the
+//! snapshot, the same as the head pass sees it in the checkout. The registry
+//! below records these pairs for each snapshot, while the snapshot exists.
+//!
+//! The head pass reads an installed package inside its checkout, so the read
+//! guards allow it. In the snapshot, the same package resolves outside the
+//! snapshot. [`checkout_path`](crate::snapshot_checkout::checkout_path) gives
+//! the guards the answer of the head pass, so both sides of an audit read the
+//! same installed packages (issue #6984).
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
+
+use rustc_hash::FxHashMap;
+
+/// A directory of a base snapshot and the directory of the checkout that it
+/// stands for. Both paths are resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotLink {
+    /// The path in the snapshot.
+    pub snapshot: PathBuf,
+    /// The path in the checkout.
+    pub checkout: PathBuf,
+}
+
+/// The relation of one base snapshot to the checkout of the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotCheckout {
+    /// Each dependency or generated-context directory of the snapshot that
+    /// links to (or copies) a directory of the checkout, and each workspace
+    /// package directory of the snapshot that links an ignored path of the
+    /// checkout. A reader may read the checkout path.
+    pub links: Vec<SnapshotLink>,
+    /// The directory of the snapshot that stands for the read scope base of
+    /// the checkout, and that base. A tracked file of the checkout has its
+    /// base version at the same relative path in the snapshot. This pair
+    /// gives no read access.
+    pub tree: Option<SnapshotLink>,
+}
+
+/// The checkout relation of each registered snapshot directory, by the
+/// resolved directory. Parallel manifest reads of the base pass ask it, so a
+/// reader clones the `Arc` and releases the lock before it reads a path.
+static CHECKOUTS: OnceLock<RwLock<FxHashMap<PathBuf, Arc<SnapshotCheckout>>>> = OnceLock::new();
+
+/// The relation of the registered directory that holds the resolved path
+/// `root`, up to the snapshot directory.
+fn relation_of(root: &Path) -> Option<Arc<SnapshotCheckout>> {
+    let checkouts = CHECKOUTS.get()?;
+    let snapshot = crate::audit_snapshot::snapshot_root(root)?;
+    let checkouts = checkouts.read().ok()?;
+    root.ancestors()
+        .take_while(|dir| dir.starts_with(snapshot))
+        .find_map(|dir| checkouts.get(dir).cloned())
+}
+
+/// Record the checkout relation of the directory `dir` of an audit snapshot.
+/// A later call for the same directory replaces the relation. A directory
+/// outside every audit snapshot is not recorded. The owner of the snapshot
+/// calls [`forget_snapshot_checkout`] before it removes the snapshot.
+pub fn register_snapshot_checkout(dir: &Path, checkout: SnapshotCheckout) {
+    let Ok(dir) = dunce::canonicalize(dir) else {
+        return;
+    };
+    if crate::audit_snapshot::snapshot_root(&dir).is_none() {
+        return;
+    }
+    if let Ok(mut checkouts) = CHECKOUTS.get_or_init(RwLock::default).write() {
+        checkouts.insert(dir, Arc::new(checkout));
+    }
+}
+
+/// Forget the checkout relation of the snapshot directory `dir` and of each
+/// registered directory below it.
+pub fn forget_snapshot_checkout(dir: &Path) {
+    let Some(checkouts) = CHECKOUTS.get() else {
+        return;
+    };
+    let resolved = dunce::canonicalize(dir).ok();
+    if let Ok(mut checkouts) = checkouts.write() {
+        checkouts.retain(|key, _| {
+            !(key.starts_with(dir) || resolved.as_deref().is_some_and(|dir| key.starts_with(dir)))
+        });
+    }
+}
+
+/// The checkout relation of the registered snapshot directory that holds
+/// `root`. `None` when `root` is outside every audit snapshot, or when no
+/// registered directory holds it.
+#[must_use]
+pub fn snapshot_checkout(root: &Path) -> Option<SnapshotCheckout> {
+    CHECKOUTS.get()?;
+    let root = dunce::canonicalize(root).ok()?;
+    relation_of(&root).map(Arc::unwrap_or_clone)
+}
+
+/// Where a path of a base snapshot that resolves outside the snapshot may be
+/// read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckoutPath {
+    /// An installed package or a generated file. The snapshot has no version
+    /// of its own, so the base pass reads the file of the checkout.
+    Shared {
+        /// The resolved directory of the checkout that stands for the read
+        /// root. The file is below it.
+        root: PathBuf,
+        /// The resolved path in the checkout.
+        path: PathBuf,
+    },
+    /// A file of the checkout that the snapshot holds in its base version,
+    /// such as a workspace package that a `node_modules` link points to.
+    BaseVersion(PathBuf),
+}
+
+/// The readable place of `target` for a read below `canonical_root`.
+///
+/// `canonical_root` is the resolved root of a guarded read, and `target` is
+/// a resolved path outside it. The result is `None` when:
+///
+/// - `canonical_root` is not in a registered audit snapshot, so a project
+///   outside every snapshot keeps its read scope;
+/// - the directory of the checkout that `canonical_root` stands for does not
+///   hold `target`, so the base pass reads no path that the head pass may not
+///   read;
+/// - no link of the snapshot leads to `target` and the snapshot has no base
+///   version of it.
+#[must_use]
+pub fn checkout_path(canonical_root: &Path, target: &Path) -> Option<CheckoutPath> {
+    CHECKOUTS.get()?;
+    // `std::fs::canonicalize` gives verbatim paths on Windows. The registry
+    // holds simplified paths.
+    let canonical_root = dunce::simplified(canonical_root);
+    let target = dunce::simplified(target);
+    let relation = relation_of(canonical_root)?;
+    let tree = relation.tree.as_ref()?;
+    let root = match canonical_root.strip_prefix(&tree.snapshot) {
+        Ok(inside) => tree.checkout.join(inside),
+        Err(_) if tree.snapshot.starts_with(canonical_root) => tree.checkout.clone(),
+        Err(_) => return None,
+    };
+    if !target.starts_with(&root) {
+        return None;
+    }
+    let shared = || CheckoutPath::Shared {
+        root: root.clone(),
+        path: target.to_path_buf(),
+    };
+    // The snapshot links this directory as a whole, so it has no version of
+    // its own. The check saves a failed lookup for each installed manifest.
+    if relation
+        .links
+        .iter()
+        .any(|link| link.checkout.ends_with("node_modules") && target.starts_with(&link.checkout))
+    {
+        return Some(shared());
+    }
+    if let Ok(inside) = target.strip_prefix(&tree.checkout)
+        && let Ok(base) = dunce::canonicalize(tree.snapshot.join(inside))
+        && base.starts_with(canonical_root)
+    {
+        return Some(CheckoutPath::BaseVersion(base));
+    }
+    relation
+        .links
+        .iter()
+        .any(|link| target.starts_with(&link.checkout))
+        .then(shared)
+}
+
+/// True when the base pass reads `target`, a resolved path outside
+/// `canonical_root`, from the checkout (see [`CheckoutPath::Shared`]).
+#[must_use]
+pub fn is_shared_with_checkout(canonical_root: &Path, target: &Path) -> bool {
+    matches!(
+        checkout_path(canonical_root, target),
+        Some(CheckoutPath::Shared { .. })
+    )
+}
+
+/// True when the resolved path `target` is below `canonical_root`, or is
+/// shared with the checkout (see [`is_shared_with_checkout`]).
+#[must_use]
+pub fn is_inside_or_shared(canonical_root: &Path, target: &Path) -> bool {
+    target.starts_with(canonical_root) || is_shared_with_checkout(canonical_root, target)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn relation(checkout: &Path) -> SnapshotCheckout {
+        SnapshotCheckout {
+            links: vec![SnapshotLink {
+                snapshot: PathBuf::from("/snapshot/node_modules"),
+                checkout: checkout.join("node_modules"),
+            }],
+            tree: None,
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn a_directory_outside_every_snapshot_is_not_recorded() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        register_snapshot_checkout(dir.path(), relation(Path::new("/checkout")));
+        assert_eq!(snapshot_checkout(dir.path()), None);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn a_snapshot_directory_gives_its_relation_until_it_is_forgotten() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let snapshot = temp
+            .path()
+            .join(crate::audit_snapshot::snapshot_dir_name())
+            .join(format!(
+                "{}relation-test",
+                crate::audit_snapshot::SNAPSHOT_NAME_PREFIX
+            ));
+        let package = snapshot.join("packages").join("app");
+        std::fs::create_dir_all(&package).expect("snapshot");
+        let other = snapshot.with_file_name(format!(
+            "{}other",
+            crate::audit_snapshot::SNAPSHOT_NAME_PREFIX
+        ));
+        std::fs::create_dir_all(&other).expect("other snapshot");
+        let expected = relation(Path::new("/checkout"));
+
+        register_snapshot_checkout(&snapshot, expected.clone());
+
+        assert_eq!(snapshot_checkout(&snapshot), Some(expected.clone()));
+        assert_eq!(snapshot_checkout(&package), Some(expected));
+        assert_eq!(snapshot_checkout(&other), None);
+
+        forget_snapshot_checkout(&snapshot);
+        assert_eq!(snapshot_checkout(&package), None);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn a_snapshot_reads_shared_packages_and_its_own_version_of_tracked_files() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let temp = dunce::canonicalize(temp.path()).expect("resolved temp dir");
+        let checkout = temp.join("checkout");
+        let snapshot = temp
+            .join(crate::audit_snapshot::snapshot_dir_name())
+            .join(format!(
+                "{}checkout-path-test",
+                crate::audit_snapshot::SNAPSHOT_NAME_PREFIX
+            ));
+        for dir in ["node_modules/pkg", "packages/lib", "packages/new"] {
+            std::fs::create_dir_all(checkout.join(dir)).expect("checkout");
+        }
+        std::fs::create_dir_all(snapshot.join("packages/lib")).expect("snapshot");
+        std::os::unix::fs::symlink(checkout.join("node_modules"), snapshot.join("node_modules"))
+            .expect("link");
+        register_snapshot_checkout(
+            &snapshot,
+            SnapshotCheckout {
+                links: vec![SnapshotLink {
+                    snapshot: snapshot.join("node_modules"),
+                    checkout: checkout.join("node_modules"),
+                }],
+                tree: Some(SnapshotLink {
+                    snapshot: snapshot.clone(),
+                    checkout: checkout.clone(),
+                }),
+            },
+        );
+
+        let package = checkout.join("node_modules/pkg");
+        assert_eq!(
+            checkout_path(&snapshot, &package),
+            Some(CheckoutPath::Shared {
+                root: checkout.clone(),
+                path: package.clone(),
+            })
+        );
+        assert_eq!(
+            checkout_path(&snapshot, &checkout.join("packages/lib")),
+            Some(CheckoutPath::BaseVersion(snapshot.join("packages/lib")))
+        );
+        // Only the head has this package.
+        assert_eq!(
+            checkout_path(&snapshot, &checkout.join("packages/new")),
+            None
+        );
+        // The head pass of `packages/lib` may not read the root install.
+        assert_eq!(
+            checkout_path(&snapshot.join("packages/lib"), &package),
+            None
+        );
+        assert_eq!(checkout_path(&snapshot, &temp.join("elsewhere")), None);
+        assert_eq!(checkout_path(&checkout, &package), None);
+
+        forget_snapshot_checkout(&snapshot);
+        assert_eq!(checkout_path(&snapshot, &package), None);
+    }
+}
