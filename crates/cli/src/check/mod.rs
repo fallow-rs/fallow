@@ -1105,6 +1105,12 @@ fn prepare_print_check(result: &CheckResult, opts: PrintCheckOptions) -> Prepare
         Some(&result.config),
         result.flags.contains(CheckResultFlags::FAIL_ON_FINDINGS),
     );
+    crate::baseline_gate::record_unjudged(
+        result.baseline_staleness.as_ref(),
+        result
+            .flags
+            .contains(CheckResultFlags::FAIL_ON_STALE_BASELINE),
+    );
     let baseline_staleness = envelope_baseline_staleness(result);
     let degraded_files =
         crate::gates::parse_degraded_files(&result.config.root, &result.workspace_diagnostics);

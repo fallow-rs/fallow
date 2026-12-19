@@ -20,7 +20,6 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 
-use crate::exit_codes::exit_invalid_input;
 pub use crate::setup_hooks::Mode;
 
 pub use mcp::git_tracks_any;
@@ -930,16 +929,15 @@ fn render(
         .steps
         .iter()
         .any(|step| matches!(step.status, StepStatus::Refused | StepStatus::Failed));
-    let exit = if blocked {
-        exit_invalid_input()
+    let code = if blocked {
+        crate::exit_codes::EXIT_INVALID_INPUT
     } else {
-        ExitCode::SUCCESS
+        crate::exit_codes::EXIT_OK
     };
     match output {
-        fallow_config::OutputFormat::Json => match json_style.serialize(report) {
-            Ok(json) => {
-                crate::report::sink::outln!("{json}");
-                exit
+        fallow_config::OutputFormat::Json => match serde_json::to_value(report) {
+            Ok(value) => {
+                crate::report::emit_report_json_with_exit(value, "agent report", json_style, code)
             }
             Err(error) => crate::error::emit_input_error_with_style(
                 &format!("failed to serialize agent report: {error}"),
@@ -949,7 +947,7 @@ fn render(
         },
         fallow_config::OutputFormat::Human => {
             print_human(report);
-            exit
+            ExitCode::from(code)
         }
         _ => crate::error::emit_input_error("agent commands support human and json output", output),
     }

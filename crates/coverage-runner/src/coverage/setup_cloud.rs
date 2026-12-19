@@ -25,7 +25,7 @@ use super::{
     CoverageSetupContext, FrameworkKind, SetupSnippet, SetupTarget, build_setup_envelope,
     detect_setup_members, display_member_path, member_path_prefix, prefixed_member_path,
 };
-use crate::exit_codes::{WAIT_TIMEOUT_EXIT_CODE, exit_invalid_input};
+use crate::exit_codes::{EXIT_INVALID_INPUT, EXIT_OK, WAIT_TIMEOUT_EXIT_CODE, exit_invalid_input};
 use fallow_connect::http::{DEFAULT_API_URL, api_url};
 
 /// Environment variable that holds the full API key in CI and on the server.
@@ -85,7 +85,7 @@ pub(super) fn run(
     };
     let mut envelope = build_cloud_envelope(root, args.explain, &inputs);
     if !args.wait {
-        return print_and_exit(&envelope, args.json, json_style, ExitCode::SUCCESS);
+        return print_and_exit(&envelope, args.json, json_style, EXIT_OK);
     }
     // A person reads the plan while the wait runs; JSON prints once at the end.
     if !args.json {
@@ -98,7 +98,7 @@ pub(super) fn run(
     let exit = wait_exit_code(&wait);
     if !args.json {
         print_wait_result(&wait);
-        return exit;
+        return ExitCode::from(exit);
     }
     cloud.wait = Some(wait);
     print_and_exit(&envelope, true, json_style, exit)
@@ -160,13 +160,13 @@ fn print_and_exit(
     envelope: &fallow_output::CoverageSetupOutput,
     json: bool,
     json_style: crate::json_style::JsonStyle,
-    exit: ExitCode,
+    exit: u8,
 ) -> ExitCode {
     if !json {
         print_human_plan(envelope);
-        return exit;
+        return ExitCode::from(exit);
     }
-    let payload = match fallow_output::serialize_coverage_setup_json_output(
+    let mut payload = match fallow_output::serialize_coverage_setup_json_output(
         envelope.clone(),
         fallow_output::host::telemetry_analysis_run_id().as_deref(),
     ) {
@@ -176,10 +176,11 @@ fn print_and_exit(
             return exit_invalid_input();
         }
     };
+    payload["exit_code"] = exit.into();
     match json_style.serialize(&payload) {
         Ok(text) => {
             println!("{text}");
-            exit
+            ExitCode::from(exit)
         }
         Err(err) => {
             eprintln!("fallow coverage setup --cloud: failed to write JSON output: {err}");
@@ -663,11 +664,11 @@ pub(super) fn cloud_warnings(context: &CoverageSetupContext) -> Vec<String> {
     warnings
 }
 
-fn wait_exit_code(wait: &CoverageSetupWait) -> ExitCode {
+fn wait_exit_code(wait: &CoverageSetupWait) -> u8 {
     match wait.outcome {
-        CoverageSetupWaitOutcome::Complete => ExitCode::SUCCESS,
-        CoverageSetupWaitOutcome::Timeout => ExitCode::from(WAIT_TIMEOUT_EXIT_CODE),
-        CoverageSetupWaitOutcome::Error => exit_invalid_input(),
+        CoverageSetupWaitOutcome::Complete => EXIT_OK,
+        CoverageSetupWaitOutcome::Timeout => WAIT_TIMEOUT_EXIT_CODE,
+        CoverageSetupWaitOutcome::Error => EXIT_INVALID_INPUT,
     }
 }
 

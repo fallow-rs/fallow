@@ -4,6 +4,28 @@
 
 use super::{AuditOptions, AuditResult};
 
+/// Record a required comparison that this audit could not complete, so the
+/// report and the process both carry exit code 2. Call it before the report
+/// renders.
+pub(super) fn record_incomplete_comparison(opts: &AuditOptions<'_>, result: &AuditResult) {
+    let unread_weakening = result
+        .weakening_gate
+        .as_ref()
+        .is_some_and(|gate| !gate.incomplete.is_empty());
+    if stale_baseline_gate_is_inert(opts) || result.shallow_clone_without_base || unread_weakening {
+        crate::requests::incomplete_comparison();
+    }
+}
+
+/// Whether the run arms `--fail-on-stale-baseline` and loads a baseline.
+fn stale_baseline_gate_is_inert(opts: &AuditOptions<'_>) -> bool {
+    opts.flags
+        .contains(crate::audit::AuditFlags::FAIL_ON_STALE_BASELINE)
+        && (opts.dead_code_baseline.is_some()
+            || opts.health_baseline.is_some()
+            || opts.duplication_baseline.is_some())
+}
+
 /// Print every note that applies to this run, with the run notices of
 /// `head` first.
 pub(super) fn print_run_notes(
@@ -31,19 +53,9 @@ pub(super) fn print_run_notes(
 /// reason. It is printed here rather than forwarded into the three sub-passes
 /// so that an audit with three baselines says it once, not three times.
 fn note_stale_baseline_gate_inert(opts: &AuditOptions<'_>) {
-    if !opts
-        .flags
-        .contains(crate::audit::AuditFlags::FAIL_ON_STALE_BASELINE)
-    {
+    if !stale_baseline_gate_is_inert(opts) {
         return;
     }
-    if opts.dead_code_baseline.is_none()
-        && opts.health_baseline.is_none()
-        && opts.duplication_baseline.is_none()
-    {
-        return;
-    }
-    crate::requests::incomplete_comparison();
     eprintln!(
         "Note: --fail-on-stale-baseline did not run: `fallow audit` analyzes only the files that \
          changed against its base, which cannot judge a whole-project baseline. Run the gate on \

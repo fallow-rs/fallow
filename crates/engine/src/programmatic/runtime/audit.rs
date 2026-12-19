@@ -225,8 +225,37 @@ fn finish_audit(
     mut output: AuditProgrammaticOutput<EngineCloneMetadata>,
 ) -> AuditProgrammaticOutput<EngineCloneMetadata> {
     output.gate_outcomes = super::gates::aggregate::audit_gates(&options.analysis.gates, &output);
-    output.exit_code = super::gates::exit_code(output.gate_outcomes.as_ref());
+    let unjudged = options.analysis.gates.fail_on_stale_baseline
+        && gate(&output, fallow_output::GateName::StaleBaseline)
+            .is_some_and(|gate| gate.status == fallow_output::GateStatus::Skipped);
+    output.exit_code = if unjudged {
+        fallow_output::exit_code::EXIT_INVALID_INPUT
+    } else {
+        super::gates::exit_code(output.gate_outcomes.as_ref())
+    };
     output
+}
+
+fn gate(
+    output: &AuditProgrammaticOutput<EngineCloneMetadata>,
+    name: fallow_output::GateName,
+) -> Option<&fallow_output::GateOutcome> {
+    output.gate_outcomes.as_ref()?.get(&name)
+}
+
+/// The exit code of the advisory brief. A failed audit verdict does not fail
+/// it. An incomplete required comparison or type-aware analysis does.
+pub(in crate::programmatic) fn brief_exit_code(
+    output: &AuditProgrammaticOutput<EngineCloneMetadata>,
+) -> u8 {
+    use fallow_output::{GateName, exit_code::EXIT_INVALID_INPUT};
+    if output.exit_code == EXIT_INVALID_INPUT {
+        return EXIT_INVALID_INPUT;
+    }
+    if gate(output, GateName::TypeAwareRequire).is_some_and(fallow_output::GateOutcome::fails_run) {
+        return GateName::TypeAwareRequire.failure_code();
+    }
+    fallow_output::exit_code::EXIT_OK
 }
 
 /// The typed runners of the programmatic audit.

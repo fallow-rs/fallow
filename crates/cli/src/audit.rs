@@ -1796,14 +1796,10 @@ pub fn run_audit_with_type_aware(
     match execute_audit_for_host(&resolved_opts, type_aware, host_root, head) {
         Ok(mut result) => {
             let _ = record_audit_impact(opts, host_root, gate_marker, &result);
+            notes::record_incomplete_comparison(opts, &result);
             let report_exit = print_audit_command_result(opts, &mut result, opts.json_style);
             notes::print_run_notes(opts, &result, head);
-            if result.shallow_clone_without_base
-                || result
-                    .weakening_gate
-                    .as_ref()
-                    .is_some_and(|gate| !gate.incomplete.is_empty())
-            {
+            if crate::requests::comparison_failed() {
                 return exit_invalid_input();
             }
             if report_exit != ExitCode::SUCCESS {
@@ -1818,14 +1814,30 @@ pub fn run_audit_with_type_aware(
 /// The exit code of the `--type-aware-require` gate: the gate failure code
 /// when the type-aware analysis is less complete than the run requires.
 fn type_aware_require_exit(result: &AuditResult) -> ExitCode {
-    ExitCode::from(crate::exit_codes::gate_failed_exit_code(
-        fallow_output::GateName::TypeAwareRequire,
-        audit_type_aware_completeness_failed(result),
-    ))
+    ExitCode::from(type_aware_require_code(result.type_aware_meta()))
 }
 
-fn audit_type_aware_completeness_failed(result: &AuditResult) -> bool {
-    type_aware_meta_completeness_failed(result.type_aware_meta())
+/// The exit code of an advisory audit report, such as the brief. Only the
+/// `--type-aware-require` gate fails it.
+pub fn type_aware_require_code(meta: Option<&fallow_types::envelope::TypeAwareMeta>) -> u8 {
+    crate::exit_codes::gate_failed_exit_code(
+        fallow_output::GateName::TypeAwareRequire,
+        type_aware_meta_completeness_failed(meta),
+    )
+}
+
+/// Print one advisory JSON report with the exit code of the run. A report
+/// that does not serialize prints nothing, because the brief never fails on it.
+pub fn emit_advisory_json(
+    report: Result<serde_json::Value, serde_json::Error>,
+    kind: &str,
+    style: crate::json_style::JsonStyle,
+    type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
+) -> ExitCode {
+    report.map_or(ExitCode::SUCCESS, |value| {
+        let exit_code = type_aware_require_code(type_aware);
+        crate::report::emit_report_json_with_exit(value, kind, style, exit_code)
+    })
 }
 
 fn type_aware_meta_completeness_failed(

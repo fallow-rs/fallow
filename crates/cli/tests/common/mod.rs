@@ -466,13 +466,28 @@ pub fn run_fallow_raw_with_type_aware_sidecar(args: &[&str]) -> CommandOutput {
 }
 
 /// Parse stdout as JSON, panicking with the raw output on failure.
+///
+/// A report that carries `exit_code` must carry the code of the process: CI
+/// integrations fail a job from the report alone. A review envelope is the
+/// exception: `fallow report --from` renders the same bytes and exits 0.
 pub fn parse_json(output: &CommandOutput) -> serde_json::Value {
-    serde_json::from_str(&output.stdout).unwrap_or_else(|e| {
+    let value: serde_json::Value = serde_json::from_str(&output.stdout).unwrap_or_else(|e| {
         panic!(
             "failed to parse JSON: {e}\nstdout was:\n{}\nstderr was:\n{}",
             output.stdout, output.stderr
         )
-    })
+    });
+    if value["kind"] != "review-envelope"
+        && let Some(reported) = value.get("exit_code").and_then(serde_json::Value::as_i64)
+    {
+        assert_eq!(
+            reported,
+            i64::from(output.code),
+            "the report and the process disagree on the exit code. stderr: {}",
+            output.stderr
+        );
+    }
+    value
 }
 
 /// Decode a report for assertions about analysis results and saved rendering.

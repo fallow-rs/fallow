@@ -77,6 +77,25 @@ pub fn emit_report_json(
     }
 }
 
+/// Serialize one JSON report that carries `exit_code`, and return that code
+/// for the process.
+///
+/// Use it when the gate entries of the report do not decide the exit code.
+pub fn emit_report_json_with_exit(
+    mut value: serde_json::Value,
+    kind: &str,
+    style: JsonStyle,
+    exit_code: u8,
+) -> std::process::ExitCode {
+    value["exit_code"] = exit_code.into();
+    let emitted = emit_report_json(&value, kind, style);
+    if emitted == std::process::ExitCode::SUCCESS {
+        std::process::ExitCode::from(exit_code)
+    } else {
+        emitted
+    }
+}
+
 /// Random local correlation handle for an analysis report.
 #[must_use]
 pub fn new_analysis_run_id() -> String {

@@ -1629,9 +1629,12 @@ The migration keeps `coverage-gaps` in saved suppression keys and changes
 `server-leaks`, and `weakened-tests` to `weakened-test`. A target contributes
 to the hash in `finding_id`. Read the new ID from a fresh report.
 
-Each JSON report has an integer `exit_code`. Dead-code and architecture
-findings use `error` and `warn` for severity. Per-file rules take precedence
-over project defaults. Health and security retain their own priority levels.
+Each JSON report has an integer `exit_code`. It is equal to the exit code of
+the process. In a `review-github` or `review-gitlab` envelope it is always 0,
+because a render of a saved report gives the same envelope. Dead-code and
+architecture findings use `error` and `warn` for severity. Per-file rules take
+precedence over project defaults. Health and security retain their own priority
+levels.
 
 Replace `fallow fix --yes` in scripts. Both `--yes` and its alias `--force`
 require `--plan`, even when a tool supplies a pseudo-terminal. Without a

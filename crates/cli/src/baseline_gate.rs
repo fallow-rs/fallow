@@ -89,8 +89,45 @@ impl LoadedBaselineStaleness {
     }
 }
 
+/// Record an armed gate that cannot judge its baseline. The report and the
+/// process then both carry exit code 2. Call this before the report renders:
+/// the notes of [`gate_failed`] print after it. Returns the report form of the
+/// baseline, without moved entries.
+pub fn record_unjudged(
+    loaded: Option<&LoadedBaselineStaleness>,
+    enabled: bool,
+) -> Option<fallow_output::BaselineStaleness> {
+    let loaded = loaded?;
+    let envelope = loaded.to_envelope(0);
+    record_unjudged_envelope(Some(&envelope), loaded.staleness.less_complete, enabled);
+    Some(envelope)
+}
+
+/// [`record_unjudged`] for a health result, which holds only the envelope form.
+pub fn record_unjudged_health(result: &crate::health::HealthResult, enabled: bool) {
+    record_unjudged_envelope(
+        result.report.summary.baseline_staleness.as_ref(),
+        false,
+        enabled,
+    );
+}
+
+fn record_unjudged_envelope(
+    baseline: Option<&fallow_output::BaselineStaleness>,
+    less_complete: bool,
+    enabled: bool,
+) {
+    if enabled
+        && baseline.is_some_and(|baseline| {
+            fallow_engine::programmatic::gates::baseline_unjudged(baseline, less_complete)
+        })
+    {
+        crate::requests::incomplete_comparison();
+    }
+}
+
 /// Evaluate the gate for a loaded baseline, print what it decided, and report
-/// whether it fired.
+/// whether it fired. [`record_unjudged`] sets the exit code of a stand-down.
 pub fn gate_failed(
     loaded: Option<&LoadedBaselineStaleness>,
     enabled: bool,
@@ -104,7 +141,6 @@ pub fn gate_failed(
         return false;
     };
     if loaded.staleness.less_complete && !loaded.unrecognised_format {
-        crate::requests::incomplete_comparison();
         eprintln!(
             "Note: --fail-on-stale-baseline did not run: the type-aware result of this run is \
              less complete than the result that saved {}, so this run can miss findings that \
@@ -320,7 +356,6 @@ fn report_gate(report: &GateReport<'_>) -> bool {
         // and `--changed-since` are ordinary CI shapes, and a job that believes
         // it gates would otherwise stay green forever.
         if change_scoped && entries > 0 {
-            crate::requests::incomplete_comparison();
             eprintln!(
                 "Note: --fail-on-stale-baseline did not run: {}",
                 stand_down_note(report)
