@@ -94,6 +94,11 @@ jobs:
           echo "Disk space after CLI build:"
           df -h "$GITHUB_WORKSPACE"
 
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
+
       - name: Run tests with coverage
         env:
           FALLOW_BIN: ${{ github.workspace }}/target/debug/fallow
@@ -138,7 +143,12 @@ jobs:
           ) </dev/null >/dev/null 2>&1 &
           disk_mon_pid=$!
 
-          cargo llvm-cov --workspace --lcov --output-path coverage/lcov.info
+          # The MCP tests look for the extensions next to their own binary.
+          # The clean step removes them, so it runs before the copy.
+          cargo llvm-cov clean --workspace
+          mkdir -p target/llvm-cov-target/debug
+          cp target/debug/fallow-connect target/debug/fallow-coverage target/llvm-cov-target/debug/
+          cargo llvm-cov --no-clean --workspace --lcov --output-path coverage/lcov.info
 
       - name: Compute coverage
         id: compute

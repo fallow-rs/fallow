@@ -294,11 +294,9 @@ enum PatternSegment {
     Wildcard(Vec<u8>),
 }
 
-fn is_direct_eligible(literal: &Path, rest: &str) -> bool {
-    let Some(lit_str) = literal.to_str() else {
-        return false;
-    };
-    if !lit_str.is_ascii() || lit_str.contains('\\') {
+/// `literal` is path text from [`slash_separated`].
+fn is_direct_eligible(literal: &str, rest: &str) -> bool {
+    if !literal.is_ascii() || literal.contains('\\') {
         return false;
     }
     if rest.is_empty() {
@@ -329,13 +327,22 @@ fn is_direct_eligible(literal: &Path, rest: &str) -> bool {
     true
 }
 
+/// Path text with `/` between the segments. The direct matcher compares both
+/// the literal prefix and the candidate in this form. On Unix a `\` is part of
+/// a file name and stays.
+fn slash_separated(text: Cow<'_, str>) -> Cow<'_, str> {
+    if std::path::MAIN_SEPARATOR == '\\' && text.contains('\\') {
+        Cow::Owned(text.replace('\\', "/"))
+    } else {
+        text
+    }
+}
+
 fn candidate_bytes(path: &Path) -> Cow<'_, [u8]> {
     if std::path::MAIN_SEPARATOR == '\\' {
-        let raw = path.to_string_lossy();
-        if raw.contains('\\') {
-            Cow::Owned(raw.replace('\\', "/").into_bytes())
-        } else {
-            Cow::Owned(raw.into_owned().into_bytes())
+        match slash_separated(path.to_string_lossy()) {
+            Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
+            Cow::Owned(text) => Cow::Owned(text.into_bytes()),
         }
     } else {
         Cow::Borrowed(path.as_os_str().as_encoded_bytes())
@@ -360,8 +367,9 @@ impl CompiledPatternSet {
 }
 
 impl CompiledTsconfigPattern {
-    fn from_entry(literal: &Path, rest: &str) -> Self {
-        let mut prefix = literal.to_string_lossy().into_owned().into_bytes();
+    /// `literal` is path text from [`slash_separated`].
+    fn from_entry(literal: &str, rest: &str) -> Self {
+        let mut prefix = literal.as_bytes().to_vec();
         while prefix.len() > 1 && prefix.last() == Some(&b'/') {
             prefix.pop();
         }
@@ -598,8 +606,12 @@ fn compile_patterns_with_prefix(
     for pattern in patterns {
         let base_dir = normalize_path_lexically(&pattern.base);
         let (literal, rest) = tsconfig_entry_parts(&base_dir, &pattern.pattern);
-        if is_direct_eligible(&literal, rest) {
-            direct.push(CompiledTsconfigPattern::from_entry(&literal, rest));
+        let direct_literal = literal
+            .to_str()
+            .map(|text| slash_separated(Cow::Borrowed(text)))
+            .filter(|text| is_direct_eligible(text, rest));
+        if let Some(text) = direct_literal {
+            direct.push(CompiledTsconfigPattern::from_entry(&text, rest));
         } else {
             let glob_str = build_fallback_glob_str(&literal, rest);
             let Ok(glob) = fallow_config::compile_path_glob(&glob_str) else {
@@ -862,6 +874,38 @@ mod tests {
         assert!(!set.is_match("/repo/src/testUtils.ts"));
         assert!(set.is_match("/repo/src/test/a.ts"));
         assert!(set.is_match("/repo/src/tests/nested/b.ts"));
+    }
+
+    // Each pattern has a wildcard. An entry without one reads the file system,
+    // and the UNC base would then contact a server.
+    #[test]
+    #[cfg(windows)]
+    fn windows_drive_verbatim_and_unc_bases_stay_on_the_direct_path() {
+        for base in [r"C:\", r"C:\repo", r"\\?\C:\repo", r"\\server\share\repo"] {
+            let base = Path::new(base);
+            for (pattern, inside, outside) in [
+                ("src/**/*.ts", r"src\nested\a.ts", r"lib\a.ts"),
+                ("src/*.ts", r"src\a.ts", r"src\nested\a.ts"),
+                ("**/*", r"src\a.ts", r"..\other\a.ts"),
+            ] {
+                let patterns = vec![TsconfigPattern {
+                    base: base.to_path_buf(),
+                    pattern: pattern.to_owned(),
+                }];
+                let (_, old) = reference_globset_compile(&patterns).expect("reference compiles");
+                let (_, new) = compile_patterns_with_prefix(&patterns).expect("new compiles");
+                assert!(new.fallback.is_none(), "base={base:?} pat={pattern}");
+                let inside = base.join(inside);
+                assert!(new.is_match(&inside), "pat={pattern} path={inside:?}");
+                assert!(old.is_match(&inside), "pat={pattern} path={inside:?}");
+                let outside = normalize_path_lexically(&base.join(outside));
+                assert_eq!(
+                    old.is_match(&outside),
+                    new.is_match(&outside),
+                    "pat={pattern} path={outside:?}"
+                );
+            }
+        }
     }
 
     #[test]

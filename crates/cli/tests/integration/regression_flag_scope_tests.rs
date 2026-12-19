@@ -625,8 +625,11 @@ fn schema_two_recovery_from_another_directory_targets_the_file_that_was_read() {
         r#"{"schema_version":2,"timestamp":"t","fallow_version":"3","check":{}}"#,
     )
     .unwrap();
+    // The command prints the working directory as the process reports it. The
+    // canonical spelling gives the same text on each platform: the temp folder
+    // is a symlink on macOS and can be an 8.3 short name on Windows.
     let output = run_fallow_raw_in_dir(
-        parent.path(),
+        root.parent().unwrap(),
         &[
             "dead-code",
             "--root",
@@ -648,4 +651,24 @@ fn schema_two_recovery_from_another_directory_targets_the_file_that_was_read() {
         )),
         "{message}"
     );
+
+    // The command must also upgrade the file through the other spelling of
+    // the same folder, which is the printed path when the shell uses it.
+    let other_spelling = parent.path().join("project").join("counts.json");
+    let migrated = run_fallow_raw_in_dir(
+        parent.path(),
+        &[
+            "migrate",
+            "v4",
+            "--regression-baseline",
+            &other_spelling.to_string_lossy(),
+            "--root",
+            "project",
+            "--write",
+        ],
+    );
+    assert_eq!(migrated.code, 0, "{}{}", migrated.stdout, migrated.stderr);
+    let upgraded: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(upgraded["schema_version"], 3);
 }
