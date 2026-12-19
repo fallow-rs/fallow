@@ -6,7 +6,7 @@
 //! to `crate::wire` and every exit-code rule to
 //! `crate::exit_code::apply_ci_gates_and_exit_code`.
 
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 
 use fallow_types::duplication::DuplicationReport;
 use fallow_types::envelope::{ElapsedMs, Meta, ToolVersion};
@@ -24,6 +24,7 @@ use crate::exit_code::apply_ci_gates_and_exit_code;
 use crate::json_output::CheckJsonOutputInput;
 use crate::json_paths::{RootPrefix, strip_root_prefix_str};
 use crate::json_paths_stream::relative;
+use crate::json_writer::JsonOut;
 use crate::lean_pass::{TypeTally, remove_shared_text, shared_action_text, tally_action};
 use crate::wire::{
     Counts, REPORT_PROTOCOL_VERSION, complexity_rule_code, project_finding, styling_rule_code,
@@ -135,8 +136,8 @@ impl Formatter for BasePrettyFormatter {
     }
 }
 
-pub(crate) fn write_json_at_depth<W: Write, T: Serialize + ?Sized>(
-    writer: &mut W,
+pub(crate) fn write_json_at_depth<T: Serialize + ?Sized>(
+    writer: &mut JsonOut<'_>,
     value: &T,
     pretty_depth: Option<usize>,
 ) -> Result<(), serde_json::Error> {
@@ -153,14 +154,14 @@ pub(crate) fn write_json_at_depth<W: Write, T: Serialize + ?Sized>(
     }
 }
 
-struct ObjWriter<'a, W> {
-    writer: &'a mut W,
+struct ObjWriter<'a, 'w> {
+    writer: &'a mut JsonOut<'w>,
     depth: Option<usize>,
     first: bool,
 }
 
-impl<'a, W: Write> ObjWriter<'a, W> {
-    fn open(writer: &'a mut W, depth: Option<usize>) -> Result<Self, serde_json::Error> {
+impl<'a, 'w> ObjWriter<'a, 'w> {
+    fn open(writer: &'a mut JsonOut<'w>, depth: Option<usize>) -> Result<Self, serde_json::Error> {
         writer.write_all(b"{").map_err(serde_json::Error::io)?;
         Ok(Self {
             writer,
@@ -216,15 +217,15 @@ impl<'a, W: Write> ObjWriter<'a, W> {
     }
 }
 
-struct ArrWriter<'a, W> {
-    writer: &'a mut W,
+struct ArrWriter<'a, 'w> {
+    writer: &'a mut JsonOut<'w>,
     depth: Option<usize>,
     first: bool,
     scratch: Option<crate::wire_capture::RowScratch>,
 }
 
-impl<'a, W: Write> ArrWriter<'a, W> {
-    fn open(writer: &'a mut W, depth: Option<usize>) -> Result<Self, serde_json::Error> {
+impl<'a, 'w> ArrWriter<'a, 'w> {
+    fn open(writer: &'a mut JsonOut<'w>, depth: Option<usize>) -> Result<Self, serde_json::Error> {
         writer.write_all(b"[").map_err(serde_json::Error::io)?;
         Ok(Self {
             writer,
@@ -249,7 +250,7 @@ impl<'a, W: Write> ArrWriter<'a, W> {
 
     fn before_compact_item(
         &mut self,
-    ) -> Result<(&mut W, &mut crate::wire_capture::RowScratch), serde_json::Error> {
+    ) -> Result<(&mut JsonOut<'w>, &mut crate::wire_capture::RowScratch), serde_json::Error> {
         if !self.first {
             self.writer.write_all(b",").map_err(serde_json::Error::io)?;
         }
@@ -342,8 +343,8 @@ fn patch_actions_value(
     clippy::too_many_arguments,
     reason = "single-row projection threads kind, rule key, prefix, and optional overlays directly"
 )]
-fn emit_projected_item<W: Write, T: Serialize>(
-    arr: &mut ArrWriter<'_, W>,
+fn emit_projected_item<T: Serialize>(
+    arr: &mut ArrWriter<'_, '_>,
     kind: &str,
     key: &str,
     default_rule: &str,
@@ -678,8 +679,8 @@ fn collect_lean_shared_actions(
     clippy::too_many_arguments,
     reason = "check finding stream threads slice selector, prefix, and overlays"
 )]
-fn write_check_findings<W: Write>(
-    arr: &mut ArrWriter<'_, W>,
+fn write_check_findings(
+    arr: &mut ArrWriter<'_, '_>,
     kind: &str,
     results: &AnalysisResults,
     slice: CheckSlice,
@@ -790,8 +791,8 @@ fn has_no_source_files_diagnostic(
     clippy::too_many_lines,
     reason = "sequential envelope emission preserves exact wire JSON key order"
 )]
-pub fn write_check_wire_json<W: Write>(
-    writer: W,
+pub fn write_check_wire_json(
+    writer: &mut dyn Write,
     input: CheckJsonOutputInput<'_>,
     pretty: bool,
     lean: bool,
@@ -862,7 +863,7 @@ pub fn write_check_wire_json<W: Write>(
     }
 
     let root_depth = pretty.then_some(0);
-    let mut buffered = BufWriter::with_capacity(64 * 1024, writer);
+    let mut buffered = JsonOut::stream(writer);
     let mut obj = ObjWriter::open(&mut buffered, root_depth)?;
     obj.field("kind", kind)?;
     obj.field("protocol_version", &REPORT_PROTOCOL_VERSION)?;
@@ -911,15 +912,15 @@ pub fn write_check_wire_json<W: Write>(
 
     obj.field("type_aware", &type_aware)?;
     obj.close()?;
-    buffered.flush().map_err(serde_json::Error::io)
+    buffered.finish()
 }
 
 #[expect(
     clippy::too_many_arguments,
     reason = "envelope tail keeps exact wire key order for abstain, meta, and exit_code"
 )]
-fn write_check_envelope_tail<W: Write>(
-    obj: &mut ObjWriter<'_, W>,
+fn write_check_envelope_tail(
+    obj: &mut ObjWriter<'_, '_>,
     output: &crate::CheckOutput<&AnalysisResults>,
     run_id: Option<&str>,
     shared_actions: &Map<String, Value>,
@@ -1004,8 +1005,8 @@ fn write_check_envelope_tail<W: Write>(
     Ok(())
 }
 
-fn write_check_meta_field<W: Write>(
-    obj: &mut ObjWriter<'_, W>,
+fn write_check_meta_field(
+    obj: &mut ObjWriter<'_, '_>,
     meta: Option<&Meta>,
     run_id: Option<&str>,
     shared_actions: &Map<String, Value>,
@@ -1047,8 +1048,8 @@ fn write_check_meta_field<W: Write>(
 /// # Errors
 ///
 /// Returns a `serde_json::Error` if serialization or writing fails.
-pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
-    writer: W,
+pub fn write_combined_wire_json<M: CloneMetadata>(
+    writer: &mut dyn Write,
     input: CombinedJsonOutputInput<'_, M>,
     duplication_report: Option<&DuplicationReport>,
     duplication_baseline: Option<&BaselineStaleness>,
@@ -1068,8 +1069,8 @@ pub fn write_combined_wire_json<M: CloneMetadata, W: Write>(
     clippy::too_many_lines,
     reason = "sequential combined envelope emission preserves exact wire JSON key order"
 )]
-pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata, W: Write>(
-    writer: W,
+pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
+    writer: &mut dyn Write,
     mut input: CombinedJsonOutputInput<'_, M>,
     duplication_report: Option<&DuplicationReport>,
     duplication_baseline: Option<&BaselineStaleness>,
@@ -1122,7 +1123,7 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata, W: Wr
 
     let combined_meta = build_combined_wire_meta(&input, duplication_report.is_some());
     let root_depth = pretty.then_some(0);
-    let mut buffered = BufWriter::with_capacity(64 * 1024, writer);
+    let mut buffered = JsonOut::stream(writer);
     let mut obj = ObjWriter::open(&mut buffered, root_depth)?;
 
     obj.field("kind", "combined")?;
@@ -1153,7 +1154,7 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata, W: Wr
     }
 
     if let Some(report) = duplication_report {
-        write_combined_duplication_from_report::<M, _>(
+        write_combined_duplication_from_report::<M>(
             &mut obj,
             report,
             precomputed_fingerprints,
@@ -1234,11 +1235,11 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata, W: Wr
     )?;
     obj.field("type_aware", &type_aware)?;
     obj.close()?;
-    buffered.flush().map_err(serde_json::Error::io)
+    buffered.finish()
 }
 
-fn write_combined_hoisted_baselines<W: Write>(
-    obj: &mut ObjWriter<'_, W>,
+fn write_combined_hoisted_baselines(
+    obj: &mut ObjWriter<'_, '_>,
     check_baseline: Option<&BaselineStaleness>,
     duplication_baseline: Option<&BaselineStaleness>,
     health_baseline: Option<&BaselineStaleness>,
@@ -1263,8 +1264,8 @@ fn write_combined_hoisted_baselines<W: Write>(
     bs.close()
 }
 
-fn write_combined_check_section<W: Write>(
-    obj: &mut ObjWriter<'_, W>,
+fn write_combined_check_section(
+    obj: &mut ObjWriter<'_, '_>,
     section: &crate::combined_output::CombinedCheckJsonSection<'_>,
     prefix: &RootPrefix<'_>,
     harmonized: &HarmonizedComments,
@@ -1362,8 +1363,8 @@ fn write_combined_check_section<W: Write>(
     sec.close()
 }
 
-fn write_combined_architecture_section<W: Write>(
-    obj: &mut ObjWriter<'_, W>,
+fn write_combined_architecture_section(
+    obj: &mut ObjWriter<'_, '_>,
     section: &crate::combined_output::CombinedCheckJsonSection<'_>,
     prefix: &RootPrefix<'_>,
     harmonized: &HarmonizedComments,
@@ -1413,8 +1414,8 @@ fn write_combined_architecture_section<W: Write>(
     sec.close()
 }
 
-fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
-    obj: &mut ObjWriter<'_, W>,
+fn write_combined_duplication_from_report<M: CloneMetadata>(
+    obj: &mut ObjWriter<'_, '_>,
     report: &DuplicationReport,
     precomputed_fingerprints: Option<&(M::Fingerprints, Vec<String>)>,
     prefix: &RootPrefix<'_>,
@@ -1499,8 +1500,8 @@ fn write_combined_duplication_from_report<M: CloneMetadata, W: Write>(
     sec.close()
 }
 
-fn write_combined_duplication_report_findings<W: Write>(
-    arr: &mut ArrWriter<'_, W>,
+fn write_combined_duplication_report_findings(
+    arr: &mut ArrWriter<'_, '_>,
     report: &DuplicationReport,
     ordered: &[String],
     suggested_names: &[Option<String>],
@@ -1559,8 +1560,8 @@ fn write_combined_duplication_report_findings<W: Write>(
     Ok(())
 }
 
-fn write_combined_duplication_from_payload<M: CloneMetadata, W: Write>(
-    obj: &mut ObjWriter<'_, W>,
+fn write_combined_duplication_from_payload<M: CloneMetadata>(
+    obj: &mut ObjWriter<'_, '_>,
     payload: &DuplicationReportPayload<M>,
     prefix: &RootPrefix<'_>,
     counts: &Counts,
@@ -1641,8 +1642,8 @@ fn write_combined_duplication_from_payload<M: CloneMetadata, W: Write>(
     clippy::too_many_lines,
     reason = "sequential health section emission preserves exact wire JSON key order"
 )]
-fn write_combined_health_section<W: Write>(
-    obj: &mut ObjWriter<'_, W>,
+fn write_combined_health_section(
+    obj: &mut ObjWriter<'_, '_>,
     report: &HealthReport,
     prefix: &RootPrefix<'_>,
     harmonized: &HarmonizedComments,
@@ -1759,8 +1760,8 @@ fn write_combined_health_section<W: Write>(
     sec.close()
 }
 
-fn write_health_score_and_gap_fields<W: Write>(
-    sec: &mut ObjWriter<'_, W>,
+fn write_health_score_and_gap_fields(
+    sec: &mut ObjWriter<'_, '_>,
     report: &HealthReport,
     prefix: &RootPrefix<'_>,
 ) -> Result<(), serde_json::Error> {
@@ -1811,8 +1812,8 @@ fn write_health_score_and_gap_fields<W: Write>(
     Ok(())
 }
 
-fn write_health_runtime_and_style_fields<W: Write>(
-    sec: &mut ObjWriter<'_, W>,
+fn write_health_runtime_and_style_fields(
+    sec: &mut ObjWriter<'_, '_>,
     report: &HealthReport,
     prefix: &RootPrefix<'_>,
 ) -> Result<(), serde_json::Error> {
