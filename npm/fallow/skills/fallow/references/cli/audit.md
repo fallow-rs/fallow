@@ -153,7 +153,7 @@ fallow audit \
 {
   "kind": "audit",
   "schema_version": 15,
-  "version": "3.59.0",
+  "version": "3.59.1",
   "command": "audit",
   "verdict": "fail",
   "changed_files_count": 12,
