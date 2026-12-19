@@ -60,6 +60,8 @@ jobs:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.main-full != 'false')
     runs-on: ubuntu-26.04
+    # The job takes about 23 minutes without a Rust cache.
+    timeout-minutes: 60
     permissions:
       contents: read
     outputs:

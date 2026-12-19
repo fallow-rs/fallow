@@ -683,7 +683,9 @@ jobs:
     needs: heavy-runner
     if: always() && !cancelled() && (github.event_name != 'workflow_dispatch' || (!inputs.ledger && !inputs.check_size)) && (github.event_name != 'schedule' || github.event.schedule != '0 5 * * 0,2-6')
     runs-on: ${{ github.run_attempt == 1 && needs['heavy-runner'].result == 'success' && needs['heavy-runner'].outputs.runner == 'blacksmith-4vcpu-ubuntu-2404' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-26.04' }}
-    timeout-minutes: 90
+    # A green run on a hosted runner took 74 minutes with a warm Rust cache.
+    # `scripts/select-heavy-runner.mjs` reserves credits for this limit.
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:

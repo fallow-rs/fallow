@@ -494,10 +494,10 @@ current monthly allowance, usage and organization headroom:
 
 This example activates nothing. Each 4-vCPU Ubuntu 24.04 Check slot reserves
 180 credits, because one slot gives the runner to two parallel 30-minute jobs:
-`Check` and `Lint and contracts`. Each full drift slot reserves 210. Each job
+`Check` and `Lint and contracts`. Each full drift slot reserves 270. Each job
 costs its timeout at 2 credits per minute plus 30 credits for its own runner
 start, checkout and cache overhead. A Check slot is 2 x (30 x 2 + 30) = 180,
-and a drift slot is 90 x 2 + 30 = 210.
+and a drift slot is 120 x 2 + 30 = 270.
 
 When a change raises a slot cost, update `BLACKSMITH_HEAVY_ALLOCATION` in the
 same step. Otherwise the selector rejects the complete record, and every heavy
