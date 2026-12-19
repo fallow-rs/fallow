@@ -743,43 +743,39 @@ pub fn record_source_parse_degradations(
     diagnostics
 }
 
-/// Replace every source-discovery diagnostic of the run with `diagnostics` in
+/// Replace every walk-recorded diagnostic of the run (see
+/// [`WorkspaceDiagnosticKind::is_source_walk_recorded`]) with `diagnostics` in
 /// ONE registry operation, and hand the same list back to the caller.
 ///
 /// Called at the END of each source walk (`discover_files`) so a stale
 /// `skipped-large-file` entry from a previous analysis pass (a watch-mode
-/// rerun after the user raised `--max-file-size` or added the file to
+/// rerun after the file was shrunk, or after the user added it to
 /// `ignorePatterns`) is dropped while the current walk's skips are written.
 /// Pairs with the preserve in [`stash_workspace_diagnostics`]: this call keeps
 /// the set CURRENT across reruns, the preserve keeps it ALIVE across
 /// combined-mode's per-analysis config re-loads (issue #1086).
 ///
-/// The clear-then-append pair this replaces was two separate lock
-/// acquisitions, so a second source walk running concurrently on the same root
-/// (combined mode runs the dead-code and duplication walks under `rayon::join`
-/// whenever a per-analysis `production` split stops them from sharing a file
-/// list) could interleave its clear between this walk's clear and its appends,
-/// or between the appends and the walk's own read-back. Holding the lock across
-/// the whole replacement makes the registry state a clean last-writer-wins, and
-/// returning the list lets each analysis carry exactly what ITS walk skipped
+/// The replacement is one lock acquisition. Combined mode runs the dead-code
+/// and duplication walks under `rayon::join` whenever a per-analysis
+/// `production` split stops them from sharing a file list. With a separate
+/// clear and append, one walk could clear the entries of the other walk. The
+/// returned list lets each analysis carry exactly what ITS walk skipped
 /// without reading the shared registry back at all (issue #2366).
 ///
-/// The retain also drops the parse stage's `source-read-failure` entries,
-/// because [`WorkspaceDiagnosticKind::is_source_discovery`] covers that kind
-/// too, so a concurrent walk on the same root can clear a read failure another
-/// analysis's parse recorded. That window closes on its own:
-/// [`record_source_read_failures`] replaces the read-failure set from each
-/// analysis's own parse, and a fold's closing registry leg reads after both
-/// walks have finished. Narrowing this retain to
-/// [`WorkspaceDiagnosticKind::is_source_walk_recorded`] would leave the
-/// read-failure set to its own recorder entirely.
+/// The entries of the parse stage stay. A walk reads no source file, so it
+/// cannot tell whether a read failure or a degraded parse still applies. The
+/// duplication walk of a combined run can end after the dead-code parse, and a
+/// rerun of a long-lived session parses nothing when no file changed. In both
+/// cases no later step records the entries again (issue #7014).
+/// [`record_source_read_failures`] and [`record_source_parse_degradations`]
+/// replace them at each parse.
 #[must_use]
 pub fn replace_source_discovery_diagnostics(
     config: &ResolvedConfig,
     diagnostics: Vec<WorkspaceDiagnostic>,
 ) -> Vec<WorkspaceDiagnostic> {
     config.diagnostics.update(|existing| {
-        existing.retain(|d| !d.kind.is_source_discovery());
+        existing.retain(|d| !d.kind.is_source_walk_recorded());
         existing.extend(diagnostics.iter().cloned());
     });
     diagnostics
@@ -853,7 +849,7 @@ pub fn workspace_diagnostics_for(config: &ResolvedConfig) -> Vec<WorkspaceDiagno
 ///
 /// A fold combines an analysis's own captured list with the registry. The
 /// analysis already carries its own walk's skips by value, and each walk
-/// replaces the registry's source-discovery set, so an unfiltered
+/// replaces the registry's walk-recorded set, so an unfiltered
 /// registry read imports ANOTHER walk's file set: under a per-analysis
 /// `production` split the dead-code and duplication walks see different files,
 /// and the read answers whichever walk wrote last. That made the audit family

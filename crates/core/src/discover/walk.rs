@@ -1271,7 +1271,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let (kept, skipped) = partition_by_size(raw, config.max_file_size_bytes);
     let (kept, skipped_minified) =
         partition_minified_generated_js(kept, config.max_file_size_bytes);
-    // One registry write replaces this root's whole source-discovery set, so a
+    // One registry write replaces the whole walk-recorded set of the run, so a
     // stale entry from a previous pass drops out (issue #1086) without a window
     // in which a concurrent walk on the same root can observe or clobber a
     // half-written set (issue #2366).

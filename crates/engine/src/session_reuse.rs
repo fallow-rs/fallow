@@ -575,6 +575,35 @@ mod tests {
         assert_eq!(session.parse_counts().disk_cache_hits, 0, "no full parse");
     }
 
+    /// The editor walks the project again before each pass. A pass that finds
+    /// no changed file parses nothing (issue #7014).
+    #[test]
+    fn a_new_walk_keeps_the_source_diagnostics_of_the_kept_modules() {
+        let project = tempfile::tempdir().expect("project");
+        write_project(project.path());
+        let broken = project.path().join("src/module1.ts");
+        std::fs::write(&broken, "export const used1 = ;\n").expect("break the syntax");
+        std::fs::write(project.path().join("src/module2.ts"), [0xff, 0xfe, 0x00])
+            .expect("invalid UTF-8");
+        let mut session = crate::session::AnalysisSession::load_default(project.path());
+        unused_export_names(&session);
+        let both = ["parse:module1.ts", "read:module2.ts"];
+        assert_eq!(source_diagnostics(&session), both);
+
+        session.refresh_discovery();
+        unused_export_names(&session);
+        assert_eq!(source_diagnostics(&session), both, "no file changed");
+
+        std::fs::remove_file(&broken).expect("remove the broken file");
+        session.refresh_discovery();
+        unused_export_names(&session);
+        assert_eq!(
+            source_diagnostics(&session),
+            ["read:module2.ts"],
+            "a removed file loses its entry"
+        );
+    }
+
     #[test]
     fn counts_since_an_earlier_snapshot_give_the_work_of_one_run() {
         let cells = ParseCountCells::default();
