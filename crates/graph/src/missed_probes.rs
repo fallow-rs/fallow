@@ -27,9 +27,9 @@ use std::sync::Arc;
 
 use dashmap::DashSet;
 use fallow_types::discover::DiscoveredFile;
-use rustc_hash::FxBuildHasher;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 
-use crate::crossed_paths::{CrossedPaths, CrossedRecorder};
+use crate::crossed_paths::{CrossedPaths, CrossedRecorder, Found};
 use crate::installed_versions::PARALLEL_MIN;
 
 thread_local! {
@@ -84,21 +84,31 @@ impl MissRecorder {
         task()
     }
 
-    pub(crate) fn finish(self) -> RecordedProbes {
+    /// Stop, with the same `files` as [`Self::start`].
+    pub(crate) fn finish(self, files: &[DiscoveredFile]) -> RecordedProbes {
         let Some(active) = self.0 else {
             return RecordedProbes::default();
         };
+        let discovered: FxHashSet<&Path> = files
+            .iter()
+            .filter_map(|file| file.path.strip_prefix(&active.scopes[0]).ok())
+            .collect();
         let mut key = ProbeKey::default();
         let paths = active
             .paths
             .iter()
             .filter_map(|path| key.record(&active.scopes[0], &path))
             .collect();
-        let missed = MissedProbes {
+        let mut missed = MissedProbes {
             key,
-            crossed: active.crossed.finish(),
+            crossed: active.crossed.finish(&discovered),
             ..MissedProbes::from_paths(paths)
         };
+        // The cache key lists each discovered file. Nothing can exist below
+        // one until it leaves that list.
+        missed
+            .dirs
+            .retain(|entry| !discovered.contains(Path::new(&entry.dir)));
         let mut package_manifests: Vec<String> = active
             .package_manifests
             .iter()
@@ -185,8 +195,8 @@ impl MissedProbes {
             let dir = root.join(&entry.dir);
             // A missing directory holds none of the names, and the creation
             // of the directory itself is a separate missed path when a
-            // resolution step checked it.
-            dir.metadata().is_ok()
+            // resolution step checked it. A file in its place holds no names.
+            dir.metadata().is_ok_and(|metadata| metadata.is_dir())
                 && entry
                     .names
                     .iter()
@@ -230,7 +240,8 @@ impl MissedProbes {
 ///
 /// A path below `node_modules` is not recorded: the graph cache key reads
 /// the lockfiles and install markers that a package manager writes on each
-/// install, and these cover the content of `node_modules`.
+/// install, and these cover the content of `node_modules`. A link or a file
+/// above such a path is recorded, because a repair of it is not an install.
 pub(crate) fn note(path: &Path) {
     CURRENT.with_borrow(|current| {
         let Some(active) = current else { return };
@@ -240,31 +251,43 @@ pub(crate) fn note(path: &Path) {
         let Some(relative) = active
             .scopes
             .iter()
-            .find_map(|scope| project_relative(scope, path))
+            .find_map(|scope| path.strip_prefix(scope).ok())
+            .filter(|relative| !relative.as_os_str().is_empty())
         else {
             return;
         };
+        if is_below_node_modules(relative) {
+            active.crossed.note_lost(&active.scopes, path);
+        }
+        if covered_by_install(relative) {
+            return;
+        }
         if !active.paths.contains(relative) {
             active.paths.insert(relative.to_path_buf());
         }
     });
 }
 
-/// Report that a resolution step found `path`. The recorder keeps the
-/// directories above it, and `path` itself when it is a directory or a link.
-pub(crate) fn note_found(path: &Path, is_dir_or_link: bool) {
+/// Report that a resolution step found `path`.
+pub(crate) fn note_found(path: &Path, found: Found) {
     CURRENT.with_borrow(|current| {
         if let Some(active) = current
             && path.is_absolute()
         {
-            active.crossed.note(&active.scopes, path, is_dir_or_link);
+            active.crossed.note(&active.scopes, path, found);
         }
     });
 }
 
-/// Report `path` when `result` failed because the path does not exist.
+/// Report `path` when `result` failed because the path leads to nothing.
+///
+/// A path below a file or through a link loop gives another error than "not
+/// found", and it can exist later. The second lookup is the check of
+/// [`MissedProbes::any_exists`], so an unreadable file is not a miss.
 pub(crate) fn note_if_missing<T>(path: &Path, result: &io::Result<T>) {
-    if result.as_ref().is_err_and(is_not_found) {
+    if let Err(error) = result
+        && (is_not_found(error) || path.metadata().is_err())
+    {
         note(path);
     }
 }
@@ -499,7 +522,7 @@ mod tests {
             note(&temp.path().join("outside.ts"));
             note(Path::new("relative.ts"));
         });
-        let missed: Vec<String> = recorder.finish().missed.paths().collect();
+        let missed: Vec<String> = recorder.finish(&[]).missed.paths().collect();
         assert_eq!(missed, vec!["src/util".to_string()]);
     }
 
@@ -520,7 +543,7 @@ mod tests {
         rayon::join(|| task(&first, "first"), || task(&second, "second"));
         note(&root.join("outside"));
         for (recorder, name) in [(first, "first"), (second, "second")] {
-            let probes = recorder.finish();
+            let probes = recorder.finish(&[]);
             assert_eq!(probes.missed.paths().collect::<Vec<_>>(), [name]);
             assert_eq!(
                 probes.package_manifests,
@@ -539,7 +562,7 @@ mod tests {
             let recorder = MissRecorder::start(root, &[]);
             recorder.in_scope(|| note(&root.join(path)));
             let project = crate::resolve::ResolvedProject {
-                missed_probes: recorder.finish().missed,
+                missed_probes: recorder.finish(&[]).missed,
                 ..Default::default()
             };
             assert!(
@@ -560,7 +583,7 @@ mod tests {
         let probe = || {
             let recorder = MissRecorder::start(root, &[]);
             recorder.in_scope(|| note(&dir.join("bin/../missing")));
-            recorder.finish().missed
+            recorder.finish(&[]).missed
         };
         let original = probe();
         assert_eq!(original.paths().collect::<Vec<_>>(), ["pkg/missing"]);
@@ -634,7 +657,7 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
-    fn only_a_not_found_error_is_a_miss() {
+    fn a_path_below_a_file_is_a_miss_and_an_existing_path_is_not() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let file = root.join("file.ts");
@@ -645,18 +668,11 @@ mod tests {
             note_if_missing(&below_file, &std::fs::metadata(&below_file));
             let absent = root.join("absent.ts");
             note_if_missing(&absent, &std::fs::metadata(&absent));
+            let denied: io::Result<()> = Err(io::ErrorKind::PermissionDenied.into());
+            note_if_missing(&file, &denied);
         });
-        let missed: Vec<String> = recorder.finish().missed.paths().collect();
-        // Windows reports a path below a file as `ERROR_PATH_NOT_FOUND`, a
-        // `NotFound` error, where Unix reports `ENOTDIR`.
-        if cfg!(windows) {
-            assert_eq!(
-                missed,
-                vec!["absent.ts".to_string(), "file.ts/child.ts".to_string()]
-            );
-        } else {
-            assert_eq!(missed, vec!["absent.ts".to_string()]);
-        }
+        let missed: Vec<String> = recorder.finish(&[]).missed.paths().collect();
+        assert_eq!(missed, ["absent.ts", "file.ts/child.ts"]);
     }
 
     #[test]
@@ -693,7 +709,7 @@ mod tests {
             let absent = root.join("absent.ts");
             assert!(fs.metadata(&absent).is_err());
         });
-        let missed: Vec<String> = recorder.finish().missed.paths().collect();
+        let missed: Vec<String> = recorder.finish(&[]).missed.paths().collect();
         assert_eq!(missed, vec!["absent.ts".to_string()]);
     }
 
@@ -713,7 +729,7 @@ mod tests {
             note_read(&root.join("package.json"), &found);
             note_read(&root.join("node_modules/c/package.json"), &lost);
         });
-        let recorded = recorder.finish();
+        let recorded = recorder.finish(&[]);
         assert_eq!(
             recorded.package_manifests,
             vec![
