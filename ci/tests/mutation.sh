@@ -412,8 +412,8 @@ printf 'stale\n' > "$W/.fallow/mutation/ci-cache-key"
   : > "$MOCK_LOG"
   bash "$MUT_SCRIPTS/mutation.sh" > "$W/stdout.log" 2>&1
 )
-[ ! -f "$W/.fallow/mutation/results.json" ] && pass "gitlab mutation: a cache of other lockfiles is removed before the run" \
-  || fail "gitlab mutation: a cache of other lockfiles is removed before the run" "results.json still exists"
+[ ! -f "$W/.fallow/mutation/results.json" ] && pass "gitlab mutation: a cache of another digest is removed before the run" \
+  || fail "gitlab mutation: a cache of another digest is removed before the run" "results.json still exists"
 STAMP=$(cat "$W/.fallow/mutation/ci-cache-key")
 EXPECTED=$(cd "$W" && bash -c "source '$MUT_SCRIPTS/mutation_common.sh'; fallow_mutation_cache_digest .")
 mut_assert_eq "$STAMP" "$EXPECTED" "gitlab mutation: the stamp records the digest of this run"
@@ -441,12 +441,11 @@ printf '{}\n' > "$W/.fallow/mutation/results.json"
   export FALLOW_MUTATION_SCOPE=all MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json"
   bash "$MUT_SCRIPTS/mutation.sh" > /dev/null 2>&1
 )
-[ -f "$W/.fallow/mutation/results.json" ] && pass "gitlab mutation: a cache of the same lockfiles is kept" \
-  || fail "gitlab mutation: a cache of the same lockfiles is kept" "results.json was removed"
+[ -f "$W/.fallow/mutation/results.json" ] && pass "gitlab mutation: a cache of the same digest is kept" \
+  || fail "gitlab mutation: a cache of the same digest is kept" "results.json was removed"
 printf '{"lockfileVersion":3,"x":1}\n' > "$W/package-lock.json"
 NEW=$(cd "$W" && bash -c "source '$MUT_SCRIPTS/mutation_common.sh'; fallow_mutation_cache_digest .")
-[ "$NEW" != "$EXPECTED" ] && pass "mutation: the cache digest covers the lockfile" \
-  || fail "mutation: the cache digest covers the lockfile" "digest did not change"
+mut_assert_eq "$NEW" "$EXPECTED" "mutation: a new lockfile keeps the cache digest"
 printf 'export default {}\n' > "$W/vitest.config.ts"
 NEWER=$(cd "$W" && bash -c "source '$MUT_SCRIPTS/mutation_common.sh'; fallow_mutation_cache_digest .")
 [ "$NEWER" != "$NEW" ] && pass "mutation: the cache digest covers the runner config" \

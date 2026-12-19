@@ -48,6 +48,11 @@
 # crates/core/tests/integration_test/security_shape_matrix.rs generates each
 # equivalent form of every call row and checks that each accepted form gives
 # the same candidate.
+# `effect` classifies the call for `banned-effect` rules in rule packs. That
+# check reads only the callee, not the untrusted source. So a row for a call
+# that only builds a value (`*.repeat`, `RegExp`, `Buffer.alloc`) has the effect
+# `pure`, also when untrusted input can make the call expensive.
+#
 # Optional import_provenance narrows a matcher to bindings traceable to a
 # specific import source (trades one FN for fewer FPs on same-named locals).
 # When import_provenance is set and the module has no matching import, the
@@ -461,7 +466,7 @@ evidence_template = "Non-literal code assigned to {callee} (the browser runs it 
 id = "dynamic-regex"
 cwe = 1333
 title = "Dynamic regular expression sink"
-effect = "process"
+effect = "pure"
 sink_shape = "call"
 callee_patterns = ["RegExp"]
 arg_index = 0
@@ -472,7 +477,7 @@ evidence_template = "Non-literal pattern passed to {callee}(). Candidate for ver
 id = "dynamic-regex"
 cwe = 1333
 title = "Dynamic regular expression sink"
-effect = "process"
+effect = "pure"
 sink_shape = "new-expression"
 callee_patterns = ["RegExp"]
 arg_index = 0
@@ -483,7 +488,7 @@ evidence_template = "Non-literal pattern passed to new {callee}(). Candidate for
 id = "redos-regex"
 cwe = 1333
 title = "ReDoS regex sink"
-effect = "process"
+effect = "pure"
 sink_shape = "member-call"
 callee_patterns = ["RegExp.redos"]
 arg_index = 0
@@ -495,7 +500,7 @@ evidence_template = "Risky regex pattern fragment `{regex}` is applied to untrus
 id = "resource-amplification"
 cwe = 400
 title = "Resource amplification sink"
-effect = "process"
+effect = "pure"
 sink_shape = "call"
 callee_patterns = ["Array"]
 arg_index = 0
@@ -506,7 +511,7 @@ evidence_template = "Untrusted size reaches {callee}(). Candidate for verificati
 id = "resource-amplification"
 cwe = 400
 title = "Resource amplification sink"
-effect = "process"
+effect = "pure"
 sink_shape = "new-expression"
 callee_patterns = ["Array"]
 arg_index = 0
@@ -517,7 +522,7 @@ evidence_template = "Untrusted size reaches new {callee}(). Candidate for verifi
 id = "resource-amplification"
 cwe = 400
 title = "Resource amplification sink"
-effect = "process"
+effect = "pure"
 sink_shape = "member-call"
 callee_patterns = ["Buffer.alloc", "Buffer.allocUnsafe", "Buffer.allocUnsafeSlow", "*.repeat", "*.padStart", "*.padEnd"]
 arg_index = 0
@@ -1407,7 +1412,7 @@ evidence_template = "Deprecated {callee}() (single-pass MD5 key derivation, no I
 id = "unsafe-buffer-alloc"
 cwe = 1188
 title = "Unsafe Buffer allocation sink"
-effect = "process"
+effect = "pure"
 sink_shape = "member-call"
 callee_patterns = ["Buffer.allocUnsafe", "Buffer.allocUnsafeSlow"]
 arg_index = 0

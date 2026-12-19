@@ -466,15 +466,10 @@ fn banned_effect_ignores_new_form() {
         Severity::Warn,
     );
     let graph = build_graph(&root, &["src/app.ts"]);
-    // The call form of `RegExp` is the positive control for this rule.
+    // The call form of `Function` is the positive control for this rule.
     let modules = vec![module(
         0,
-        vec![
-            new_callee("RegExp", 0),
-            new_callee("Array", 10),
-            new_callee("Function", 20),
-            callee("RegExp", 30),
-        ],
+        vec![new_callee("Function", 0), callee("Function", 10)],
         Vec::new(),
     )];
     let suppressions = SuppressionContext::empty();
@@ -483,7 +478,33 @@ fn banned_effect_ignores_new_form() {
     let violations =
         find_policy_violations(&graph, &modules, &config, &suppressions, &line_offsets);
     let matched: Vec<&str> = violations.iter().map(|v| v.matched.as_str()).collect();
-    assert_eq!(matched, vec!["process: RegExp"]);
+    assert_eq!(matched, vec!["process: Function"]);
+}
+
+/// The security catalogue has rows for calls that can use too much memory or
+/// CPU time on untrusted input. Such a call has no process effect
+/// (fallow-rs/fallow#6902).
+#[test]
+fn banned_effect_ignores_calls_that_only_build_a_value() {
+    let callees = [
+        "Str.repeat",
+        "text.padStart",
+        "text.padEnd",
+        "Array",
+        "RegExp",
+        "Buffer.alloc",
+        "Buffer.allocUnsafe",
+        "eval",
+    ];
+    let callees = callees
+        .iter()
+        .zip(0..)
+        .map(|(path, offset)| callee(path, offset * 10))
+        .collect();
+    assert_eq!(
+        banned_effect_matches(EffectKind::Process, module(0, callees, Vec::new())),
+        vec!["process: eval"]
+    );
 }
 
 #[test]

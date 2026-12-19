@@ -28,6 +28,11 @@ change" in `AGENTS.md`), but it still runs the gates.
    "Reach evidence for a wrong result" in
    `docs/development/quality-gates.md`). A fix with constructed reach that
    no exemption covers is a `BLOCK`.
+   For each new command, flag, config key, environment variable, finding
+   rule or MCP tool in the diff, check its demand (see "Demand evidence for
+   a new surface" in the same file). A surface with assumed demand, or one
+   that a better default or an existing surface makes unnecessary, is a
+   `BLOCK`.
 7. When runtime behavior changed, run the behavior comparison on public
    projects from `docs/development/quality-gates.md` and explain every
    difference. When the change rejects input that was accepted before, also

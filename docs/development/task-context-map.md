@@ -22,6 +22,7 @@ the task needs. Do not read the whole file.
 | Change visualization | [Repository map](repo-map.md), `crates/engine/src/viz.rs`, `crates/cli/src/viz/command.rs`, `crates/viz/src/`, `tools/viz-frontend/src/`, `tools/viz-frontend/package.json`, [review routing](review-routing.md) | Unrelated editor integrations |
 | Change GitHub Action or GitLab CI | [Review routing](review-routing.md), action or CI tests | Editor integrations |
 | Audit slop or unnecessary maintenance complexity | [Repository map](repo-map.md), `.agents/skills/slop-audit/SKILL.md`, [quality gates](quality-gates.md) | Unrequested metric targets or blanket test deletion |
+| Prune stale or enforced rules | `.agents/skills/slop-audit/references/rule-pruning.md`, [knowledge architecture](knowledge-architecture.md) | Analyzer internals, released skills |
 | Change docs, skills, or agent routing | [Knowledge architecture](knowledge-architecture.md), [AI tooling](ai-tooling.md), [quality gates](quality-gates.md) | Analyzer internals |
 | Prepare a release | [Release procedure](release-procedure.md), [quality gates](quality-gates.md), [release security](release-security.md), [backwards compatibility](../backwards-compatibility.md), changelog and companion-source contracts | Unchanged analyzer internals |
 | Triage, start, or leave work on an issue | [Issue status](issue-status.md), matching `.agents/skills` workflow | Analyzer internals |

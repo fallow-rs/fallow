@@ -625,3 +625,49 @@ fn degraded_run_refuses_each_baseline_save() {
         serde_json::from_slice(&std::fs::read(root.join("dead-code.json")).unwrap()).unwrap();
     assert_eq!(saved["dead_code"]["analysis_identity"]["mode"], "syntactic");
 }
+
+/// Audit analyzes the head and the base at the same time, and the missing
+/// companion fails both sides. `parse_json` reads the complete stdout, so a
+/// second error document fails the test (fallow-rs/fallow#6950).
+#[test]
+fn audit_reports_one_error_when_both_sides_fail() {
+    let project = crate::common::copy_fixture(FIXTURE);
+    let root = project.path();
+    crate::common::git(root, &["init", "-b", "main"]);
+    crate::common::commit_all(root, "base");
+    let changed = root.join("src/consumer.ts");
+    let mut source = std::fs::read_to_string(&changed).unwrap();
+    source.push_str("\nexport const added = 1;\n");
+    std::fs::write(&changed, source).unwrap();
+
+    for command in [
+        &["audit"][..],
+        &["audit", "--brief"],
+        &["audit", "--decisions"],
+    ] {
+        let mut args = command.to_vec();
+        args.extend([
+            "--base",
+            "main",
+            "--type-aware",
+            "--type-aware-require",
+            "complete",
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        let output = crate::common::run_fallow_raw_in_dir_with_env(
+            root,
+            &args,
+            &[("FALLOW_TYPE_AWARE_BIN", "/nonexistent")],
+        );
+        assert_eq!(output.code, 2, "{command:?}: {}", output.stderr);
+        let error = crate::common::parse_json(&output);
+        assert_eq!(error["error"], true, "{command:?}");
+        // A refused option also exits with code 2, before the two sides run.
+        assert!(
+            error["message"].as_str().unwrap().contains("type-aware"),
+            "{command:?}: {error}"
+        );
+    }
+}

@@ -20,6 +20,11 @@ Workflow:
    `docs/development/quality-gates.md`). Recommend `Not planned` for a
    constructed issue that no exemption covers. Step 8 decides whether you
    may set that status.
+   For an enhancement, separate the result that the reporter needs from the
+   surface that they propose. Recommend the first option that gives the
+   result (see "Demand evidence for a new surface" in
+   `docs/development/quality-gates.md`). When the issue does not show the
+   need, draft a question to the reporter.
 6. Give acceptance criteria tied to the current codebase.
 7. Add the `type:agent-ux` label when a coding agent misread the fallow
    output, a flag, the docs or an MCP tool result. The issue form field

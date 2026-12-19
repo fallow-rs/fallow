@@ -2,7 +2,7 @@
 
 use super::super::{analysis_selection::selector, invocations};
 use super::{
-    CommandMode, KeyLine, Note, dynamic_value, key_line, mapping_lines, render,
+    CommandMode, KeyLine, Note, dynamic_value, key_line, line_of, mapping_lines, render,
     support::yaml::YamlNode,
 };
 use rustc_hash::FxHashSet;
@@ -90,6 +90,19 @@ fn selector_flag(key: &str) -> Option<&'static str> {
     }
 }
 
+/// Another input of the mapping already holds the version 4 selection.
+pub(super) fn conflicting_input(lines: &[String], indices: &[usize], name: &str) -> bool {
+    indices.iter().any(|&index| {
+        key_line(&lines[index]).is_some_and(|key| {
+            key.key == name
+                || matches!(
+                    (name, key.key),
+                    ("only-rules", "skip-rules") | ("FALLOW_ONLY_RULES", "FALLOW_SKIP_RULES")
+                )
+        })
+    })
+}
+
 /// A structured selector and repeated flags in the extra arguments form
 /// one selection. An expression or conflicting input needs a manual check.
 fn selection(lines: &[String], indices: &[usize]) -> Option<String> {
@@ -167,30 +180,68 @@ fn custom_parent(custom_template: bool, job: YamlNode<'_>) -> bool {
     parent.as_str() != Some(".fallow")
 }
 
-/// A rule or a matrix entry can replace the command or its arguments when the
-/// job starts. The job variables then serve more than one command.
-fn conditional_settings(job: YamlNode<'_>) -> bool {
-    let sets = |vars: YamlNode<'_>| {
-        vars.get("FALLOW_COMMAND").is_some()
-            || vars.get("FALLOW_ARGS").is_some()
-            || [
-                "FALLOW_ONLY",
-                "FALLOW_SKIP",
-                "FALLOW_ONLY_ANALYSES",
-                "FALLOW_SKIP_ANALYSES",
-            ]
-            .iter()
-            .any(|key| vars.get(key).is_some())
-    };
-    let mut rules = job.get("rules").and_then(|rules| rules.as_sequence());
-    let mut matrix = job
+/// The variables that a rule or a matrix entry sets when the job starts.
+fn conditional_variables(job: YamlNode<'_>) -> Vec<YamlNode<'_>> {
+    let rules = job.get("rules").and_then(|rules| rules.as_sequence());
+    let matrix = job
         .get("parallel")
         .and_then(|parallel| parallel.get("matrix"))
         .and_then(|matrix| matrix.as_sequence());
     rules
-        .as_mut()
-        .is_some_and(|rules| rules.any(|rule| rule.get("variables").is_some_and(sets)))
-        || matrix.as_mut().is_some_and(|entries| entries.any(sets))
+        .into_iter()
+        .flatten()
+        .filter_map(|rule| rule.get("variables"))
+        .chain(matrix.into_iter().flatten())
+        .collect()
+}
+
+/// A rule or a matrix entry can replace the command or its arguments when the
+/// job starts. The job variables then serve more than one command.
+fn conditional_settings(job: YamlNode<'_>) -> bool {
+    conditional_variables(job).into_iter().any(|vars| {
+        [
+            "FALLOW_COMMAND",
+            "FALLOW_ARGS",
+            "FALLOW_ONLY",
+            "FALLOW_SKIP",
+            "FALLOW_ONLY_ANALYSES",
+            "FALLOW_SKIP_ANALYSES",
+        ]
+        .iter()
+        .any(|key| vars.get(key).is_some())
+    })
+}
+
+/// Test a variable. A matrix entry can hold a list of values.
+fn any_value(vars: YamlNode<'_>, name: &str, test: fn(YamlNode<'_>) -> bool) -> bool {
+    vars.get(name).is_some_and(|value| {
+        let value = value.get("value").unwrap_or(value);
+        value
+            .as_sequence()
+            .map_or_else(|| test(value), |mut items| items.any(test))
+    })
+}
+
+fn sets_type_aware(value: YamlNode<'_>) -> bool {
+    value.as_bool().is_some()
+        || value
+            .as_str()
+            .is_some_and(|text| forwards_type_aware(text.trim()))
+}
+
+fn sets_rejecting_mode(value: YamlNode<'_>) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| invocations::wrapper_rejects_type_aware("dead-code", text))
+}
+
+fn parent_names(job: YamlNode<'_>) -> Vec<&str> {
+    job.get("extends").map_or_else(Vec::new, |parent| {
+        parent.as_sequence().map_or_else(
+            || parent.as_str().into_iter().collect(),
+            |items| items.filter_map(|item| item.as_str()).collect(),
+        )
+    })
 }
 
 /// A parent can supply an audit view or an additional selector. Leave
@@ -200,14 +251,7 @@ fn template_lines(source: &str, root: YamlNode<'_>, custom_template: bool) -> Fx
     let Some(jobs) = root.as_mapping() else {
         return shared;
     };
-    let mut parents = FxHashSet::default();
-    for parent in jobs.values().filter_map(|job| job.get("extends")) {
-        if let Some(items) = parent.as_sequence() {
-            parents.extend(items.filter_map(|item| item.as_str()));
-        } else if let Some(name) = parent.as_str() {
-            parents.insert(name);
-        }
-    }
+    let parents: FxHashSet<_> = jobs.values().flat_map(parent_names).collect();
     for (key, job) in jobs.iter() {
         let name = key.as_str().unwrap_or_default();
         if (name.starts_with('.')
@@ -223,16 +267,94 @@ fn template_lines(source: &str, root: YamlNode<'_>, custom_template: bool) -> Fx
     shared
 }
 
+/// A pipeline variable. The root file overrides its includes, even with an
+/// empty value.
+#[derive(Clone, Copy, Default)]
+struct DefaultSetting {
+    active: bool,
+    set_by_root: bool,
+}
+
+impl DefaultSetting {
+    fn record(&mut self, active: bool, in_root: bool) {
+        if !self.set_by_root {
+            self.active |= active;
+            self.set_by_root = in_root;
+        }
+    }
+}
+
+/// How the report mode of one mapping applies to its type-aware setting.
+#[derive(Clone, Copy)]
+struct ModeUse {
+    /// The report mode ignores the setting, and version 4 rejects it.
+    rejects: bool,
+    /// The mapping holds the pipeline variables, which serve many jobs.
+    defaults: bool,
+    definition: Definition,
+}
+
+/// Where the settings of one mapping come from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Definition {
+    /// No other definition changes the mapping.
+    Single,
+    /// Another definition can replace a part of the mapping.
+    Split,
+    /// The mapping is split, and some job selects a rejecting mode.
+    SplitRejectingMode,
+}
+
+impl ModeUse {
+    fn rejects_locally(self) -> bool {
+        self.rejects && !self.defaults
+    }
+
+    /// Arguments that the migration cannot read stop the removal of the
+    /// setting. A split mapping already has its note.
+    fn needs_error_note(self) -> bool {
+        self.rejects_locally() && self.definition != Definition::SplitRejectingMode
+    }
+
+    fn needs_note(self, unresolved: bool) -> bool {
+        self.definition == Definition::SplitRejectingMode
+            || (self.rejects && (self.defaults || unresolved))
+    }
+}
+
+/// The settings that the selected command does not read.
+#[derive(Clone, Copy)]
+struct UnusedSettings {
+    readers: bool,
+    brief: bool,
+}
+
 /// GitLab merges the root file with its local includes. A job can override
 /// one selector without overriding an inherited view in FALLOW_ARGS.
 #[derive(Clone, Default)]
 pub(super) struct Pipeline {
     custom_template: bool,
     defaults: FxHashSet<&'static str>,
+    /// The pipeline arguments select a report without type-aware analysis.
+    default_mode_rejects_type_aware: DefaultSetting,
+    default_type_aware: DefaultSetting,
+    /// At least one job or default selects such a report.
+    any_mode_rejects_type_aware: bool,
+    root_collected: bool,
+    jobs: FxHashSet<String>,
+    /// Jobs with more than one definition, and the parents of other jobs.
+    /// Another file can replace a part of their variables.
+    split_jobs: FxHashSet<String>,
+    /// The variables of the split jobs in the current document.
+    split_lines: FxHashSet<usize>,
+    /// The first line of the pipeline variables in the current document.
+    default_line: Option<usize>,
 }
 
 impl Pipeline {
+    /// Collect the root file before its includes.
     pub(super) fn collect(&mut self, root: YamlNode<'_>) {
+        let in_root = !std::mem::replace(&mut self.root_collected, true);
         self.custom_template |= root.get(".fallow").is_some_and(|job| {
             ["variables", "extends", "<<"]
                 .iter()
@@ -242,14 +364,144 @@ impl Pipeline {
             for (key, value) in vars.iter() {
                 let key = key.as_str().unwrap_or_default();
                 let value = value.get("value").unwrap_or(value);
+                let text = value.as_str().unwrap_or_default();
                 if key == "<<" {
                     self.defaults.insert("<<");
-                } else if let Some(source) =
-                    selector_source(key, value.as_str().unwrap_or_default())
-                {
+                } else if let Some(source) = selector_source(key, text) {
                     self.defaults.insert(source);
                 }
+                if key == "FALLOW_ARGS" {
+                    self.default_mode_rejects_type_aware
+                        .record(sets_rejecting_mode(value), in_root);
+                } else if key == TYPE_AWARE_VARIABLE {
+                    self.default_type_aware
+                        .record(sets_type_aware(value), in_root);
+                }
             }
+        }
+        // A workflow rule replaces the pipeline arguments of either file.
+        self.default_mode_rejects_type_aware.active |= root
+            .get("workflow")
+            .into_iter()
+            .flat_map(conditional_variables)
+            .any(|vars| any_value(vars, "FALLOW_ARGS", sets_rejecting_mode));
+        self.any_mode_rejects_type_aware |= self.default_mode_rejects_type_aware.active;
+        self.collect_jobs(root);
+    }
+
+    fn collect_jobs(&mut self, root: YamlNode<'_>) {
+        for (key, job) in root.as_mapping().into_iter().flat_map(|jobs| jobs.iter()) {
+            let name = key.as_str().unwrap_or_default();
+            if !self.jobs.insert(name.to_owned()) {
+                self.split_jobs.insert(name.to_owned());
+            }
+            self.split_jobs
+                .extend(parent_names(job).into_iter().map(str::to_owned));
+            self.any_mode_rejects_type_aware |= job
+                .get("variables")
+                .into_iter()
+                .chain(conditional_variables(job))
+                .any(|vars| any_value(vars, "FALLOW_ARGS", sets_rejecting_mode));
+        }
+    }
+
+    /// Another definition or a parent can supply the arguments of a job. The
+    /// variables of a workflow rule apply to each job.
+    fn can_select_rejecting_mode(&self, name: Option<&str>, job: YamlNode<'_>) -> bool {
+        if name.is_none_or(|name| name == "workflow" || self.split_jobs.contains(name))
+            || custom_parent(self.custom_template, job)
+        {
+            return true;
+        }
+        let local = job.get("variables");
+        let inherits = local.is_none_or(|vars| vars.get("FALLOW_ARGS").is_none());
+        (inherits && self.default_mode_rejects_type_aware.active)
+            || local
+                .into_iter()
+                .chain(conditional_variables(job))
+                .any(|vars| any_value(vars, "FALLOW_ARGS", sets_rejecting_mode))
+    }
+
+    /// A rule or a matrix entry can add the type-aware setting or the report
+    /// mode after the job variables apply.
+    pub(super) fn note_conditional_type_aware(
+        &self,
+        source: &str,
+        root: YamlNode<'_>,
+        notes: &mut Vec<Note>,
+    ) {
+        if !self.any_mode_rejects_type_aware {
+            return;
+        }
+        let jobs = root.as_mapping().into_iter().flat_map(|jobs| jobs.iter());
+        let conditional = jobs
+            .filter(|(name, job)| self.can_select_rejecting_mode(name.as_str(), *job))
+            .flat_map(|(_, job)| conditional_variables(job));
+        for vars in conditional {
+            let (name, note) = if any_value(vars, TYPE_AWARE_VARIABLE, sets_type_aware) {
+                (
+                    TYPE_AWARE_VARIABLE,
+                    type_aware_mode_note(TYPE_AWARE_VARIABLE),
+                )
+            } else if self.default_type_aware.active
+                && vars.get(TYPE_AWARE_VARIABLE).is_none()
+                && any_value(vars, "FALLOW_ARGS", sets_rejecting_mode)
+            {
+                ("FALLOW_ARGS", INHERITED_TYPE_AWARE_NOTE.to_owned())
+            } else {
+                continue;
+            };
+            let line = vars
+                .get(name)
+                .and_then(|value| value.byte_range())
+                .map_or(1, |span| line_of(source, span.start));
+            notes.push((line, note));
+        }
+    }
+
+    fn selects_brief(
+        &self,
+        selected: Option<&str>,
+        local_args: Option<&str>,
+        gitlab: bool,
+    ) -> bool {
+        selected.is_none_or(|name| name == "audit" || dynamic_value(name))
+            && local_args.map_or_else(|| gitlab && self.defaults.contains("args"), requests_brief)
+    }
+
+    fn mode_use(
+        &self,
+        indices: &[usize],
+        selected: Option<&str>,
+        local_args: Option<&str>,
+        gitlab: bool,
+    ) -> ModeUse {
+        let defaults = gitlab
+            && self
+                .default_line
+                .is_some_and(|line| indices.contains(&line));
+        let command = selected
+            .filter(|name| !defaults && !dynamic_value(name))
+            .unwrap_or("dead-code");
+        let split = gitlab && indices.iter().any(|line| self.split_lines.contains(line));
+        ModeUse {
+            rejects: local_args.map_or_else(
+                || {
+                    gitlab
+                        && matches!(command, "dead-code" | "check")
+                        && self.default_mode_rejects_type_aware.active
+                },
+                |args| {
+                    (!defaults || self.default_mode_rejects_type_aware.active)
+                        && invocations::wrapper_rejects_type_aware(command, args)
+                },
+            ),
+            defaults,
+            definition: match (split, self.any_mode_rejects_type_aware) {
+                (false, _) => Definition::Single,
+                (true, false) => Definition::Split,
+                (true, true) => Definition::SplitRejectingMode,
+            },
         }
     }
 
@@ -267,13 +519,24 @@ impl Pipeline {
 
     /// Compute inheritance before renaming any keys or clearing job overrides.
     pub(super) fn shared_selection(
-        &self,
+        &mut self,
         source: &str,
         root: YamlNode<'_>,
         lines: &[String],
         groups: &[Vec<usize>],
         anchored: &FxHashSet<usize>,
     ) -> Vec<bool> {
+        self.split_lines = root
+            .as_mapping()
+            .into_iter()
+            .flat_map(|jobs| jobs.iter())
+            .filter(|(key, _)| {
+                key.as_str()
+                    .is_some_and(|name| self.split_jobs.contains(name))
+            })
+            .filter_map(|(_, job)| job.get("variables"))
+            .flat_map(|vars| mapping_lines(source, vars))
+            .collect();
         let templates = template_lines(
             source,
             root,
@@ -283,6 +546,7 @@ impl Pipeline {
             .get("variables")
             .map(|vars| mapping_lines(source, vars))
             .unwrap_or_default();
+        self.default_line = defaults.first().copied();
         let any_selector =
             !self.defaults.is_empty() || groups.iter().any(|group| has_selector(lines, group));
         groups
@@ -303,8 +567,11 @@ impl Pipeline {
 
 const BRIEF_SELECTOR_NOTE: &str = "The review brief and the walkthrough views run every analysis, and version 4 rejects an analysis selector on them. Remove it from a job that uses one of these views";
 
+/// The GitLab variable for the type-aware setting.
+const TYPE_AWARE_VARIABLE: &str = "FALLOW_TYPE_AWARE";
+
 fn type_aware_input(key: &str) -> bool {
-    matches!(key, "type-aware" | "FALLOW_TYPE_AWARE")
+    key == "type-aware" || key == TYPE_AWARE_VARIABLE
 }
 
 fn note_shared_selection(lines: &[String], indices: &[usize], brief: bool, notes: &mut Vec<Note>) {
@@ -323,6 +590,98 @@ fn note_shared_selection(lines: &[String], indices: &[usize], brief: bool, notes
                 format!("Check {}. {BRIEF_SELECTOR_NOTE}", key.key),
             ));
         }
+    }
+}
+
+/// The wrappers add a CLI flag only for `true` and `false`.
+fn forwards_type_aware(value: &str) -> bool {
+    matches!(value, "true" | "false") || dynamic_value(value)
+}
+
+fn type_aware_line<'a>(lines: &'a [String], indices: &[usize]) -> Option<(usize, KeyLine<'a>)> {
+    indices
+        .iter()
+        .filter_map(|&i| Some((i, key_line(&lines[i])?)))
+        .find(|(_, key)| type_aware_input(key.key))
+}
+
+fn type_aware_mode_note(key: &str) -> String {
+    format!(
+        "Check {key}. Version 4 rejects it on a dead-code run with --trace-file, --trace-dependency or --impact-closure. Remove it only from these runs"
+    )
+}
+
+const INHERITED_TYPE_AWARE_NOTE: &str = "Set FALLOW_TYPE_AWARE to an empty string where these arguments apply. The report mode does not use it, and version 4 rejects the inherited setting";
+
+/// The text after the anchor name of a scalar, for example `&cmd dead-code`.
+fn without_anchor(value: &str) -> &str {
+    value
+        .strip_prefix('&')
+        .and_then(|anchor| anchor.split_once(' '))
+        .map_or(value, |(_, value)| value.trim().trim_matches(['"', '\'']))
+}
+
+/// The migration does not edit a YAML anchor. Check the settings of each
+/// mapping that uses one before its lines leave the group.
+pub(super) fn note_anchored_mode(
+    lines: &[String],
+    groups: &[Vec<usize>],
+    anchored: &FxHashSet<usize>,
+    notes: &mut Vec<Note>,
+) {
+    let mut noted = FxHashSet::default();
+    for group in groups {
+        let find = |names: [&str; 2]| {
+            group
+                .iter()
+                .filter_map(|&i| Some((i, key_line(&lines[i])?)))
+                .find(|(_, key)| names.contains(&key.key))
+        };
+        let Some((index, _)) = type_aware_line(lines, group) else {
+            continue;
+        };
+        let Some((args_index, args)) = find(["args", "FALLOW_ARGS"]) else {
+            continue;
+        };
+        let command = find(["command", "FALLOW_COMMAND"]);
+        // A GitLab job with an anchored line is shared. The shared check
+        // covers a setting outside the anchor.
+        let action = args.key == "args";
+        let in_anchor = |line: usize| anchored.contains(&line);
+        if !in_anchor(index)
+            && !(action
+                && (in_anchor(args_index) || command.as_ref().is_some_and(|(i, _)| in_anchor(*i))))
+        {
+            continue;
+        }
+        let command = command
+            .as_ref()
+            .map(|(_, key)| without_anchor(key.value))
+            .filter(|value| !dynamic_value(value))
+            .unwrap_or(if action { "" } else { "dead-code" });
+        let value = without_anchor(args.value);
+        if invocations::wrapper_rejects_type_aware(command, value) && noted.insert(index) {
+            note_type_aware_mode(lines, group, notes);
+        }
+    }
+}
+
+/// Several jobs can use this setting, or the command is not known. The
+/// migration cannot prove that each run selects a report that ignores it.
+fn note_type_aware_mode(lines: &[String], indices: &[usize], notes: &mut Vec<Note>) {
+    if let Some((index, key)) =
+        type_aware_line(lines, indices).filter(|(_, key)| forwards_type_aware(key.value))
+    {
+        notes.push((index + 1, type_aware_mode_note(key.key)));
+    }
+}
+
+/// Why the migration removes a structured type-aware setting.
+fn unused_type_aware_reason(args: &str, rejecting_mode: bool) -> String {
+    if rejecting_mode {
+        format!("the report mode in {args} does not use it")
+    } else {
+        "no selected analysis uses it".to_owned()
     }
 }
 
@@ -351,6 +710,7 @@ impl CommandMode {
         &mut self,
         lines: &mut [String],
         indices: &[usize],
+        reason: &str,
         notes: &mut Vec<Note>,
     ) {
         for &index in indices {
@@ -358,16 +718,14 @@ impl CommandMode {
                 && type_aware_input(key.key)
             {
                 if dynamic_value(key.value) {
-                    notes.push((index + 1, format!("Check {}. Remove it if it evaluates to true or false. No selected analysis uses it", key.key)));
+                    notes.push((index + 1, format!("Check {}. Remove it if it evaluates to true or false, because {reason}", key.key)));
                     continue;
                 }
                 if !matches!(key.value, "true" | "false") {
                     continue;
                 }
-                self.notices.push((
-                    index + 1,
-                    format!("Removed {} because no selected analysis uses it.", key.key),
-                ));
+                self.notices
+                    .push((index + 1, format!("Removed {} because {reason}.", key.key)));
                 // An absent job variable would inherit the pipeline default.
                 if key.key == "type-aware" {
                     lines[index].clear();
@@ -437,6 +795,36 @@ impl CommandMode {
         }
     }
 
+    /// The job cannot run on version 4 with the type-aware setting that it
+    /// inherits. Only an empty value in the job cancels a pipeline variable.
+    fn note_inherited_type_aware(
+        &self,
+        lines: &[String],
+        indices: &[usize],
+        args_line: usize,
+        notes: &mut Vec<Note>,
+    ) {
+        if self.pipeline.default_type_aware.active && type_aware_line(lines, indices).is_none() {
+            notes.push((args_line, INHERITED_TYPE_AWARE_NOTE.to_owned()));
+        }
+    }
+
+    fn note_inherited(
+        &self,
+        lines: &[String],
+        indices: &[usize],
+        (mode, brief): (ModeUse, bool),
+        args_line: usize,
+        notes: &mut Vec<Note>,
+    ) {
+        if mode.rejects {
+            self.note_inherited_type_aware(lines, indices, args_line, notes);
+        }
+        if brief {
+            self.note_inherited_brief_selectors(lines, indices, args_line, notes);
+        }
+    }
+
     /// The CI wrappers request JSON before appending the extra arguments.
     pub(super) fn wrapper_args(
         &mut self,
@@ -468,16 +856,18 @@ impl CommandMode {
                 .as_ref()
                 .is_some_and(|(_, key)| dynamic_value(key.value));
         let gitlab = args == "FALLOW_ARGS";
-        let brief = selected.is_none_or(|name| name == "audit" || dynamic_value(name))
-            && extra.as_ref().map_or_else(
-                || gitlab && self.pipeline.defaults.contains("args"),
-                |(_, key)| requests_brief(key.value),
-            );
+        let local_args = extra.as_ref().map(|(_, key)| key.value);
+        let brief = self.pipeline.selects_brief(selected, local_args, gitlab);
+        let mode = self
+            .pipeline
+            .mode_use(indices, selected, local_args, gitlab);
         if shared || (unknown && has_selector(lines, indices)) {
             note_shared_selection(lines, indices, brief, notes);
+        } else if mode.needs_note(unknown || extra.is_none()) {
+            note_type_aware_mode(lines, indices, notes);
         }
-        if let Some((index, _)) = extra.as_ref().filter(|_| gitlab && brief) {
-            self.note_inherited_brief_selectors(lines, indices, index + 1, notes);
+        if let Some((index, _)) = extra.as_ref().filter(|_| gitlab) {
+            self.note_inherited(lines, indices, (mode, brief), index + 1, notes);
         }
         if let Some((index, key)) = &extra {
             if !can_rewrite(args, key.value, selected, unknown, index + 1, notes) {
@@ -495,8 +885,15 @@ impl CommandMode {
                 if let Some((index, _)) = extra {
                     notes.push((index + 1, note));
                 }
+                if mode.needs_error_note() {
+                    note_type_aware_mode(lines, indices, notes);
+                }
                 return;
             }
+        };
+        let unused = UnusedSettings {
+            readers: result.skips_readers,
+            brief: result.audit_brief,
         };
         if let Some((index, key)) = extra {
             self.notices
@@ -505,10 +902,30 @@ impl CommandMode {
                 lines[index] = render_args(&lines[index], &key, args, &result.value);
             }
         }
-        if result.skips_readers {
-            self.remove_unused_type_aware(lines, indices, notes);
+        self.clear_unused(lines, indices, args, (mode, unused), notes);
+    }
+
+    /// Remove the structured settings that the selected command ignores.
+    fn clear_unused(
+        &mut self,
+        lines: &mut [String],
+        indices: &[usize],
+        args: &str,
+        (mode, unused): (ModeUse, UnusedSettings),
+        notes: &mut Vec<Note>,
+    ) {
+        if mode.definition != Definition::Single {
+            // The other definition can select a command that reads the setting.
+            if unused.readers || unused.brief {
+                note_shared_selection(lines, indices, unused.brief, notes);
+            }
+            return;
         }
-        if result.audit_brief {
+        if unused.readers || mode.rejects_locally() {
+            let reason = unused_type_aware_reason(args, mode.rejects_locally());
+            self.remove_unused_type_aware(lines, indices, &reason, notes);
+        }
+        if unused.brief {
             self.remove_unused_brief_selectors(lines, indices);
         }
     }
@@ -591,6 +1008,153 @@ mod tests {
                 "{notes:?}"
             );
         }
+    }
+
+    /// Migrate `source` after the pipeline collects `documents`, root first.
+    fn migrate_gitlab(documents: &[&str], source: &str) -> (String, Vec<super::Note>) {
+        let mut notes = Vec::new();
+        let mut mode = CommandMode::default();
+        for document in documents {
+            let document = super::super::yaml_document(document, &mut notes).unwrap();
+            mode.pipeline.collect(document.root());
+        }
+        let doc = super::super::yaml_document(source, &mut notes).unwrap();
+        let after = super::super::gitlab_document(source, doc.root(), None, &mut notes, &mut mode);
+        (after, notes)
+    }
+
+    #[test]
+    fn a_job_that_another_file_changes_keeps_its_type_aware_switch() {
+        let include = "scan:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: dead-code\n    FALLOW_ARGS: '--trace-file a.ts'\n    FALLOW_TYPE_AWARE: 'false'\n";
+        for root in [
+            "scan:\n  variables:\n    FALLOW_ARGS: '--trace a.ts:x'\n",
+            "child:\n  extends: scan\n  variables:\n    FALLOW_ARGS: '--trace a.ts:x'\n",
+        ] {
+            let (after, notes) = migrate_gitlab(&[root, include], include);
+            assert_eq!(after, include);
+            assert!(
+                notes
+                    .iter()
+                    .any(|(line, note)| *line == 6 && note.contains("--trace-file")),
+                "{notes:?}"
+            );
+        }
+        let include = "scan:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: audit\n    FALLOW_ONLY_ANALYSES: health\n    FALLOW_TYPE_AWARE: 'false'\n";
+        let root = "scan:\n  variables:\n    FALLOW_ONLY_ANALYSES: dead-code\n";
+        let (after, notes) = migrate_gitlab(&[root, include], include);
+        assert_eq!(after, include);
+        assert!(notes.iter().any(|(line, _)| *line == 6), "{notes:?}");
+    }
+
+    #[test]
+    fn a_conditional_or_anchored_type_aware_switch_needs_a_note() {
+        let job = "scan:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: dead-code\n    FALLOW_ARGS: '--trace-file a.ts'\n";
+        for (source, line) in [
+            (
+                format!("{job}  rules:\n    - variables:\n        FALLOW_TYPE_AWARE: 'true'\n"),
+                8,
+            ),
+            (
+                format!("{job}  parallel:\n    matrix:\n      - FALLOW_TYPE_AWARE: ['true', 'false']\n"),
+                8,
+            ),
+            (
+                format!("{job}workflow:\n  rules:\n    - variables:\n        FALLOW_TYPE_AWARE: 'true'\n"),
+                9,
+            ),
+            (
+                format!("{}    FALLOW_TYPE_AWARE: 'false'\n", job.replace("variables:", "variables: &vars")),
+                6,
+            ),
+            (
+                "variables:\n  FALLOW_TYPE_AWARE: 'true'\nscan:\n  rules:\n    - variables:\n        FALLOW_ARGS: '--trace-file a.ts'\n".to_owned(),
+                6,
+            ),
+        ] {
+            let (after, notes) = migrate_gitlab(&[&source], &source);
+            assert_eq!(after, source);
+            let found: Vec<_> = notes
+                .iter()
+                .filter(|(_, note)| note.contains("FALLOW_TYPE_AWARE"))
+                .map(|(at, _)| *at)
+                .collect();
+            assert_eq!(found, [line], "{source}{notes:?}");
+        }
+
+        let source = "jobs:\n  a:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with: &config\n          command: dead-code\n          type-aware: false\n          args: --trace-file a.ts\n      - uses: fallow-rs/fallow@v3\n        with: *config\n";
+        let mut notes = Vec::new();
+        let after = super::super::workflow(source, &mut notes, &mut CommandMode::default());
+        assert_eq!(after, source);
+        assert!(
+            matches!(notes.as_slice(), [(7, note)] if note.contains("Check type-aware")),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn a_workflow_rule_can_select_the_report_mode_of_a_job() {
+        let source = "workflow:\n  rules:\n    - variables:\n        FALLOW_ARGS: '--trace-file a.ts'\nscan:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: dead-code\n    FALLOW_TYPE_AWARE: 'true'\n";
+        let (after, notes) = migrate_gitlab(&[source], source);
+        assert_eq!(after, source);
+        assert!(matches!(notes.as_slice(), [(9, _)]), "{notes:?}");
+    }
+
+    #[test]
+    fn an_anchored_action_command_or_step_needs_a_type_aware_note() {
+        for (source, line) in [
+            (
+                "jobs:\n  a:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: &cmd dead-code\n          type-aware: true\n          args: --trace-file a.ts\n",
+                7,
+            ),
+            (
+                "jobs:\n  a:\n    steps:\n      - &scan\n        uses: fallow-rs/fallow@v3\n        with:\n          command: dead-code\n          type-aware: true\n          args: --trace-file a.ts\n      - *scan\n",
+                8,
+            ),
+        ] {
+            let mut notes = Vec::new();
+            let after = super::super::workflow(source, &mut notes, &mut CommandMode::default());
+            assert_eq!(after, source);
+            assert!(
+                matches!(notes.as_slice(), [(at, _)] if *at == line),
+                "{notes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rule_on_a_job_with_another_report_mode_needs_no_note() {
+        let source = "scan:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: dead-code\n    FALLOW_ARGS: '--trace-file a.ts'\nother:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: dead-code\n    FALLOW_ARGS: '--trace a.ts:x'\n  rules:\n    - variables:\n        FALLOW_TYPE_AWARE: 'true'\n";
+        let (_, notes) = migrate_gitlab(&[source], source);
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn root_arguments_cancel_the_report_mode_of_an_include() {
+        let root = "variables:\n  FALLOW_ARGS: ''\n  FALLOW_TYPE_AWARE: 'true'\n";
+        let include = "variables:\n  FALLOW_ARGS: '--trace-file a.ts'\n";
+        let (_, notes) = migrate_gitlab(&[root, include], include);
+        assert!(
+            notes
+                .iter()
+                .all(|(_, note)| !note.contains("FALLOW_TYPE_AWARE")),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_default_in_the_root_file_cancels_an_included_type_aware_switch() {
+        let root = "variables:\n  FALLOW_TYPE_AWARE: ''\nscan:\n  extends: .fallow\n  variables:\n    FALLOW_COMMAND: dead-code\n    FALLOW_ARGS: '--trace-file a.ts'\n";
+        let include = "variables:\n  FALLOW_TYPE_AWARE: 'true'\n";
+        let (after, notes) = migrate_gitlab(&[root, include], root);
+        assert_eq!(after, root);
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn quoted_input_names_migrate() {
+        let source = "jobs:\n  a:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          'command': dead-code\n          \"type-aware\": false\n          'args' : --trace-file a.ts\n";
+        let after = super::super::workflow(source, &mut Vec::new(), &mut CommandMode::default());
+        assert!(!after.contains("type-aware"), "{after}");
     }
 
     #[test]
@@ -894,6 +1458,148 @@ mod tests {
                 super::super::gitlab_document(&source, doc.root(), None, &mut notes, &mut mode);
             assert_eq!(after, source);
             assert!(notes.iter().any(|(at, _)| *at == line), "{source}: {notes:?}");
+        }
+    }
+
+    /// Version 3 ignored the switch on these reports and version 4 stops, so a
+    /// job that keeps it fails after the upgrade.
+    #[test]
+    fn report_modes_without_type_aware_analysis_drop_the_structured_switch() {
+        let removed = Some("does not use it.");
+        for (mode, value, notice) in [
+            ("--trace-file a.ts", "true", removed),
+            ("--trace-file=a.ts", "false", removed),
+            ("--trace-dependency react", "false", removed),
+            ("--impact-closure a.ts", "true", removed),
+            ("--trace a.ts:b", "true", None),
+            ("--trace a.ts:b", "false", None),
+            ("--symbol-impact a.ts:b", "true", None),
+            ("--explain", "true", None),
+            ("--trace-file a.ts", "auto", None),
+        ] {
+            for ([command, args, input], empty) in [
+                (["command", "args", "type-aware"], ""),
+                (
+                    ["FALLOW_COMMAND", "FALLOW_ARGS", "FALLOW_TYPE_AWARE"],
+                    "FALLOW_TYPE_AWARE: ''\n",
+                ),
+            ] {
+                let mut lines = [
+                    format!("{command}: dead-code\n"),
+                    format!("{args}: '{mode}'\n"),
+                    format!("{input}: '{value}'\n"),
+                ];
+                let kept = lines[2].clone();
+                let mut notes = Vec::new();
+                let mut first = CommandMode::default();
+                first.wrapper_args(&mut lines, &[0, 1, 2], [command, args], false, &mut notes);
+                let expected = if notice.is_some() { empty } else { &kept };
+                assert_eq!(lines[2], expected, "{mode} {value}");
+                let found: Vec<_> = first.notices.iter().map(|(_, text)| text).collect();
+                assert_eq!(found.len(), usize::from(notice.is_some()), "{found:?}");
+                assert!(
+                    notice.is_none_or(|text| found[0].ends_with(text)),
+                    "{found:?}"
+                );
+
+                let migrated = lines.clone();
+                let mut second = CommandMode::default();
+                second.wrapper_args(&mut lines, &[0, 1, 2], [command, args], false, &mut notes);
+                assert_eq!(lines, migrated);
+                assert!(second.notices.is_empty(), "{:?}", second.notices);
+                assert!(notes.is_empty(), "{notes:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_report_mode_with_an_unresolved_type_aware_switch_needs_a_note() {
+        for (command, mode, value) in [
+            ("dead-code", "--trace-file a.ts", "${{ inputs.ta }}"),
+            ("${{ inputs.command }}", "--trace-file a.ts", "true"),
+            (
+                "dead-code",
+                "--impact-closure a.ts --baseline b.json --fail-on-baseline-growth",
+                "true",
+            ),
+        ] {
+            let mut lines = [
+                format!("command: {command}\n"),
+                format!("args: '{mode}'\n"),
+                format!("type-aware: {value}\n"),
+            ];
+            let before = lines.clone();
+            let mut notes = Vec::new();
+            CommandMode::default().wrapper_args(
+                &mut lines,
+                &[0, 1, 2],
+                ["command", "args"],
+                false,
+                &mut notes,
+            );
+            assert_eq!(lines, before);
+            let found = notes
+                .iter()
+                .filter(|(at, note)| *at == 3 && note.starts_with("Check type-aware."));
+            assert_eq!(found.count(), 1, "{command} {mode}: {notes:?}");
+        }
+    }
+
+    #[test]
+    fn an_inherited_report_mode_or_type_aware_switch_needs_a_note() {
+        const CHECK: &str = "Check FALLOW_TYPE_AWARE.";
+        const EMPTY: &str = "Set FALLOW_TYPE_AWARE to an empty string";
+        let defaults = "FALLOW_COMMAND: dead-code\n";
+        for (global, local, expected) in [
+            (
+                "FALLOW_ARGS: --trace-file a.ts",
+                "FALLOW_TYPE_AWARE: 'true'",
+                Some((7, CHECK)),
+            ),
+            (
+                "FALLOW_TYPE_AWARE: 'false'",
+                "FALLOW_ARGS: --trace-dependency react",
+                Some((7, EMPTY)),
+            ),
+            (
+                "FALLOW_TYPE_AWARE: 'true'\n  FALLOW_ARGS: --impact-closure a.ts",
+                "FALLOW_COMMAND: dead-code",
+                Some((3, CHECK)),
+            ),
+            (
+                "FALLOW_TYPE_AWARE: 'true'",
+                "FALLOW_ARGS: --trace a.ts:b",
+                None,
+            ),
+            (
+                "FALLOW_ARGS: --trace-file a.ts",
+                "FALLOW_ARGS: --explain\n    FALLOW_TYPE_AWARE: 'true'",
+                None,
+            ),
+        ] {
+            let source = format!(
+                "variables:\n  {defaults}  {global}\njob:\n  extends: .fallow\n  variables:\n    {local}\n"
+            );
+            let mut notes = Vec::new();
+            let doc = super::super::yaml_document(&source, &mut notes).unwrap();
+            let mut mode = CommandMode::default();
+            mode.pipeline.collect(doc.root());
+            let after =
+                super::super::gitlab_document(&source, doc.root(), None, &mut notes, &mut mode);
+            assert_eq!(after, source);
+            let found: Vec<_> = notes
+                .iter()
+                .filter(|(_, note)| note.contains("FALLOW_TYPE_AWARE"))
+                .collect();
+            assert_eq!(
+                found.len(),
+                usize::from(expected.is_some()),
+                "{source}: {notes:?}"
+            );
+            if let Some((line, text)) = expected {
+                assert_eq!(found[0].0, line, "{source}: {notes:?}");
+                assert!(found[0].1.starts_with(text), "{source}: {notes:?}");
+            }
         }
     }
 }

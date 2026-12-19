@@ -107,7 +107,7 @@ inputs:
     required: false
     default: 'https://api.fallow.cloud'
   annotations:
-    description: 'Show inline findings with fallow report --format github-annotations.'
+    description: 'Show inline findings with fallow report --format github-annotations. GitHub can show an annotation of an earlier run on the same commit: see "Annotation lifetime" in action/README.md.'
     required: false
     default: 'true'
   review-comments:
@@ -653,8 +653,8 @@ runs:
       run: bash "${GITHUB_ACTION_PATH}/action/scripts/scope.sh"
 
     # The cache holds the results and the dry-run facts, with the reach record
-    # of `--reach-selection`. The key covers the lockfiles and the runner
-    # config files. Each run and each attempt saves a new entry, and a restore
+    # of `--reach-selection`. The key covers the runner config files, and
+    # the key of each entry covers the lockfiles. Each run and each attempt saves a new entry, and a restore
     # takes the newest entry of the same digest, so a budgeted run continues
     # from the results of the last run. A fork pull request restores but never
     # saves, so the mutation step turns the reach selection off there.

@@ -353,6 +353,139 @@ fn a_manifest_that_does_not_parse_keys_on_its_bytes() {
     assert_ne!(before, key(dir.path()));
 }
 
+const BUN_LOCK: &str = r#"{
+  "lockfileVersion": 1,
+  "workspaces": {
+    "": { "name": "root", "devDependencies": { "left-pad": "^1.0.0" } },
+    "packages/core": {
+      "name": "@x/core",
+      "version": "2.0.0",
+      "dependencies": { "is-odd": "^3.0.0" },
+    },
+    "packages/app": {
+      "name": "@x/app",
+      "version": "2.0.0",
+      "dependencies": { "@x/core": "2.0.0" },
+    },
+  },
+  "packages": {
+    "@x/app": ["@x/app@workspace:packages/app"],
+    "@x/core": ["@x/core@workspace:packages/core"],
+    "is-odd": ["is-odd@3.0.1", "", {}, "sha512-a"],
+  }
+}
+"#;
+
+const NPM_LOCK: &str = r#"{
+  "name": "root",
+  "version": "2.0.0",
+  "lockfileVersion": 3,
+  "packages": {
+    "": { "name": "root", "version": "2.0.0", "workspaces": ["packages/*"] },
+    "node_modules/@x/core": { "resolved": "packages/core", "link": true },
+    "node_modules/is-odd": { "version": "3.0.1", "integrity": "sha512-a" },
+    "packages/core": {
+      "name": "@x/core",
+      "version": "2.0.0",
+      "dependencies": { "is-odd": "^3.0.0" }
+    },
+    "packages/app": {
+      "name": "@x/app",
+      "version": "2.0.0",
+      "dependencies": { "@x/core": "2.0.0" }
+    },
+    "packages/core/node_modules/left-pad": { "version": "1.3.0" }
+  }
+}
+"#;
+
+/// The keys before and after each occurrence of `from` in the lockfile
+/// `name` with the content `text` becomes `to`.
+fn lockfile_keys(name: &str, text: &str, from: &str, to: &str) -> (String, String) {
+    assert!(text.contains(from), "{name} has {from}");
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    fs::remove_file(dir.path().join("package-lock.json")).unwrap();
+    write(dir.path(), name, text);
+    let before = key(dir.path());
+    write(dir.path(), name, &text.replace(from, to));
+    (before, key(dir.path()))
+}
+
+#[test]
+fn a_release_of_a_workspace_package_keeps_the_key() {
+    for (name, text) in [
+        ("bun.lock", BUN_LOCK),
+        ("package-lock.json", NPM_LOCK),
+        ("npm-shrinkwrap.json", NPM_LOCK),
+    ] {
+        let (before, after) = lockfile_keys(name, text, "\"2.0.0\"", "\"2.1.0\"");
+        assert_eq!(before, after, "{name}");
+    }
+}
+
+#[test]
+fn a_change_of_a_resolved_package_changes_the_key() {
+    for (name, text, from, to) in [
+        ("bun.lock", BUN_LOCK, "is-odd@3.0.1", "is-odd@3.0.2"),
+        ("bun.lock", BUN_LOCK, "sha512-a", "sha512-b"),
+        ("bun.lock", BUN_LOCK, "\"^3.0.0\"", "\"^3.0.1\""),
+        (
+            "bun.lock",
+            BUN_LOCK,
+            "@x/core@workspace:packages/core",
+            "@x/core@2.0.0",
+        ),
+        ("package-lock.json", NPM_LOCK, "\"3.0.1\"", "\"3.0.2\""),
+        ("package-lock.json", NPM_LOCK, "\"1.3.0\"", "\"1.3.1\""),
+        ("package-lock.json", NPM_LOCK, "\"^3.0.0\"", "\"^3.0.1\""),
+        ("package-lock.json", NPM_LOCK, "true", "false"),
+        (
+            "package-lock.json",
+            NPM_LOCK,
+            "\"name\": \"@x/core\"",
+            "\"name\": \"@x/other\"",
+        ),
+    ] {
+        let (before, after) = lockfile_keys(name, text, from, to);
+        assert_ne!(before, after, "{name}: {from} to {to}");
+    }
+}
+
+#[test]
+fn the_range_of_a_dependency_that_is_not_linked_is_a_key_part() {
+    let bun = BUN_LOCK.replace("@x/core@workspace:packages/core", "@x/core@2.0.0");
+    let npm = NPM_LOCK.replace("\"link\": true", "\"version\": \"1.0.0\"");
+    for (name, text) in [("bun.lock", &bun), ("package-lock.json", &npm)] {
+        let range = "\"@x/core\": \"2.0.0\"";
+        let (before, after) = lockfile_keys(name, text, range, "\"@x/core\": \"^2.0.0\"");
+        assert_ne!(before, after, "{name}");
+    }
+}
+
+#[test]
+fn a_lockfile_of_an_unexpected_form_keys_on_its_bytes() {
+    let conflict = |text: &str| format!("<<<<<<< HEAD\n{text}");
+    let duplicate = |text: &str| text.replacen('{', "{ \"packages\": {},", 1);
+    let bun_version =
+        |text: &str| text.replace("\"lockfileVersion\": 1", "\"lockfileVersion\": 99");
+    let npm_version =
+        |text: &str| text.replace("\"lockfileVersion\": 3", "\"lockfileVersion\": 99");
+    for (name, text) in [
+        ("bun.lock", conflict(BUN_LOCK)),
+        ("bun.lock", duplicate(BUN_LOCK)),
+        ("bun.lock", bun_version(BUN_LOCK)),
+        ("package-lock.json", conflict(NPM_LOCK)),
+        ("package-lock.json", duplicate(NPM_LOCK)),
+        ("package-lock.json", npm_version(NPM_LOCK)),
+        ("pnpm-lock.yaml", "version: \"2.0.0\"\n".to_owned()),
+        ("yarn.lock", "version \"2.0.0\"\n".to_owned()),
+    ] {
+        let (before, after) = lockfile_keys(name, &text, "\"2.0.0\"", "\"2.1.0\"");
+        assert_ne!(before, after, "{name}: {text}");
+    }
+}
+
 #[test]
 fn a_lockfile_in_a_parent_directory_is_a_key_part() {
     let dir = tempfile::tempdir().unwrap();
@@ -363,6 +496,10 @@ fn a_lockfile_in_a_parent_directory_is_a_key_part() {
     let before = key(&root);
     edit(dir.path(), "pnpm-lock.yaml");
     assert_ne!(before, key(&root), "the workspace lockfile above the root");
+    write(&root, "yarn.lock", "");
+    let before = key(&root);
+    edit(dir.path(), "pnpm-lock.yaml");
+    assert_ne!(before, key(&root), "also when the root has a lockfile");
 }
 
 fn write(root: &Path, path: &str, text: &str) {
