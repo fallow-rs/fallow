@@ -1,9 +1,83 @@
 //! Compact and indented JSON share one serializer for report data.
 
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 
 use serde::Serialize;
 use serde_json::ser::{CompactFormatter, Formatter, PrettyFormatter, Serializer};
+
+const STREAM_BUFFER_BYTES: usize = 64 * 1024;
+
+/// The writer behind every report serializer.
+///
+/// `serde` compiles one copy of each report type per writer type. Reports for
+/// a file, a pipe, a capture buffer and a row in memory all use this type, so
+/// the binary holds one copy. The sink sees one call per full buffer.
+pub struct JsonOut<'w> {
+    bytes: Vec<u8>,
+    limit: usize,
+    sink: Option<&'w mut (dyn Write + 'w)>,
+}
+
+impl<'w> JsonOut<'w> {
+    /// Send the bytes to `sink` each time the buffer is full.
+    ///
+    /// A drop does not send the rest. Call [`Self::finish`] on success, so
+    /// that a failed report writes no further bytes.
+    pub fn stream(sink: &'w mut (dyn Write + 'w)) -> Self {
+        Self {
+            bytes: Vec::with_capacity(STREAM_BUFFER_BYTES),
+            limit: STREAM_BUFFER_BYTES,
+            sink: Some(sink),
+        }
+    }
+
+    /// Send the remaining bytes and flush the sink.
+    pub fn finish(mut self) -> serde_json::Result<()> {
+        self.flush().map_err(serde_json::Error::io)
+    }
+
+    fn drain(&mut self) -> io::Result<()> {
+        if let Some(sink) = &mut self.sink {
+            sink.write_all(&self.bytes)?;
+            self.bytes.clear();
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn spill(&mut self, data: &[u8]) -> io::Result<()> {
+        self.drain()?;
+        match &mut self.sink {
+            Some(sink) if data.len() >= self.limit => sink.write_all(data),
+            _ => {
+                self.bytes.extend_from_slice(data);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Write for JsonOut<'_> {
+    #[inline]
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.write_all(data)?;
+        Ok(data.len())
+    }
+
+    #[inline]
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        if data.len() > self.limit - self.bytes.len() {
+            return self.spill(data);
+        }
+        self.bytes.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.drain()?;
+        self.sink.as_mut().map_or(Ok(()), |sink| sink.flush())
+    }
+}
 
 struct ReportFormat(Option<PrettyFormatter<'static>>);
 
@@ -56,12 +130,7 @@ pub fn write_pretty_json<T: Serialize + ?Sized>(
     writer: &mut dyn Write,
     value: &T,
 ) -> serde_json::Result<()> {
-    let mut buffer = BufWriter::new(writer);
-    match crate::wire_stream::write_json_at_depth(&mut buffer, value, Some(0)) {
-        Ok(()) => buffer.flush().map_err(serde_json::Error::io),
-        Err(error) => {
-            drop(buffer.into_parts());
-            Err(error)
-        }
-    }
+    let mut out = JsonOut::stream(writer);
+    crate::wire_stream::write_json_at_depth(&mut out, value, Some(0))?;
+    out.finish()
 }

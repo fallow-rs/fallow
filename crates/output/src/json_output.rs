@@ -221,12 +221,12 @@ pub struct GroupedDuplicationJsonOutputInput<'a, M: CloneMetadata> {
 ///
 /// Returns a serde error when serialization or writing fails.
 pub fn write_check_json<W: io::Write>(
-    writer: W,
+    mut writer: W,
     input: CheckJsonOutputInput<'_>,
     pretty: bool,
     lean: bool,
 ) -> Result<(), serde_json::Error> {
-    crate::wire_stream::write_check_wire_json(writer, input, pretty, lean)
+    crate::wire_stream::write_check_wire_json(&mut writer, input, pretty, lean)
 }
 
 /// Build and serialize dead-code JSON through the API-owned output boundary.
