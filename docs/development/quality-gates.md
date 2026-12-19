@@ -289,9 +289,11 @@ Focused integration checks:
   CLI, MCP, and `fallow_engine::programmatic` all report. Build `fallow-mcp` first; see the
   [drift contract](drift-contract.md).
 - `cargo test -p fallow-cli --lib architecture_boundaries` for Rust changes
-  that add a `fallow_core::` call to an engine adapter, an `env!` macro, or a
-  new cross-crate import. These source rules are tests of the CLI crate, so a
-  test run of the changed crate does not run them.
+  that add a `fallow_core::` call to `crates/engine/src/core_backend.rs`, a git
+  call to the CLI, or a workspace crate. These checks are tests of the CLI
+  crate, so a test run of the changed crate does not run them.
+- `cargo fallow boundaries --fail-on-issues` for Rust changes that add a
+  cross-crate import or move code between modules.
 - `sh scripts/linux-keychain-test.sh --docker` for changes to the credential
   store of `fallow cloud login`. In a Linux container, it runs the `0600`
   credentials file test without D-Bus and the Secret Service test with
@@ -692,6 +694,9 @@ Each gate fails the run:
   - The source rules keep the semantic client in `fallow-type-aware` and the
     process-tree code in `fallow-process`. By default, a source rule matches tokens.
     Set `match = "text"` to check comments and strings too.
+  - To deny each longer name that contains a pattern, keep the token match. Add
+    the rule to `LONGER_NAME_RULES` in
+    `crates/cli/src/architecture_boundaries_source_rules.rs`.
   - `parse-through-parse-bounded` lists each file with production parser
     calls and the count. A new call needs `parse_bounded` and a higher `max`.
     An entry with fewer calls than `max` fails, so the list stays exact. An
