@@ -28,23 +28,48 @@ export const MOVED_VERSIONS = [
     { file: "crates/extract/src/cache/types.rs", name: "DUPLICATION_CACHE_VERSION" },
   ],
   [
-    { file: "crates/cli/src/security.rs", name: "SECURITY_BASE_SNAPSHOT_CACHE_VERSION" },
-    {
-      file: "crates/engine/src/programmatic/runtime/security.rs",
-      name: "SECURITY_BASE_SNAPSHOT_CACHE_VERSION",
-    },
-  ],
-  [
     { file: "crates/output/src/dupes.rs", name: "DUPES_SCHEMA_VERSION" },
     { file: "crates/output/src/duplication.rs", name: "DUPLICATION_SCHEMA_VERSION" },
   ],
-  [
-    {
-      file: "crates/api/src/type_aware/setup_store.rs",
-      name: "BUNDLE_MANIFEST_SCHEMA_VERSION",
-    },
-    { file: "crates/engine/src/type_aware_setup.rs", name: "BUNDLE_MANIFEST_SCHEMA_VERSION" },
-  ],
+  ...[
+    [
+      "SECURITY_BASE_SNAPSHOT_CACHE_VERSION",
+      "crates/cli/src/security.rs",
+      "crates/engine/src/programmatic/runtime/security.rs",
+    ],
+    [
+      "BUNDLE_MANIFEST_SCHEMA_VERSION",
+      "crates/api/src/type_aware/setup_store.rs",
+      "crates/engine/src/type_aware_setup.rs",
+    ],
+    [
+      "REGRESSION_SCHEMA_VERSION",
+      "crates/cli/src/regression/counts.rs",
+      "crates/engine/src/programmatic/runtime/gates/counts.rs",
+    ],
+    [
+      "CACHE_SCHEMA_VERSION",
+      "crates/cli/src/update_check.rs",
+      "crates/connect/src/update_check.rs",
+    ],
+    ["CONFIG_SCHEMA_VERSION", "crates/cli/src/telemetry.rs", "crates/connect/src/telemetry.rs"],
+    ["TELEMETRY_SCHEMA_VERSION", "crates/cli/src/telemetry.rs", "crates/connect/src/telemetry.rs"],
+    [
+      "LICENSE_STATUS_SCHEMA_VERSION",
+      "crates/cli/src/license/mod.rs",
+      "crates/connect/src/license/mod.rs",
+    ],
+    [
+      "RUNTIME_COVERAGE_SCHEMA_VERSION",
+      "crates/cli/src/coverage/analyze.rs",
+      "crates/coverage-runner/src/coverage/analyze.rs",
+    ],
+    [
+      "SETUP_STATE_SCHEMA_VERSION",
+      "crates/cli/src/coverage/mod.rs",
+      "crates/coverage-runner/src/coverage/mod.rs",
+    ],
+  ].map(([name, ...files]) => files.map((file) => ({ file, name }))),
 ];
 
 const placesOf = ({ file, name }) =>
@@ -76,7 +101,10 @@ const commitChanges = (cwd, commit) => {
             from: movedValue(cwd, `${commit}^`, places),
             to: movedValue(cwd, commit, places),
           };
-    changes.set(`${entry.file}\0${entry.name}`, entry);
+    // A move without a new value is no change of the branch.
+    if (entry.from !== entry.to) {
+      changes.set(`${entry.file}\0${entry.name}`, entry);
+    }
   }
   return changes;
 };
@@ -101,7 +129,7 @@ export const branchVersionBumps = (cwd, base, head) => {
   const net = new Map();
   for (const commit of commits) {
     for (const [key, change] of commitChanges(cwd, commit)) {
-      net.set(key, { ...change, from: net.get(key)?.from ?? change.from });
+      net.set(key, net.has(key) ? { ...change, from: net.get(key).from } : change);
     }
   }
   // A removal shares no version with a new format, and a reverted bump is

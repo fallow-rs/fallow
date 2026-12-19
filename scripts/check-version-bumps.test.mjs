@@ -129,7 +129,10 @@ test("a sync that leaves the moved security cache at the base version fails", (t
 // The body makes Git report the move of a constant as a rename.
 const MOVED_BODY = Array.from({ length: 20 }, (_, line) => `fn part_${line}() {}\n`).join("");
 
-for (const places of MOVED_VERSIONS.filter(([old, moved]) => old.file !== moved.file)) {
+// One renamed constant and one with the same name. Every entry uses the same code.
+const MOVED_CASES = MOVED_VERSIONS.filter(([old, moved]) => old.file !== moved.file).slice(0, 2);
+
+for (const places of MOVED_CASES) {
   const [old, moved] = places;
   const source = (name, value) => `${MOVED_BODY}pub const ${name}: u32 = ${value};\n`;
   const atOld = (value) => ({ [old.file]: source(old.name, value) });
@@ -174,6 +177,34 @@ for (const places of MOVED_VERSIONS.filter(([old, moved]) => old.file !== moved.
       1,
     ],
   ];
+  test(`${moved.name} fails when both branches add it and one moves it`, (t) => {
+    const result = check(
+      forkRepo(t, {
+        base: { "src/other.rs": "fn main() {}\n" },
+        onMain: (r) => r.commit("feat: main constant", atOld(1)),
+        onBranch: (r) => {
+          r.commit("feat: branch constant", atOld(1));
+          move(r, 1);
+        },
+      }),
+    );
+    assert.equal(result.status, 1, result.output);
+  });
+  test(`${moved.name} passes when the branch returns to the value of the base`, (t) => {
+    const repo = forkRepo(t, {
+      base: atOld(2),
+      onMain: (r) => r.commit("feat: main bump", atOld(3)),
+      onBranch: (r) => move(r, 2),
+    });
+    repo.git("switch", "--quiet", "feat");
+    repo.git("merge", "--quiet", "--no-commit", "-Xours", "-s", "ours", "main");
+    repo.commit("chore: merge main", atNew(3));
+    repo.commit("feat: bump", atNew(4));
+    repo.commit("revert: bump", atNew(3));
+    repo.git("switch", "--quiet", "main");
+    const result = check(repo);
+    assert.equal(result.status, 0, result.output);
+  });
   for (const [outcome, onMain, onBranch, status] of cases) {
     test(`${moved.name} ${outcome}`, (t) => {
       const result = check(forkRepo(t, { base: atOld(10), onMain, onBranch }));
