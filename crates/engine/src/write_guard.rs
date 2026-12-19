@@ -11,9 +11,9 @@
 //! device (`NUL`) is allowed for the same reason.
 //!
 //! The command line layer checks each path before the analysis starts and
-//! then records the scope with [`confine`]. The writers call [`create_file`]
-//! or [`write_file`], which resolve and check the path again right before the
-//! write and do not follow a symlink at the final component.
+//! then records the scope with [`confine`]. The writers call [`create_file`],
+//! [`write_file`] or [`stage_file`], which resolve and check the path again
+//! right before the write and do not follow a symlink at the final component.
 //!
 //! This narrows the window for a path that another local user swaps for a
 //! symlink, from the whole analysis to the moment of the write. It does not
@@ -33,6 +33,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 use fallow_types::display_text::display_path;
+
+#[path = "write_guard_staged.rs"]
+mod staged;
+pub use staged::{StagedFile, stage_file};
 
 /// The directories a run may write into.
 #[derive(Debug, Clone)]
@@ -697,8 +701,17 @@ fn ensure_stream_handle(file: &File, path: &Path) -> io::Result<()> {
 /// component. On Unix the open call refuses the link itself. Elsewhere the
 /// final component is checked right before the open.
 fn open_no_follow(path: &Path) -> io::Result<File> {
+    open_file_no_follow(path, true)
+}
+
+/// [`open_no_follow`] for a file that keeps its content.
+fn open_no_follow_keeping_content(path: &Path) -> io::Result<File> {
+    open_file_no_follow(path, false)
+}
+
+fn open_file_no_follow(path: &Path, truncate: bool) -> io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create(true).truncate(truncate);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -720,6 +733,20 @@ fn open_no_follow(path: &Path) -> io::Result<File> {
         ));
     }
     options.open(path)
+}
+
+/// Whether a rename of the file of `new` over the file of `old` keeps the
+/// owner, and drops no other hard link of `old`.
+#[cfg(unix)]
+fn same_owner_and_one_link(old: &std::fs::Metadata, new: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    old.nlink() == 1 && (old.uid(), old.gid()) == (new.uid(), new.gid())
+}
+
+/// The standard library reads no owner and no link count on this platform.
+#[cfg(not(unix))]
+const fn same_owner_and_one_link(_old: &std::fs::Metadata, _new: &std::fs::Metadata) -> bool {
+    true
 }
 
 /// How many symlinks [`resolve`] follows before it gives up.
@@ -861,14 +888,82 @@ fn append_missing(mut resolved: PathBuf, missing: &[Component<'_>]) -> PathBuf {
 mod tests {
     use std::path::Path;
 
-    use super::{WriteScope, create_checked, names_windows_null_device, resolve};
+    use std::io::Write as _;
+
+    use super::{
+        WriteScope, WriteTarget, create_checked, names_windows_null_device, resolve, stage_file,
+    };
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn read(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn the_destination_keeps_its_content_until_the_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("report.sarif");
+        std::fs::write(&path, "old").unwrap();
+
+        let mut staged = stage_file(&path, WriteTarget::Path).unwrap();
+        staged.write_all(b"new").unwrap();
+        assert_eq!(read(&path), "old");
+        staged.commit().unwrap();
+        assert_eq!(read(&path), "new");
+        assert_eq!(names(dir.path()), ["report.sarif"]);
+    }
+
+    #[test]
+    fn a_report_without_a_commit_leaves_an_empty_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("report.sarif");
+        std::fs::write(&path, "old").unwrap();
+
+        let mut staged = stage_file(&path, WriteTarget::Path).unwrap();
+        staged.write_all(b"cut").unwrap();
+        drop(staged);
+        assert_eq!(read(&path), "");
+        assert_eq!(names(dir.path()), ["report.sarif"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_commit_keeps_the_mode_and_the_hard_links() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("report.sarif");
+        std::fs::write(&path, "old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let commit = |content: &[u8]| {
+            let mut staged = stage_file(&path, WriteTarget::Path).unwrap();
+            staged.write_all(content).unwrap();
+            staged.commit().unwrap();
+        };
+        commit(b"first");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+
+        let link = dir.path().join("link.sarif");
+        std::fs::hard_link(&path, &link).unwrap();
+        commit(b"second");
+        assert_eq!(read(&link), "second");
+    }
 
     #[cfg(unix)]
     #[test]
     fn replace_file_keeps_the_mode_and_writes_through_a_resolved_symlink() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        use super::{WriteTarget, replace_file};
+        use super::replace_file;
 
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("baseline.json");

@@ -1,5 +1,5 @@
 use crate::check::CheckFlags;
-use std::io::{BufWriter, Write};
+use std::io::BufWriter;
 use std::process::ExitCode;
 
 use fallow_config::{OutputFormat, ResolvedConfig};
@@ -455,7 +455,7 @@ fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFail
         sarif.envelope_mut(),
         input.workspace_diagnostics,
     );
-    let file = fallow_engine::write_guard::create_file(
+    let file = fallow_engine::write_guard::stage_file(
         input.sarif_path,
         fallow_engine::write_guard::WriteTarget::Path,
     )
@@ -464,15 +464,20 @@ fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFail
         error: e.to_string(),
     })?;
     let mut writer = BufWriter::new(file);
+    // The document reads source lines while it is written, and the file can
+    // be one of those sources. The staged file replaces it only at the commit.
     fallow_output::write_json(&mut writer, &sarif, true).map_err(|e| {
         SarifWriteFailure::Serialize {
             error: e.to_string(),
         }
     })?;
-    writer.flush().map_err(|e| SarifWriteFailure::Flush {
-        error: e.to_string(),
-    })?;
-    Ok(())
+    writer
+        .into_inner()
+        .map_err(std::io::IntoInnerError::into_error)
+        .and_then(fallow_engine::write_guard::StagedFile::commit)
+        .map_err(|e| SarifWriteFailure::Flush {
+            error: e.to_string(),
+        })
 }
 
 /// Run duplication cross-reference and print combined findings.

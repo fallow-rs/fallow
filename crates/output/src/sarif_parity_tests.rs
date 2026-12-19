@@ -1,8 +1,15 @@
 //! Differential tests for the SARIF and CodeClimate writers.
 //!
-//! The oracle builds the whole report as a `serde_json::Value` tree: one tree
-//! per result, a second pass for unique fingerprints, then the document. The
-//! writers must give the same bytes for generated findings.
+//! The CodeClimate oracle copies all findings into a `serde_json::Value`
+//! tree. The writers must give the same bytes for generated findings.
+//!
+//! The SARIF test has two parts:
+//!
+//! - `sarif_writer_matches_the_tree` checks the bytes. Its oracle takes the
+//!   findings from the writer, builds one tree per result, and makes the
+//!   fingerprints unique in a second pass.
+//! - `sarif_results_and_rules_follow_the_input` checks which results and rules
+//!   a report has, and their order. It reads only the analysis results.
 //!
 //! The case count and the seed come from `PROPTEST_CASES` and
 //! `PROPTEST_RNG_SEED`. Without `PROPTEST_RNG_SEED` the seed is fixed.
@@ -24,13 +31,40 @@ use crate::duplication_output::{TestMetadata, build_duplication_codeclimate};
 use crate::{
     CloneGroupSarifGrade, DuplicationSarifInput, HealthReport, SARIF_CATEGORY_DEAD_CODE,
     SARIF_CATEGORY_DUPLICATION, SARIF_CATEGORY_HEALTH, SarifDocument, SarifRuleInput,
-    annotate_sarif_results, build_dead_code_codeclimate, build_sarif_rule,
-    codeclimate_findings_to_value, dead_code_sarif_document, duplication_run_sarif_document,
-    extend_sarif_runs_with_category, health_sarif_document, write_pretty_json,
+    annotate_sarif_results, build_dead_code_codeclimate, build_dead_code_sarif, build_health_sarif,
+    build_sarif_rule, codeclimate_findings_to_value, dead_code_sarif_document,
+    duplication_run_sarif_document, extend_sarif_runs_with_category,
+    extend_sarif_runs_with_duplication, finding_output_contracts, health_sarif_document,
+    write_pretty_json,
 };
 
 const DEFAULT_SEED: u64 = 0x5a_71f0;
 const FILES: &[&str] = &["src/a.ts", "src/[id]/b c.ts", "src/missing.ts"];
+/// The rules of a health run without threshold findings, in report order.
+const HEALTH_RULES: &[&str] = &[
+    "fallow/high-cyclomatic-complexity",
+    "fallow/high-cognitive-complexity",
+    "fallow/high-crap-score",
+    "fallow/long-file",
+    "fallow/refactoring-target",
+    "fallow/shallow-directory",
+    "fallow/untested-file",
+    "fallow/untested-export",
+    "fallow/runtime-safe-to-delete",
+    "fallow/runtime-review-required",
+    "fallow/runtime-low-traffic",
+    "fallow/runtime-coverage-unavailable",
+    "fallow/runtime-coverage",
+    "fallow/coverage-intelligence-risky-change",
+    "fallow/coverage-intelligence-delete",
+    "fallow/coverage-intelligence-review",
+    "fallow/coverage-intelligence-refactor",
+    "fallow/css-token-drift",
+    "fallow/css-duplicate-block",
+    "fallow/css-selector-complexity",
+    "fallow/css-dead-surface",
+    "fallow/css-broken-reference",
+];
 const NAMES: &[&str] = &["alpha", "beta", "\u{e9}\u{1f600}", "quote\"\\\n"];
 
 /// The document assembly with a full tree per result and per report.
@@ -360,6 +394,81 @@ fn rule(id: &str, short_description: &str, level: &str) -> Value {
     })
 }
 
+/// The rule, URI, line and text of a result. The text is the part of the
+/// message that names the finding.
+type ResultKey = (String, String, Option<u64>, String);
+
+/// The rule IDs of `run` in order, and the rule, URI, line and message of each
+/// result in order.
+fn rules_and_results(run: &Value) -> (Vec<String>, Vec<ResultKey>) {
+    let text = |value: &Value| value.as_str().expect("string").to_owned();
+    let list = |value: &Value| value.as_array().expect("array").clone();
+    let rules = list(&run["tool"]["driver"]["rules"])
+        .iter()
+        .map(|rule| text(&rule["id"]))
+        .collect();
+    let results = list(&run["results"])
+        .iter()
+        .map(|result| {
+            let location = &result["locations"][0]["physicalLocation"];
+            (
+                text(&result["ruleId"]),
+                text(&location["artifactLocation"]["uri"]),
+                location["region"]["startLine"].as_u64(),
+                text(&result["message"]["text"]),
+            )
+        })
+        .collect();
+    (rules, results)
+}
+
+fn uri(file: &str) -> String {
+    file.replace('[', "%5B").replace(']', "%5D")
+}
+
+/// The results that `seeds` must give, one list per rule in report order.
+fn expected_dead_code(seeds: &[Seed]) -> Vec<ResultKey> {
+    let of = |kinds: &[u8], rule: &str, sites: usize, text: &dyn Fn(&Seed) -> String| {
+        seeds
+            .iter()
+            .filter(|seed| kinds.contains(&seed.kind))
+            .flat_map(|seed| {
+                let line = (seed.kind != 0).then(|| u64::from(seed.line));
+                std::iter::repeat_n((rule.to_owned(), uri(seed.file), line, text(seed)), sites)
+            })
+            .collect::<Vec<_>>()
+    };
+    [
+        of(&[0], "fallow/unused-file", 1, &|_| {
+            "File is not reachable from any entry point".to_owned()
+        }),
+        of(&[1, 2], "fallow/unused-export", 1, &|seed| {
+            let label = if seed.kind == 2 {
+                "Re-export"
+            } else {
+                "Export"
+            };
+            format!("{label} '{}' is never imported by other modules", seed.name)
+        }),
+        of(&[3], "fallow/unlisted-dependency", 2, &|seed| {
+            format!(
+                "Package '{}' is imported but not listed in package.json",
+                seed.name
+            )
+        }),
+        of(&[4], "fallow/absent-component-prop", 1, &|seed| {
+            format!(
+                "Optional prop 'Card.{}' is absent from inspected callers. No caller sets it.",
+                seed.name
+            )
+        }),
+        of(&[5, 6], "fallow/constant-parameter", 1, &|seed| {
+            format!("Parameter '{}' of 'load'", seed.name)
+        }),
+    ]
+    .concat()
+}
+
 fn written<T: serde::Serialize + ?Sized>(value: &T) -> String {
     let mut bytes = Vec::new();
     write_pretty_json(&mut bytes, value).expect("write report");
@@ -431,6 +540,74 @@ proptest! {
             written(&dead_code().with_result_property("owner", owner)),
             pretty(&tree)
         );
+    }
+
+    #[test]
+    fn sarif_results_and_rules_follow_the_input(seeds in seeds()) {
+        let root = Path::new("/project");
+        let results = dead_code_results(root, &seeds);
+        let tree = build_dead_code_sarif(&results, root, &RulesConfig::default(), &rule);
+        let (rules, mut found) = rules_and_results(&tree["runs"][0]);
+        for (rule, _, _, text) in &mut found {
+            if rule == "fallow/constant-parameter" {
+                text.truncate(text.find(": ").expect("summary"));
+            }
+        }
+        let mut expected_rules: Vec<String> = Vec::new();
+        for contract in finding_output_contracts() {
+            expected_rules.extend(contract.sarif_rule_ids);
+            if contract.code == "stale-suppression" {
+                let missing_reason = fallow_types::rules::Rule::MissingSuppressionReason;
+                expected_rules.push(missing_reason.report_id().to_owned());
+            }
+        }
+        prop_assert_eq!(found, expected_dead_code(&seeds));
+        prop_assert_eq!(rules, expected_rules);
+
+        let (clones, grades) = duplication_report(root, &seeds);
+        let mut runs = Vec::new();
+        extend_sarif_runs_with_duplication(
+            &mut runs,
+            DuplicationSarifInput {
+                report: &clones,
+                root,
+                rule_builder: &rule,
+                audit: Some(&grades),
+            },
+            SARIF_CATEGORY_DUPLICATION,
+        );
+        prop_assert_eq!(runs.is_empty(), seeds.is_empty());
+        if let Some(run) = runs.first() {
+            let (rules, found) = rules_and_results(run);
+            let found: Vec<_> = found
+                .into_iter()
+                .map(|(rule, uri, line, _)| (rule, uri, line))
+                .collect();
+            let expected: Vec<_> = seeds
+                .iter()
+                .map(|seed| {
+                    let line = Some(u64::from(seed.line));
+                    ("fallow/code-duplication".to_owned(), uri(seed.file), line)
+                })
+                .collect();
+            prop_assert_eq!(found, expected);
+            prop_assert_eq!(rules, ["fallow/code-duplication"]);
+        }
+
+        let tree = build_health_sarif(&health_report(&seeds), root, &rule);
+        let (rules, found) = rules_and_results(&tree["runs"][0]);
+        let expected: Vec<ResultKey> = seeds
+            .iter()
+            .map(|seed| {
+                let message = format!(
+                    "src is shallow: files outside it use {} interface items, and it hides {}",
+                    seed.line, seed.col
+                );
+                ("fallow/shallow-directory".to_owned(), uri(seed.file), None, message)
+            })
+            .collect();
+        prop_assert_eq!(found, expected);
+        prop_assert_eq!(rules, HEALTH_RULES);
     }
 
     #[test]

@@ -96,16 +96,30 @@ pub fn wrote() -> bool {
 
 /// Flush the file sink and surface the first write error, if any. No-op (Ok)
 /// when writing to stdout. Call after rendering, before the confirmation.
+///
+/// A failed write leaves an empty file, so a consumer that checks only for
+/// content never reads a cut report.
 pub fn flush() -> io::Result<()> {
     with_sink(|inner| {
-        if let Some(error) = inner.error.take() {
-            return Err(error);
+        let result = match (inner.error.take(), inner.file.as_mut()) {
+            (Some(error), _) => Err(error),
+            (None, Some(writer)) => writer.flush(),
+            (None, None) => Ok(()),
+        };
+        if result.is_err() {
+            inner.file = inner.file.take().map(emptied);
         }
-        match inner.file.as_mut() {
-            Some(writer) => writer.flush(),
-            None => Ok(()),
-        }
+        result
     })
+}
+
+/// Drop the buffered bytes of `writer` and the content of its file. A device
+/// or a named pipe has no content to drop, so an error here says nothing.
+fn emptied(writer: BufWriter<std::fs::File>) -> BufWriter<std::fs::File> {
+    let (mut file, _) = writer.into_parts();
+    let _ = file.set_len(0);
+    let _ = io::Seek::rewind(&mut file);
+    BufWriter::new(file)
 }
 
 /// Stream a line of report content directly to the active sink (capture

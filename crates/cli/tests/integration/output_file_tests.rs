@@ -161,6 +161,82 @@ fn coexists_with_sarif_file() {
     );
 }
 
+/// The SARIF report reads source lines for its columns and fingerprints while
+/// it is written. A `--sarif-file` that names one of those sources must give
+/// the report of the original source.
+#[test]
+fn a_sarif_file_that_replaces_a_source_reads_the_original_source() {
+    const SOURCE: &str = "/* \u{1f349} */ export const unused = 99;\n";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"alias","main":"index.ts"}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(root.join("index.ts"), "import './lib';\n").expect("write index.ts");
+    std::fs::write(root.join("lib.ts"), SOURCE).expect("write lib.ts");
+    let report = |name: &str| {
+        let run = run_fallow_raw_in_dir(
+            root,
+            &["dead-code", "--quiet", "--no-cache", "--sarif-file", name],
+        );
+        assert_eq!(run.code, 1, "stderr: {}", run.stderr);
+        read(&root.join(name))
+    };
+
+    let separate = report("out.sarif");
+    let value: serde_json::Value = serde_json::from_str(&separate).expect("SARIF JSON");
+    assert_eq!(
+        value.pointer("/runs/0/results/0/locations/0/physicalLocation/region/startColumn"),
+        Some(&serde_json::json!(23)),
+        "the column counts UTF-16 units: {separate}"
+    );
+    assert_eq!(report("lib.ts"), separate);
+}
+
+/// A write error must not leave a cut report behind. The shell limits the
+/// size of each file that the run writes.
+#[cfg(unix)]
+#[test]
+fn a_failed_write_leaves_an_empty_report_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"many","main":"index.ts"}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(root.join("index.ts"), "import './lib';\n").expect("write index.ts");
+    let exports: Vec<String> = (0..400)
+        .map(|index| format!("export const unused{index} = {index};"))
+        .collect();
+    std::fs::write(root.join("lib.ts"), exports.join("\n")).expect("write lib.ts");
+
+    for format in ["sarif", "codeclimate", "json"] {
+        for (option, code) in [("--output-file", 2), ("--sarif-file", 1)] {
+            let out = root.join("report.out");
+            std::fs::write(&out, "the report of an earlier run").expect("write report");
+            let result = Command::new("sh")
+                .args(["-c", "trap '' XFSZ; ulimit -f 64; exec \"$@\"", "sh"])
+                .arg(fallow_bin())
+                .args(["dead-code", "--quiet", "--no-cache", "--format", format])
+                .arg(option)
+                .arg(&out)
+                .current_dir(root)
+                .output()
+                .expect("run fallow");
+            assert_eq!(
+                result.status.code(),
+                Some(code),
+                "{option} {format}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert_eq!(read(&out), "", "{option} {format}");
+        }
+    }
+}
+
 /// `--output-file` and `--sarif-file` write two reports. When both name one
 /// file, the later write replaces the earlier report, so one report is lost
 /// with no error. The run must refuse the pair before the analysis.

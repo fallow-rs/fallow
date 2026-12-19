@@ -305,8 +305,11 @@ incomparable scopes. A valid empty diff passes.
   report type. It holds the document without its results and gives the results
   one at a time while a writer serializes it. Print it with `emit_json`. Call
   `to_value` only when a caller must change a finished result. To add run
-  members, change `envelope_mut()`. `sarif_parity_tests.rs` compares the bytes
-  with a tree that a separate test builder makes.
+  members, change `envelope_mut()`. The results read source lines during the
+  write, so write a report file through `write_guard::stage_file`: the
+  destination can be one of those sources. `sarif_parity_tests.rs` compares the
+  bytes with a tree that a separate test builder makes, and the results and
+  rules with the analysis results.
 - The canonical key of a dead-code finding (`IdentifiedFinding::canonical_key`
   in `fallow_types::identity`) is the readable input of its `finding_id`:
   `<rule>:<path>:<name>...`, never a line or a suppression reason. The
