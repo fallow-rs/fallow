@@ -191,6 +191,7 @@ const appendText = (context, paths, lines) => {
 };
 
 const toggleFlag = (context, flags) => {
+  if (context.run.args.includes(flags[0])) return null;
   const at = context.run.flags.findIndex((flag) => flag[0] === flags[0] && flag[1] === flags[1]);
   if (at < 0) context.run.flags.push(flags);
   else context.run.flags.splice(at, 1);
@@ -910,7 +911,7 @@ export const MUTATIONS = {
     await context.warm(undefined, context.otherBinary);
     return "run the other binary";
   },
-  "damage-cache": (context) => context.damageCache(context.rng),
+  "damage-cache": (context) => context.damageCache(),
   "old-cache": (context) => context.restoreOldCache(),
   parallel: (context) => {
     context.run.parallel = true;

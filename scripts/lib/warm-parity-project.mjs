@@ -6,17 +6,16 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
-  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
   readdirSync,
   readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -138,6 +137,26 @@ const lstatOrNull = (path) => {
   }
 };
 
+/** True when `real`, a path without links, is `folder` or below it. */
+export const isWithin = (folder, real) => {
+  const steps = relative(realpathSync(folder), real);
+  return steps !== ".." && !steps.startsWith(`..${sep}`) && !isAbsolute(steps);
+};
+
+/**
+ * Delete `target`, and fail when it is not below `folder`. The check uses the
+ * real path of the directory that holds `target`, because a link on the way
+ * can lead out of `folder`. A `target` that is a link goes away itself, and
+ * the place that it points at stays.
+ */
+export const removeInside = (folder, target) => {
+  if (lstatOrNull(target) === null) return;
+  const real = join(realpathSync(dirname(target)), basename(target));
+  if (real === realpathSync(folder) || !isWithin(folder, real))
+    throw new Error(`refused to delete ${target}, which is outside ${folder}`);
+  rmSync(target, { force: true, recursive: true });
+};
+
 const GIT_SETTINGS = [
   "user.name=parity",
   "user.email=parity@example.com",
@@ -148,10 +167,15 @@ const GIT_SETTINGS = [
   "core.excludesFile=/dev/null",
 ].flatMap((setting) => ["-c", setting]);
 
-/** The environment without the Git variables that name another repository. */
+/**
+ * The environment without the Git variables that name another repository, and
+ * without the Git settings of the user: a filter in them can run a command.
+ */
 const gitEnv = () => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
   GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
   GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
 });
 
@@ -201,8 +225,12 @@ export class ProjectTree {
   isInside(relativePath) {
     let dir = dirname(this.path(relativePath));
     while (!existsSync(dir)) dir = dirname(dir);
-    const fromScope = relative(realpathSync(this.scope), realpathSync(dir));
-    return fromScope !== ".." && !fromScope.startsWith(`..${sep}`) && !isAbsolute(fromScope);
+    return isWithin(this.scope, realpathSync(dir));
+  }
+
+  /** Delete a path of the copy, and fail when a link leads out of the copy. */
+  discard(absolute) {
+    removeInside(this.scope, absolute);
   }
 
   /** Create the missing parent directories, and log their removal. */
@@ -223,7 +251,7 @@ export class ProjectTree {
 
   logRemoval(absolute) {
     const fromScope = relative(this.root, absolute);
-    this.log.push(() => rmSync(join(this.root, fromScope), { force: true, recursive: true }));
+    this.log.push(() => this.discard(join(this.root, fromScope)));
   }
 
   /** Move what is at `relativePath` out of the project, and log its return. */
@@ -234,7 +262,7 @@ export class ProjectTree {
     const kept = join(this.stash, String(this.stashed));
     renameSync(this.path(relativePath), kept);
     this.log.push(() => {
-      rmSync(this.path(relativePath), { force: true, recursive: true });
+      this.discard(this.path(relativePath));
       renameSync(kept, this.path(relativePath));
     });
     return true;
@@ -242,7 +270,8 @@ export class ProjectTree {
 
   /**
    * Write `content`. An existing file keeps its inode, as with an editor that
-   * writes in place. `keepTimes` restores the old modification time.
+   * writes in place. `keepTimes` restores the old modification time with all
+   * its nanoseconds, so the step fails when the file system cannot do that.
    */
   write(relativePath, content, { keepTimes = false } = {}) {
     if (!this.isInside(relativePath)) return false;
@@ -262,14 +291,29 @@ export class ProjectTree {
         chmodSync(this.path(relativePath), stat.mode & 0o7777);
         utimesSync(this.path(relativePath), stat.atime, stat.mtime);
       });
-      writeFileSync(path, content);
-      if (keepTimes) utimesSync(path, stat.atime, stat.mtime);
+      if (keepTimes) this.keepTimes(path, () => writeFileSync(path, content));
+      else writeFileSync(path, content);
       return true;
     }
     if (stat || !this.ensureParent(relativePath)) return false;
     writeFileSync(path, content);
     this.logRemoval(path);
     return true;
+  }
+
+  /**
+   * Run `change`, then give `path` its old times back. A JavaScript `Date`
+   * loses the nanoseconds, which fallow reads, so `touch` copies the times.
+   */
+  keepTimes(path, change) {
+    const reference = join(this.stash, "times");
+    const modified = () => statSync(path, { bigint: true }).mtimeNs;
+    const before = modified();
+    const copyTimes = (from, to) => spawnSync("touch", ["-r", from, to]);
+    copyTimes(path, reference);
+    change();
+    copyTimes(reference, path);
+    if (modified() !== before) throw new Error(`the modification time of ${path} changed`);
   }
 
   rename(from, to) {
@@ -365,7 +409,7 @@ export class ProjectTree {
         if (skip) continue;
         const absolute = this.path(path);
         if (content === undefined || !existsSync(absolute) || !lstatSync(absolute).isFile())
-          rmSync(absolute, { force: true, recursive: true });
+          this.discard(absolute);
         if (link !== undefined) {
           mkdirSync(dirname(absolute), { recursive: true });
           symlinkSync(link, absolute);
@@ -383,23 +427,33 @@ export class ProjectTree {
   /** Give the start tree back. */
   undo() {
     while (this.log.length > 0) this.log.pop()();
-    rmSync(this.stash, { force: true, recursive: true });
+    this.discard(this.stash);
     mkdirSync(this.stash, { recursive: true });
   }
 }
 
-/** Damage one cache file in place. */
-export const damageCacheFile = (path, rng) => {
-  const bytes = readFileSync(path);
+/** Choose the damage for a cache file of `size` bytes. */
+export const planDamage = (size, rng) => {
   const way = rng.pick(["truncate", "flip", "zero", "empty"]);
-  if (way === "truncate") writeFileSync(path, bytes.subarray(0, rng.below(bytes.length + 1)));
-  else if (way === "empty") closeSync(openSync(path, "w"));
-  else {
-    const start = rng.below(Math.max(bytes.length, 1));
-    const end = Math.min(bytes.length, start + (way === "flip" ? 1 : 64));
-    for (let index = start; index < end; index += 1)
-      bytes[index] = way === "flip" ? bytes[index] ^ 0x41 : 0;
-    writeFileSync(path, bytes);
+  return { size, start: way === "empty" ? 0 : rng.below(size), way };
+};
+
+/**
+ * Damage one cache file in place, and name the changed bytes. A file with
+ * another size than the planned one takes the damage at the same share.
+ */
+export const damageCacheFile = (path, { size, start: planned, way }) => {
+  const bytes = readFileSync(path);
+  const start =
+    bytes.length === size ? planned : Math.floor((planned / size) * Math.max(bytes.length, 1));
+  if (way === "empty" || way === "truncate") {
+    writeFileSync(path, bytes.subarray(0, start));
+    return `${way}, ${start} of ${bytes.length} bytes stay`;
   }
-  return way;
+  const end = Math.min(bytes.length, start + (way === "flip" ? 1 : 64));
+  const before = bytes.subarray(start, end).toString("hex");
+  for (let index = start; index < end; index += 1)
+    bytes[index] = way === "flip" ? bytes[index] ^ 0x41 : 0;
+  writeFileSync(path, bytes);
+  return `${way}, bytes ${start} to ${end} of ${bytes.length}, was ${before}`;
 };
