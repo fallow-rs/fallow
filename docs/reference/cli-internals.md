@@ -1553,7 +1553,17 @@ directory has no parse cache yet.
 `fallow config cache` maintains the reusable base-snapshot caches
 (`$TMPDIR/fallow-audit-snapshots-<euid>/fallow-audit-base-cache-*` on Unix,
 `$TMPDIR/fallow-audit-base-cache-*` on Windows) that `fallow audit` builds
-and garbage-collects. Two subcommands with distinct semantics:
+and garbage-collects.
+
+One process uses the reusable directory for one snapshot. An audit that
+compares with two base commits (a branch that merged the default branch)
+builds each later snapshot in a directory of its own, and removes it after
+the analysis. One command keeps its directory listings, manifest texts and
+canonical paths by path until it ends. Two commits at one path would
+therefore mix their files. `BaseWorktree::create` applies the rule, so a
+new cache that uses a path as its key needs no clear between two base commits.
+
+`fallow config cache` has two subcommands with distinct semantics:
 
 - `cache status` reports how many snapshots belong to the root.
 - `cache clear`: delete every cache owned by an explicit `--root`,

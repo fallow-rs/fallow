@@ -119,7 +119,9 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4002 reads installed packages from the checkout and stores the types
 /// that a base kept because a tsconfig did not load (#6984). A version-4001
 /// snapshot lacks the findings that an unread installed package hid.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4002;
+/// Version 4003 drops the snapshots of a second base commit that an audit
+/// built from the directory listings and manifests of the first one (#7015).
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4003;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a

@@ -14,13 +14,22 @@ pub fn reusable_worktree_sha_path(reusable_path: &Path) -> PathBuf {
     sidecar_path(reusable_path, REUSABLE_SHA_SUFFIX)
 }
 
-/// The identity of a reusable snapshot: the base SHA on the first line and
-/// the materialization scope key on the second. The scope key covers the
+/// The version of the caches next to a reusable snapshot. A snapshot of
+/// another version is rebuilt together with its parse cache and graph cache.
+///
+/// Without a version, the graph cache of a second base commit could hold
+/// edges from the manifests of the first one, with a correct fingerprint
+/// (#7015). Version 4001 rebuilds those snapshots.
+const REUSABLE_SNAPSHOT_CACHE_VERSION: u32 = 4001;
+
+/// The identity of a reusable snapshot: the base SHA on the first line, the
+/// materialization scope key on the second, and
+/// [`REUSABLE_SNAPSHOT_CACHE_VERSION`] on the third. The scope key covers the
 /// sparse cone of the host checkout, so a cone change at the same SHA
 /// rebuilds the snapshot instead of reusing an old working set.
 pub(super) fn reusable_snapshot_identity(repo_root: &Path, base_sha: &str) -> String {
     format!(
-        "{base_sha}\nscope {}",
+        "{base_sha}\nscope {}\ncaches {REUSABLE_SNAPSHOT_CACHE_VERSION}",
         fallow_engine::repo_refs::materialization_scope_key(repo_root)
     )
 }
@@ -72,8 +81,9 @@ pub(super) fn write_reusable_sha(reusable_path: &Path, identity: &str) -> std::i
 }
 
 pub(super) fn read_reusable_sha(path: &Path) -> Option<String> {
-    // A SHA-256 hex SHA (64), the scope line (`scope ` plus 16 hex) and two
-    // newlines take 88 bytes.
+    // A SHA-256 hex SHA (64), the scope line (`scope ` plus 16 hex), the
+    // version line (`caches ` plus at most 10 digits) and three newlines take
+    // at most 106 bytes.
     const MAX_SHA_SIDECAR_BYTES: u64 = 129;
 
     read_trusted_sidecar(&reusable_worktree_sha_path(path), MAX_SHA_SIDECAR_BYTES)
