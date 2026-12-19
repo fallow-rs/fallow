@@ -717,6 +717,10 @@ pub struct SignatureBackedType {
     pub export_name: String,
     /// The backing exports and the reason.
     pub backing: SignatureBacking,
+    /// The reason is an assumption: the tsconfig of the file, or a config
+    /// that it extends, did not load, so fallow cannot tell whether the
+    /// project emits declarations.
+    pub assumed: bool,
 }
 
 impl ExportTrace {

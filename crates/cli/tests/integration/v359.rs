@@ -60,7 +60,7 @@ fn cache_formats_stay_in_the_v3_range() {
         ),
         (
             "engine/src/repo_refs_scope.rs",
-            r#"const SCOPE_RULES_VERSION: &str = "rules-3";"#,
+            r#"const SCOPE_RULES_VERSION: &str = "rules-4";"#,
         ),
         (
             "cli/src/update_check.rs",

@@ -47,20 +47,27 @@ impl GraphChoice {
     }
 
     /// Record signature-backed types and analysis dependency credits into
-    /// `trace_provenance` when traces are kept, and always drain the internal
-    /// vectors from `results`.
+    /// `trace_provenance` when traces are kept, and drain the internal vectors
+    /// from `results`. The assumed signature-backed types stay: an audit reads
+    /// them from its base.
     pub(crate) fn finalize_trace(
         self,
         root: &std::path::Path,
         trace_provenance: &mut fallow_types::trace::TraceProvenance,
         results: &mut fallow_types::results::AnalysisResults,
     ) {
+        let assumed: Vec<_> = results
+            .signature_backed_types
+            .iter()
+            .filter(|kept| kept.assumed)
+            .cloned()
+            .collect();
         if self.traces() {
             trace_provenance.take_analysis_facts(root, results);
         } else {
-            results.signature_backed_types.clear();
             results.analysis_dependency_credits.clear();
         }
+        results.signature_backed_types = assumed;
     }
 
     /// Collect per-file content hashes when the module graph is kept, or

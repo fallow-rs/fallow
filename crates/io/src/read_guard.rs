@@ -14,6 +14,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::link_walk::{Stop, resolve_below};
+use crate::snapshot_checkout::{CheckoutPath, checkout_path, is_shared_with_checkout};
 
 /// The default size limit for a project file that fallow reads in full.
 ///
@@ -122,19 +123,34 @@ impl std::error::Error for ReadRefusal {
 ///
 /// Returns `false` when `root` or `path` does not resolve, for example a
 /// missing file, a dangling link or a path that is too long.
+///
+/// In an audit base snapshot, a path of an installed package resolves to the
+/// checkout and counts as inside, the same as in the head pass (see
+/// [`crate::snapshot_checkout`]).
 #[must_use]
 pub fn is_inside_root(root: &Path, path: &Path) -> bool {
     let Ok(canonical_root) = canonicalize(root) else {
         return false;
     };
-    resolve_below(root, &canonical_root, path).is_ok()
+    resolves_inside(root, &canonical_root, path)
+}
+
+/// Whether `path` resolves below `canonical_root`, or to a file that an
+/// audit base snapshot shares with the checkout.
+fn resolves_inside(root: &Path, canonical_root: &Path, path: &Path) -> bool {
+    match resolve_below(root, canonical_root, path) {
+        Ok(_) => true,
+        Err(Stop::Outside) => canonicalize(&root.join(path))
+            .is_ok_and(|target| is_shared_with_checkout(canonical_root, &target)),
+        Err(_) => false,
+    }
 }
 
 /// [`is_inside_root`] for a `canonical_root` that is already resolved, so
 /// the check does not resolve the root again.
 #[must_use]
 pub fn is_inside_canonical_root(canonical_root: &Path, path: &Path) -> bool {
-    resolve_below(canonical_root, canonical_root, path).is_ok()
+    resolves_inside(canonical_root, canonical_root, path)
 }
 
 /// Read `path` in full when it resolves inside `root`, is a regular file and
@@ -175,7 +191,7 @@ pub fn read_bytes_inside_resolved(
 /// `root` before.
 #[must_use]
 pub fn is_inside_resolved_root(root: &Path, canonical_root: &Path, path: &Path) -> bool {
-    resolve_below(root, canonical_root, path).is_ok()
+    resolves_inside(root, canonical_root, path)
 }
 
 /// The resolved form of `root`, as [`read_bytes_inside`] and
@@ -268,7 +284,7 @@ impl ReadRoot {
         {
             return false;
         }
-        resolve_below(&self.root, canonical_root, path).is_ok()
+        resolves_inside(&self.root, canonical_root, path)
     }
 }
 
@@ -296,7 +312,23 @@ fn read_bytes_in(
     }
     let resolved = match resolve_below(root, canonical_root, path) {
         Ok(resolved) => resolved,
-        Err(Stop::Outside | Stop::Missing { in_link: true }) => return Err(outside()),
+        Err(Stop::Outside) => {
+            let place = canonicalize(&joined)
+                .ok()
+                .and_then(|target| checkout_path(canonical_root, &target));
+            return match place {
+                Some(CheckoutPath::Shared {
+                    root,
+                    path: resolved,
+                }) => read_resolved_inside(path, &root, &resolved, max_bytes),
+                Some(CheckoutPath::BaseVersion(resolved)) => {
+                    let root = dunce::simplified(canonical_root);
+                    read_resolved_inside(path, root, &resolved, max_bytes)
+                }
+                None => Err(outside()),
+            };
+        }
+        Err(Stop::Missing { in_link: true }) => return Err(outside()),
         Err(Stop::Missing { in_link: false }) => {
             return Err(io(std::io::ErrorKind::NotFound.into()));
         }

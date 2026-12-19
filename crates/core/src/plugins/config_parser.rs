@@ -1921,13 +1921,13 @@ pub(crate) fn lexical_normalize(path: &Path) -> PathBuf {
 ///
 /// The check resolves `..` segments and symlinks, so a glob match such as
 /// `packages/a/../../x` or a symlink to a directory above the project does not
-/// pass. A path that does not exist does not pass.
+/// pass. A missing path does not pass. An installed package of an audit base does.
 pub(crate) fn is_inside_root(path: &Path, root: &Path) -> bool {
     let Ok(resolved) = std::fs::canonicalize(path) else {
         return false;
     };
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    resolved.starts_with(root)
+    fallow_io::snapshot_checkout::is_inside_or_shared(&root, &resolved)
 }
 
 /// Whether the literal base of a glob `pattern`, resolved against `dir`, is

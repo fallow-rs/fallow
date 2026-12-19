@@ -23,3 +23,5 @@ pub mod path_guard;
 pub mod read_guard;
 /// The directory that the reads of a project may reach.
 pub mod read_scope;
+/// The checkout that an audit base snapshot stands for.
+pub mod snapshot_checkout;

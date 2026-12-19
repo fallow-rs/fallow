@@ -1,9 +1,12 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{Error, IgnoredAny, MapAccess, Visitor},
 };
+
+use fallow_io::snapshot_checkout::{CheckoutPath, checkout_path};
 
 use super::pnpm_catalog::PnpmCatalogData;
 
@@ -73,7 +76,7 @@ where
 
 /// The text of a manifest such as `package.json` or `deno.json`. The file
 /// must be a regular file with a size limit, at a location that
-/// [`manifest_location_allowed`] accepts.
+/// [`manifest_location`] accepts.
 fn read_manifest(path: &std::path::Path) -> Result<String, String> {
     read_manifest_in(None, path)
 }
@@ -86,22 +89,30 @@ pub(super) fn read_manifest_in(
     path: &std::path::Path,
 ) -> Result<String, String> {
     crate::manifest_pass::read_kept(scope, path, || {
-        if path.symlink_metadata().is_ok() && !manifest_location_allowed(scope, path) {
-            return Err(format!(
-                "refusing to read {}: it resolves to a location outside its package",
-                path.display()
-            ));
-        }
+        let place = if path.symlink_metadata().is_ok() {
+            manifest_location(scope, path).ok_or_else(|| {
+                format!(
+                    "refusing to read {}: it resolves to a location outside its package",
+                    path.display()
+                )
+            })?
+        } else {
+            Cow::Borrowed(path)
+        };
         fallow_io::read_guard::read_to_string_bounded(
-            path,
+            &place,
             fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
         )
         .map_err(|e| e.to_string())
     })
 }
 
-/// Whether the manifest at `path` resolves to an allowed place. A relative
-/// `path` is taken relative to the current directory.
+/// The place to read the manifest at `path` from, or `None` when `path`
+/// resolves to a place that is not allowed. A relative `path` is taken
+/// relative to the current directory. The place is `path` itself, except for
+/// a workspace package that an installed link of an audit base snapshot
+/// points to: then it is the base version in the snapshot (see
+/// [`fallow_io::snapshot_checkout`]).
 ///
 /// - Below a `node_modules` directory, the resolved directory that holds the
 ///   first such segment and the resolved file must both be inside the
@@ -118,7 +129,10 @@ pub(super) fn read_manifest_in(
 /// When `scope` is `None`, the scope base is the one of the directory that
 /// holds the first `node_modules` segment, or of the directory that holds
 /// the package directory.
-fn manifest_location_allowed(scope: Option<&std::path::Path>, path: &std::path::Path) -> bool {
+fn manifest_location<'p>(
+    scope: Option<&std::path::Path>,
+    path: &'p std::path::Path,
+) -> Option<Cow<'p, std::path::Path>> {
     use std::path::Component;
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let lexical = fallow_io::path_guard::lexically_normalized(&absolute);
@@ -132,14 +146,21 @@ fn manifest_location_allowed(scope: Option<&std::path::Path>, path: &std::path::
     for component in lexical.components() {
         if matches!(component, Component::Normal(name) if name == "node_modules") {
             let base = scope_base(&prefix);
-            return dunce::canonicalize(path).is_ok_and(|target| target.starts_with(&base))
-                && dunce::canonicalize(&prefix).is_ok_and(|holder| holder.starts_with(&base));
+            if !dunce::canonicalize(&prefix).is_ok_and(|holder| holder.starts_with(&base)) {
+                return None;
+            }
+            let target = dunce::canonicalize(path).ok()?;
+            if target.starts_with(&base) {
+                return Some(Cow::Borrowed(path));
+            }
+            return match checkout_path(&base, &target)? {
+                CheckoutPath::Shared { .. } => Some(Cow::Borrowed(path)),
+                CheckoutPath::BaseVersion(place) => Some(Cow::Owned(place)),
+            };
         }
         prefix.push(component);
     }
-    let Some(dir) = lexical.parent() else {
-        return false;
-    };
+    let dir = lexical.parent()?;
     let is_plain = |path: &std::path::Path, want_dir: bool| {
         path.symlink_metadata().is_ok_and(|meta| {
             !meta.file_type().is_symlink()
@@ -159,27 +180,22 @@ fn manifest_location_allowed(scope: Option<&std::path::Path>, path: &std::path::
         .components()
         .any(|component| matches!(component, Component::ParentDir));
     if !has_parent_dir && is_plain(&lexical, false) && is_plain(dir, true) {
-        return true;
+        return Some(Cow::Borrowed(path));
     }
-    let Ok(target) = dunce::canonicalize(path) else {
-        return false;
-    };
-    let Ok(canonical_dir) = dunce::canonicalize(dir) else {
-        return false;
-    };
+    let target = dunce::canonicalize(path).ok()?;
+    let canonical_dir = dunce::canonicalize(dir).ok()?;
     if target.parent() != Some(canonical_dir.as_path()) {
-        return false;
+        return None;
     }
     let dir_is_link = dir
         .symlink_metadata()
         .is_ok_and(|meta| meta.file_type().is_symlink());
-    if !dir_is_link {
-        return true;
-    }
-    dir.parent().is_some_and(|holder| {
-        target.starts_with(scope_base(holder))
-            || dunce::canonicalize(holder).is_ok_and(|holder| target.starts_with(holder))
-    })
+    let inside = !dir_is_link
+        || dir.parent().is_some_and(|holder| {
+            target.starts_with(scope_base(holder))
+                || dunce::canonicalize(holder).is_ok_and(|holder| target.starts_with(holder))
+        });
+    inside.then_some(Cow::Borrowed(path))
 }
 
 /// The `package.json` keys that hold the inline config of a built-in plugin

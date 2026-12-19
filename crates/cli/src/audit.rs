@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use fallow_config::{AuditGate, AuditWorsened, OutputFormat, PlannedAnalysis};
+use fallow_config::{AuditGate, AuditWorsened, OutputFormat, PlannedAnalysis, WorkspaceDiagnostic};
 use fallow_engine::resolved_run::ResolvedRun;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -393,6 +393,12 @@ impl AuditAnalyses for HeadAnalyses {
                 meta.warnings.push(warning.to_owned());
                 meta.warning_count = meta.warnings.len();
             }
+        }
+    }
+
+    fn record_dead_code_diagnostic(&mut self, diagnostic: WorkspaceDiagnostic) {
+        if let Some(check) = self.check.as_mut() {
+            check.workspace_diagnostics.push(diagnostic);
         }
     }
 }
