@@ -27,23 +27,39 @@ pub enum Analysis {
     DeadCode,
     Duplication,
     Health,
+    Architecture,
 }
 
 impl Analysis {
+    /// The analyses that each have a section in bare `fallow` and a baseline.
     pub const ALL: [Self; 3] = [Self::DeadCode, Self::Duplication, Self::Health];
+    /// [`Self::ALL`] plus `architecture`, which shares the dead-code section
+    /// and the dead-code baseline.
+    pub const WITH_ARCHITECTURE: [Self; 4] = [
+        Self::DeadCode,
+        Self::Duplication,
+        Self::Health,
+        Self::Architecture,
+    ];
 
     pub const fn cli_command(self) -> &'static str {
         match self {
             Self::DeadCode => "dead-code",
             Self::Duplication => "duplication",
             Self::Health => "health",
+            Self::Architecture => "architecture",
         }
+    }
+
+    /// Whether the findings of this analysis have a `finding_id` (I10).
+    pub const fn has_finding_ids(self) -> bool {
+        matches!(self, Self::DeadCode | Self::Architecture)
     }
 
     /// Reduce an envelope of this analysis to its key set.
     pub fn keys(self, envelope: &Value) -> KeySet {
         match self {
-            Self::DeadCode => dead_code_keys(envelope),
+            Self::DeadCode | Self::Architecture => dead_code_keys(envelope),
             Self::Duplication => duplication_keys(envelope),
             Self::Health => health_keys(envelope),
         }
@@ -210,17 +226,6 @@ pub fn cli_save_regression_baseline(root: &Path, target: &Path) {
 /// Run one analysis through the CLI and reduce it to keys.
 pub fn cli_keys(analysis: Analysis, root: &Path, scope: &Scope, baseline: Option<&Path>) -> KeySet {
     analysis.keys(&cli_analysis_envelope(analysis, root, scope, baseline))
-}
-
-/// Run `fallow architecture` through the CLI and reduce it to keys. Bare
-/// `fallow` and `audit` include its findings, and `fallow dead-code` does not.
-/// `baseline` is a dead-code baseline, because the two commands share one file.
-pub fn cli_architecture_keys(root: &Path, baseline: Option<&Path>) -> KeySet {
-    let mut args = vec!["architecture".to_string()];
-    if let Some(baseline) = baseline {
-        args.extend(["--baseline".to_string(), baseline.display().to_string()]);
-    }
-    dead_code_keys(&cli_envelope(&run_cli(root, &args)))
 }
 
 /// Run one analysis through the CLI and return its envelope.
@@ -571,7 +576,7 @@ pub const fn mcp_supports(analysis: Analysis, scope: &Scope) -> bool {
     }
     if scope.no_package_baselines
         && (matches!(analysis, Analysis::Health)
-            || (matches!(analysis, Analysis::DeadCode) && scope.changed_since.is_some()))
+            || (analysis.has_finding_ids() && scope.changed_since.is_some()))
     {
         return false;
     }
@@ -774,6 +779,13 @@ pub fn api_envelope(analysis: Analysis, root: &Path, scope: &Scope) -> Value {
             },
         )
         .and_then(fallow_engine::programmatic::serialize_health_programmatic_json),
+        Analysis::Architecture => fallow_engine::programmatic::run_architecture(
+            &fallow_engine::programmatic::ArchitectureOptions {
+                analysis: options,
+                ..fallow_engine::programmatic::ArchitectureOptions::default()
+            },
+        )
+        .and_then(fallow_engine::programmatic::serialize_architecture_programmatic_json),
     }
     .map_or_else(
         |err| panic!("fallow_engine {analysis:?} failed: {err:?}"),

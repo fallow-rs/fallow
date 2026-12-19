@@ -96,14 +96,60 @@ fn harness_sees_findings_in_every_domain() {
             envelope["kind"]
         );
     }
-    assert_full_baseline_removes_findings(&project);
+    assert_full_baseline_removes_findings(&project, &Analysis::ALL);
     assert_suppressions_remove_findings(&project);
 }
 
+/// Positive control of I6 for `architecture`. The comments of the generated
+/// projects name no architecture rule, so this control has one that does.
+#[test]
+fn i6_control_baseline_and_suppression_remove_architecture_findings() {
+    let with_first_line = |line: &str| {
+        let mut files = all_architecture_kinds_files();
+        files
+            .head
+            .entry("packages/a/src/cycle-a.ts".to_string())
+            .and_modify(|source| *source = format!("{line}\n{source}"));
+        Project::from_head_files(files)
+    };
+    let plain = with_first_line("// drift fixture line");
+    assert_full_baseline_removes_findings(&plain, &[Analysis::Architecture]);
+
+    let keys = |project: &Project| {
+        cli_keys(
+            Analysis::Architecture,
+            &project.root,
+            &Scope::default(),
+            None,
+        )
+    };
+    let without = keys(&plain);
+    let with = keys(&with_first_line(
+        "// fallow-ignore-file circular-dependency",
+    ));
+    let removed: Vec<(&str, &str)> = without
+        .difference(&with)
+        .map(|key| (key.kind.as_str(), key.path.as_str()))
+        .collect();
+    assert_eq!(
+        removed,
+        [(
+            "circular_dependencies",
+            "packages/a/src/cycle-a.ts -> packages/a/src/cycle-b.ts"
+        )],
+        "the comment must remove the import cycle and no other finding"
+    );
+    assert!(
+        with.is_subset(&without),
+        "the comment added a finding\n{}",
+        invariants::diff("plain comment", &without, "suppression comment", &with)
+    );
+}
+
 /// Baseline half of the I6 positive control.
-fn assert_full_baseline_removes_findings(project: &Project) {
+fn assert_full_baseline_removes_findings(project: &Project, analyses: &[Analysis]) {
     let unscoped = Scope::default();
-    for analysis in Analysis::ALL {
+    for &analysis in analyses {
         let full = project
             .scratch
             .join(format!("{}-control.json", analysis.cli_command()));
@@ -246,6 +292,7 @@ fn suppressed_keys(analysis: Analysis) -> &'static [MarkedFinding] {
         Analysis::DeadCode => DEAD_CODE,
         Analysis::Duplication => DUPLICATION,
         Analysis::Health => HEALTH,
+        Analysis::Architecture => &[],
     }
 }
 

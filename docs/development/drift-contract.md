@@ -195,8 +195,9 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 - **Statement**: adding a suppression comment or a baseline entry never adds a
   finding, on any command.
-- **Surfaces**: CLI `dead-code`, `duplication`, `health` and bare `fallow` for
-  suppression comments; CLI `dead-code`, `duplication` and `health` for baselines.
+- **Surfaces**: CLI `dead-code`, `architecture`, `duplication`, `health` and
+  bare `fallow` for suppression comments; CLI `dead-code`, `architecture`,
+  `duplication` and `health` for baselines.
   For a dead-code baseline, `fallow_engine::programmatic::run_dead_code_with_baseline` must
   also give the same keys as the CLI with the partial baseline. Both read the
   file with `fallow_engine::baseline::apply_dead_code_baseline`.
@@ -209,16 +210,18 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Positive control**: on a fixed project, each finding with a suppression
   comment disappears from `dead-code`, `duplication`, `health` and bare `fallow`, and
   a full baseline removes every finding of each analysis. Without this control,
-  a run that ignores comments and baselines passes every subset check.
-- **Finding ids**: a dead-code finding that stays in the report keeps its
+  a run that ignores comments and baselines passes every subset check. A
+  second fixed project does the same for `architecture`, because no comment of
+  a generated project names an architecture rule.
+- **Finding ids**: a dead-code or architecture finding that stays in the report keeps its
   `finding_id`. The harness compares the ids of the findings with the same key
   in these pairs of runs:
   - with suppression comments and with plain comments,
   - with the partial baseline and without a baseline,
   - with the full baseline and with the partial baseline.
 
-  The CLI and `fallow_engine::programmatic` with the partial baseline give the same findings
-  with the same ids.
+  For `dead-code`, the CLI and `fallow_engine::programmatic` with the partial baseline give
+  the same findings with the same ids.
 - **Designed exceptions**: `stale_suppressions` findings. They report the
   suppression comment itself when it matches nothing.
 - **Status**: checked by the harness.
@@ -277,7 +280,8 @@ tests are in `crates/engine/src/changed_files.rs`,
   `--changed-workspaces`, `--production`, combined scopes and
   `workspaces.changedSince` narrow the same way on every command and every
   surface.
-- **Surfaces**: the surfaces of I2. MCP `analyze` with `kind = dead-code` and `changed_since` takes the place of
+- **Surfaces**: the surfaces of I2, for `dead-code`, `architecture`,
+  `duplication` and `health`. MCP `analyze` with `kind = dead-code` and `changed_since` takes the place of
   `analyze` when the run has `--changed-since`. `--diff-file` and
   `--changed-workspaces` compare the CLI and `fallow_engine::programmatic`.
 - **Comparison**: for each scope flag and each analysis:
@@ -287,7 +291,7 @@ tests are in `crates/engine/src/changed_files.rs`,
     `--changed-workspaces`),
   - every key touches the scope: a changed file, or a path in the selected
     workspace package.
-  - for dead code, every surface gives the same findings with the same
+  - for dead code and architecture, every surface gives the same findings with the same
     `finding_id` (I10), and a finding of the scoped run has the id of the same
     finding in the run without the flag (for narrowing scopes).
 - **Designed exceptions**:

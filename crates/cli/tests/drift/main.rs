@@ -53,11 +53,11 @@ use crate::model::{Materialized, ProjectModel, SELECTED_WORKSPACE, project_strat
 use crate::surfaces::{
     Analysis, McpPath, McpServer, Scope, api_audit, api_audit_with_health,
     api_dead_code_envelope_with_baseline, api_envelope, api_finding_id_query, api_security,
-    architecture_envelopes, architecture_keys, cli_analysis_envelope, cli_architecture_keys,
-    cli_audit, cli_audit_skipping, cli_combined, cli_envelope, cli_finding_id_query,
-    cli_human_verdict_code, cli_keys, cli_save_baseline, cli_security, cli_verdict_envelope,
-    mcp_audit, mcp_audit_skipping, mcp_bin, mcp_envelope, mcp_finding_id_query, mcp_security,
-    mcp_supports, run_cli, run_cli_format,
+    architecture_envelopes, architecture_keys, cli_analysis_envelope, cli_audit,
+    cli_audit_skipping, cli_combined, cli_envelope, cli_finding_id_query, cli_human_verdict_code,
+    cli_keys, cli_save_baseline, cli_security, cli_verdict_envelope, mcp_audit, mcp_audit_skipping,
+    mcp_bin, mcp_envelope, mcp_finding_id_query, mcp_security, mcp_supports, run_cli,
+    run_cli_format,
 };
 
 /// Cases per invariant when `FALLOW_DRIFT_CASES` is unset. Small, so the
@@ -1310,7 +1310,7 @@ type ScopeRule = (&'static [&'static str], Box<dyn Fn(&str) -> bool>);
 
 /// Check one set of scopes across all analyses and surfaces.
 fn check_scopes(project: &Project, scopes: impl Fn() -> Vec<(Scope, Vec<ScopeRule>)>) -> Verdict {
-    for analysis in Analysis::ALL {
+    for analysis in Analysis::WITH_ARCHITECTURE {
         let unscoped_envelope =
             cli_analysis_envelope(analysis, &project.root, &Scope::default(), None);
         let unscoped = analysis.keys(&unscoped_envelope);
@@ -1319,7 +1319,7 @@ fn check_scopes(project: &Project, scopes: impl Fn() -> Vec<(Scope, Vec<ScopeRul
             let envelopes = surface_envelopes(analysis, project, &scope);
             let results = surface_keys(analysis, &envelopes);
             project.explain(invariants::surfaces_agree(&context, &results))?;
-            if analysis == Analysis::DeadCode {
+            if analysis.has_finding_ids() {
                 let ids = surface_ids(&envelopes);
                 project.explain(ids_sound_and_equal(&context, &ids))?;
                 if !rules.is_empty() {
@@ -1950,10 +1950,9 @@ fn expected_audit_split(project: &Project) -> AuditKeys {
     let unscoped = Scope::default();
     let mut base_counts: BTreeMap<Identity, usize> = BTreeMap::new();
     let commit_keys = |root: &Path| -> Vec<FindingKey> {
-        Analysis::ALL
+        Analysis::WITH_ARCHITECTURE
             .into_iter()
             .flat_map(|analysis| cli_keys(analysis, root, &unscoped, None))
-            .chain(cli_architecture_keys(root, None))
             .collect()
     };
     let base_keys = commit_keys(&base_root);
@@ -2139,7 +2138,7 @@ fn i6_suppressions_and_baselines_never_add_findings() {
         let with = Project::new_without_git(model, true);
         let without = Project::new_without_git(model, false);
         let unscoped = Scope::default();
-        for analysis in Analysis::ALL {
+        for analysis in Analysis::WITH_ARCHITECTURE {
             let context = format!("{analysis:?}");
             let with_envelope = cli_analysis_envelope(analysis, &with.root, &unscoped, None);
             let without_envelope = cli_analysis_envelope(analysis, &without.root, &unscoped, None);
@@ -2148,7 +2147,7 @@ fn i6_suppressions_and_baselines_never_add_findings() {
                 &analysis.keys(&with_envelope),
                 &analysis.keys(&without_envelope),
             ))?;
-            if analysis == Analysis::DeadCode {
+            if analysis.has_finding_ids() {
                 with.explain(invariants::ids_kept(
                     &context,
                     "with suppression comments",
@@ -2186,7 +2185,7 @@ fn check_baseline_monotonic(
         &analysis.keys(&with_partial),
         &analysis.keys(&with_full),
     ))?;
-    if analysis == Analysis::DeadCode {
+    if analysis.has_finding_ids() {
         let partial_ids = dead_code_finding_ids(&with_partial);
         project.explain(invariants::ids_kept(
             &context,
@@ -2202,6 +2201,11 @@ fn check_baseline_monotonic(
             "partial baseline",
             &partial_ids,
         ))?;
+        if analysis == Analysis::Architecture {
+            // `fallow_engine::programmatic` takes a baseline path for dead
+            // code only.
+            return Ok(());
+        }
         // `fallow_engine` reads a dead-code baseline with the same engine
         // function, so the partial baseline hides the same findings there,
         // and the findings that stay keep the same ids.
@@ -2290,8 +2294,10 @@ fn combined_sections_agree(project: &Project, baselines: Option<&[PathBuf; 3]>) 
     rows.push((
         "architecture".to_string(),
         architecture,
-        cli_architecture_keys(
+        cli_keys(
+            Analysis::Architecture,
             &project.root,
+            &unscoped,
             baselines.map(|[dead_code, ..]| dead_code.as_path()),
         ),
     ));
