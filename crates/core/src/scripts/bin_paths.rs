@@ -2,7 +2,7 @@
 //! `node_modules/<package>/...` paths from shell command arguments.
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashSet;
 
@@ -122,9 +122,14 @@ fn read_link_package(link: &Path) -> Option<String> {
     resolve::extract_package_from_bin_path(&target)
 }
 
+/// A pnpm shim can name a store or workspace path instead of the installed package.
+pub(super) struct InstalledBin {
+    pub(super) package: Option<String>,
+    pub(super) shim_target: Option<PathBuf>,
+}
+
 /// Read the first installed command in workspace and project search order.
-/// npm creates a symlink. pnpm can record the target in a regular shell shim.
-pub(super) fn shared_bin_owner(roots: &[&Path], name: &str) -> Option<String> {
+pub(super) fn installed_bin(roots: &[&Path], name: &str) -> Option<InstalledBin> {
     if !is_valid_bin_name(name) || name.contains(':') {
         return None;
     }
@@ -134,7 +139,10 @@ pub(super) fn shared_bin_owner(roots: &[&Path], name: &str) -> Option<String> {
         Some((path, metadata))
     })?;
     if metadata.is_symlink() {
-        return read_link_package(&path);
+        return Some(InstalledBin {
+            package: read_link_package(&path),
+            shim_target: None,
+        });
     }
     if !metadata.is_file() {
         return None;
@@ -148,11 +156,15 @@ pub(super) fn shared_bin_owner(roots: &[&Path], name: &str) -> Option<String> {
             // Older shims name the script only in the exec command.
             shim.lines().find_map(|line| {
                 let exec = line.trim_start().strip_prefix("exec ")?;
-                let (_, script) = exec.split_once("\"$basedir/../")?;
-                Some(script.split_once('"')?.0)
+                let (_, script) = exec.rsplit_once("\"$basedir/")?;
+                let script = script.split_once('"')?.0;
+                script.starts_with("../").then_some(script)
             })
         })?;
-    resolve::extract_package_from_bin_path(Path::new(target))
+    Some(InstalledBin {
+        package: resolve::extract_package_from_bin_path(Path::new(target)),
+        shim_target: Some(path.parent()?.join(target)),
+    })
 }
 
 /// Rebase a relative `node_modules/.bin/<name>` path against `dir`.

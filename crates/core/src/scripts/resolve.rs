@@ -82,20 +82,24 @@ fn static_candidates(binary: &str) -> Option<&'static [&'static str]> {
         .map(|&(_, packages)| packages)
 }
 
-/// The package that `node_modules` says installs `binary`: the
-/// `node_modules/.bin` link target first, then the `bin` field map.
+/// A script uses the command in its own directory before the project command.
 fn installed_package(
     binary: &str,
     root: &Path,
     bin_map: &FxHashMap<String, String>,
 ) -> Option<String> {
-    let bin_link = root.join("node_modules/.bin").join(binary);
-    if let Ok(target) = std::fs::read_link(&bin_link)
-        && let Some(pkg_name) = extract_package_from_bin_path(&target)
+    let mapped = bin_map.get(binary);
+    if let Some(command) = super::bin_paths::installed_bin(&[root], binary)
+        && let Some(package) = command.package
+        // A store path can name the original package of an alias.
+        // Keep the map's owner unless the script directory installs this name.
+        && (command.shim_target.is_none()
+            || mapped == Some(&package)
+            || (is_package_directory_name(&package) && root.join("node_modules").join(&package).is_dir()))
     {
-        return Some(pkg_name);
+        return Some(package);
     }
-    bin_map.get(binary).cloned()
+    mapped.cloned()
 }
 
 #[derive(Clone)]
@@ -250,7 +254,7 @@ fn package_bin_field(path: PathBuf, fields: Option<&BinFields>) -> Option<Packag
 /// dependency's `package.json` from `node_modules/` and extracting `bin`.
 ///
 /// When packages share a command, prefer the package that the first installed
-/// link or shim names. Otherwise use the lexicographically first package name.
+/// link or shim names. Otherwise use the lexicographically last package name.
 /// Dependency order can vary between processes.
 ///
 /// Probes each provided `node_modules/` root, which covers non-hoisted setups.
@@ -314,9 +318,7 @@ pub fn build_bin_to_package_map(
                     slot.insert(dep_name.clone());
                 }
                 Entry::Occupied(mut slot) => {
-                    let owner = super::bin_paths::shared_bin_owner(node_modules_roots, slot.key());
-                    let rank = |pkg: &str| owner.as_deref() != Some(pkg);
-                    if (rank(dep_name), dep_name) < (rank(slot.get()), slot.get()) {
+                    if prefer_bin_owner(node_modules_roots, slot.key(), dep_name, slot.get()) {
                         slot.insert(dep_name.clone());
                     }
                 }
@@ -338,6 +340,27 @@ pub fn build_bin_to_package_map(
     }
 
     map
+}
+
+/// Only shared commands need real paths. An alias and a workspace link can
+/// both point to a package whose directory does not match its declared name.
+fn prefer_bin_owner(roots: &[&Path], binary: &str, candidate: &str, current: &str) -> bool {
+    let Some(command) = super::bin_paths::installed_bin(roots, binary) else {
+        return candidate > current;
+    };
+    let script = command
+        .shim_target
+        .and_then(|path| path.canonicalize().ok());
+    let rank = |name: &str| {
+        let owns_script = script.as_ref().is_some_and(|target| {
+            roots
+                .iter()
+                .find_map(|root| root.join("node_modules").join(name).canonicalize().ok())
+                .is_some_and(|dir| target.starts_with(dir))
+        });
+        (owns_script, command.package.as_deref() == Some(name))
+    };
+    (rank(candidate), candidate) > (rank(current), current)
 }
 
 /// True when `name` names one package directory below `node_modules`: `name`
@@ -673,21 +696,25 @@ impl DependencyBinaries {
 /// - `../@babel/cli/bin/babel.js` → `@babel/cli`
 pub fn extract_package_from_bin_path(target: &std::path::Path) -> Option<String> {
     let target_str = target.to_string_lossy();
-    let package_path = super::bin_paths::split_package_dir_segment(&target_str)
-        .map_or_else(|| target_str.as_ref(), |(_, path)| path);
-    let parts: Vec<&str> = package_path.split(['/', '\\']).collect();
-
-    for (i, part) in parts.iter().enumerate() {
-        if *part == ".." {
-            continue;
-        }
-        if part.starts_with('@') && i + 1 < parts.len() {
-            return Some(format!("{}/{}", part, parts[i + 1]));
-        }
-        return Some(part.to_string());
+    // A direct link can point into a dependency that the outer package bundles.
+    // Absolute paths and hidden stores can put the package after another prefix.
+    let mut parts = target_str.split(['/', '\\']);
+    let mut first = parts.find(|part| *part != "..")?;
+    if (first.is_empty()
+        || first.starts_with('.')
+        || first.ends_with(':')
+        || first == "node_modules")
+        && let Some((_, package)) = super::bin_paths::split_package_dir_segment(&target_str)
+    {
+        parts = package.split(['/', '\\']);
+        first = parts.next()?;
     }
-
-    None
+    if first.starts_with('@')
+        && let Some(name) = parts.next()
+    {
+        return Some(format!("{first}/{name}"));
+    }
+    Some(first.to_string())
 }
 
 #[cfg(test)]
@@ -1053,6 +1080,15 @@ mod tests {
     }
 
     #[test]
+    fn bin_path_keeps_the_package_that_bundles_the_command() {
+        let path = Path::new("../outer/node_modules/inner/cli.js");
+        assert_eq!(
+            extract_package_from_bin_path(path).as_deref(),
+            Some("outer")
+        );
+    }
+
+    #[test]
     fn bin_path_scoped_package() {
         let path = std::path::Path::new("../@angular/cli/bin/ng");
         assert_eq!(
@@ -1316,30 +1352,44 @@ mod tests {
                 assert_eq!(map["shared"], expected);
             }
         };
-        check("pkg-a");
+        check("pkg-b");
 
         let command = root.join("node_modules/.bin/shared");
         std::fs::create_dir_all(command.parent().unwrap()).unwrap();
         std::fs::write(
             &command,
-            "#!/bin/sh\n# cmd-shim-target=/project/node_modules/.pnpm/pkg-b@1/node_modules/pkg-b/b.js\n",
-        )
-        .unwrap();
-        check("pkg-b");
-        std::fs::write(&command, r#"exec node "$basedir/../pkg-b/b.js" "$@""#).unwrap();
-        check("pkg-b");
-        std::fs::write(
-            &command,
-            "# cmd-shim-target=/project/node_modules/other/b.js\n",
+            "#!/bin/sh\n# cmd-shim-target=/project/node_modules/.pnpm/pkg-a@1/node_modules/pkg-a/a.js\n",
         )
         .unwrap();
         check("pkg-a");
+        std::fs::write(&command, r#"exec node "$basedir/../pkg-a/a.js" "$@""#).unwrap();
+        check("pkg-a");
+        std::fs::write(
+            &command,
+            "# cmd-shim-target=/project/node_modules/other/a.js\n",
+        )
+        .unwrap();
+        check("pkg-b");
 
         #[cfg(unix)]
         {
+            let store = root.join("node_modules/.pnpm/real@1/node_modules");
+            std::fs::create_dir_all(&store).unwrap();
+            let alias = root.join("node_modules/pkg-a");
+            let real = store.join("real");
+            std::fs::rename(&alias, &real).unwrap();
+            std::os::unix::fs::symlink(&real, &alias).unwrap();
+            std::fs::write(real.join("a.js"), "").unwrap();
+            std::fs::write(
+                &command,
+                r#"exec node "$basedir/../.pnpm/real@1/node_modules/real/a.js" "$@""#,
+            )
+            .unwrap();
+            check("pkg-a");
+
             std::fs::remove_file(&command).unwrap();
-            std::os::unix::fs::symlink("../pkg-b/b.js", command).unwrap();
-            check("pkg-b");
+            std::os::unix::fs::symlink("../pkg-a/a.js", command).unwrap();
+            check("pkg-a");
         }
     }
 
