@@ -74,3 +74,35 @@ fn two_failed_passes_report_one_error() {
     assert_eq!(output.code, 2, "{}", output.stderr);
     assert_eq!(parse_json(&output)["error"], true);
 }
+
+/// The duplication pass runs on the parse of the dead-code pass, and each pass
+/// fails on its own malformed baseline.
+#[test]
+fn two_malformed_baselines_report_one_json_error_and_one_text_error() {
+    let dir = project();
+    let malformed = dir.path().join("malformed.json");
+    std::fs::write(&malformed, "{bad").expect("baseline");
+    let malformed = malformed.to_str().expect("UTF-8 path");
+    let output = run_fallow_raw(&[
+        "--root",
+        dir.path().to_str().expect("UTF-8 path"),
+        "--baseline",
+        malformed,
+        "--dupes-baseline",
+        malformed,
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+
+    assert_eq!(output.code, 2, "{}", output.stderr);
+    let document = parse_json(&output);
+    assert_eq!(document["error"], true);
+    // Either pass can fail first.
+    let errors = format!("{} {}", document["message"], output.stderr);
+    assert!(
+        errors.contains("failed to parse duplication baseline"),
+        "{errors}"
+    );
+    assert!(errors.contains("failed to parse baseline"), "{errors}");
+}
