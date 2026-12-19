@@ -12,11 +12,6 @@ use fallow_types::rules::RuleSurface;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
-#[cfg(test)]
-use super::{
-    VALID_DUPLICATION_MODES, push_baseline, push_global, push_no_baseline, push_remote_extends,
-    push_str_flag, validation_error_body,
-};
 use super::{
     api_runtime::{
         call_cancellation, non_empty_string, run_api_blocking, shared_params, typed_tool_result,
@@ -44,49 +39,6 @@ pub async fn run_find_duplication(
     })
     .await?;
     Ok(typed_tool_result("analyze", result))
-}
-
-/// Build the CLI arguments for a duplication report.
-#[cfg(test)]
-pub fn build_find_duplication_args(params: &FindDuplicationParams) -> Result<Vec<String>, String> {
-    let mut args = vec![
-        "duplication".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-        "--explain".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_str_flag(&mut args, "--workspace", params.workspace.as_deref());
-    if params.no_package_baselines == Some(true) {
-        args.push("--no-package-baselines".to_string());
-    }
-    super::analyze::push_rules(
-        &mut args,
-        params.only_rules.as_deref(),
-        params.skip_rules.as_deref(),
-        RuleSurface::Duplication,
-    )?;
-    push_duplication_detection_flags(&mut args, params)?;
-    push_duplication_toggle_flags(&mut args, params);
-    push_baseline(&mut args, params.baseline.as_deref());
-    push_no_baseline(&mut args, params.no_baseline);
-    push_str_flag(
-        &mut args,
-        "--changed-since",
-        params.changed_since.as_deref(),
-    );
-    push_str_flag(&mut args, "--group-by", params.group_by.as_deref());
-
-    Ok(args)
 }
 
 pub(super) fn duplication_options_from_params(
@@ -138,96 +90,12 @@ pub(super) fn duplication_options_from_params(
     })
 }
 
-/// Validate the detection options before the CLI runs.
-#[cfg(test)]
-fn push_duplication_detection_flags(
-    args: &mut Vec<String>,
-    params: &FindDuplicationParams,
-) -> Result<(), String> {
-    if let Some(ref mode) = params.mode
-        && !mode.is_empty()
-    {
-        if !VALID_DUPLICATION_MODES.contains(&mode.as_str()) {
-            return Err(validation_error_body(format!(
-                "Invalid mode '{mode}'. Valid values: {}",
-                VALID_DUPLICATION_MODES.join(", ")
-            )));
-        }
-        args.extend(["--mode".to_string(), mode.clone()]);
-    }
-    if let Some(min_tokens) = params.min_tokens {
-        args.extend(["--min-tokens".to_string(), min_tokens.to_string()]);
-    }
-    if let Some(min_lines) = params.min_lines {
-        args.extend(["--min-lines".to_string(), min_lines.to_string()]);
-    }
-    if let Some(min_occurrences) = params.min_occurrences {
-        if min_occurrences < 2 {
-            return Err(validation_error_body(format!(
-                "min_occurrences must be at least 2 (got {min_occurrences})"
-            )));
-        }
-        args.extend(["--min-occurrences".to_string(), min_occurrences.to_string()]);
-    }
-    if let Some(threshold) = params.threshold {
-        args.extend(["--threshold".to_string(), threshold.to_string()]);
-    }
-    Ok(())
-}
-
-/// The CLI includes fragments by default. MCP requires an explicit request.
-#[cfg(test)]
-fn push_duplication_toggle_flags(args: &mut Vec<String>, params: &FindDuplicationParams) {
-    if params.near == Some(true) {
-        args.push("--near".to_string());
-    }
-    if params.skip_local == Some(true) {
-        args.push("--skip-local".to_string());
-    }
-    if params.cross_language == Some(true) {
-        args.push("--cross-language".to_string());
-    }
-    match params.ignore_symlinks {
-        Some(true) => args.push("--ignore-symlinks".to_string()),
-        Some(false) => args.push("--no-ignore-symlinks".to_string()),
-        None => {}
-    }
-    match params.ignore_imports {
-        Some(true) => args.push("--ignore-imports".to_string()),
-        Some(false) => args.push("--no-ignore-imports".to_string()),
-        None => {}
-    }
-    if params.explain_skipped == Some(true) {
-        args.push("--explain-skipped".to_string());
-    }
-    if let Some(top) = params.top {
-        args.extend(["--top".to_string(), top.to_string()]);
-    }
-    if params.include_fragments != Some(true) {
-        args.push("--no-fragments".to_string());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use fallow_config::DetectionMode as DuplicationMode;
     use rmcp::model::ContentBlock;
 
     use super::*;
-
-    #[test]
-    fn threshold_is_enforced_by_the_typed_runner() {
-        let params = FindDuplicationParams {
-            threshold: Some(0.1),
-            ..FindDuplicationParams::default()
-        };
-
-        let args = build_find_duplication_args(&params).expect("args build");
-        assert!(
-            args.windows(2).any(|pair| pair == ["--threshold", "0.1"]),
-            "{args:?}"
-        );
-    }
 
     #[test]
     fn api_path_accepts_pure_analysis_params() {
@@ -318,31 +186,6 @@ mod tests {
         assert_eq!(requested.include_fragments, Some(true));
     }
 
-    #[test]
-    fn cli_arguments_omit_fragments_unless_requested() {
-        let default_args = build_find_duplication_args(&FindDuplicationParams::default())
-            .expect("duplication args");
-        assert!(default_args.contains(&"--no-fragments".to_string()));
-
-        let requested_args = build_find_duplication_args(&FindDuplicationParams {
-            include_fragments: Some(true),
-            ..FindDuplicationParams::default()
-        })
-        .expect("duplication args");
-        assert!(!requested_args.contains(&"--no-fragments".to_string()));
-    }
-
-    #[test]
-    fn cli_arguments_forward_near_detection() {
-        let args = build_find_duplication_args(&FindDuplicationParams {
-            near: Some(true),
-            ..FindDuplicationParams::default()
-        })
-        .expect("duplication args");
-
-        assert!(args.contains(&"--near".to_string()));
-    }
-
     #[tokio::test]
     async fn run_find_duplication_api_path_returns_json_without_cli_binary() {
         let project = tempfile::tempdir().expect("project");
@@ -394,18 +237,18 @@ mod tests {
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of `duplication` express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "analyze",
             &serde_json::json!({}),
-            |params: FindDuplicationParams| build_find_duplication_args(&params).expect("argv"),
-            |params: FindDuplicationParams| {
-                duplication_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::WORKSPACE,
+            |params: &FindDuplicationParams| {
+                duplication_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .analysis
             },

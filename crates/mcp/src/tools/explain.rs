@@ -16,18 +16,6 @@ pub async fn run_explain(params: ExplainParams) -> Result<CallToolResult, McpErr
     }
 }
 
-/// Build legacy CLI arguments for Code Mode compatibility and tests.
-#[cfg(test)]
-pub fn build_explain_args(params: &ExplainParams) -> Vec<String> {
-    vec![
-        "explain".to_string(),
-        params.rule.clone(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use rmcp::model::ContentBlock;

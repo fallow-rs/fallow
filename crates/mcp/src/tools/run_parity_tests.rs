@@ -1,18 +1,16 @@
-//! The MCP rows of the run parity matrix, and the production precedence of
+//! The MCP row of the run parity matrix, and the production precedence of
 //! each typed tool.
 //!
-//! The typed row reads the `mcp` input of a case into the params of the tool,
+//! The row reads the `mcp` input of a case into the params of the tool,
 //! builds the API options with the options builder of the tool, and resolves
 //! the run with `resolve_programmatic_run`. The case root is the `root`
-//! parameter of the call. The CLI route row builds the argv of the CLI route
-//! from the same params, without `root`, and compares it with the `cli`
-//! input of the case.
+//! parameter of the call.
 
 use std::path::{Path, PathBuf};
 
 use fallow_engine::programmatic::AnalysisOptions;
 use fallow_engine::programmatic::run::parity::{
-    Case, RowFailure, RowResult, assert_rows, load_cases, normalize_mcp_cli_argv,
+    Case, RowFailure, RowResult, assert_rows, load_cases,
 };
 use fallow_engine::programmatic::run::{
     EnvSnapshot, ProgrammaticEntry, Surface, resolve_programmatic_run,
@@ -238,144 +236,6 @@ fn a_typed_row_with_the_api_surface_fails() {
         failed.contains(&("health-production-env", "analyses.health.production")),
         "{failures:?}"
     );
-}
-
-/// The argv of the CLI route of `tool` for `params`, or `None` when the tool
-/// has no CLI route.
-fn cli_argv(tool: TypedTool, params: &Value) -> Option<Result<Vec<String>, String>> {
-    let argv = match tool {
-        TypedTool::Analyze => {
-            parse(params).and_then(|params| super::super::build_analyze_args(&params))
-        }
-        TypedTool::CheckArchitecture => {
-            parse(params).and_then(|params| super::super::build_architecture_args(&params))
-        }
-        TypedTool::FindDuplication => {
-            parse(params).and_then(|params| super::super::build_find_duplication_args(&params))
-        }
-        TypedTool::CheckHealth => {
-            parse(params).map(|params| super::super::build_health_args(&params))
-        }
-        TypedTool::Audit => {
-            parse(params).and_then(|params| super::super::build_audit_args(&params))
-        }
-        TypedTool::Security => {
-            parse(params).and_then(|params| super::super::build_security_candidates_args(&params))
-        }
-        TypedTool::ImpactClosure => {
-            parse(params).and_then(|params| super::super::build_impact_closure_args(&params))
-        }
-        TypedTool::ProjectInfo => {
-            parse(params).map(|params| super::super::build_project_info_args(&params))
-        }
-        TypedTool::ListBoundaries => {
-            parse(params).map(|params| super::super::build_list_boundaries_args(&params))
-        }
-        TypedTool::FeatureFlags => {
-            parse(params).map(|params| super::super::build_feature_flags_args(&params))
-        }
-        TypedTool::TraceExport => {
-            parse(params).and_then(|params| trace::build_trace_export_args(&params))
-        }
-        TypedTool::TraceFile => {
-            parse(params).and_then(|params| trace::build_trace_file_args(&params))
-        }
-        TypedTool::TraceDependency => {
-            parse(params).and_then(|params| trace::build_trace_dependency_args(&params))
-        }
-        TypedTool::TraceClone => {
-            parse(params).and_then(|params| trace::build_trace_clone_args(&params))
-        }
-        TypedTool::TraceImportPath
-        | TypedTool::TraceError
-        | TypedTool::DecisionSurface
-        | TypedTool::MutationPlan
-        | TypedTool::Combined => return None,
-    };
-    Some(argv)
-}
-
-/// The failures of the CLI route row: for each case with a typed tool that
-/// has a CLI route, `fallow` and the normalized argv of the route must equal
-/// the `cli.argv` of the case.
-fn cli_route_failures(
-    cases: &[Case],
-    argv_of: impl Fn(TypedTool, &Value) -> Option<Result<Vec<String>, String>>,
-) -> Vec<String> {
-    let mut failures = Vec::new();
-    for case in cases {
-        let Some(input) = case.inputs.get(ROW) else {
-            failures.push(format!("{}: the case has no mcp input", case.name));
-            continue;
-        };
-        if input.get("not_expressible").is_some() {
-            continue;
-        }
-        let Some(tool) = TypedTool::from_input(input) else {
-            failures.push(format!("{}: the mcp input names no typed tool", case.name));
-            continue;
-        };
-        let params = input
-            .get("params")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({}));
-        let Some(argv) = argv_of(tool, &params) else {
-            continue;
-        };
-        let argv = match argv {
-            Ok(argv) => argv,
-            Err(message) => {
-                failures.push(format!("{}: {message}", case.name));
-                continue;
-            }
-        };
-        let Some(expected) = case
-            .inputs
-            .get("cli")
-            .and_then(|cli| cli.get("argv"))
-            .and_then(Value::as_array)
-        else {
-            failures.push(format!("{}: the case has no cli argv", case.name));
-            continue;
-        };
-        let expected: Vec<&str> = expected.iter().filter_map(Value::as_str).collect();
-        let mut actual = vec!["fallow".to_owned()];
-        actual.extend(normalize_mcp_cli_argv(&argv));
-        if actual != expected {
-            failures.push(format!(
-                "{}: expected argv {expected:?}, got {actual:?}",
-                case.name
-            ));
-        }
-    }
-    failures
-}
-
-#[test]
-fn the_cli_route_row_passes_every_case() {
-    assert_eq!(
-        cli_route_failures(&load_cases(), cli_argv),
-        Vec::<String>::new()
-    );
-}
-
-#[test]
-fn a_cli_route_that_drops_the_production_flag_fails() {
-    let failures = cli_route_failures(&load_cases(), |tool, params| {
-        cli_argv(tool, params).map(|argv| {
-            argv.map(|argv| {
-                argv.into_iter()
-                    .filter(|arg| arg != "--production" && arg != "--no-production")
-                    .collect()
-            })
-        })
-    });
-    for case in ["given-production-flag", "explicit-production-off"] {
-        assert!(
-            failures.iter().any(|failure| failure.starts_with(case)),
-            "{case}: {failures:?}"
-        );
-    }
 }
 
 /// A project with `config` as its `.fallowrc.json`.

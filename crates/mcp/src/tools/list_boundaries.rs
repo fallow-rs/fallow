@@ -17,8 +17,6 @@ use super::{
     },
     run_inputs::{ToolProduction, TypedTool, typed_call},
 };
-#[cfg(test)]
-use super::{push_global, push_production, push_remote_extends};
 
 /// Run `list_boundaries` through the typed API.
 pub async fn run_list_boundaries(params: ListBoundariesParams) -> Result<CallToolResult, McpError> {
@@ -49,29 +47,6 @@ pub fn run_list_boundaries_api_value(
         .map_err(|err| programmatic_error_body(&err))?;
 
     Ok(Some(value))
-}
-
-#[cfg(test)]
-pub fn build_list_boundaries_args(params: &ListBoundariesParams) -> Vec<String> {
-    let mut args = vec![
-        "project".to_string(),
-        "boundaries".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_production(&mut args, params.production);
-
-    args
 }
 
 pub(super) fn list_boundaries_options_from_params(
@@ -156,18 +131,18 @@ mod tests {
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of `list_boundaries` express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "list_boundaries",
             &serde_json::json!({}),
-            |params: ListBoundariesParams| build_list_boundaries_args(&params),
-            |params: ListBoundariesParams| {
-                list_boundaries_options_from_params(&params, None, EnvSnapshot::capture()).analysis
+            Scope::PRODUCTION,
+            |params: &ListBoundariesParams| {
+                list_boundaries_options_from_params(params, None, EnvSnapshot::capture()).analysis
             },
         );
     }

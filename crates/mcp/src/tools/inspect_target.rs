@@ -4,8 +4,6 @@ use rmcp::model::CallToolResult;
 use crate::params::{InspectFormatParam, InspectTarget, InspectTargetParams};
 
 use super::require_non_empty;
-#[cfg(test)]
-use super::{push_global, push_remote_extends, push_scope};
 
 pub async fn inspect_target(params: &InspectTargetParams) -> Result<CallToolResult, McpError> {
     let limit = params.max_output_bytes;
@@ -25,18 +23,7 @@ pub(super) fn inspect_target_report(
     use super::embedded::*;
     use fallow_engine::programmatic as api;
     validate_target(params).map_err(invalid)?;
-    let mut analysis = analysis(
-        super::api_runtime::shared_params!(params),
-        params.production,
-        params.workspace.as_deref(),
-        token,
-    );
-    analysis.type_aware_require_explicit = params.type_aware_require.is_some();
-    analysis.type_aware = super::api_runtime::typed_type_aware(
-        params.type_aware,
-        params.type_aware_projects.as_deref(),
-        params.type_aware_require,
-    );
+    let analysis = analysis_from_params(params, token);
     let target = match &params.target {
         InspectTarget::File { file } => api::InspectTarget::File { file: file.clone() },
         InspectTarget::Symbol { file, export_name } => api::InspectTarget::Symbol {
@@ -69,61 +56,23 @@ pub(super) fn inspect_target_report(
     api::inspect::report(&opts, &host)
 }
 
-#[cfg(test)]
-fn build_inspect_args(params: &InspectTargetParams) -> Result<Vec<String>, String> {
-    let format = params.format.unwrap_or(InspectFormatParam::Json);
-    let mut args = vec![
-        "inspect".to_string(),
-        "--format".to_string(),
-        format.as_cli().to_string(),
-        "--quiet".to_string(),
-    ];
-    if format == InspectFormatParam::Json {
-        args.push("--explain".to_string());
-    }
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
+fn analysis_from_params(
+    params: &InspectTargetParams,
+    token: super::embedded::Token,
+) -> fallow_engine::programmatic::AnalysisOptions {
+    let mut analysis = super::embedded::analysis(
+        super::api_runtime::shared_params!(params),
+        params.production,
+        params.workspace.as_deref(),
+        token,
     );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    super::push_type_aware(
-        &mut args,
+    analysis.type_aware_require_explicit = params.type_aware_require.is_some();
+    analysis.type_aware = super::api_runtime::typed_type_aware(
         params.type_aware,
         params.type_aware_projects.as_deref(),
         params.type_aware_require,
     );
-    if params.production == Some(false) {
-        args.push("--no-production".to_string());
-        push_scope(&mut args, None, params.workspace.as_deref());
-    } else {
-        push_scope(&mut args, params.production, params.workspace.as_deref());
-    }
-    if params.include_churn == Some(true) {
-        args.push("--churn".to_string());
-    }
-
-    match &params.target {
-        InspectTarget::File { file } => {
-            require_non_empty("target.file", file)?;
-            args.extend(["--file".to_string(), file.clone()]);
-        }
-        InspectTarget::Symbol { file, export_name } => {
-            require_non_empty("target.file", file)?;
-            require_non_empty("target.export_name", export_name)?;
-            args.extend(["--symbol".to_string(), format!("{file}:{export_name}")]);
-            // OPT-IN: the symbol-level call chain is only meaningful for a
-            // symbol target, and only attached when explicitly requested.
-            if params.symbol_chain == Some(true) {
-                args.push("--symbol-chain".to_string());
-            }
-        }
-    }
-    push_cloud(&mut args, params)?;
-
-    Ok(args)
+    analysis
 }
 
 fn validate_target(params: &InspectTargetParams) -> Result<(), String> {
@@ -154,173 +103,8 @@ fn validate_target(params: &InspectTargetParams) -> Result<(), String> {
 }
 
 #[cfg(test)]
-fn push_cloud(args: &mut Vec<String>, params: &InspectTargetParams) -> Result<(), String> {
-    validate_target(params)?;
-    if params.cloud != Some(true) {
-        return Ok(());
-    }
-    args.push("--cloud".to_string());
-    if let Some(repo) = params.repo.as_deref() {
-        args.extend(["--repo".to_string(), repo.to_string()]);
-    }
-    Ok(())
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn production_false_forces_inspect_out_of_production_mode() {
-        let params = InspectTargetParams {
-            root: None,
-            config: None,
-            allow_remote_extends: None,
-            no_cache: None,
-            threads: None,
-            type_aware: None,
-            type_aware_projects: None,
-            type_aware_require: None,
-            production: Some(false),
-            workspace: Some("pkg-a".to_string()),
-            target: InspectTarget::File {
-                file: "src/api.ts".to_string(),
-            },
-            symbol_chain: None,
-            include_churn: None,
-            cloud: None,
-            repo: None,
-            format: None,
-            max_output_bytes: None,
-        };
-
-        let args = build_inspect_args(&params).unwrap();
-
-        assert!(args.contains(&"--explain".to_string()));
-        assert!(args.contains(&"--no-production".to_string()));
-        assert!(args.windows(2).any(|pair| pair == ["--workspace", "pkg-a"]));
-        assert!(!args.contains(&"--production".to_string()));
-    }
-
-    #[test]
-    fn symbol_chain_opt_in_forwards_flag_only_for_symbol_target() {
-        let params = InspectTargetParams {
-            root: None,
-            config: None,
-            allow_remote_extends: None,
-            no_cache: None,
-            threads: None,
-            type_aware: None,
-            type_aware_projects: None,
-            type_aware_require: None,
-            production: None,
-            workspace: None,
-            target: InspectTarget::Symbol {
-                file: "src/api.ts".to_string(),
-                export_name: "handler".to_string(),
-            },
-            symbol_chain: Some(true),
-            include_churn: None,
-            cloud: None,
-            repo: None,
-            format: None,
-            max_output_bytes: None,
-        };
-
-        let args = build_inspect_args(&params).unwrap();
-        assert!(args.contains(&"--symbol-chain".to_string()));
-        assert!(
-            args.windows(2)
-                .any(|pair| pair == ["--symbol", "src/api.ts:handler"])
-        );
-    }
-
-    #[test]
-    fn symbol_chain_default_off_omits_flag() {
-        let params = InspectTargetParams {
-            root: None,
-            config: None,
-            allow_remote_extends: None,
-            no_cache: None,
-            threads: None,
-            type_aware: None,
-            type_aware_projects: None,
-            type_aware_require: None,
-            production: None,
-            workspace: None,
-            target: InspectTarget::Symbol {
-                file: "src/api.ts".to_string(),
-                export_name: "handler".to_string(),
-            },
-            symbol_chain: None,
-            include_churn: None,
-            cloud: None,
-            repo: None,
-            format: None,
-            max_output_bytes: None,
-        };
-
-        let args = build_inspect_args(&params).unwrap();
-        assert!(!args.contains(&"--symbol-chain".to_string()));
-    }
-
-    #[test]
-    fn symbol_chain_ignored_for_file_target() {
-        let params = InspectTargetParams {
-            root: None,
-            config: None,
-            allow_remote_extends: None,
-            no_cache: None,
-            threads: None,
-            type_aware: None,
-            type_aware_projects: None,
-            type_aware_require: None,
-            production: None,
-            workspace: None,
-            target: InspectTarget::File {
-                file: "src/api.ts".to_string(),
-            },
-            symbol_chain: Some(true),
-            include_churn: None,
-            cloud: None,
-            repo: None,
-            format: None,
-            max_output_bytes: None,
-        };
-
-        let args = build_inspect_args(&params).unwrap();
-        // A file target carries no symbol, so the chain flag is never forwarded.
-        assert!(!args.contains(&"--symbol-chain".to_string()));
-    }
-
-    #[test]
-    fn churn_opt_in_forwards_flag_for_any_target() {
-        let params = InspectTargetParams {
-            root: None,
-            config: None,
-            allow_remote_extends: None,
-            no_cache: None,
-            threads: None,
-            type_aware: None,
-            type_aware_projects: None,
-            type_aware_require: None,
-            production: None,
-            workspace: None,
-            target: InspectTarget::File {
-                file: "src/api.ts".to_string(),
-            },
-            symbol_chain: None,
-            include_churn: Some(true),
-            cloud: None,
-            repo: None,
-            format: None,
-            max_output_bytes: None,
-        };
-
-        let args = build_inspect_args(&params).unwrap();
-
-        assert!(args.contains(&"--churn".to_string()));
-    }
 
     fn file_params() -> InspectTargetParams {
         serde_json::from_value(serde_json::json!({
@@ -330,25 +114,95 @@ mod tests {
     }
 
     #[test]
-    fn cloud_default_off_omits_cloud_flags() {
-        let args = build_inspect_args(&file_params()).unwrap();
+    fn scope_and_type_aware_params_reach_the_analysis() {
+        let mut params = file_params();
+        params.production = Some(false);
+        params.workspace = Some("pkg-a".to_string());
+        params.type_aware = Some(true);
+        params.type_aware_require = Some(crate::params::TypeAwareRequireParam::Complete);
 
-        assert!(!args.contains(&"--cloud".to_string()));
-        assert!(!args.contains(&"--repo".to_string()));
-        assert!(args.windows(2).any(|pair| pair == ["--format", "json"]));
-        assert!(args.contains(&"--explain".to_string()));
+        let analysis = analysis_from_params(&params, None);
+
+        assert!(!analysis.production);
+        assert_eq!(analysis.production_override, Some(false));
+        assert_eq!(analysis.workspace, Some(vec!["pkg-a".to_string()]));
+        assert_eq!(analysis.type_aware.enabled, Some(true));
+        assert_eq!(
+            analysis.type_aware.require,
+            fallow_config::TypeAwareRequire::Complete
+        );
+        assert!(analysis.type_aware_require_explicit);
+    }
+
+    /// The report of one call on a repository with one commit and one
+    /// symbol that a second file calls.
+    fn report(target: serde_json::Value) -> serde_json::Value {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        std::fs::create_dir(root.join("src")).unwrap();
+        for (file, source) in [
+            (
+                "package.json",
+                r#"{"name":"inspect","main":"src/index.ts"}"#,
+            ),
+            (
+                "src/index.ts",
+                "import { handler } from './api';\nconsole.log(handler());\n",
+            ),
+            ("src/api.ts", "export const handler = () => 1;\n"),
+        ] {
+            std::fs::write(root.join(file), source).unwrap();
+        }
+        super::super::base_root_fixture::git(root, &["init", "-b", "main"]);
+        super::super::base_root_fixture::commit_all(root, "initial");
+        let mut params = target;
+        params["root"] = root.display().to_string().into();
+        params["no_cache"] = true.into();
+        inspect_target_report(&serde_json::from_value(params).unwrap(), None).unwrap()
     }
 
     #[test]
-    fn cloud_opt_in_forwards_cloud_and_repo_for_a_file_target() {
-        let mut params = file_params();
-        params.cloud = Some(true);
-        params.repo = Some("acme/app".to_string());
+    fn symbol_chain_is_opt_in_and_needs_a_symbol_target() {
+        let symbol = serde_json::json!({
+            "type": "symbol", "file": "src/api.ts", "export_name": "handler"
+        });
+        let file = serde_json::json!({ "type": "file", "file": "src/api.ts" });
 
-        let args = build_inspect_args(&params).unwrap();
+        let chain = report(serde_json::json!({ "target": symbol, "symbol_chain": true }));
+        assert_eq!(
+            chain["evidence"]["symbol_chain"]["status"], "ok",
+            "{chain:#}"
+        );
+        for params in [
+            serde_json::json!({ "target": symbol }),
+            serde_json::json!({ "target": file, "symbol_chain": true }),
+        ] {
+            let json = report(params);
+            assert!(json["evidence"]["symbol_chain"].is_null(), "{json:#}");
+        }
+    }
 
-        assert!(args.contains(&"--cloud".to_string()));
-        assert!(args.windows(2).any(|pair| pair == ["--repo", "acme/app"]));
+    #[test]
+    fn include_churn_adds_the_churn_section_to_a_file_target() {
+        let json = report(serde_json::json!({
+            "target": { "type": "file", "file": "src/api.ts" },
+            "include_churn": true,
+        }));
+        assert_eq!(json["evidence"]["churn"]["status"], "ok", "{json:#}");
+    }
+
+    #[test]
+    fn compact_format_returns_text() {
+        let compact = report(serde_json::json!({
+            "target": { "type": "file", "file": "src/api.ts" },
+            "format": "compact",
+        }));
+        assert!(
+            compact
+                .as_str()
+                .is_some_and(|text| text.contains("src/api.ts")),
+            "{compact}"
+        );
     }
 
     #[test]
@@ -359,11 +213,11 @@ mod tests {
         }))
         .unwrap();
 
-        let error = build_inspect_args(&params).unwrap_err();
+        let error = validate_target(&params).unwrap_err();
         assert!(error.contains("file target"), "{error}");
 
         params.cloud = Some(false);
-        assert!(build_inspect_args(&params).is_ok());
+        assert!(validate_target(&params).is_ok());
     }
 
     #[test]
@@ -371,7 +225,7 @@ mod tests {
         let mut params = file_params();
         params.repo = Some("acme/app".to_string());
 
-        let error = build_inspect_args(&params).unwrap_err();
+        let error = validate_target(&params).unwrap_err();
         assert_eq!(error, "repo needs cloud: true");
     }
 
@@ -381,39 +235,8 @@ mod tests {
         params.cloud = Some(true);
         params.repo = Some("  ".to_string());
 
-        let error = build_inspect_args(&params).unwrap_err();
+        let error = validate_target(&params).unwrap_err();
         assert_eq!(error, "repo must not be empty");
-    }
-
-    #[test]
-    fn compact_format_forwards_compact_without_explain() {
-        let mut params = file_params();
-        params.format = Some(InspectFormatParam::Compact);
-
-        let args = build_inspect_args(&params).unwrap();
-
-        assert!(args.windows(2).any(|pair| pair == ["--format", "compact"]));
-        assert!(!args.contains(&"--explain".to_string()));
-    }
-
-    /// The config can require complete type-aware evidence, and the compact
-    /// text cannot show it, so exit 1 of every compact call is an error.
-    #[test]
-    fn compact_symbol_call_reads_exit_one_as_the_completeness_error() {
-        let mut params: InspectTargetParams = serde_json::from_value(serde_json::json!({
-            "target": { "type": "symbol", "file": "src/api.ts", "export_name": "loadUser" },
-            "format": "compact"
-        }))
-        .unwrap();
-        let args = build_inspect_args(&params).unwrap();
-        assert!(super::super::type_aware_complete_required(&args));
-
-        params.format = None;
-        let args = build_inspect_args(&params).unwrap();
-        assert!(
-            !super::super::type_aware_complete_required(&args),
-            "the JSON envelope shows the requirement itself"
-        );
     }
 
     #[test]

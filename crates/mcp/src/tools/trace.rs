@@ -19,8 +19,6 @@ use fallow_types::trace_usage::{DependencyUsageQuery, SitePageRequest};
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
-#[cfg(test)]
-use super::{VALID_DUPLICATION_MODES, push_global, push_production, push_remote_extends};
 use super::{
     api_runtime::{
         call_cancellation, json_success, programmatic_error_body, run_api_blocking, shared_params,
@@ -208,261 +206,6 @@ pub fn run_trace_clone_api_value(
     run_trace_clone(&options)
         .and_then(serialize_trace_clone_programmatic_json)
         .map_err(|err| programmatic_error_body(&err))
-}
-
-/// Build CLI arguments for the `trace_export` tool.
-#[cfg(test)]
-pub fn build_trace_export_args(params: &TraceExportParams) -> Result<Vec<String>, String> {
-    require_non_empty("file", &params.file).map_err(validation_error_body)?;
-    require_non_empty("export_name", &params.export_name).map_err(validation_error_body)?;
-
-    let mut args = vec![
-        "dead-code".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_production(&mut args, params.production);
-    args.extend([
-        "--trace".to_string(),
-        format!("{}:{}", params.file, params.export_name),
-    ]);
-    Ok(args)
-}
-
-/// Build CLI arguments for the `trace_file` tool.
-#[cfg(test)]
-pub fn build_trace_file_args(params: &TraceFileParams) -> Result<Vec<String>, String> {
-    require_non_empty("file", &params.file).map_err(validation_error_body)?;
-
-    let mut args = vec![
-        "dead-code".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_production(&mut args, params.production);
-    args.extend(["--trace-file".to_string(), params.file.clone()]);
-    Ok(args)
-}
-
-/// Build CLI arguments for the `trace_dependency` tool.
-#[cfg(test)]
-pub fn build_trace_dependency_args(params: &TraceDependencyParams) -> Result<Vec<String>, String> {
-    require_non_empty("package_name", &params.package_name).map_err(validation_error_body)?;
-    let usage = dependency_usage_query(params)?;
-    let command = if usage.is_some() {
-        "trace"
-    } else {
-        "dead-code"
-    };
-
-    let mut args = vec![
-        command.to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_production(&mut args, params.production);
-    match usage {
-        Some(query) => push_dependency_usage_args(&mut args, &params.package_name, &query),
-        None => args.extend([
-            "--trace-dependency".to_string(),
-            params.package_name.clone(),
-        ]),
-    }
-    Ok(args)
-}
-
-/// Push the `fallow trace --dependency` target and its usage flags.
-#[cfg(test)]
-fn push_dependency_usage_args(
-    args: &mut Vec<String>,
-    package_name: &str,
-    query: &DependencyUsageQuery,
-) {
-    args.extend(["--dependency".to_string(), package_name.to_string()]);
-    for name in &query.specifiers {
-        args.extend(["--specifier".to_string(), name.clone()]);
-    }
-    if let Some(page) = &query.sites {
-        args.extend([
-            "--sites".to_string(),
-            "--limit".to_string(),
-            page.limit.to_string(),
-        ]);
-        if let Some(cursor) = &page.cursor {
-            args.extend(["--cursor".to_string(), cursor.clone()]);
-        }
-    }
-    if let Some(depth) = query.closure_depth {
-        args.extend([
-            "--callers".to_string(),
-            "--depth".to_string(),
-            depth.to_string(),
-        ]);
-    }
-}
-
-/// Build CLI arguments for the `trace_clone` tool.
-#[cfg(test)]
-pub fn build_trace_clone_args(params: &TraceCloneParams) -> Result<Vec<String>, String> {
-    let trace_spec = trace_clone_spec(params)?;
-
-    let mut args = vec![
-        "duplication".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_trace_clone_options(&mut args, params)?;
-    args.extend(["--trace".to_string(), trace_spec]);
-
-    Ok(args)
-}
-
-#[cfg(test)]
-fn trace_clone_spec(params: &TraceCloneParams) -> Result<String, String> {
-    let has_location = params.file.is_some() || params.line.is_some();
-    let has_fingerprint = params
-        .fingerprint
-        .as_deref()
-        .is_some_and(|fp| !fp.trim().is_empty());
-
-    match (has_location, has_fingerprint) {
-        (true, true) => Err(validation_error_body(
-            "provide either file + line OR fingerprint, not both",
-        )),
-        (false, false) => Err(validation_error_body(
-            "provide file + line (a clone location) or fingerprint (a dup:<id> from analyze with kind = duplication)",
-        )),
-        (true, false) => trace_clone_location(params),
-        (false, true) => Ok(params
-            .fingerprint
-            .as_deref()
-            .unwrap_or_default()
-            .trim()
-            .to_string()),
-    }
-}
-
-#[cfg(test)]
-fn trace_clone_location(params: &TraceCloneParams) -> Result<String, String> {
-    let file = params.file.as_deref().unwrap_or_default();
-    if file.trim().is_empty() {
-        return Err(validation_error_body("file must not be empty"));
-    }
-
-    match params.line {
-        None => Err(validation_error_body("line is required with file")),
-        Some(0) => Err(validation_error_body("line must be greater than 0")),
-        Some(line) => Ok(format!("{file}:{line}")),
-    }
-}
-
-#[cfg(test)]
-fn push_trace_clone_options(
-    args: &mut Vec<String>,
-    params: &TraceCloneParams,
-) -> Result<(), String> {
-    push_trace_clone_mode(args, params)?;
-    push_trace_clone_numeric_options(args, params)?;
-    if params.near == Some(true) {
-        args.push("--near".to_string());
-    }
-    if params.skip_local == Some(true) {
-        args.push("--skip-local".to_string());
-    }
-    if params.cross_language == Some(true) {
-        args.push("--cross-language".to_string());
-    }
-    match params.ignore_symlinks {
-        Some(true) => args.push("--ignore-symlinks".to_string()),
-        Some(false) => args.push("--no-ignore-symlinks".to_string()),
-        None => {}
-    }
-    match params.ignore_imports {
-        Some(true) => args.push("--ignore-imports".to_string()),
-        Some(false) => args.push("--no-ignore-imports".to_string()),
-        None => {}
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-fn push_trace_clone_mode(args: &mut Vec<String>, params: &TraceCloneParams) -> Result<(), String> {
-    let Some(ref mode) = params.mode else {
-        return Ok(());
-    };
-    if !VALID_DUPLICATION_MODES.contains(&mode.as_str()) {
-        return Err(validation_error_body(format!(
-            "Invalid mode '{mode}'. Valid values: {}",
-            VALID_DUPLICATION_MODES.join(", ")
-        )));
-    }
-    args.extend(["--mode".to_string(), mode.clone()]);
-    Ok(())
-}
-
-#[cfg(test)]
-fn push_trace_clone_numeric_options(
-    args: &mut Vec<String>,
-    params: &TraceCloneParams,
-) -> Result<(), String> {
-    if let Some(min_tokens) = params.min_tokens {
-        args.extend(["--min-tokens".to_string(), min_tokens.to_string()]);
-    }
-    if let Some(min_lines) = params.min_lines {
-        args.extend(["--min-lines".to_string(), min_lines.to_string()]);
-    }
-    if let Some(min_occurrences) = params.min_occurrences {
-        if min_occurrences < 2 {
-            return Err(validation_error_body(format!(
-                "min_occurrences must be at least 2 (got {min_occurrences})"
-            )));
-        }
-        args.extend(["--min-occurrences".to_string(), min_occurrences.to_string()]);
-    }
-    if let Some(threshold) = params.threshold {
-        args.extend(["--threshold".to_string(), threshold.to_string()]);
-    }
-    Ok(())
 }
 
 pub(super) fn trace_export_options_from_params(
@@ -762,9 +505,6 @@ mod tests {
             near: Some(true),
             ..TraceCloneParams::default()
         };
-        let args = build_trace_clone_args(&params).expect("trace clone args");
-
-        assert!(args.contains(&"--near".to_string()));
         assert_eq!(
             trace_clone_options_from_params(&params, None, EnvSnapshot::capture())
                 .expect("trace clone options")
@@ -866,48 +606,48 @@ mod tests {
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Every trace tool with both routes expresses the same shared settings on each.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "trace_export",
             &serde_json::json!({ "file": "src/a.ts", "export_name": "used" }),
-            |params: TraceExportParams| build_trace_export_args(&params).expect("argv"),
-            |params: TraceExportParams| {
-                trace_export_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::PRODUCTION,
+            |params: &TraceExportParams| {
+                trace_export_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .analysis
             },
         );
-        super::super::route_parity::assert_routes_agree(
+        super::super::shared_settings::assert_shared_settings(
             "trace_file",
             &serde_json::json!({ "file": "src/a.ts" }),
-            |params: TraceFileParams| build_trace_file_args(&params).expect("argv"),
-            |params: TraceFileParams| {
-                trace_file_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::PRODUCTION,
+            |params: &TraceFileParams| {
+                trace_file_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .analysis
             },
         );
-        super::super::route_parity::assert_routes_agree(
+        super::super::shared_settings::assert_shared_settings(
             "trace_dependency",
             &serde_json::json!({ "package_name": "react" }),
-            |params: TraceDependencyParams| build_trace_dependency_args(&params).expect("argv"),
-            |params: TraceDependencyParams| {
-                trace_dependency_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::PRODUCTION,
+            |params: &TraceDependencyParams| {
+                trace_dependency_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .analysis
             },
         );
-        super::super::route_parity::assert_routes_agree(
+        super::super::shared_settings::assert_shared_settings(
             "trace_clone",
             &serde_json::json!({ "fingerprint": "dup:0123abcd" }),
-            |params: TraceCloneParams| build_trace_clone_args(&params).expect("argv"),
-            |params: TraceCloneParams| {
-                trace_clone_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::NONE,
+            |params: &TraceCloneParams| {
+                trace_clone_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .duplication
                     .analysis

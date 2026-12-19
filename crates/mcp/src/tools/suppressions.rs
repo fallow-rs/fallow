@@ -4,8 +4,6 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
 use super::validation_error_body;
-#[cfg(test)]
-use super::{push_global, push_remote_extends, push_scope, push_str_flag};
 
 pub async fn run_list_suppressions(
     params: ListSuppressionsParams,
@@ -21,13 +19,7 @@ pub(super) fn run_list_suppressions_report(
     use super::embedded::*;
     use fallow_engine::programmatic as api;
     validate_list_suppressions(params).map_err(invalid)?;
-    let mut analysis = analysis(
-        super::api_runtime::shared_params!(params),
-        params.production,
-        params.workspace.as_deref(),
-        token,
-    );
-    analysis.changed_since.clone_from(&params.changed_since);
+    let analysis = analysis_from_params(params, token);
     let context = api::analysis_context::resolve_programmatic_analysis_context(&analysis)?;
     let run =
         api::run::resolve_programmatic_run(&analysis, &api::run::ProgrammaticEntry::DeadCode)?;
@@ -75,7 +67,21 @@ pub(super) fn run_list_suppressions_report(
     fallow_output::serialize_suppression_inventory_json_output(output, None).map_err(serialization)
 }
 
-fn validate_list_suppressions(params: &ListSuppressionsParams) -> Result<(), String> {
+pub(super) fn analysis_from_params(
+    params: &ListSuppressionsParams,
+    token: super::embedded::Token,
+) -> fallow_engine::programmatic::AnalysisOptions {
+    let mut analysis = super::embedded::analysis(
+        super::api_runtime::shared_params!(params),
+        params.production,
+        params.workspace.as_deref(),
+        token,
+    );
+    analysis.changed_since.clone_from(&params.changed_since);
+    analysis
+}
+
+pub(super) fn validate_list_suppressions(params: &ListSuppressionsParams) -> Result<(), String> {
     if params
         .files
         .iter()
@@ -85,41 +91,4 @@ fn validate_list_suppressions(params: &ListSuppressionsParams) -> Result<(), Str
         return Err(validation_error_body("Entries in files must not be empty"));
     }
     Ok(())
-}
-
-#[cfg(test)]
-/// Build CLI arguments for the `list_suppressions` tool.
-pub fn build_list_suppressions_args(
-    params: &ListSuppressionsParams,
-) -> Result<Vec<String>, String> {
-    validate_list_suppressions(params)?;
-    let mut args = vec![
-        "project".to_string(),
-        "suppressions".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, params.workspace.as_deref());
-    push_str_flag(
-        &mut args,
-        "--changed-since",
-        params.changed_since.as_deref(),
-    );
-    if let Some(files) = params.files.as_ref() {
-        for file in files {
-            args.extend(["--file".to_string(), file.clone()]);
-        }
-    }
-
-    Ok(args)
 }

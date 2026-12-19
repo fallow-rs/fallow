@@ -21,10 +21,6 @@ use super::{
     run_inputs::{ToolProduction, TypedTool, typed_call},
     typed_validation_error_body,
 };
-#[cfg(test)]
-use super::{
-    push_baseline, push_global, push_no_baseline, push_regression, push_remote_extends, push_scope,
-};
 use fallow_engine::programmatic::run::EnvSnapshot;
 
 pub async fn run_analyze(params: AnalyzeParams) -> Result<CallToolResult, McpError> {
@@ -52,77 +48,6 @@ pub(super) fn run_changed_api_value(
     super::api_runtime::typed_api_value(
         run_dead_code(&options).and_then(serialize_dead_code_programmatic_json),
     )
-}
-
-/// Build CLI arguments for the `analyze` tool.
-/// Reject unknown rule names before the CLI starts.
-#[cfg(test)]
-pub fn build_analyze_args(params: &AnalyzeParams) -> Result<Vec<String>, String> {
-    let mut args = vec![
-        "dead-code".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-        "--explain".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    super::push_type_aware(
-        &mut args,
-        params.type_aware,
-        params.type_aware_projects.as_deref(),
-        params.type_aware_require,
-    );
-    push_scope(&mut args, params.production, params.workspace.as_deref());
-    if params.no_package_baselines == Some(true) {
-        args.push("--no-package-baselines".to_string());
-    }
-
-    super::push_str_flag(
-        &mut args,
-        "--changed-since",
-        params.changed_since.as_deref(),
-    );
-    push_rules(
-        &mut args,
-        params.only_rules.as_deref(),
-        params.skip_rules.as_deref(),
-        RuleSurface::DeadCode,
-    )?;
-    push_baseline(&mut args, params.baseline.as_deref());
-    push_no_baseline(&mut args, params.no_baseline);
-    push_regression(
-        &mut args,
-        params.fail_on_regression,
-        params.tolerance.as_deref(),
-        params.regression_baseline.as_deref(),
-    );
-    if let Some(ref gb) = params.group_by {
-        args.extend(["--group-by".to_string(), gb.clone()]);
-    }
-    if let Some(ref files) = params.files {
-        for f in files {
-            args.extend(["--file".to_string(), f.clone()]);
-        }
-    }
-    for id in params.finding_ids.as_deref().unwrap_or_default() {
-        args.extend(["--finding-id".to_string(), id.clone()]);
-    }
-    if params.include_entry_exports == Some(true) {
-        args.push("--include-entry-exports".to_string());
-    }
-    if params.show_cascade == Some(true) {
-        args.push("--show-cascade".to_string());
-    }
-
-    Ok(args)
 }
 
 /// Whether the explicit switch, environment or local config enables semantic
@@ -222,23 +147,6 @@ pub(super) fn selection(
     })
 }
 
-/// Keep an explicit empty list distinct from the project defaults.
-#[cfg(test)]
-pub(super) fn push_rules(
-    args: &mut Vec<String>,
-    only: Option<&[String]>,
-    skip: Option<&[String]>,
-    surface: RuleSurface,
-) -> Result<(), String> {
-    selection(only, skip, surface)?;
-    for (flag, names) in [("--only-rules", only), ("--skip-rules", skip)] {
-        if let Some(names) = names {
-            args.push(format!("{flag}={}", names.join(",")));
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use rmcp::model::ContentBlock;
@@ -246,7 +154,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dead_code_rule_codes_and_groups_reach_both_routes() {
+    fn dead_code_rule_codes_and_groups_reach_the_options() {
         for (name, rules) in RuleSurface::DeadCode.names() {
             let params = AnalyzeParams {
                 only_rules: Some(vec![name.to_owned()]),
@@ -255,13 +163,11 @@ mod tests {
             let options =
                 dead_code_options_from_params(&params, None, EnvSnapshot::none()).expect(name);
             assert_eq!(options.selection, Selection::Only(rules), "{name}");
-            let args = build_analyze_args(&params).expect(name);
-            assert!(args.contains(&format!("--only-rules={name}")));
         }
     }
 
     #[test]
-    fn finding_ids_reach_both_paths() {
+    fn finding_ids_reach_the_options() {
         let id = "dc1:unused-export:0123456789abcdef";
         let params = AnalyzeParams {
             finding_ids: Some(vec![id.to_string()]),
@@ -271,12 +177,6 @@ mod tests {
         let options =
             dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
         assert_eq!(options.finding_ids, vec![id.to_string()]);
-        let args = build_analyze_args(&params).expect("args");
-        assert!(
-            args.windows(2)
-                .any(|pair| pair[0] == "--finding-id" && pair[1] == id),
-            "{args:?}"
-        );
     }
 
     #[test]
@@ -555,7 +455,7 @@ mod tests {
             assert_report(run_analyze(params).await, "dead-code");
         }
 
-        // `type_aware: false` keeps the run syntactic on both routes.
+        // `type_aware: false` keeps the run syntactic.
         let off = || AnalyzeParams {
             root: Some(project.path().display().to_string()),
             no_cache: Some(true),
@@ -564,9 +464,9 @@ mod tests {
         };
         let result = run_analyze(off()).await.expect("the typed route answers");
         assert_eq!(result.is_error, Some(false));
-        let args = build_analyze_args(&off()).expect("analyze args");
-        assert!(args.contains(&"--no-type-aware".to_string()), "{args:?}");
-        assert!(!args.contains(&"--type-aware".to_string()), "{args:?}");
+        let options = dead_code_options_from_params(&off(), None, EnvSnapshot::none())
+            .expect("analyze options");
+        assert_eq!(options.analysis.type_aware.enabled, Some(false));
     }
 
     #[tokio::test]
@@ -672,18 +572,18 @@ mod tests {
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of `analyze` express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "analyze",
             &serde_json::json!({}),
-            |params: AnalyzeParams| build_analyze_args(&params).expect("argv"),
-            |params: AnalyzeParams| {
-                dead_code_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::ALL,
+            |params: &AnalyzeParams| {
+                dead_code_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .analysis
             },

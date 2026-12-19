@@ -23,10 +23,6 @@ use super::{
     run_inputs::{ToolProduction, TypedTool, typed_call},
     validation_error_body,
 };
-#[cfg(test)]
-use super::{
-    push_baseline, push_global, push_no_baseline, push_remote_extends, push_scope, push_str_flag,
-};
 
 pub async fn run_health(params: HealthParams) -> Result<CallToolResult, McpError> {
     let cancellation = call_cancellation();
@@ -84,244 +80,6 @@ fn with_resolved_coverage(
     options.coverage = resolved.coverage;
     options.coverage_root = resolved.coverage_root;
     Ok(options)
-}
-
-/// Build CLI arguments for the `check_health` tool.
-#[cfg(test)]
-pub fn build_health_args(params: &HealthParams) -> Vec<String> {
-    HealthArgsBuilder {
-        args: vec![
-            "health".to_string(),
-            "--format".to_string(),
-            "json".to_string(),
-            "--quiet".to_string(),
-            "--explain".to_string(),
-        ],
-        params,
-    }
-    .build()
-}
-
-#[cfg(test)]
-struct HealthArgsBuilder<'a> {
-    args: Vec<String>,
-    params: &'a HealthParams,
-}
-
-#[cfg(test)]
-impl HealthArgsBuilder<'_> {
-    fn build(mut self) -> Vec<String> {
-        self.push_global_scope();
-        for (flag, names) in [
-            ("--only-rules", &self.params.only_rules),
-            ("--skip-rules", &self.params.skip_rules),
-        ] {
-            if let Some(names) = names {
-                self.args.push(format!("{flag}={}", names.join(",")));
-            }
-        }
-        self.push_thresholds();
-        self.push_sort_and_diff();
-        self.push_analysis_sections();
-        self.push_ownership();
-        self.push_target_and_coverage_gates();
-        self.push_score_and_severity();
-        self.push_history();
-        self.push_baselines();
-        self.push_coverage();
-        self.push_runtime_coverage();
-        push_str_flag(
-            &mut self.args,
-            "--group-by",
-            self.params.group_by.as_deref(),
-        );
-        push_str_flag(&mut self.args, "--group", self.params.group.as_deref());
-        self.args
-    }
-
-    fn push_global_scope(&mut self) {
-        push_global(
-            &mut self.args,
-            self.params.root.as_deref(),
-            self.params.config.as_deref(),
-            self.params.no_cache,
-            self.params.threads,
-        );
-        push_remote_extends(&mut self.args, self.params.allow_remote_extends);
-        super::push_type_aware(
-            &mut self.args,
-            self.params.type_aware,
-            self.params.type_aware_projects.as_deref(),
-            self.params.type_aware_require,
-        );
-        push_scope(
-            &mut self.args,
-            self.params.production,
-            self.params.workspace.as_deref(),
-        );
-    }
-
-    fn push_thresholds(&mut self) {
-        if let Some(max_cyclomatic) = self.params.max_cyclomatic {
-            self.args
-                .extend(["--max-cyclomatic".to_string(), max_cyclomatic.to_string()]);
-        }
-        if let Some(max_cognitive) = self.params.max_cognitive {
-            self.args
-                .extend(["--max-cognitive".to_string(), max_cognitive.to_string()]);
-        }
-        if let Some(max_crap) = self.params.max_crap {
-            self.args
-                .extend(["--max-crap".to_string(), format!("{max_crap}")]);
-        }
-        if let Some(max_file_lines) = self.params.max_file_lines {
-            self.args
-                .extend(["--max-file-lines".to_string(), max_file_lines.to_string()]);
-        }
-        if let Some(top) = self.params.top {
-            self.args.extend(["--top".to_string(), top.to_string()]);
-        }
-    }
-
-    fn push_sort_and_diff(&mut self) {
-        push_str_flag(&mut self.args, "--sort", self.params.sort.as_deref());
-        push_str_flag(
-            &mut self.args,
-            "--changed-since",
-            self.params.changed_since.as_deref(),
-        );
-    }
-
-    fn push_analysis_sections(&mut self) {
-        if self.params.complexity == Some(true) {
-            self.args.push("--complexity".to_string());
-        }
-        if self.params.complexity_breakdown == Some(true) {
-            self.args.push("--complexity-breakdown".to_string());
-        }
-        if self.params.file_scores == Some(true) {
-            self.args.push("--file-scores".to_string());
-        }
-        if self.params.css == Some(true) {
-            self.args.push("--css".to_string());
-        }
-        if self.params.type_coupling == Some(true) {
-            self.args.push("--type-coupling".to_string());
-        }
-    }
-
-    fn push_ownership(&mut self) {
-        let ownership_active =
-            self.params.ownership == Some(true) || self.params.ownership_email_mode.is_some();
-        if self.params.hotspots == Some(true) || ownership_active {
-            self.args.push("--hotspots".to_string());
-        }
-        if ownership_active {
-            self.args.push("--ownership".to_string());
-        }
-        if let Some(mode) = self.params.ownership_email_mode {
-            self.args
-                .extend(["--ownership-emails".to_string(), mode.as_cli().to_string()]);
-        }
-    }
-
-    fn push_target_and_coverage_gates(&mut self) {
-        if self.params.targets == Some(true) {
-            self.args.push("--targets".to_string());
-        }
-        if self.params.coverage_gaps == Some(true) {
-            self.args.push("--coverage-gaps".to_string());
-        }
-        if self.params.shallow_directories == Some(true) {
-            self.args.push("--shallow-directories".to_string());
-        }
-    }
-
-    fn push_score_and_severity(&mut self) {
-        if self.params.score == Some(true) {
-            self.args.push("--score".to_string());
-        }
-        if let Some(min_score) = self.params.min_score {
-            self.args
-                .extend(["--min-score".to_string(), min_score.to_string()]);
-        }
-        push_str_flag(
-            &mut self.args,
-            "--min-severity",
-            self.params.min_severity.as_deref(),
-        );
-    }
-
-    fn push_history(&mut self) {
-        push_str_flag(&mut self.args, "--since", self.params.since.as_deref());
-        if let Some(min_commits) = self.params.min_commits {
-            self.args
-                .extend(["--min-commits".to_string(), min_commits.to_string()]);
-        }
-        push_str_flag(
-            &mut self.args,
-            "--churn-file",
-            self.params.churn_file.as_deref(),
-        );
-    }
-
-    fn push_baselines(&mut self) {
-        push_baseline(&mut self.args, self.params.baseline.as_deref());
-        push_no_baseline(&mut self.args, self.params.no_baseline);
-        push_str_flag(
-            &mut self.args,
-            "--baseline-mode",
-            self.params.baseline_mode.map(|mode| mode.as_cli()),
-        );
-        if self.params.trend == Some(true) {
-            self.args.push("--trend".to_string());
-        }
-        push_str_flag(
-            &mut self.args,
-            "--trend-from",
-            self.params.trend_from.as_deref(),
-        );
-        push_str_flag(&mut self.args, "--effort", self.params.effort.as_deref());
-    }
-
-    fn push_coverage(&mut self) {
-        push_str_flag(
-            &mut self.args,
-            "--coverage",
-            self.params.coverage.as_deref(),
-        );
-        push_str_flag(
-            &mut self.args,
-            "--coverage-root",
-            self.params.coverage_root.as_deref(),
-        );
-        push_str_flag(
-            &mut self.args,
-            "--runtime-coverage",
-            self.params.runtime_coverage.as_deref(),
-        );
-    }
-
-    fn push_runtime_coverage(&mut self) {
-        if let Some(min_invocations_hot) = self.params.min_invocations_hot {
-            self.args.extend([
-                "--min-invocations-hot".to_string(),
-                min_invocations_hot.to_string(),
-            ]);
-        }
-        if let Some(min_observation_volume) = self.params.min_observation_volume {
-            self.args.extend([
-                "--min-observation-volume".to_string(),
-                min_observation_volume.to_string(),
-            ]);
-        }
-        if let Some(low_traffic_threshold) = self.params.low_traffic_threshold {
-            self.args.extend([
-                "--low-traffic-threshold".to_string(),
-                format!("{low_traffic_threshold}"),
-            ]);
-        }
-    }
 }
 
 pub(super) fn health_report_from_params(
@@ -785,7 +543,7 @@ mod tests {
 
         assert_report(run_health(params()).await, "health");
 
-        // `type_aware: false` keeps the run syntactic on both routes.
+        // `type_aware: false` keeps the run syntactic.
         let off = || HealthParams {
             type_aware: Some(false),
             ..params()
@@ -796,7 +554,14 @@ mod tests {
                 .is_some(),
             "`type_aware: false` stays on the typed route"
         );
-        assert!(build_health_args(&off()).contains(&"--no-type-aware".to_string()));
+        assert_eq!(
+            health_options_from_params(&off(), None, EnvSnapshot::none())
+                .expect("health options")
+                .analysis
+                .type_aware
+                .enabled,
+            Some(false)
+        );
 
         let section = HealthParams {
             complexity: Some(true),
@@ -810,18 +575,18 @@ mod tests {
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of `health` express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "check_health",
             &serde_json::json!({}),
-            |params: HealthParams| build_health_args(&params),
-            |params: HealthParams| {
-                health_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::ALL,
+            |params: &HealthParams| {
+                health_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .analysis
             },

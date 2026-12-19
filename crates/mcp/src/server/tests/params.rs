@@ -1,22 +1,6 @@
 use crate::params::*;
 
 #[test]
-fn empty_rule_lists_reach_the_cli() {
-    let args = crate::tools::build_analyze_args(&AnalyzeParams {
-        only_rules: Some(Vec::new()),
-        ..Default::default()
-    })
-    .unwrap();
-    assert!(args.contains(&"--only-rules=".to_owned()));
-    let args = crate::tools::build_architecture_args(&ArchitectureParams {
-        skip_rules: Some(Vec::new()),
-        ..Default::default()
-    })
-    .unwrap();
-    assert!(args.contains(&"--skip-rules=".to_owned()));
-}
-
-#[test]
 fn inspect_target_params_file_deserialize() {
     let json = r#"{
         "target": {"type": "file", "file": "src/utils.ts"},

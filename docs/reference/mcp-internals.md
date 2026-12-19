@@ -720,19 +720,18 @@ variables and config for JavaScript and TypeScript projects. `audit` with
 per-analysis parameter only when it is `true`, as the CLI flag can only turn
 production mode on.
 
-The parity matrix (`tests/fixtures/run-parity/cases/`) has two MCP rows in
-`tools/run_parity_tests.rs`. The typed row builds the options of a case with
-the options builder of the tool and resolves the run. The CLI route row
-compares the argv of the CLI route with the `cli.argv` of the case.
+The parity matrix (`tests/fixtures/run-parity/cases/`) has one MCP row in
+`tools/run_parity_tests.rs`. It builds the options of a case with the options
+builder of the tool and resolves the run.
 
 `fallow_engine::programmatic::run_combined` sets
 `ComplexityOptions::config_activates_coverage_gaps` on its health section, so
 enabling `untested-file` or `untested-export` reports gaps on the Code Mode
 `combined` typed route, as on bare `fallow`. The typed combined envelope has
-no `gate_outcomes`: the CLI builds that member. A tool with
-both routes has a parity test (`tools/route_parity.rs`) that builds the argv
-and the typed options from the same params and compares the shared settings,
-`production` included: `false` is `--no-production` on the CLI route.
+no `gate_outcomes`: the CLI builds that member. `tools/shared_settings.rs`
+checks for each typed tool that the shared params reach the options,
+`production: false` included. `tools/param_mapping_tests.rs` checks the other
+params and the refusals.
 
 The server installs one store of parsed modules for the process
 (`crates/mcp/src/warm_session.rs`, `fallow_engine::warm_parse`). Each typed

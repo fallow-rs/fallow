@@ -18,8 +18,6 @@ use super::{
     },
     run_inputs::{ToolProduction, TypedTool, typed_call},
 };
-#[cfg(test)]
-use super::{push_global, push_production, push_remote_extends};
 
 /// Run `project_info` through the typed API.
 pub async fn run_project_info(params: ProjectInfoParams) -> Result<CallToolResult, McpError> {
@@ -50,39 +48,6 @@ pub fn run_project_info_api_value(
         .map_err(|err| programmatic_error_body(&err))?;
 
     Ok(Some(value))
-}
-
-/// Build CLI arguments for the `project_info` tool.
-#[cfg(test)]
-pub fn build_project_info_args(params: &ProjectInfoParams) -> Vec<String> {
-    let mut args = vec![
-        "project".to_string(),
-        "info".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_production(&mut args, params.production);
-    let flags = section_flags(params);
-    for (flag, arg) in [
-        (ProjectInfoFlags::ENTRY_POINTS, "--entry-points"),
-        (ProjectInfoFlags::FILES, "--files"),
-        (ProjectInfoFlags::PLUGINS, "--plugins"),
-    ] {
-        if flags.contains(flag) {
-            args.push(arg.to_string());
-        }
-    }
-    args
 }
 
 fn section_flags(params: &ProjectInfoParams) -> ProjectInfoFlags {
@@ -159,18 +124,18 @@ mod tests {
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of `project_info` express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "project_info",
             &serde_json::json!({}),
-            |params: ProjectInfoParams| build_project_info_args(&params),
-            |params: ProjectInfoParams| {
-                project_info_options_from_params(&params, None, EnvSnapshot::capture()).analysis
+            Scope::PRODUCTION,
+            |params: &ProjectInfoParams| {
+                project_info_options_from_params(params, None, EnvSnapshot::capture()).analysis
             },
         );
     }

@@ -56,7 +56,7 @@ pub(super) fn new_package_repo() -> tempfile::TempDir {
     project
 }
 
-fn commit_all(root: &Path, message: &str) {
+pub(super) fn commit_all(root: &Path, message: &str) {
     git(root, &["add", "."]);
     git(
         root,

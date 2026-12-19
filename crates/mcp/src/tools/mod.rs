@@ -30,37 +30,28 @@ mod inspect_target;
 mod list_boundaries;
 mod mutation;
 mod narrow;
-mod project_info;
 #[cfg(test)]
-mod route_parity;
+mod param_mapping_tests;
+mod project_info;
 mod run_inputs;
 mod rust;
 mod security;
 mod semantic;
+#[cfg(test)]
+mod shared_settings;
 mod similar_code;
 mod suppressions;
 mod telemetry_consent;
 mod trace;
 
-#[cfg(test)]
-pub use analyze::build_analyze_args;
 pub use analyze::{analyze_runs_type_aware, run_analyze};
-#[cfg(test)]
-pub use architecture::build_architecture_args;
 pub use architecture::run_architecture;
-#[cfg(test)]
-pub use audit::build_audit_args;
 pub use audit::run_audit;
 pub use audit::run_brief;
 pub use call_telemetry::track_call;
 pub use cancellation::request_cancellation;
 pub use cancellation::with_request_cancellation;
 pub use check_runtime_coverage::run_check_runtime_coverage;
-#[cfg(test)]
-pub use check_runtime_coverage::{
-    build_check_runtime_coverage_args, build_get_blast_radius_args,
-    build_get_cleanup_candidates_args, build_get_hot_paths_args, build_get_importance_args,
-};
 #[cfg(test)]
 pub use cloud_reads::{
     build_get_cloud_deployment_changes_args, build_get_cloud_review_packet_args,
@@ -79,11 +70,7 @@ pub use code_mode::{
     run_code_mode_worker,
 };
 pub use decision_surface::run_decision_surface;
-#[cfg(test)]
-pub use duplication::build_find_duplication_args;
 pub use duplication::run_find_duplication;
-#[cfg(test)]
-pub use explain::build_explain_args;
 pub use explain::run_explain;
 pub use feedback::run_submit_feedback;
 #[cfg(test)]
@@ -94,49 +81,24 @@ pub use fix::{run_fix_apply_confirmed, run_fix_preview};
 pub use fix_confirm::CONFIRM_INPUT_KEY;
 pub use fix_confirm::CONFIRM_TIMEOUT;
 pub use fix_confirm::confirm_route;
-#[cfg(test)]
-pub use flags::build_feature_flags_args;
 pub use flags::run_feature_flags;
-#[cfg(test)]
-pub use guard::build_guard_args;
 pub use guard::run_guard;
-#[cfg(test)]
-pub use health::build_health_args;
 pub use health::run_health;
-#[cfg(test)]
-pub use impact::build_impact_closure_args;
 pub use impact::run_impact_closure;
 pub use inspect_target::inspect_target;
-#[cfg(test)]
-pub use list_boundaries::build_list_boundaries_args;
 pub use list_boundaries::run_list_boundaries;
 pub use mutation::{run_mutation_inspect, run_mutation_plan, run_mutation_tasks};
-#[cfg(test)]
-pub use project_info::build_project_info_args;
 pub use project_info::run_project_info;
 pub use rust::{
     analyze_call, architecture_call, duplication_call, health_call, mutation_inspect_call,
     mutation_plan_call, resolve_cargo_fallow, run_rust_call, rust_manifest, unsupported_tool_body,
     with_mixed_root_warning,
 };
-#[cfg(test)]
-pub use security::build_security_candidates_args;
 pub use security::run_security_candidates;
 pub use semantic::{run_symbol_impact, run_symbol_trace};
-#[cfg(test)]
-pub use similar_code::parse_candidate_snapshot;
-#[cfg(test)]
-pub use similar_code::{build_find_similar_code_args, build_inspect_similar_code_args};
 pub use similar_code::{run_find_similar_code, run_inspect_similar_code};
-#[cfg(test)]
-pub use suppressions::build_list_suppressions_args;
 pub use suppressions::run_list_suppressions;
 pub use telemetry_consent::offer_after_call as offer_telemetry_consent;
-#[cfg(test)]
-pub use trace::{
-    build_trace_clone_args, build_trace_dependency_args, build_trace_export_args,
-    build_trace_file_args,
-};
 pub use trace::{
     run_trace_clone_tool, run_trace_dependency_tool, run_trace_error_tool, run_trace_export_tool,
     run_trace_file_tool, run_trace_import_path_tool,
@@ -182,33 +144,6 @@ fn push_str_flag(args: &mut Vec<String>, flag: &str, value: Option<&str>) {
     }
 }
 
-#[cfg(test)]
-fn push_type_aware(
-    args: &mut Vec<String>,
-    enabled: Option<bool>,
-    projects: Option<&[String]>,
-    require: Option<crate::params::TypeAwareRequireParam>,
-) {
-    if enabled == Some(true) {
-        args.push("--type-aware".to_string());
-    } else if enabled == Some(false) {
-        // `false` keeps the run syntactic also when the config turns
-        // type-aware analysis on, as on the typed route.
-        args.push("--no-type-aware".to_string());
-    }
-    if let Some(projects) = projects {
-        for project in projects.iter().filter(|project| !project.is_empty()) {
-            args.extend(["--type-aware-project".to_string(), project.clone()]);
-        }
-    }
-    if let Some(require) = require {
-        args.extend([
-            "--type-aware-require".to_string(),
-            require.as_cli().to_string(),
-        ]);
-    }
-}
-
 /// Forward the per-request remote config trust opt-in to CLI-backed tools.
 fn push_remote_extends(args: &mut Vec<String>, allow: Option<bool>) {
     if allow == Some(true) {
@@ -234,13 +169,6 @@ fn push_global(
     }
 }
 
-/// Push production mode and workspace scope flags.
-#[cfg(test)]
-fn push_scope(args: &mut Vec<String>, production: Option<bool>, workspace: Option<&str>) {
-    push_production(args, production);
-    push_str_flag(args, "--workspace", workspace);
-}
-
 /// Push the production choice of a call. `false` is an explicit opt-out, as
 /// `production_override: Some(false)` is on the typed route, so it overrides
 /// a config that turns production mode on. `None` leaves the environment and config in effect.
@@ -250,35 +178,6 @@ fn push_production(args: &mut Vec<String>, production: Option<bool>) {
         Some(false) => args.push("--no-production".to_string()),
         None => {}
     }
-}
-
-/// Push baseline comparison flags.
-#[cfg(test)]
-fn push_baseline(args: &mut Vec<String>, baseline: Option<&str>) {
-    push_str_flag(args, "--baseline", baseline);
-}
-
-/// Push `--no-baseline` when the call turns the config baselines off.
-#[cfg(test)]
-fn push_no_baseline(args: &mut Vec<String>, no_baseline: Option<bool>) {
-    if no_baseline == Some(true) {
-        args.push("--no-baseline".to_string());
-    }
-}
-
-/// Push regression comparison flags.
-#[cfg(test)]
-fn push_regression(
-    args: &mut Vec<String>,
-    fail: Option<bool>,
-    tolerance: Option<&str>,
-    baseline: Option<&str>,
-) {
-    if fail == Some(true) {
-        args.push("--fail-on-regression".to_string());
-    }
-    push_str_flag(args, "--tolerance", tolerance);
-    push_str_flag(args, "--regression-baseline", baseline);
 }
 
 /// Detection modes for `analyze` with `kind = duplication`.
@@ -329,14 +228,6 @@ fn require_non_empty(field: &str, value: &str) -> Result<(), String> {
     }
     Ok(())
 }
-
-/// Valid gate values for the `audit` tool.
-#[cfg(test)]
-const VALID_AUDIT_GATES: &[&str] = &["new-only", "all"];
-
-/// Valid `worsened` values for the `audit` tool.
-#[cfg(test)]
-const VALID_AUDIT_WORSENED: &[&str] = &["warn", "error", "off"];
 
 /// Build a structured validation error body matching the shape `run_tool` emits
 /// for CLI-level errors.
