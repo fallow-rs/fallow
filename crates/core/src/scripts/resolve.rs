@@ -186,7 +186,9 @@ impl<'de> serde::Deserialize<'de> for PackageJsonBin {
 
 type BinFields = DashMap<PathBuf, Option<PackageBinField>, FxBuildHasher>;
 
-/// Retain the current scan across a second snapshot without control over thread scheduling.
+/// Holds installed `bin` fields for the plugin and script stage.
+/// The isolation test uses this guard to keep the first map alive while a second snapshot starts.
+/// The guard exposes no map entries.
 pub struct BinScanGuard {
     _fields: Option<Arc<BinFields>>,
 }
@@ -199,9 +201,8 @@ impl Default for BinScanGuard {
     }
 }
 
-/// Concurrent workspace scans read the same hoisted packages. Only scans in
-/// the same immutable CLI snapshot can share results. The last scan drops
-/// the fields, even if the process stays alive.
+/// Workspace scans in one immutable CLI snapshot share fields from hoisted packages.
+/// The last scan or stage guard releases the fields.
 fn shared_bin_fields() -> Option<Arc<BinFields>> {
     static SCANS: Mutex<(u64, Weak<BinFields>)> = Mutex::new((0, Weak::new()));
 

@@ -95,6 +95,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
         config_candidates: &discovery.config_candidates,
     };
     let _listings = crate::discover::project_read::ListingScope::enter();
+    let _bins = crate::scripts::BinScanGuard::default();
     let mut scripts = None;
     let mut plugins = None;
     run_beside(
