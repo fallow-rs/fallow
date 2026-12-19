@@ -96,6 +96,35 @@ test("a sync that leaves the renamed token cache at the base version fails", (t)
   assert.match(result.output, /DUPLICATION_CACHE_VERSION/u);
 });
 
+// A sync merges a security cache bump from the old branch into the branch
+// that moved the constant to another crate.
+const checkSecurityCacheSync = (t, version) => {
+  const oldFile = "crates/cli/src/security.rs";
+  const newFile = "crates/engine/src/programmatic/runtime/security.rs";
+  const source = (value) => `const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = ${value};\n`;
+  const repo = forkRepo(t, {
+    base: { [oldFile]: source(2) },
+    onMain: (r) =>
+      r.commit("refactor: move security cache", { [oldFile]: "\n", [newFile]: source(4001) }),
+    onBranch: (r) => r.commit("fix: bump security cache", { [oldFile]: source(3) }),
+  });
+  repo.git("switch", "--quiet", "-c", "sync");
+  repo.git("merge", "--quiet", "--no-commit", "-Xours", "feat");
+  repo.commit("chore: sync security cache", { [oldFile]: "\n", [newFile]: source(version) });
+  return runCheck(repo, ["--base", "main", "--head", "sync"]);
+};
+
+test("a sync that advances the moved security cache passes", (t) => {
+  const result = checkSecurityCacheSync(t, 4002);
+  assert.equal(result.status, 0, result.output);
+});
+
+test("a sync that leaves the moved security cache at the base version fails", (t) => {
+  const result = checkSecurityCacheSync(t, 4001);
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /runtime\/security\.rs: SECURITY_BASE_SNAPSHOT_CACHE_VERSION/u);
+});
+
 test("the same removal on both sides passes the check", (t) => {
   const repo = forkRepo(t, {
     base: { "src/check.rs": `${schemaSource(1)}fn main() {}\n` },
