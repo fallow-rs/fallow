@@ -165,7 +165,7 @@ To set up or modernize the code-quality tooling of a repository (package install
 fallow dead-code --format json --quiet
 ```
 
-Parse the JSON output. It contains arrays for each rule (`unused_files`, `unused_exports`, `unused_types`, `unused_dependencies`, etc.) plus `total_findings` and `elapsed_ms` metadata. Each finding object includes an `actions` array with structured fix suggestions (action type, `auto_fixable` flag, description, and optional suppression comment). For dependency findings, a non-empty `used_in_workspaces` array means the package is imported elsewhere in the monorepo; treat it as a workspace placement finding and do not auto-remove it.
+Parse the JSON output. The `findings` array holds one row for each finding. `rule` names the rule (`unused-file`, `unused-export`, `unused-dependency`, etc.), `location` gives the source, and `details` holds the rule fields. `summary.by_rule` gives the count for each rule, and `total_findings` gives the total. Each row includes an `actions` array with structured fix suggestions (action type, `auto_fixable` flag, description, and optional suppression comment). For dependency findings, a non-empty `details.used_in_workspaces` array means the package is imported elsewhere in the monorepo; treat it as a workspace placement finding and do not auto-remove it.
 
 ### Find only unused exports (smaller output)
 ```bash

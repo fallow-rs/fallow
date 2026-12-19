@@ -268,7 +268,7 @@ test("worker handles dynamic categories, per-repo deduplication, JSONC strings, 
 if cmd == "dead-code":
     if root.endswith("repo-knip"):
         out = {
-            "total_findings": 4,
+            "total_issues": 4,
             "unused_files": [{"path": "examples/demo.ts"}],
             "unused_dev_dependencies": [
                 {"package": "packages/a/package.json", "package_name": "publint"},
@@ -277,7 +277,7 @@ if cmd == "dead-code":
             "unused_catalog_entries": [{"package": "pnpm-workspace.yaml", "name": "old-dep"}],
         }
     else:
-        out = {"total_findings": 1, "unused_files": [{"path": "legacy.ts"}]}
+        out = {"total_issues": 1, "unused_files": [{"path": "legacy.ts"}]}
     print(json.dumps(out))
     raise SystemExit(1)
 `,
@@ -286,43 +286,48 @@ if cmd == "dead-code":
   const candidateBin = writeMockFallow(
     dir,
     "fallow-cand",
-    "3.55.0",
+    "4.0.0",
     `
-if cmd == "list":
-    print(json.dumps({"file_count": 42, "entry_point_count": 3, "workspace_count": 1, "plugins": [{"name": "vitest"}, {"name": "vite"}]}))
+degraded = [{"code": "node-modules-missing", "degrades_analysis": True}]
+def report(rows, diagnostics=(), kind="dead-code"):
+    by_rule = {}
+    for rule, _ in rows:
+        by_rule[rule] = by_rule.get(rule, 0) + 1
+    print(json.dumps({
+        "kind": kind,
+        "protocol_version": 1,
+        "summary": {"total_findings": len(rows), "by_rule": by_rule},
+        "workspace_diagnostics": list(diagnostics),
+        "findings": [{"rule": rule, "details": details} for rule, details in rows],
+    }))
+    raise SystemExit(1 if rows else 0)
+if args[:2] == ["project", "info"]:
+    print(json.dumps({"kind": "project-info", "file_count": 42, "entry_point_count": 3, "workspace_count": 1, "plugins": [{"name": "vitest"}, {"name": "vite"}]}))
     raise SystemExit(0)
-if cmd == "suppressions":
-    print(json.dumps({"summary": {"total": 2}}))
+if args[:2] == ["project", "suppressions"]:
+    print(json.dumps({"kind": "suppression-inventory", "summary": {"total": 2}}))
     raise SystemExit(0)
 if cmd == "dead-code":
     if root.endswith("repo-fallow"):
         if cfg:
-            out = {
-                "total_findings": 2,
-                "unused_files": [{"path": "app/router.tsx"}],
-                "unused_dev_dependencies": [{"package": "package.json", "package_name": "publint"}],
-                "workspace_diagnostics": [{"code": "node-modules-missing", "degrades_analysis": True}],
-            }
-            print(json.dumps(out))
-            raise SystemExit(1)
-        print(json.dumps({"total_findings": 0, "workspace_diagnostics": [{"code": "node-modules-missing", "degrades_analysis": True}]}))
-        raise SystemExit(0)
+            report([
+                ("unused-file", {"path": "app/router.tsx"}),
+                ("unused-dev-dependency", {"package": "package.json", "package_name": "publint"}),
+            ], degraded)
+        report([], degraded)
     if root.endswith("repo-obsolete"):
-        print(json.dumps({"total_findings": 0}))
-        raise SystemExit(0)
+        report([])
     if root.endswith("repo-knip"):
-        out = {
-            "total_findings": 3,
-            "unused_files": [{"path": "examples/demo.ts"}],
-            "unused_dev_dependencies": [
-                {"package": "packages/a/package.json", "package_name": "publint"},
-                {"package": "packages/b/package.json", "package_name": "publint"},
-            ],
-            "re_export_cycles": [{"files": ["a.ts", "b.ts"]}],
-            "workspace_diagnostics": [{"code": "node-modules-missing", "degrades_analysis": True}],
-        }
-        print(json.dumps(out))
-        raise SystemExit(1)
+        report([
+            ("unused-file", {"path": "examples/demo.ts"}),
+            ("unused-dev-dependency", {"package": "packages/a/package.json", "package_name": "publint"}),
+            ("unused-dev-dependency", {"package": "packages/b/package.json", "package_name": "publint"}),
+        ], degraded)
+if cmd == "architecture":
+    cycles = [("re-export-cycle", {"files": ["a.ts", "b.ts"]})] if root.endswith("repo-knip") else []
+    report(cycles, kind="architecture")
+print(json.dumps({"error": True, "message": "unknown command"}))
+raise SystemExit(2)
 `,
   );
 
@@ -370,12 +375,18 @@ if cmd == "dead-code":
   const fallowRow = rows.find((r) => r.repo === "acme/fallow-user");
   assert.equal(fallowRow.fallow_config.parse_error, undefined);
   assert.equal(fallowRow.as_is.degraded, true);
+  assert.equal(fallowRow.project.files, 42);
+  assert.equal(fallowRow.suppressions.total, 2);
+  // Both report shapes name a rule the same, so an unchanged finding is not in the diff.
+  const knipRow = rows.find((r) => r.repo === "acme/knip-user");
+  assert.deepEqual(knipRow.ab_diff.removed_counts, { "unused-catalog-entry": 1 });
+  assert.deepEqual(knipRow.ab_diff.added_counts, { "re-export-cycle": 1 });
 
   const report = readFileSync(join(outDir, "report.md"), "utf8");
-  assert.match(report, /Baseline vs Candidate Diff \(`fallow 3\.54\.0` -> `fallow 3\.55\.0`\)/);
-  // Dynamic categories (unused_catalog_entries removed, re_export_cycles added) must appear in A/B diff.
-  assert.match(report, /-unused_catalog_entries:1/);
-  assert.match(report, /\+re_export_cycles:1/);
+  assert.match(report, /Baseline vs Candidate Diff \(`fallow 3\.54\.0` -> `fallow 4\.0\.0`\)/);
+  // Dynamic categories (unused-catalog-entry removed, re-export-cycle added) must appear in A/B diff.
+  assert.match(report, /-unused-catalog-entry:1/);
+  assert.match(report, /\+re-export-cycle:1/);
   assert.match(report, /Active Workarounds Still Triggered on Candidate/);
   assert.match(report, /app\/router\.tsx/);
   assert.match(
@@ -383,7 +394,7 @@ if cmd == "dead-code":
     /Repos Whose Config Workarounds Suppressed 0 Findings[\s\S]*acme\/obsolete-user/,
   );
   // publint appeared in 2 workspaces of repo-knip + 1 workspace of repo-fallow -> must count as 2 repos, NOT 3.
-  assert.match(report, /Recurring `unused_\*_dependencies`[\s\S]*`publint` \(2\)/);
+  assert.match(report, /Recurring `unused-\*dependency`[\s\S]*`publint` \(2\)/);
   assert.match(report, /Degraded analysis.*: 2 \/ 3/);
   assert.match(report, /Skipped results without public visibility: 1/);
 
@@ -399,7 +410,7 @@ if cmd == "dead-code":
   assert.equal(resRender.status, 0, resRender.stderr);
   assert.match(
     readFileSync(rerendered, "utf8"),
-    /Fallow Colab Fieldwork Report \(fallow 3\.55\.0\)/,
+    /Fallow Colab Fieldwork Report \(fallow 4\.0\.0\)/,
   );
 });
 

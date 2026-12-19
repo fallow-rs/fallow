@@ -113,16 +113,18 @@ const cloneProject = (project, options) => {
 /**
  * Summarizes the JSON output of one Fallow command: its kind, schema version,
  * `total_findings` and the category counts of its `summary`. Throws when the
- * output is not a JSON object.
+ * output is not a JSON object or has no total.
  */
 export const summarizeFallowOutput = (output) => {
   const parsed = parseJsonReport(output);
   if (!parsed.ok) throw new Error(parsed.error);
   const report = parsed.value;
+  const total = fallowFindingTotal(report);
+  if (total === null) throw new Error("the fallow report has no summary.total_findings");
   return {
     kind: typeof report.kind === "string" ? report.kind : null,
     schema_version: report.schema_version ?? null,
-    total_findings: fallowFindingTotal(report),
+    total_findings: total,
     finding_counts: fallowFindingCounts(report),
   };
 };

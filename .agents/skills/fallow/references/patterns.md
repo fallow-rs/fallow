@@ -37,7 +37,7 @@ fallow dead-code --format json --quiet
 
 ### Step 2: Review finding counts
 
-Parse `total_findings` and individual arrays (`unused_files`, `unused_exports`, etc.) to understand the scope.
+Read `total_findings` and `summary.by_rule` to understand the scope. The `findings` array holds one row for each finding.
 
 ### Step 3: Find duplication
 

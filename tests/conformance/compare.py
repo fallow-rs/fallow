@@ -13,6 +13,7 @@ Outputs a structured JSON report to stdout.
 import json
 import os
 import sys
+from collections import Counter
 
 
 # Rule mapping: fallow key -> knip key
@@ -24,7 +25,7 @@ FALLOW_TO_KNIP = {
     "unused_dev_dependencies": "devDependencies",
     "unresolved_imports": "unresolved",
     "unlisted_dependencies": "unlisted",
-    "duplicate_exports": "duplication",
+    "duplicate_exports": "duplicates",
     "unused_enum_members": "enumMembers",
     "unused_class_members": "classMembers",
 }
@@ -48,94 +49,122 @@ def normalize_path(path, project_root):
     return path
 
 
+def named_export(details):
+    return details["export_name"]
+
+
+def named_package(details):
+    return details["package_name"]
+
+
+def named_member(details):
+    return f"{details['parent_name']}.{details['member_name']}"
+
+
+# Rule of a v4 fallow finding -> (fallow key, name of the finding).
+FALLOW_RULES = {
+    "unused-file": ("unused_files", lambda details: ""),
+    "unused-export": ("unused_exports", named_export),
+    "unused-type": ("unused_types", named_export),
+    "unused-dependency": ("unused_dependencies", named_package),
+    "unused-dev-dependency": ("unused_dev_dependencies", named_package),
+    "unresolved-import": ("unresolved_imports", lambda details: details["specifier"]),
+    "unlisted-dependency": ("unlisted_dependencies", named_package),
+    "duplicate-export": ("duplicate_exports", named_export),
+    "unused-enum-member": ("unused_enum_members", named_member),
+    "unused-class-member": ("unused_class_members", named_member),
+}
+
+# Findings about a package have package.json as their file.
+PACKAGE_KEYS = {
+    "unused_dependencies",
+    "unused_dev_dependencies",
+    "unlisted_dependencies",
+}
+
+
+def fallow_rows(data):
+    """Return the findings of a v4 dead-code report, or exit on another shape.
+
+    A report in an unknown shape must not count as a report without findings.
+    """
+    if data.get("kind") != "dead-code" or data.get("protocol_version") != 1:
+        sys.exit("Error: the fallow output is not a v4 dead-code report")
+    findings = data.get("findings")
+    if not isinstance(findings, list):
+        sys.exit("Error: the fallow report has no findings list")
+    summary = data.get("summary") or {}
+    total = summary.get("total_findings")
+    if len(findings) != total:
+        sys.exit(f"Error: fallow reports {total} findings but lists {len(findings)}")
+    if Counter(row["rule"] for row in findings) != summary.get("by_rule"):
+        sys.exit("Error: the fallow findings differ from summary.by_rule")
+    return findings
+
+
 def extract_fallow_findings(data, project_root):
     """Extract normalized (file, name, rule) tuples from fallow JSON."""
     issues = set()
-
-    # unused_files: [{path: "..."}]
-    for item in data.get("unused_files", []):
-        path = normalize_path(item["path"], project_root)
-        issues.add((path, "", "unused_files"))
-
-    # unused_exports: [{path: "...", export_name: "..."}]
-    for item in data.get("unused_exports", []):
-        path = normalize_path(item["path"], project_root)
-        issues.add((path, item["export_name"], "unused_exports"))
-
-    # unused_types: [{path: "...", export_name: "..."}]
-    for item in data.get("unused_types", []):
-        path = normalize_path(item["path"], project_root)
-        issues.add((path, item["export_name"], "unused_types"))
-
-    # unused_dependencies: [{package_name: "..."}]
-    for item in data.get("unused_dependencies", []):
-        pkg = item["package_name"]
-        issues.add(("package.json", pkg, "unused_dependencies"))
-
-    # unused_dev_dependencies: [{package_name: "..."}]
-    for item in data.get("unused_dev_dependencies", []):
-        pkg = item["package_name"]
-        issues.add(("package.json", pkg, "unused_dev_dependencies"))
-
-    # unresolved_imports: [{path: "...", specifier: "..."}]
-    for item in data.get("unresolved_imports", []):
-        path = normalize_path(item["path"], project_root)
-        issues.add((path, item["specifier"], "unresolved_imports"))
-
-    # unlisted_dependencies: [{package_name: "..."}]
-    for item in data.get("unlisted_dependencies", []):
-        pkg = item["package_name"]
-        issues.add(("package.json", pkg, "unlisted_dependencies"))
-
-    # duplicate_exports: [{export_name: "...", locations: [{path, line, col}]}]
-    for item in data.get("duplicate_exports", []):
-        name = item["export_name"]
-        for loc in item["locations"]:
-            loc_path = loc["path"] if isinstance(loc, dict) else loc
-            path = normalize_path(loc_path, project_root)
-            issues.add((path, name, "duplicate_exports"))
-
-    # unused_enum_members: [{path, parent_name, member_name}]
-    for item in data.get("unused_enum_members", []):
-        path = normalize_path(item["path"], project_root)
-        name = f"{item['parent_name']}.{item['member_name']}"
-        issues.add((path, name, "unused_enum_members"))
-
-    # unused_class_members: [{path, parent_name, member_name}]
-    for item in data.get("unused_class_members", []):
-        path = normalize_path(item["path"], project_root)
-        name = f"{item['parent_name']}.{item['member_name']}"
-        issues.add((path, name, "unused_class_members"))
-
+    for row in fallow_rows(data):
+        if row["rule"] not in FALLOW_RULES:
+            continue
+        key, name_of = FALLOW_RULES[row["rule"]]
+        details = row["details"]
+        name = name_of(details)
+        if key in PACKAGE_KEYS:
+            paths = ["package.json"]
+        elif key == "duplicate_exports":
+            paths = [location["path"] for location in details["locations"]]
+        else:
+            paths = [details["path"]]
+        for path in paths:
+            issues.add((normalize_path(path, project_root), name, key))
     return issues
+
+
+def flat_items(items):
+    """Yield each item, and each member of a nested group of items."""
+    for item in items:
+        if isinstance(item, list):
+            yield from item
+        else:
+            yield item
+
+
+def member_names(members):
+    """Return `Parent.member` for each Knip member, in the v5 and v6 shapes."""
+    if isinstance(members, dict):
+        return [f"{parent}.{item['name']}" for parent, items in members.items() for item in items]
+    return [f"{item['namespace']}.{item['name']}" for item in members]
 
 
 def extract_knip_findings(data, project_root):
     """Extract normalized (file, name, rule) tuples from knip JSON.
 
-    Knip JSON format (v5+):
+    Knip JSON format (v6):
     {
-      "files": ["path1", "path2"],
       "issues": [
         {
           "file": "path",
+          "files": [{"name": "path"}],
           "dependencies": [{"name": "...", "line": N, "col": N, "pos": N}],
           "devDependencies": [...],
           "exports": [{"name": "...", "line": N, "col": N, "pos": N}],
           "types": [...],
           "unresolved": [...],
           "unlisted": [...],
-          "duplication": [...],
-          "enumMembers": {"EnumName": [{"name": "...", ...}]},
-          "classMembers": {"ClassName": [{"name": "...", ...}]},
+          "duplicates": [[{"name": "..."}, {"name": "..."}]],
+          "enumMembers": [{"name": "...", "namespace": "EnumName"}],
           ...
         }
       ]
     }
+
+    Knip v5 lists unused files at the root, and lists enum and class members
+    in an object with the parent name as key.
     """
     issues = set()
 
-    # Unused files are listed at the top level
     for filepath in data.get("files", []):
         path = normalize_path(filepath, project_root)
         issues.add((path, "", "unused_files"))
@@ -145,6 +174,9 @@ def extract_knip_findings(data, project_root):
         filepath = file_entry.get("file", "")
         path = normalize_path(filepath, project_root)
 
+        if file_entry.get("files"):
+            issues.add((path, "", "unused_files"))
+
         # Named rules where values are [{name, line, col, pos}]
         named_types = {
             "dependencies": "unused_dependencies",
@@ -153,11 +185,11 @@ def extract_knip_findings(data, project_root):
             "types": "unused_types",
             "unresolved": "unresolved_imports",
             "unlisted": "unlisted_dependencies",
-            "duplication": "duplicate_exports",
+            "duplicates": "duplicate_exports",
         }
 
         for knip_key, fallow_type in named_types.items():
-            for item in file_entry.get(knip_key, []):
+            for item in flat_items(file_entry.get(knip_key, [])):
                 name = item.get("name", "") if isinstance(item, dict) else str(item)
                 # For dependency types, use package.json as the file
                 if fallow_type in (
@@ -169,39 +201,12 @@ def extract_knip_findings(data, project_root):
                 else:
                     issues.add((path, name, fallow_type))
 
-        # Enum members: {"EnumName": [{"name": "MemberName", ...}]}
-        enum_members = file_entry.get("enumMembers", {})
-        if isinstance(enum_members, dict):
-            for parent_name, members in enum_members.items():
-                if isinstance(members, list):
-                    for member in members:
-                        member_name = (
-                            member.get("name", "")
-                            if isinstance(member, dict)
-                            else str(member)
-                        )
-                        issues.add(
-                            (path, f"{parent_name}.{member_name}", "unused_enum_members")
-                        )
-
-        # Class members: {"ClassName": [{"name": "MemberName", ...}]}
-        class_members = file_entry.get("classMembers", {})
-        if isinstance(class_members, dict):
-            for parent_name, members in class_members.items():
-                if isinstance(members, list):
-                    for member in members:
-                        member_name = (
-                            member.get("name", "")
-                            if isinstance(member, dict)
-                            else str(member)
-                        )
-                        issues.add(
-                            (
-                                path,
-                                f"{parent_name}.{member_name}",
-                                "unused_class_members",
-                            )
-                        )
+        for knip_key, fallow_type in (
+            ("enumMembers", "unused_enum_members"),
+            ("classMembers", "unused_class_members"),
+        ):
+            for name in member_names(file_entry.get(knip_key, [])):
+                issues.add((path, name, fallow_type))
 
     return issues
 

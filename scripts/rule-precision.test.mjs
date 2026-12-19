@@ -893,3 +893,21 @@ test("carry writes one carried file per earlier review and the new findings", ()
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a v4 report without findings rows is an error, not an empty precision map", () => {
+  const report = { kind: "dead-code", protocol_version: 1 };
+
+  assert.equal(findingsByRule({ ...report, findings: [] }).size, 0);
+  assert.throws(() => findingsByRule(report), /dead-code report has no findings array/);
+});
+
+test("v4 security rows group by category", () => {
+  const details = { category: "ssrf", path: "a.ts", line: 1, col: 1 };
+  const rules = findingsByRule({
+    kind: "security",
+    protocol_version: 1,
+    findings: [{ rule: "ssrf", finding_id: "sec1:ssrf:1", details }],
+  });
+
+  assert.deepEqual([...rules.keys()], ["ssrf"]);
+});

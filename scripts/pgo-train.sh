@@ -8,8 +8,8 @@
 #
 # The binary must be a fallow-multicall build with `-Cprofile-generate`. The
 # fixtures directory must contain the training fixtures from
-# `benchmarks/download-fixtures.mjs`. The script runs `check`, `duplication` and
-# `health` on each training fixture, plus one short `lsp-server` session and one
+# `benchmarks/download-fixtures.mjs`. The script runs `dead-code`, `duplication`
+# and `health` on each training fixture, plus one short `lsp-server` session and one
 # short `mcp-server` session. It then merges the raw profiles with the
 # `llvm-profdata` of the active rustc toolchain (`rustup component add
 # llvm-tools`). Set `LLVM_PROFDATA` to use another `llvm-profdata`.
@@ -23,7 +23,7 @@
 set -euo pipefail
 
 readonly TRAIN_FIXTURES=(preact fastify zod vue-core svelte)
-readonly TRAIN_COMMANDS=(check duplication health)
+readonly TRAIN_COMMANDS=(dead-code duplication health)
 # The LSP and MCP sessions use this fixture as the project root.
 readonly SESSION_FIXTURE=preact
 readonly SESSION_TIMEOUT_MS=180000

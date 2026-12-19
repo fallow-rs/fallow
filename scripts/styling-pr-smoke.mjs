@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { cargoFallowBin } from "./cargo-target.mjs";
+import { fallowStylingFindings } from "./lib/fallow-report.mjs";
 import { runCliMain } from "./cli-main.mjs";
 import { parseOptions, parsePositiveInt } from "./lib/options.mjs";
 import { parseJsonReport, resolveFallowBin, runTool } from "./lib/tool-run.mjs";
@@ -277,21 +278,12 @@ const checkoutPr = (dir, pr, opts) => {
   return { ok: true, branch };
 };
 
-const collectStylingFindings = (value) => {
-  const findings = [];
-  const visit = (node, key = "") => {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) {
-      if (key === "styling_findings") {
-        findings.push(...node.filter((item) => item && typeof item === "object"));
-      }
-      for (const item of node) visit(item);
-      return;
-    }
-    for (const [childKey, child] of Object.entries(node)) visit(child, childKey);
-  };
-  visit(value);
-  return findings;
+const readStylingFindings = (report) => {
+  try {
+    return { findings: fallowStylingFindings(report), error: null };
+  } catch (error) {
+    return { findings: [], error: error.message };
+  }
 };
 
 const groupFindings = (findings) => {
@@ -333,14 +325,16 @@ const auditReason = (proc, parsed) => {
 
 /**
  * Summarizes one audit run. `proc` is a `classifyRun` result. `usable` is true
- * only for a run that ended normally and printed a report with `kind: "audit"`.
+ * only for a run that ended normally and printed a v4 report with `kind: "audit"`.
  * `reason` is null for a usable audit, else one short line.
  */
 export const summarizeAudit = (proc) => {
   const parsed = parseJsonReport(proc.stdout);
   const report = parsed.ok ? parsed.value : null;
-  const reason = auditReason(proc, parsed);
-  const findings = report ? collectStylingFindings(report) : [];
+  const runReason = auditReason(proc, parsed);
+  const styling =
+    runReason === null ? readStylingFindings(report) : { findings: [], error: runReason };
+  const { findings, error: reason } = styling;
   return {
     usable: reason === null,
     reason,

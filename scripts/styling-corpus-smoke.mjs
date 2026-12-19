@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { cargoFallowBin } from "./cargo-target.mjs";
+import { fallowStylingFindings } from "./lib/fallow-report.mjs";
 import { parseOptions, parsePositiveInt } from "./lib/options.mjs";
 import { parseJsonReport, resolveFallowBin, runTool } from "./lib/tool-run.mjs";
 
@@ -270,7 +271,14 @@ const collectObjectArrayEntries = (value, arrayKey) => {
   return entries;
 };
 
-const collectStylingFindings = (value) => collectObjectArrayEntries(value, "styling_findings");
+const readStylingFindings = (parsed) => {
+  if (!parsed.ok) return { findings: [], error: parsed.error };
+  try {
+    return { findings: fallowStylingFindings(parsed.value), error: null };
+  } catch (error) {
+    return { findings: [], error: error.message };
+  }
+};
 
 const collectTokenConsumers = (value) => collectObjectArrayEntries(value, "token_consumers");
 
@@ -320,7 +328,7 @@ const countOfficialStyleXNestedThemeCallSamples = (consumers) => {
 const commandProblem = (command) => {
   if (command.timed_out) return "command timed out";
   if (command.spawn_error) return `command failed to start: ${command.spawn_error}`;
-  if (command.parse_error) return `output was invalid JSON: ${command.parse_error}`;
+  if (command.parse_error) return `output was not a usable report: ${command.parse_error}`;
   if (command.status === null || command.status > 1) {
     return `command failed with status ${commandStatusLabel(command)}`;
   }
@@ -440,7 +448,7 @@ const runFallowCommand = (fallowBin, entry, dir, command, opts) => {
     okStatuses: [0, 1],
   });
   const parsed = parseJsonReport(proc.stdout);
-  const findings = parsed.ok ? collectStylingFindings(parsed.value) : [];
+  const { findings, error: reportError } = readStylingFindings(parsed);
   const stylexThemeCoverage =
     entry.name === "stylex" && command.id === "health-css" && parsed.ok
       ? summarizeStyleXThemeCoverage(parsed.value)
@@ -452,7 +460,7 @@ const runFallowCommand = (fallowBin, entry, dir, command, opts) => {
     signal: proc.signal,
     timed_out: proc.timedOut,
     spawn_error: proc.spawnError,
-    parse_error: parsed.ok ? null : parsed.error,
+    parse_error: reportError,
     stderr_sample: proc.stderr.trim().slice(0, 2000),
     finding_groups: groupFindings(findings),
     total_styling_findings: findings.length,

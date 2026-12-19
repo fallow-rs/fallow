@@ -132,11 +132,15 @@ def main():
         "duplicate-export": "duplicate_exports",
         "duplicate-export-alias": "duplicate_export_aliases",
     }
-    if actual.get("protocol_version") == 1:
-        for finding in actual["findings"]:
-            field = fields.get(finding["rule"])
-            if field:
-                actual.setdefault(field, []).append(finding["details"])
+    rows = actual.get("findings")
+    if actual.get("protocol_version") != 1 or not isinstance(rows, list):
+        sys.exit("the actual output is not a v4 report with a findings list")
+    if len(rows) != actual.get("summary", {}).get("total_findings"):
+        sys.exit("the findings differ from summary.total_findings")
+    for finding in rows:
+        field = fields.get(finding["rule"])
+        if field:
+            actual.setdefault(field, []).append(finding["details"])
 
     # Check total_findings count
     if "total_findings" in expected:

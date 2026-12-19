@@ -120,8 +120,11 @@ const securityFindings = (report) => {
 export const findingsByRule = (report) => {
   const out = new Map();
   const add = (rule, finding) => out.set(rule, [...(out.get(rule) ?? []), finding]);
-  if (report.protocol_version === 1 && Array.isArray(report.findings)) {
-    const { findings, ...metadata } = report;
+  if (report.protocol_version === 1) {
+    if (!Array.isArray(report.findings)) {
+      throw new Error(`the ${report.kind} report has no findings array`);
+    }
+    const { findings, protocol_version: _, ...metadata } = report;
     const rows = findings.map(({ details, finding_id, actions, rule }) => ({
       ...details,
       finding_id,

@@ -755,8 +755,8 @@ The release workflow does these steps:
    rustflags. Do not move this switch into `profile.release.lto`: Cargo hashes
    the profile LTO value into the crate symbol names, and the profile then
    matches almost no function.
-3. The job runs `scripts/pgo-train.sh`. The script runs `check`, `duplication`, and
-   `health` on each fixture, plus one short `lsp-server` session and one short
+3. The job runs `scripts/pgo-train.sh`. The script runs `dead-code`, `duplication`,
+   and `health` on each fixture, plus one short `lsp-server` session and one short
    `mcp-server` session. It merges the raw profiles with the `llvm-profdata`
    of the `llvm-tools` component.
 4. The job uploads the merged profile as the `pgo-profile-<target>`
