@@ -14,7 +14,6 @@ const STREAM_BUFFER_BYTES: usize = 64 * 1024;
 /// The buffered writer behind every report serializer.
 pub struct JsonOut<'w> {
     bytes: Vec<u8>,
-    limit: usize,
     indenter: Option<Indenter>,
     sink: Option<&'w mut (dyn Write + 'w)>,
 }
@@ -24,7 +23,6 @@ impl JsonOut<'static> {
     pub fn memory(capacity: usize) -> Self {
         Self {
             bytes: Vec::with_capacity(capacity),
-            limit: usize::MAX,
             indenter: None,
             sink: None,
         }
@@ -52,7 +50,6 @@ impl<'w> JsonOut<'w> {
     pub fn stream(sink: &'w mut (dyn Write + 'w), pretty: bool) -> Self {
         Self {
             bytes: Vec::with_capacity(STREAM_BUFFER_BYTES),
-            limit: STREAM_BUFFER_BYTES,
             indenter: pretty.then(Indenter::default),
             sink: Some(sink),
         }
@@ -75,11 +72,13 @@ impl<'w> JsonOut<'w> {
         Ok(())
     }
 
+    /// The buffer has no space for `data`. Send the buffer to the sink, or let
+    /// it grow when there is no sink.
     #[cold]
     fn spill(&mut self, data: &[u8]) -> io::Result<()> {
         self.drain()?;
         self.bytes.extend_from_slice(data);
-        if self.bytes.len() >= self.limit {
+        if self.bytes.len() >= STREAM_BUFFER_BYTES {
             self.drain()?;
         }
         Ok(())
@@ -95,7 +94,8 @@ impl Write for JsonOut<'_> {
 
     #[inline]
     fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
-        if data.len() > self.limit - self.bytes.len() {
+        // `Vec` makes the same comparison, so the compiler keeps only one.
+        if data.len() > self.bytes.capacity() - self.bytes.len() {
             return self.spill(data);
         }
         self.bytes.extend_from_slice(data);
