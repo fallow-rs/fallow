@@ -84,10 +84,15 @@ cargo fallow boundaries --fail-on-issues
 
 The rules are in `[workspace.metadata.fallow.boundaries]` of the root
 `Cargo.toml`. cargo-fallow reads the crate edges from `cargo metadata`. The
-`architecture_boundaries` Rust tests also guard source-level invariants such as
-backend adapter containment and shared output-helper ownership. Repository
-policy tests and contract generation guard type-aware manifest/docs drift plus
-protocol and package parity.
+source rules in the same table guard source-level invariants, such as backend
+adapter containment and shared output-helper ownership. A `require` pattern
+names code that a file must contain. The `architecture_boundaries` Rust tests
+hold the checks that a rule cannot express, such as the order of two calls or
+two copies that must agree. The `source_rules` tests read the patterns of the
+rules. They also find a longer name that contains a pattern, and a file that
+cargo-fallow skips because it cannot parse it. Repository policy tests and
+contract generation guard type-aware manifest/docs drift plus protocol and
+package parity.
 
 ## IO And Cache Rules
 
