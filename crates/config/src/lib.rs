@@ -59,8 +59,7 @@ pub use project_read::{
 };
 mod rule_pack;
 mod schemas;
-mod snapshot_checkout;
-pub use snapshot_checkout::{
+pub use fallow_io::snapshot_checkout::{
     SnapshotCheckout, SnapshotLink, forget_snapshot_checkout, register_snapshot_checkout,
     snapshot_checkout,
 };

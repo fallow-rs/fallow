@@ -11,11 +11,12 @@ pub(super) fn print_run_notes(
     result: &AuditResult,
     head: &fallow_engine::resolved_run::ResolvedRun,
 ) {
-    crate::report::notices::print_run_notices(
-        head.notices(),
-        opts.output,
-        opts.flags.contains(crate::audit::AuditFlags::QUIET),
-    );
+    let quiet = opts.flags.contains(crate::audit::AuditFlags::QUIET);
+    crate::report::notices::print_run_notices(head.notices(), opts.output, quiet);
+    // The base comparison adds its notices to the result. A notice that
+    // already printed prints no second time.
+    let notices = crate::report::notices::audit_run_notices(result);
+    crate::report::notices::print_run_notices(&notices, opts.output, quiet);
     note_stale_baseline_gate_inert(opts);
     note_empty_audit_scope(result);
 }

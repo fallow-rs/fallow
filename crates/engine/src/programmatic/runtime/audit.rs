@@ -10,7 +10,7 @@ use crate::{
     repo_refs::{self, ResolvedAuditBase, TemporaryBaseWorktree},
     session::AnalysisSession,
 };
-use fallow_config::{PlannedAnalysis, ResolvedConfig};
+use fallow_config::{PlannedAnalysis, ResolvedConfig, WorkspaceDiagnostic};
 use fallow_output::build_audit_next_steps;
 use fallow_types::{envelope::AuditIntroduced, output::NextStep, results::AnalysisResults};
 use rustc_hash::FxHashSet;
@@ -445,6 +445,12 @@ impl AuditAnalyses for ProgrammaticAuditAnalyses<'_> {
         {
             meta.warnings.push(warning.to_owned());
             meta.warning_count = meta.warnings.len();
+        }
+    }
+
+    fn record_dead_code_diagnostic(&mut self, diagnostic: WorkspaceDiagnostic) {
+        if let Some(dead_code) = self.subanalyses.dead_code.as_mut() {
+            dead_code.output.workspace_diagnostics.push(diagnostic);
         }
     }
 }

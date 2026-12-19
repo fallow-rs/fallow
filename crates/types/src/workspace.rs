@@ -926,6 +926,17 @@ pub enum WorkspaceDiagnosticKind {
         /// The name of the variable, such as `FALLOW_PRODUCTION`.
         name: String,
     },
+    /// The base pass of an audit could not load a tsconfig, or a config that
+    /// it extends, for example because the base extends a preset that is no
+    /// longer installed. The base then assumes that the project emits
+    /// declarations and does not report a type that only a signature in its
+    /// file uses. So the audit cannot tell whether such a finding is new, and
+    /// counts it as inherited. `path` is the tsconfig.
+    AuditBaseTsconfigUnresolved {
+        /// The number of `unused-type` findings that the audit counts as
+        /// inherited for this reason.
+        finding_count: usize,
+    },
 }
 
 /// Render a byte count as a megabyte figure with one decimal place for
@@ -1472,7 +1483,8 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
         | WorkspaceDiagnosticKind::ConfigFileShadowed { .. }
         | WorkspaceDiagnosticKind::ConfigFileNameUnrecognized { .. }
         | WorkspaceDiagnosticKind::UnknownSecurityCategory { .. }
-        | WorkspaceDiagnosticKind::EnvValueIgnored { .. } => {
+        | WorkspaceDiagnosticKind::EnvValueIgnored { .. }
+        | WorkspaceDiagnosticKind::AuditBaseTsconfigUnresolved { .. } => {
             run_notices::run_notice_message(&display, kind)
         }
         WorkspaceDiagnosticKind::FlagAgeShallowClone => {
