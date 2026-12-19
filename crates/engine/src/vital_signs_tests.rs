@@ -1102,14 +1102,16 @@ fn explicit_trend_baseline_reads_that_file_only() {
     )
     .unwrap();
 
-    let baseline = load_trend_baseline(root, Some(&explicit))
+    let baseline = load_trend_baseline(root, Some(&explicit), &|_, _| {})
         .unwrap()
         .expect("explicit baseline");
     assert_eq!(baseline.snapshot.timestamp, "2026-01-01T00:00:00Z");
     assert_eq!(baseline.snapshots_loaded, 1);
     assert_eq!(baseline.path, explicit);
 
-    let directory = load_trend_baseline(root, None).unwrap().expect("newest");
+    let directory = load_trend_baseline(root, None, &|_, _| {})
+        .unwrap()
+        .expect("newest");
     assert_eq!(directory.snapshot.timestamp, "2026-09-01T00:00:00Z");
     assert_eq!(directory.snapshots_loaded, 1);
 }
@@ -1118,19 +1120,24 @@ fn explicit_trend_baseline_reads_that_file_only() {
 fn explicit_trend_baseline_fails_on_missing_or_invalid_file() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let missing = load_trend_baseline(root, Some(&root.join("absent.json"))).unwrap_err();
+    let missing =
+        load_trend_baseline(root, Some(&root.join("absent.json")), &|_, _| {}).unwrap_err();
     assert!(
         missing.contains("failed to read --trend-from snapshot"),
         "{missing}"
     );
     let invalid_path = root.join("invalid.json");
     std::fs::write(&invalid_path, "{\"not\": \"a snapshot\"}").unwrap();
-    let invalid = load_trend_baseline(root, Some(&invalid_path)).unwrap_err();
+    let invalid = load_trend_baseline(root, Some(&invalid_path), &|_, _| {}).unwrap_err();
     assert!(
         invalid.contains("is not a fallow health snapshot"),
         "{invalid}"
     );
-    assert!(load_trend_baseline(root, None).unwrap().is_none());
+    assert!(
+        load_trend_baseline(root, None, &|_, _| {})
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -1143,7 +1150,7 @@ fn explicit_trend_baseline_error_does_not_echo_file_content() {
     {
         let path = root.join(format!("leak-{index}.json"));
         std::fs::write(&path, content).unwrap();
-        let error = load_trend_baseline(root, Some(&path)).unwrap_err();
+        let error = load_trend_baseline(root, Some(&path), &|_, _| {}).unwrap_err();
         assert!(error.contains("is not a fallow health snapshot"), "{error}");
         assert!(error.contains("line 1, column"), "{error}");
         assert!(!error.contains("private-value"), "{error}");

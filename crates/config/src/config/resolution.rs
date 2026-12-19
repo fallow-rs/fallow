@@ -268,6 +268,9 @@ pub struct ResolvedConfig {
     /// Which `circularDependencies.allow` entries matched a cycle in the
     /// latest cycle detection (issue #4623).
     pub circular_dependencies_allow_effect: EntryEffectRecord,
+    /// The workspace diagnostics that the stages of this run recorded.
+    /// Clones of the config share them, and a new resolution starts empty.
+    pub diagnostics: crate::RunDiagnostics,
     /// Which `ignoreExports`, `duplicates.ignore` and `health.ignore`
     /// entries matched a file or an export in the latest dead-code pass
     /// (issue #5167).
@@ -953,6 +956,7 @@ struct CompiledIgnoreSettings {
     exports: Vec<CompiledIgnoreExportRule>,
     catalog_references: Vec<CompiledIgnoreCatalogReferenceRule>,
     dependency_overrides: Vec<CompiledIgnoreDependencyOverrideRule>,
+    unused_component_props: Option<regex::Regex>,
 }
 
 fn compile_ignore_settings(config: &FallowConfig) -> CompiledIgnoreSettings {
@@ -969,6 +973,9 @@ fn compile_ignore_settings(config: &FallowConfig) -> CompiledIgnoreSettings {
         ),
         dependency_overrides: compile_ignore_dependency_override_rules(
             &config.ignore_dependency_overrides,
+        ),
+        unused_component_props: compile_unused_component_props_ignore(
+            &config.unused_component_props,
         ),
     }
 }
@@ -1235,6 +1242,7 @@ impl FallowConfig {
             user_ignore_pattern_count: compiled_ignores.user_pattern_count,
             entry_pattern_effect: EntryEffectRecord::default(),
             circular_dependencies_allow_effect: EntryEffectRecord::default(),
+            diagnostics: crate::RunDiagnostics::default(),
             ignore_list_effect: super::IgnoreListEffect::default(),
             ignore_findings: compiled_ignores.findings,
             output,
@@ -1261,9 +1269,7 @@ impl FallowConfig {
             keep_export_tags: self.keep_export_tags,
             used_class_members: self.used_class_members,
             ignore_decorators: self.ignore_decorators,
-            unused_component_props_ignore: compile_unused_component_props_ignore(
-                &self.unused_component_props,
-            ),
+            unused_component_props_ignore: compiled_ignores.unused_component_props,
             tailwind_ignore_patterns: compile_tailwind_ignores(&self.health),
             circular_dependencies: self.circular_dependencies,
             effect: self.effect,

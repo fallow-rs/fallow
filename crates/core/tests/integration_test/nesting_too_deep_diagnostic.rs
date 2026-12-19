@@ -10,8 +10,8 @@ use fallow_config::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 
 use super::common::create_config_with_cache;
 
-fn kinds_for(root: &Path) -> Vec<WorkspaceDiagnostic> {
-    fallow_config::workspace_diagnostics_for(root)
+fn kinds_for(config: &fallow_config::ResolvedConfig) -> Vec<WorkspaceDiagnostic> {
+    fallow_config::workspace_diagnostics_for(config)
         .into_iter()
         .filter(|diagnostic| {
             matches!(
@@ -57,7 +57,7 @@ fn a_file_past_the_nesting_cap_is_reported_as_too_deep() {
 
     let _ = crate::run(&config).expect("analysis succeeds on a deep source");
 
-    let diagnostics = kinds_for(&config.root);
+    let diagnostics = kinds_for(&config);
     assert_eq!(diagnostics.len(), 1, "got {diagnostics:?}");
     assert!(diagnostics[0].path.ends_with("src/index.ts"));
     assert_eq!(
@@ -79,7 +79,7 @@ fn the_too_deep_kind_survives_a_warm_cache() {
     let _ = crate::run(&config).expect("cold analysis succeeds");
     let _ = crate::run(&config).expect("warm analysis succeeds");
 
-    let diagnostics = kinds_for(&config.root);
+    let diagnostics = kinds_for(&config);
     assert_eq!(diagnostics.len(), 1, "got {diagnostics:?}");
     assert!(matches!(
         diagnostics[0].kind,

@@ -15,5 +15,5 @@ pub(super) fn record_unconfigured_check(config: &ResolvedConfig, kind: Workspace
     let diagnostic =
         fallow_config::WorkspaceDiagnostic::new(&config.root, config.root.clone(), kind)
             .into_root_relative(&config.root);
-    fallow_config::record_workspace_diagnostics(&config.root, vec![diagnostic]);
+    fallow_config::record_workspace_diagnostics(config, vec![diagnostic]);
 }

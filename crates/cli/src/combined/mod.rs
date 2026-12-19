@@ -144,21 +144,25 @@ pub fn planned_lists(
 /// analysis off. The run does not fail on the flag: it had an effect before
 /// the command read that key, so a CI script that passes it must keep its
 /// exit code.
-pub fn note_inert_dupes_baseline(root: &std::path::Path, output: OutputFormat, quiet: bool) {
-    note_inert_duplication_flag(root, "--dupes-baseline", output, quiet);
+pub fn note_inert_dupes_baseline(
+    run: &fallow_engine::resolved_run::ResolvedRun,
+    output: OutputFormat,
+    quiet: bool,
+) {
+    note_inert_duplication_flag(run, "--dupes-baseline", output, quiet);
 }
 
 /// Record the inert-flag notice of a duplication flag, such as
 /// `--dupes-baseline` or `--dupes-min-lines`, on a run in which
 /// `duplicates.enabled: false` turned the duplication analysis off.
 fn note_inert_duplication_flag(
-    root: &std::path::Path,
+    run: &fallow_engine::resolved_run::ResolvedRun,
     flag: &str,
     output: OutputFormat,
     quiet: bool,
 ) {
     crate::report::notices::record_inert_flag(
-        root,
+        run,
         flag,
         fallow_config::PlannedAnalysis::Duplication,
         crate::report::notices::InertReason::OffByConfig("duplicates.enabled"),
@@ -200,7 +204,7 @@ pub fn bare_analyses(
             dispatch.cli.dupes_overrides().first_global_flag(),
         ];
         for flag in flags.into_iter().flatten() {
-            note_inert_duplication_flag(run.root().value(), flag, dispatch.output, dispatch.quiet);
+            note_inert_duplication_flag(run, flag, dispatch.output, dispatch.quiet);
         }
     }
     BareAnalyses {

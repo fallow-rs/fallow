@@ -207,7 +207,7 @@ fn detector_skipped_when_severity_is_off() {
 fn malformed_pnpm_workspace_yaml_skips_catalog_findings() {
     for shape in ["quoted", "flow"] {
         let root = fixture_path("malformed-pnpm-workspace-catalog").join(shape);
-        let config = config_for_fixture(root.clone(), vec![]);
+        let config = config_for_fixture(root, vec![]);
         let results = crate::run(&config).expect("analysis should succeed");
 
         assert!(
@@ -225,7 +225,7 @@ fn malformed_pnpm_workspace_yaml_skips_catalog_findings() {
             "{shape}: {:?}",
             results.empty_catalog_groups
         );
-        let diagnostics = fallow_config::workspace_diagnostics_for(&root);
+        let diagnostics = fallow_config::workspace_diagnostics_for(&config);
         assert!(
             diagnostics.iter().any(|diagnostic| matches!(
                 diagnostic.kind,

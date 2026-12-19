@@ -35,9 +35,10 @@ fn unused_file_paths(results: &AnalysisResults, root: &Path) -> Vec<String> {
 
 /// The `plugin-effect-not-modeled` diagnostics of the last run, as
 /// `(path, key)` pairs.
-fn not_modeled_diagnostics(root: &Path) -> Vec<(String, String)> {
+fn not_modeled_diagnostics(config: &fallow_config::ResolvedConfig) -> Vec<(String, String)> {
+    let root = config.root.as_path();
     let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    workspace_diagnostics_for(root)
+    workspace_diagnostics_for(config)
         .into_iter()
         .filter_map(|diagnostic| match diagnostic.kind {
             WorkspaceDiagnosticKind::PluginEffectNotModeled { key, .. } => {
@@ -83,7 +84,7 @@ fn namespace_member_access_and_star_re_export_credit_components() {
         );
     }
     assert!(
-        not_modeled_diagnostics(&root).is_empty(),
+        not_modeled_diagnostics(&config).is_empty(),
         "every access is readable, so no diagnostic is recorded"
     );
 }
@@ -104,7 +105,7 @@ fn unreadable_namespace_use_credits_every_component_and_records_a_diagnostic() {
         );
     }
     assert_eq!(
-        not_modeled_diagnostics(&root),
+        not_modeled_diagnostics(&config),
         vec![("app/lib/registry.ts".to_string(), "#components".to_string())],
     );
 }

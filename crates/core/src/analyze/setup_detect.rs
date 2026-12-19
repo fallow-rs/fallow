@@ -190,6 +190,6 @@ fn collect_federation_runtime_remotes(
         .into_iter()
         .map(|diagnostic| diagnostic.into_workspace_diagnostic(&input.config.root))
         .collect();
-    fallow_config::record_workspace_diagnostics(&input.config.root, diagnostics);
+    fallow_config::record_workspace_diagnostics(input.config, diagnostics);
     remotes.rules
 }

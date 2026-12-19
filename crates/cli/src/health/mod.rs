@@ -356,7 +356,7 @@ fn execute_health_with_shared_parse_and_config_with_delta<'a>(
     delta_mode: Option<HealthDeltaMode<'a>>,
 ) -> Result<HealthResult, ExitCode> {
     let scope_inputs = build_health_scope_inputs(opts, &config, &shared.files)?;
-    let workspace_diagnostics = fallow_config::workspace_diagnostics_for(&config.root);
+    let workspace_diagnostics = fallow_config::workspace_diagnostics_for(&config);
     let workspaces = shared.workspaces;
     let seams = health_seams();
     // The health pass holds the last other reference to the parsed modules.

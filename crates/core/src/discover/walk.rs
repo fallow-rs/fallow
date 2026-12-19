@@ -1276,7 +1276,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
     // in which a concurrent walk on the same root can observe or clobber a
     // half-written set (issue #2366).
     let diagnostics = fallow_config::replace_source_discovery_diagnostics(
-        &config.root,
+        config,
         report_skipped_large_files(config, &skipped)
             .into_iter()
             .chain(report_skipped_minified_files(config, &skipped_minified))
@@ -2472,7 +2472,7 @@ mod tests {
             let config = make_config_with_max_file_size(dir.path().to_path_buf(), Some(1_000));
             let _ = discover_files(&config);
 
-            let diagnostics = fallow_config::workspace_diagnostics_for(dir.path());
+            let diagnostics = fallow_config::workspace_diagnostics_for(&config);
             let skipped: Vec<_> = diagnostics
                 .iter()
                 .filter(|d| {
@@ -2499,8 +2499,8 @@ mod tests {
         }
 
         /// The skipped-source-dotdir entries the last walk on `root` recorded.
-        fn dotdir_diagnostics(root: &Path) -> Vec<fallow_config::WorkspaceDiagnostic> {
-            fallow_config::workspace_diagnostics_for(root)
+        fn dotdir_diagnostics(config: &ResolvedConfig) -> Vec<fallow_config::WorkspaceDiagnostic> {
+            fallow_config::workspace_diagnostics_for(config)
                 .into_iter()
                 .filter(|d| {
                     matches!(
@@ -2531,7 +2531,7 @@ mod tests {
             let files = discover_files(&config);
             let names = file_names(&files, dir.path());
 
-            let reported = dotdir_diagnostics(dir.path());
+            let reported = dotdir_diagnostics(&config);
             assert_eq!(reported.len(), 1, "one skipped dotdir holds source files");
             assert!(reported[0].path.ends_with(".claude"));
             assert_eq!(reported[0].kind.id(), "skipped-source-dotdir");
@@ -2559,7 +2559,7 @@ mod tests {
             let files = discover_files(&config);
             let names = file_names(&files, dir.path());
 
-            assert!(dotdir_diagnostics(dir.path()).is_empty());
+            assert!(dotdir_diagnostics(&config).is_empty());
             assert!(
                 names.contains(&".storybook/main.ts".to_string()),
                 "an allowlisted dotdir is still traversed"
@@ -2578,7 +2578,7 @@ mod tests {
             let _ = discover_files(&config);
 
             assert!(
-                dotdir_diagnostics(dir.path()).is_empty(),
+                dotdir_diagnostics(&config).is_empty(),
                 "build caches, VCS and package-manager state never advise"
             );
         }
@@ -2601,7 +2601,7 @@ mod tests {
             let names = file_names(&files, dir.path());
 
             assert!(
-                dotdir_diagnostics(dir.path()).is_empty(),
+                dotdir_diagnostics(&config).is_empty(),
                 "a plugin- or script-contributed scope is admitted, so nothing was skipped"
             );
             assert!(names.contains(&".claude/hooks/probe.mjs".to_string()));
@@ -2621,7 +2621,7 @@ mod tests {
             let _ = discover_files(&config);
 
             assert!(
-                dotdir_diagnostics(dir.path()).is_empty(),
+                dotdir_diagnostics(&config).is_empty(),
                 "the documented silencing route works"
             );
         }
@@ -2635,7 +2635,7 @@ mod tests {
             let config = make_config(dir.path().to_path_buf(), false);
             let _ = discover_files(&config);
 
-            assert!(dotdir_diagnostics(dir.path()).is_empty());
+            assert!(dotdir_diagnostics(&config).is_empty());
         }
 
         #[test]
@@ -2646,7 +2646,7 @@ mod tests {
             let config = make_config(dir.path().to_path_buf(), false);
             let _ = discover_files(&config);
 
-            assert_eq!(dotdir_diagnostics(dir.path()).len(), 1);
+            assert_eq!(dotdir_diagnostics(&config).len(), 1);
         }
 
         #[test]
@@ -2662,7 +2662,7 @@ mod tests {
             let _ = discover_files(&config);
 
             assert!(
-                dotdir_diagnostics(dir.path()).is_empty(),
+                dotdir_diagnostics(&config).is_empty(),
                 "the depth cap is real, so widening it stays a deliberate act"
             );
         }
@@ -2689,7 +2689,7 @@ mod tests {
                 let _ = discover_files(&config);
 
                 assert!(
-                    dotdir_diagnostics(dir.path()).is_empty(),
+                    dotdir_diagnostics(&config).is_empty(),
                     "gitignore pattern '{pattern}' excludes the contents, so neither \
                      advertised remedy would find anything there"
                 );
@@ -2707,7 +2707,7 @@ mod tests {
             let _ = discover_files(&config);
 
             assert!(
-                dotdir_diagnostics(dir.path()).is_empty(),
+                dotdir_diagnostics(&config).is_empty(),
                 "a cache directory that ignores itself has excluded its own contents"
             );
         }
@@ -2723,7 +2723,7 @@ mod tests {
             let _ = discover_files(&config);
 
             assert_eq!(
-                dotdir_diagnostics(dir.path()).len(),
+                dotdir_diagnostics(&config).len(),
                 1,
                 "the gitignore check must not swallow the case the diagnostic exists for"
             );
@@ -2739,7 +2739,7 @@ mod tests {
             let _ = discover_files(&config);
 
             assert!(
-                dotdir_diagnostics(dir.path()).is_empty(),
+                dotdir_diagnostics(&config).is_empty(),
                 "a --production run would analyze none of those files, so the \
                  --root remedy would return nothing"
             );
@@ -2754,7 +2754,7 @@ mod tests {
             let config = make_config(dir.path().to_path_buf(), true);
             let _ = discover_files(&config);
 
-            assert_eq!(dotdir_diagnostics(dir.path()).len(), 1);
+            assert_eq!(dotdir_diagnostics(&config).len(), 1);
         }
 
         #[test]
@@ -2768,7 +2768,7 @@ mod tests {
             let _ = discover_files(&config);
 
             assert!(
-                dotdir_diagnostics(dir.path()).is_empty(),
+                dotdir_diagnostics(&config).is_empty(),
                 "the message claims imports and exports are lost, and these have none"
             );
         }
@@ -2786,7 +2786,7 @@ mod tests {
             let _ = discover_files(&config);
 
             assert!(
-                dotdir_diagnostics(dir.path()).is_empty(),
+                dotdir_diagnostics(&config).is_empty(),
                 "generated output and foreign VCS metadata are not first-party source"
             );
         }
@@ -2808,7 +2808,7 @@ mod tests {
             let config = make_config(dir.path().to_path_buf(), false);
             let _ = discover_files(&config);
 
-            let reported = dotdir_diagnostics(dir.path());
+            let reported = dotdir_diagnostics(&config);
             assert_eq!(reported.len(), 1, "{reported:?}");
             assert!(reported[0].path.ends_with(".tooling"));
         }
@@ -2825,7 +2825,7 @@ mod tests {
             let config = make_config(dir.path().to_path_buf(), false);
             let _ = discover_files(&config);
 
-            let reported = dotdir_diagnostics(dir.path());
+            let reported = dotdir_diagnostics(&config);
             assert_eq!(reported.len(), 1, "{reported:?}");
             assert!(reported[0].path.ends_with(".zzz-real"));
         }
@@ -2844,7 +2844,7 @@ mod tests {
             let _ = discover_files(&config);
 
             assert_eq!(
-                dotdir_diagnostics(dir.path()).len(),
+                dotdir_diagnostics(&config).len(),
                 1,
                 "each walk replaces its own root's source-discovery set"
             );
@@ -2867,7 +2867,7 @@ mod tests {
                 "large one-line JS assets should be skipped before parsing"
             );
 
-            let diagnostics = fallow_config::workspace_diagnostics_for(dir.path());
+            let diagnostics = fallow_config::workspace_diagnostics_for(&config);
             assert!(
                 diagnostics.iter().any(|diag| {
                     diag.path.ends_with("src/index-abc123.js")

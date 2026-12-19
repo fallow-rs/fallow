@@ -87,7 +87,7 @@ fn bun_resolutions_entries_are_reported_as_unused_overrides() {
         results.misconfigured_dependency_overrides
     );
     assert!(
-        fallow_config::workspace_diagnostics_for(&root)
+        fallow_config::workspace_diagnostics_for(&config)
             .iter()
             .all(|diagnostic| !matches!(
                 diagnostic.kind,

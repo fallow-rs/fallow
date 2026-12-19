@@ -1829,7 +1829,7 @@ fn plugin_stage_diagnostics_have_one_writer_at_the_end_of_the_plugin_run() {
     // auto-import surfaces and then write. This guard matches on the calls, not
     // on their indentation, which differs between the two exits.
     const GATE: &str = "gate_auto_import_entry_patterns(&mut result, config, workspaces);";
-    const WRITE: &str = "record_plugin_config_diagnostics(&result, &config.root);";
+    const WRITE: &str = "record_plugin_config_diagnostics(&result, config);";
     let body = core
         .split_once("fn run_plugins(")
         .expect("run_plugins in the core library")
@@ -1859,7 +1859,7 @@ fn plugin_stage_diagnostics_have_one_writer_at_the_end_of_the_plugin_run() {
 }
 
 /// Issue #2366: source-discovery diagnostics must reach an analysis by value
-/// from its own walk, never by reading the process registry back.
+/// from its own walk, never by reading the run registry back.
 ///
 /// Combined mode runs the dead-code and duplication walks under `rayon::join`
 /// whenever a per-analysis `production` split stops them from sharing a file

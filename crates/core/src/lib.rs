@@ -597,7 +597,7 @@ fn record_unreadable_auto_import_reads(
                 Some(diagnostic.into_workspace_diagnostic(&config.root))
             })
             .collect();
-    fallow_config::append_workspace_diagnostics(&config.root, diagnostics);
+    fallow_config::append_workspace_diagnostics(config, diagnostics);
 }
 
 struct BuildAnalysisGraphInput<'a> {
@@ -1135,7 +1135,7 @@ fn run_plugins(
 
     auto_import_layers::share_auto_imports_across_layers(&mut result, config, workspaces);
     gate_auto_import_entry_patterns(&mut result, config, workspaces);
-    record_plugin_config_diagnostics(&result, &config.root);
+    record_plugin_config_diagnostics(&result, config);
 
     Ok(result)
 }
@@ -1151,14 +1151,17 @@ fn run_plugins(
 /// Plugin config parsing is not cached (each analysis re-reads every config file
 /// from disk and feeds only the plugin config hash), so a warm graph cache
 /// carries these entries exactly like a cold one.
-fn record_plugin_config_diagnostics(result: &plugins::AggregatedPluginResult, root: &Path) {
+fn record_plugin_config_diagnostics(
+    result: &plugins::AggregatedPluginResult,
+    config: &ResolvedConfig,
+) {
     let diagnostics = result
         .config_diagnostics
         .iter()
         .cloned()
-        .map(|diagnostic| diagnostic.into_workspace_diagnostic(root))
+        .map(|diagnostic| diagnostic.into_workspace_diagnostic(&config.root))
         .collect();
-    let _ = fallow_config::record_plugin_config_diagnostics(root, diagnostics);
+    let _ = fallow_config::record_plugin_config_diagnostics(config, diagnostics);
 }
 
 type WorkspacePluginResult = Result<

@@ -19,7 +19,7 @@ fn analyze_fixture() -> (AnalysisResults, Vec<String>) {
         rules.security_client_server_leak = Severity::Warn;
     });
     let results = crate::run(&config).expect("analysis should succeed");
-    let ids = fallow_config::workspace_diagnostics_for(&config.root)
+    let ids = fallow_config::workspace_diagnostics_for(&config)
         .iter()
         .map(|diagnostic: &WorkspaceDiagnostic| diagnostic.kind.id().to_string())
         .collect();
