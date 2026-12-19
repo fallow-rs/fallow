@@ -47,6 +47,8 @@ const writeProfile = () => {
   appendFileSync(process.env.LLVM_PROFILE_FILE.replace("%p", "4242"), "raw");
 };
 if (mode !== "lsp-server" && mode !== "mcp-server") {
+  // The CLI exits 2 for a command that it does not have.
+  if (!["dead-code", "duplication", "health"].includes(mode)) process.exit(2);
   process.stdout.write("{}\\n");
   writeProfile();
   process.exit(0);
