@@ -218,8 +218,10 @@ jobs:
     if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Windows correctness and lifecycle
     runs-on: windows-latest
-    # The job takes about 75 minutes on a hosted Windows runner.
-    timeout-minutes: 110
+    # On a hosted Windows runner the job takes about 60 minutes with a warm
+    # Rust cache and about 110 minutes without one. Only a run on `main` saves
+    # the cache, so a run on another branch can start without it.
+    timeout-minutes: 150
     permissions:
       contents: read
     steps:
@@ -381,7 +383,8 @@ jobs:
     if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: arm64 correctness (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The macOS job takes about 75 minutes on a hosted runner.
+    # The macOS job takes about 55 minutes on a hosted runner, with or without
+    # a warm Rust cache.
     timeout-minutes: 110
     permissions:
       contents: read
