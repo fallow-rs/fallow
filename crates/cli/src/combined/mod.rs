@@ -320,10 +320,10 @@ fn execute_sections(
             Ok((check, Some(duplication.finish()?)))
         }
     });
-    // Without a shared parse, the two passes run at the same time. One cause can
-    // fail both passes, and each pass reports it.
+    // Both passes can fail, and each pass reports its error. The limit ends
+    // before health, which runs only when both passes succeed.
     let single_error = std::cell::Cell::new(
-        (shared.is_none() && plan.contains(CombinedPlan::CHECK.with(CombinedPlan::DUPLICATION)))
+        plan.contains(CombinedPlan::CHECK.with(CombinedPlan::DUPLICATION))
             .then(crate::error::SingleError::start),
     );
     fallow_engine::programmatic::run_combined(fallow_engine::programmatic::CombinedPasses {
