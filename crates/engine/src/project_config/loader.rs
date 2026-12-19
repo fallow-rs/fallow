@@ -215,11 +215,17 @@ pub fn load_snapshot_config(
     load_config_file_with_options(root, config_path, load_options)
 }
 
+/// Each config load of the engine ends here. The load reads manifests and
+/// checks paths against the scope base of the project. A long-lived process
+/// can load a config before any analysis starts, so the load opens its own
+/// read scopes. Without them it uses the scope base of the run before. A CLI
+/// snapshot keeps its scopes.
 pub(super) fn load_config_file_with_options(
     root: &Path,
     config_path: Option<&Path>,
     mut load_options: ConfigLoadOptions,
 ) -> Result<ConfigFile, ConfigLoadError> {
+    let _read_scopes = crate::core_backend::begin_analysis_read_scopes();
     #[cfg(any(test, feature = "testing"))]
     load_count::record(root);
     register_tracked_link_probe();
