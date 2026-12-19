@@ -195,7 +195,7 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
             grouping::apply_group_trends(
                 &mut built,
                 baseline,
-                &build.config.root,
+                build.config,
                 opts.flags.contains(HealthExecutionFlags::QUIET),
             );
         }

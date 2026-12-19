@@ -4,6 +4,7 @@
 )]
 
 use crate::health::HealthExecutionFlags;
+use fallow_config::ResolvedConfig;
 use fallow_output::{ClockProvenance, ClockSource, FileHealthScore, HotspotEntry, HotspotSummary};
 
 use super::HealthOptions;
@@ -151,7 +152,7 @@ where
 /// (#294); a non-fatal note goes to stderr unless `--quiet` is set.
 pub(super) fn fetch_churn_data(
     opts: &HealthOptions<'_>,
-    cache_dir: &std::path::Path,
+    config: &ResolvedConfig,
 ) -> Option<ChurnFetchResult> {
     // `--churn-file` imports change history from a normalized JSON file and
     // bypasses git entirely, so projects on a non-git VCS (Yandex Arc,
@@ -176,7 +177,7 @@ pub(super) fn fetch_churn_data(
                 // consumer has, and a silent skip there reports the hotspot
                 // sections as zero rather than as unmeasured (issue #2734).
                 super::diagnostics::record_health_diagnostic(
-                    opts.root,
+                    config,
                     Some(&resolved),
                     fallow_types::workspace::WorkspaceDiagnosticKind::HotspotsSkipped {
                         cause: "churn-file-unreadable".to_owned(),
@@ -200,7 +201,7 @@ pub(super) fn fetch_churn_data(
         // Outside the quiet guard: the note is for a human, the diagnostic is
         // for the consumer that runs fallow with `--quiet` (issue #2689).
         super::diagnostics::record_health_diagnostic(
-            opts.root,
+            config,
             None,
             fallow_types::workspace::WorkspaceDiagnosticKind::HotspotsSkipped {
                 cause: "not-a-repository".to_owned(),
@@ -218,14 +219,14 @@ pub(super) fn fetch_churn_data(
         // a consumer that never sees stderr still reads the hotspot sections as
         // unmeasured rather than as zero (issue #2734).
         tracing::warn!("hotspot analysis skipped: {e}");
-        record_invalid_since(opts.root);
+        record_invalid_since(config);
         return None;
     }
     let since = match crate::churn::parse_since(since_input) {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!("hotspot analysis skipped: invalid --since: {e}");
-            record_invalid_since(opts.root);
+            record_invalid_since(config);
             return None;
         }
     };
@@ -234,10 +235,10 @@ pub(super) fn fetch_churn_data(
     let Some((churn_result, cache_hit)) = crate::churn::analyze_churn_cached(
         opts.root,
         &since,
-        cache_dir,
+        &config.cache_dir,
         opts.flags.contains(HealthExecutionFlags::NO_CACHE),
     ) else {
-        record_unborn_head(opts);
+        record_unborn_head(opts, config);
         return None;
     };
     let git_log_ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -257,7 +258,7 @@ const DEFAULT_CHURN_WINDOW: &str = "12m";
 /// A fresh `git init` or an orphan branch passes the repository check, so without this entry the
 /// hotspot sections read as empty rather than unmeasured (issue #2803). Other
 /// churn failures with a resolvable HEAD keep their `tracing` line only.
-fn record_unborn_head(opts: &HealthOptions<'_>) {
+fn record_unborn_head(opts: &HealthOptions<'_>, config: &ResolvedConfig) {
     if !matches!(crate::repo_refs::head_sha(opts.root), Ok(None)) {
         return;
     }
@@ -265,7 +266,7 @@ fn record_unborn_head(opts: &HealthOptions<'_>) {
         eprintln!("note: hotspot analysis skipped: the current branch has no commits yet");
     }
     super::diagnostics::record_health_diagnostic(
-        opts.root,
+        config,
         None,
         fallow_types::workspace::WorkspaceDiagnosticKind::HotspotsSkipped {
             cause: "no-commits".to_owned(),
@@ -279,9 +280,9 @@ fn record_unborn_head(opts: &HealthOptions<'_>) {
 /// the window they asked for was not read, so the hotspot sections measured
 /// nothing. The error text that distinguishes them stays on the `tracing` line
 /// where it was already written.
-fn record_invalid_since(root: &std::path::Path) {
+fn record_invalid_since(config: &ResolvedConfig) {
     super::diagnostics::record_health_diagnostic(
-        root,
+        config,
         None,
         fallow_types::workspace::WorkspaceDiagnosticKind::HotspotsSkipped {
             cause: "invalid-since".to_owned(),
@@ -367,7 +368,7 @@ fn compute_hotspot_score(
 
 pub(super) struct HotspotComputationInput<'a> {
     pub(super) opts: &'a HealthOptions<'a>,
-    pub(super) config: &'a fallow_config::ResolvedConfig,
+    pub(super) config: &'a ResolvedConfig,
     pub(super) file_scores: &'a [FileHealthScore],
     pub(super) ignore_set: &'a globset::GlobSet,
     pub(super) ws_roots: Option<&'a crate::workspace_scope::WorkspaceScope>,
@@ -398,17 +399,16 @@ pub(super) fn compute_hotspots(
     let since = churn_fetch.since;
 
     let shallow_clone = churn_result.shallow_clone;
-    warn_shallow_clone(opts, shallow_clone);
-    warn_unpinned_clock(opts, churn_result.clock);
+    warn_shallow_clone(opts, config, shallow_clone);
+    warn_unpinned_clock(opts, config, churn_result.clock);
 
     let min_commits = opts.min_commits.unwrap_or(3);
     let (max_weighted, max_density) =
         compute_normalization_maxima(file_scores, &churn_result.files, min_commits);
 
     let ownership_cfg = &config.health.ownership;
-    let bot_globs_owned = load_ownership_bot_globs(opts, ownership_cfg);
-    let codeowners_owned =
-        load_ownership_codeowners(opts, &config.root, config.codeowners.as_deref());
+    let bot_globs_owned = load_ownership_bot_globs(opts, config);
+    let codeowners_owned = load_ownership_codeowners(opts, config);
     // Staleness is measured against the run clock, not the system clock, so
     // `stale_days` and the thresholds it feeds (owner-active, drift minimum
     // file age) do not flip between two runs over the same commit.
@@ -478,7 +478,11 @@ fn clock_provenance(clock: crate::clock::AnalysisClock) -> ClockProvenance {
 /// no git history to analyze either. Imported churn (`--churn-file`) can, and
 /// is the point of the warning, since it exists for projects whose history
 /// lives in a non-git VCS.
-fn warn_unpinned_clock(opts: &HealthOptions<'_>, clock: crate::clock::AnalysisClock) {
+fn warn_unpinned_clock(
+    opts: &HealthOptions<'_>,
+    config: &ResolvedConfig,
+    clock: crate::clock::AnalysisClock,
+) {
     if clock.is_reproducible() {
         return;
     }
@@ -490,14 +494,14 @@ fn warn_unpinned_clock(opts: &HealthOptions<'_>, clock: crate::clock::AnalysisCl
         );
     }
     super::diagnostics::record_health_diagnostic(
-        opts.root,
+        config,
         None,
         fallow_types::workspace::WorkspaceDiagnosticKind::UnpinnedClock,
     );
 }
 
 /// Emit shallow-clone warnings (and the ownership-skew note) when relevant.
-fn warn_shallow_clone(opts: &HealthOptions<'_>, shallow_clone: bool) {
+fn warn_shallow_clone(opts: &HealthOptions<'_>, config: &ResolvedConfig, shallow_clone: bool) {
     if !shallow_clone {
         return;
     }
@@ -514,7 +518,7 @@ fn warn_shallow_clone(opts: &HealthOptions<'_>, shallow_clone: bool) {
         }
     }
     super::diagnostics::record_health_diagnostic(
-        opts.root,
+        config,
         None,
         fallow_types::workspace::WorkspaceDiagnosticKind::ShallowClone {
             ownership_requested: opts.flags.contains(HealthExecutionFlags::OWNERSHIP),
@@ -525,17 +529,17 @@ fn warn_shallow_clone(opts: &HealthOptions<'_>, shallow_clone: bool) {
 /// Compile the bot-author glob set for ownership analysis, warning on a bad pattern.
 fn load_ownership_bot_globs(
     opts: &HealthOptions<'_>,
-    ownership_cfg: &fallow_config::OwnershipConfig,
+    config: &ResolvedConfig,
 ) -> Option<globset::GlobSet> {
     opts.flags
         .contains(HealthExecutionFlags::OWNERSHIP)
         .then(|| {
-            compile_bot_globs(&ownership_cfg.bot_patterns).unwrap_or_else(|e| {
+            compile_bot_globs(&config.health.ownership.bot_patterns).unwrap_or_else(|e| {
                 if !opts.flags.contains(HealthExecutionFlags::QUIET) {
                     eprintln!("Warning: invalid bot pattern in health.ownership.botPatterns: {e}");
                 }
                 super::diagnostics::record_health_diagnostic(
-                    opts.root,
+                    config,
                     None,
                     fallow_types::workspace::WorkspaceDiagnosticKind::OwnershipUnavailable {
                         cause: "invalid-bot-pattern".to_owned(),
@@ -549,17 +553,16 @@ fn load_ownership_bot_globs(
 
 /// Load CODEOWNERS for ownership analysis, warning on a real parse error only.
 ///
-/// `configured` is the `codeowners` config path. When it is unset, the
-/// standard locations are probed.
+/// When the `codeowners` config path is unset, the standard locations are
+/// probed.
 fn load_ownership_codeowners(
     opts: &HealthOptions<'_>,
-    root: &std::path::Path,
-    configured: Option<&str>,
+    config: &ResolvedConfig,
 ) -> Option<crate::codeowners::CodeOwners> {
     opts.flags
         .contains(HealthExecutionFlags::OWNERSHIP)
-        .then(
-            || match crate::codeowners::CodeOwners::load(root, configured) {
+        .then(|| {
+            match crate::codeowners::CodeOwners::load(&config.root, config.codeowners.as_deref()) {
                 Ok(co) => Some(co),
                 Err(e) => {
                     // A project with no CODEOWNERS at all never asked for declared
@@ -570,7 +573,7 @@ fn load_ownership_codeowners(
                             eprintln!("Warning: failed to parse CODEOWNERS: {e}");
                         }
                         super::diagnostics::record_health_diagnostic(
-                        root,
+                        config,
                         None,
                         fallow_types::workspace::WorkspaceDiagnosticKind::OwnershipUnavailable {
                             cause: "codeowners-parse-failed".to_owned(),
@@ -580,8 +583,8 @@ fn load_ownership_codeowners(
                     }
                     None
                 }
-            },
-        )
+            }
+        })
         .flatten()
 }
 

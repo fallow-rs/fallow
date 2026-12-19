@@ -150,7 +150,7 @@ fn audit_baselines(
         plan.duplication.off_by(ConfigKey::DuplicationEnabled);
     if duplication_off_by_duplication_enabled && args.duplication_baseline.is_some() {
         crate::report::notices::record_inert_flag(
-            run.root().value(),
+            run,
             "--duplication-baseline",
             fallow_config::PlannedAnalysis::Duplication,
             "duplication.enabled",

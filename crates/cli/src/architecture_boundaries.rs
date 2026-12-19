@@ -1599,7 +1599,7 @@ fn plugin_stage_diagnostics_have_one_writer_at_the_end_of_the_plugin_run() {
     // auto-import surfaces and then write. This guard matches on the calls, not
     // on their indentation, which differs between the two exits.
     const GATE: &str = "gate_auto_import_entry_patterns(&mut result, config, workspaces);";
-    const WRITE: &str = "record_plugin_config_diagnostics(&result, &config.root);";
+    const WRITE: &str = "record_plugin_config_diagnostics(&result, config);";
     let body = core
         .split_once("fn run_plugins(")
         .expect("run_plugins in the core library")
@@ -1629,7 +1629,7 @@ fn plugin_stage_diagnostics_have_one_writer_at_the_end_of_the_plugin_run() {
 }
 
 /// Issue #2366: source-discovery diagnostics must reach an analysis by value
-/// from its own walk, never by reading the process registry back.
+/// from its own walk, never by reading the run registry back.
 ///
 /// Combined mode runs the dead-code and duplication walks under `rayon::join`
 /// whenever a per-analysis `production` split stops them from sharing a file
@@ -1744,9 +1744,9 @@ fn hidden_dir_path_extraction_copies_keep_the_same_guards() {
 }
 
 /// Findings #2366, #2392, and #2396: only the session may fold its own discovery
-/// diagnostics with the filtered process-registry leg. Output routes receive
+/// diagnostics with the filtered run-registry leg. Output routes receive
 /// the diagnostics owned by the stage they serialize and must not re-read the
-/// process registry, otherwise call order can leak stale analysis-stage state.
+/// run registry, otherwise call order can leak stale analysis-stage state.
 #[test]
 fn diagnostics_outputs_use_stage_owned_lists_after_the_session_fold() {
     let registry = read_source_without_line_comments("crates/config/src/workspace/diagnostics.rs")
@@ -1789,7 +1789,7 @@ fn diagnostics_outputs_use_stage_owned_lists_after_the_session_fold() {
         let source = read_source_without_line_comments(path).expect("read fold site");
         assert!(
             !source.contains("registry_diagnostics_to_fold("),
-            "{site} ({path}) must not re-read process-global diagnostics"
+            "{site} ({path}) must not re-read the run registry"
         );
         let scope = fold_fn.map_or(source.as_str(), |signature| {
             top_level_fn_body(&source, signature)

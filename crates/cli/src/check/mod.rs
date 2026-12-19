@@ -272,7 +272,7 @@ pub struct CheckResult {
     pub type_aware_warnings: Vec<String>,
     /// Workspace, source-discovery, and analysis-stage diagnostics as this
     /// analysis saw them. Captured from the session rather than read back from
-    /// the process registry at output time, because a later analysis in the
+    /// the run registry at output time, because a later analysis in the
     /// same combined run re-walks the project and clears the source-discovery
     /// entries this walk recorded (issue #2366).
     pub workspace_diagnostics: Vec<fallow_config::WorkspaceDiagnostic>,

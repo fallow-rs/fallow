@@ -14,8 +14,8 @@ use fallow_types::output_dead_code::ReachabilityCaveat;
 
 use super::common::create_config_with_cache;
 
-fn degraded_diagnostics(root: &Path) -> Vec<WorkspaceDiagnostic> {
-    fallow_config::workspace_diagnostics_for(root)
+fn degraded_diagnostics(config: &fallow_config::ResolvedConfig) -> Vec<WorkspaceDiagnostic> {
+    fallow_config::workspace_diagnostics_for(config)
         .into_iter()
         .filter(|diagnostic| {
             matches!(
@@ -55,7 +55,7 @@ fn a_file_that_fails_to_parse_is_reported_as_degraded() {
 
     let results = crate::run(&config).expect("analysis succeeds on a broken source");
 
-    let degraded = degraded_diagnostics(&config.root);
+    let degraded = degraded_diagnostics(&config);
     assert_eq!(
         degraded.len(),
         1,
@@ -92,7 +92,7 @@ fn a_degraded_parse_is_still_reported_from_a_warm_cache() {
     let _ = crate::run(&config).expect("cold analysis succeeds");
     let _ = crate::run(&config).expect("warm analysis succeeds");
 
-    let degraded = degraded_diagnostics(&config.root);
+    let degraded = degraded_diagnostics(&config);
     assert_eq!(
         degraded.len(),
         1,
@@ -115,7 +115,7 @@ fn a_project_that_parses_cleanly_reports_no_degradation() {
     let results = crate::run(&config).expect("analysis succeeds");
 
     assert!(
-        degraded_diagnostics(&config.root).is_empty(),
+        degraded_diagnostics(&config).is_empty(),
         "a clean parse must not be reported as degraded"
     );
     assert!(
@@ -244,7 +244,7 @@ fn ignore_findings_hides_the_degradation_of_a_covered_file() {
 
     let results = crate::run(&config).expect("analysis succeeds on a broken source");
 
-    let degraded = degraded_diagnostics(&config.root);
+    let degraded = degraded_diagnostics(&config);
     assert_eq!(
         degraded.len(),
         1,
@@ -301,7 +301,7 @@ fn an_astro_page_with_top_level_frontmatter_return_reports_no_degradation() {
 
     let results = crate::run(&config).expect("astro analysis succeeds");
 
-    let degraded = degraded_diagnostics(&config.root);
+    let degraded = degraded_diagnostics(&config);
     assert!(
         degraded.is_empty(),
         "top-level return in Astro frontmatter must not report source-parse-degraded: {degraded:?}"

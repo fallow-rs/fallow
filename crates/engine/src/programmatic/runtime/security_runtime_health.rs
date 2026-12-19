@@ -39,7 +39,7 @@ pub(super) fn analyze_security_runtime(
         styling_artifacts: None,
         pre_computed_duplication: None,
         workspaces: Vec::new(),
-        workspace_diagnostics: fallow_config::workspace_diagnostics_for(&config.root),
+        workspace_diagnostics: fallow_config::workspace_diagnostics_for(config),
     };
     let scope = HealthScopeInputs::<NoGroupResolver> {
         changed_files: scope.changed,

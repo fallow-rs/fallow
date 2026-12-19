@@ -958,13 +958,14 @@ mod tests {
         let fixture = HealthExecutionOptionsFixture::new();
         let mut options = fixture.options(root);
         options.churn_file = Some(&churn_file);
+        let config = crate::project_config::default_project_config(root).config;
 
         assert!(
-            hotspots::fetch_churn_data(&options, &root.join(".fallow")).is_none(),
+            hotspots::fetch_churn_data(&options, &config).is_none(),
             "an unreadable churn file yields no churn"
         );
 
-        let recorded = fallow_config::health_stage_workspace_diagnostics(root);
+        let recorded = fallow_config::health_stage_workspace_diagnostics(&config);
         let skip = recorded
             .iter()
             .find(|entry| entry.kind.id() == "hotspots-skipped")

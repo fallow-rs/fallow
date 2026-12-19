@@ -156,7 +156,7 @@ impl AnalysisSession {
         let workspace_diagnostics = merge_workspace_diagnostics(
             merge_workspace_diagnostics(
                 project_config.workspace_diagnostics,
-                fallow_config::workspace_diagnostics_for(&project_config.config.root)
+                fallow_config::workspace_diagnostics_for(&project_config.config)
                     .into_iter()
                     .filter(|diagnostic| {
                         !diagnostic.kind.is_analysis_stage()
@@ -503,7 +503,7 @@ impl AnalysisSession {
     pub fn current_workspace_diagnostics(&self) -> Vec<WorkspaceDiagnostic> {
         merge_workspace_diagnostics(
             self.workspace_diagnostics.clone(),
-            fallow_config::registry_diagnostics_to_fold(&self.config.root),
+            fallow_config::registry_diagnostics_to_fold(&self.config),
         )
     }
 
@@ -921,7 +921,7 @@ impl AnalysisSession {
         }
         if let Some(parse) = store.get(&key, parse_needs(&self.config, need_complexity)) {
             // A parse records its read failures and parse degradations for the
-            // project, and the session reads them back as workspace
+            // run, and the session reads them back as workspace
             // diagnostics. Record the kept ones again, so the diagnostics of
             // this run are the same as after a parse.
             record_source_diagnostics(
@@ -1169,7 +1169,7 @@ fn record_source_diagnostics(
     read_failures: &[SourceReadFailure],
     parse_degradations: &[SourceParseDegradation],
 ) -> Vec<WorkspaceDiagnostic> {
-    let mut diagnostics = fallow_config::record_source_read_failures(&config.root, read_failures);
+    let mut diagnostics = fallow_config::record_source_read_failures(config, read_failures);
     diagnostics.extend(fallow_config::record_source_parse_degradations(
         config,
         parse_degradations,
@@ -2136,9 +2136,8 @@ mod tests {
         assert!(store.is_empty());
     }
 
-    /// A parse records its read failures for the project. A session that
-    /// takes kept modules must record them again, or a run between the two
-    /// that cleared them would hide the failure.
+    /// A parse records its read failures for its own run. A session that takes
+    /// kept modules does no parse, so it must record the failures again.
     #[cfg(unix)]
     #[test]
     fn a_kept_parse_records_its_read_failures_again() {
@@ -2165,7 +2164,6 @@ mod tests {
         drop(first.parse_modules(false, None));
         assert_eq!(read_failures(&first), 1);
 
-        drop(fallow_config::record_source_read_failures(root, &[]));
         let second = warm_session(root, &store);
         drop(second.parse_modules(false, None));
         assert_eq!(store.counts().modules_reused, 2);

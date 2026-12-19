@@ -725,7 +725,7 @@ pub(crate) fn save_snapshot(
 /// Returns an empty vec if the directory does not exist.
 #[cfg(test)]
 fn load_snapshots(root: &Path) -> Vec<VitalSignsSnapshot> {
-    load_snapshots_with_paths(root)
+    load_snapshots_with_paths(root, &|_, _| {})
         .into_iter()
         .map(|(_, snapshot)| snapshot)
         .collect()
@@ -733,12 +733,16 @@ fn load_snapshots(root: &Path) -> Vec<VitalSignsSnapshot> {
 
 /// Load all snapshots from the default snapshot directory with their file
 /// paths, sorted by timestamp ascending. Corrupt or unreadable files are
-/// skipped with a warning to stderr.
+/// skipped with a warning to stderr, and `on_unreadable` gets the path and the
+/// error of each one.
 #[expect(
     clippy::print_stderr,
     reason = "corrupt-snapshot warnings to stderr, preserved verbatim from the CLI health path"
 )]
-fn load_snapshots_with_paths(root: &Path) -> Vec<(PathBuf, VitalSignsSnapshot)> {
+fn load_snapshots_with_paths(
+    root: &Path,
+    on_unreadable: &dyn Fn(&Path, &str),
+) -> Vec<(PathBuf, VitalSignsSnapshot)> {
     let dir = root.join(".fallow").join("snapshots");
     let Ok(entries) = crate::saved_file::read_saved_dir(root, &dir) else {
         return Vec::new();
@@ -754,12 +758,12 @@ fn load_snapshots_with_paths(root: &Path) -> Vec<(PathBuf, VitalSignsSnapshot)> 
                     Err(error) => {
                         let e = crate::saved_file::json_error_position(&error);
                         eprintln!("warning: skipping corrupt snapshot {}: {e}", path.display());
-                        record_unreadable_snapshot(root, &path, &e);
+                        on_unreadable(&path, &e);
                     }
                 },
                 Err(e) => {
                     eprintln!("warning: could not read snapshot {}: {e}", path.display());
-                    record_unreadable_snapshot(root, &path, &e.to_string());
+                    on_unreadable(&path, &e.to_string());
                 }
             }
         }
@@ -802,7 +806,8 @@ impl TrendBaseline {
 ///
 /// With `explicit`, read exactly that file. It must exist and parse, because
 /// the user named it. Without it, use the newest snapshot of
-/// `.fallow/snapshots/`, and return `Ok(None)` when there is none.
+/// `.fallow/snapshots/`, and return `Ok(None)` when there is none. Each
+/// snapshot of that directory that does not load goes to `on_unreadable`.
 ///
 /// # Errors
 ///
@@ -810,6 +815,7 @@ impl TrendBaseline {
 pub(crate) fn load_trend_baseline(
     root: &Path,
     explicit: Option<&Path>,
+    on_unreadable: &dyn Fn(&Path, &str),
 ) -> Result<Option<TrendBaseline>, String> {
     if let Some(path) = explicit {
         let content = crate::saved_file::read_saved_file(root, path).map_err(|e| {
@@ -834,25 +840,13 @@ pub(crate) fn load_trend_baseline(
             snapshots_loaded: 1,
         }));
     }
-    let mut snapshots = load_snapshots_with_paths(root);
+    let mut snapshots = load_snapshots_with_paths(root, on_unreadable);
     let snapshots_loaded = snapshots.len();
     Ok(snapshots.pop().map(|(path, snapshot)| TrendBaseline {
         snapshot,
         path,
         snapshots_loaded,
     }))
-}
-
-/// Record a snapshot this run could not use, so the thinner trend is visible to
-/// a consumer that never sees the warning above (issue #2689).
-fn record_unreadable_snapshot(root: &Path, path: &Path, error: &str) {
-    crate::health::diagnostics::record_health_diagnostic(
-        root,
-        Some(path),
-        fallow_types::workspace::WorkspaceDiagnosticKind::TrendSnapshotUnreadable {
-            error: error.to_owned(),
-        },
-    );
 }
 
 /// Tolerance for treating a metric delta as "stable" rather than improving/declining.

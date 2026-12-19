@@ -65,7 +65,7 @@ pub(super) fn collect_diagnostics(
 /// thread.
 pub(super) fn record_diagnostics(config: &ResolvedConfig, diagnostics: Vec<WorkspaceDiagnostic>) {
     if !diagnostics.is_empty() {
-        fallow_config::record_workspace_diagnostics(&config.root, diagnostics);
+        fallow_config::record_workspace_diagnostics(config, diagnostics);
     }
 }
 

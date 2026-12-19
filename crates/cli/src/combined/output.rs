@@ -374,7 +374,7 @@ fn print_human_sections(
         }
     }
 
-    // The stage's own list, never the process registry: a combined run walks
+    // The stage's own list, never the run registry: a combined run walks
     // once per analysis and a registry read answers "whichever walk wrote
     // last" (issue #2366).
     if let Some(result) = check_result {

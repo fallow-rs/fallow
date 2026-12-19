@@ -649,13 +649,13 @@ pub(crate) fn find_dead_code_full(
     // engine-session rerun) BEFORE the detectors re-record this pass's, so a
     // fixed pnpm-workspace.yaml or a new text bun.lock does not leave a stale
     // entry (issue #2366).
-    fallow_config::clear_analysis_stage_diagnostics(&config.root);
+    fallow_config::clear_analysis_stage_diagnostics(config);
     // The config pattern records restart here for the same reason: a long-lived
     // process keeps one resolved config, and their diagnostics describe this
     // pass only. The engine reads `ignoreFindings` right after this pass.
     ignore_list_effect::begin_pass(graph, config, workspaces);
     fallow_config::record_workspace_diagnostics(
-        &config.root,
+        config,
         production_excluded_imports::diagnostics(config, resolved_modules, workspaces, excluded),
     );
 
@@ -713,7 +713,7 @@ pub(crate) fn find_dead_code_full(
     // from the registry because skipped files have no `ModuleInfo`. Skip on
     // `Base` snapshots, which compare finding keys only.
     if config.analysis_snapshot != fallow_config::AnalysisSnapshot::Base {
-        let diagnostics = fallow_config::workspace_diagnostics_for(&config.root);
+        let diagnostics = fallow_config::workspace_diagnostics_for(config);
         graph_confidence::GraphConfidenceContext::for_run(graph, modules, &diagnostics, config)
             .annotate(&mut results);
     }

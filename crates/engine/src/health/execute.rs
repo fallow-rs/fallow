@@ -110,7 +110,7 @@ where
     // Skip clearing in replay mode because the base audit pass runs against
     // `config.root` after HEAD and must not wipe HEAD's diagnostics.
     if !delta_mode.as_ref().is_some_and(HealthDeltaMode::is_replay) {
-        fallow_config::clear_health_stage_diagnostics(&config.root);
+        fallow_config::clear_health_stage_diagnostics(&config);
     }
 
     let scope = prepare_health_scope(opts, &config, &files, scope_inputs);

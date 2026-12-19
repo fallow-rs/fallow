@@ -428,9 +428,9 @@ fn report_override_resolution_skipped(config: &ResolvedConfig, unreadable: &[Unr
 
 fn record_override_diagnostics(config: &ResolvedConfig, diagnostics: Vec<WorkspaceDiagnostic>) {
     if should_emit_override_warning(config) {
-        record_workspace_diagnostics(&config.root, diagnostics);
+        record_workspace_diagnostics(config, diagnostics);
     } else {
-        append_workspace_diagnostics(&config.root, diagnostics);
+        append_workspace_diagnostics(config, diagnostics);
     }
 }
 
@@ -1019,9 +1019,9 @@ packages:
     }
 
     fn bun_lockb_skip_diagnostics(
-        root: &std::path::Path,
+        config: &ResolvedConfig,
     ) -> Vec<fallow_config::WorkspaceDiagnostic> {
-        fallow_config::workspace_diagnostics_for(root)
+        fallow_config::workspace_diagnostics_for(config)
             .into_iter()
             .filter(|diagnostic| {
                 matches!(
@@ -1046,7 +1046,7 @@ packages:
             "bun.lockb is unreadable; the check must stay skipped: {findings:?}"
         );
 
-        let diagnostics = bun_lockb_skip_diagnostics(root);
+        let diagnostics = bun_lockb_skip_diagnostics(&config);
         assert_eq!(
             diagnostics.len(),
             1,
@@ -1066,7 +1066,7 @@ packages:
         // not stack a duplicate entry.
         let _ = run_unused_override_detector(&config);
         assert_eq!(
-            bun_lockb_skip_diagnostics(root).len(),
+            bun_lockb_skip_diagnostics(&config).len(),
             1,
             "the registry dedupes on kind + path"
         );
@@ -1085,7 +1085,7 @@ packages:
             "no override entries means no override state at all"
         );
         assert!(
-            bun_lockb_skip_diagnostics(root).is_empty(),
+            bun_lockb_skip_diagnostics(&config).is_empty(),
             "nothing was skipped, so nothing is announced"
         );
     }
@@ -1104,7 +1104,7 @@ packages:
             "unreadable resolution must not produce removal advice"
         );
         assert!(
-            fallow_config::workspace_diagnostics_for(root)
+            fallow_config::workspace_diagnostics_for(&config)
                 .iter()
                 .any(|diagnostic| {
                     matches!(
@@ -1129,9 +1129,9 @@ packages:
     }
 
     fn pnpm_lock_skip_diagnostics(
-        root: &std::path::Path,
+        config: &ResolvedConfig,
     ) -> Vec<fallow_config::WorkspaceDiagnostic> {
-        fallow_config::workspace_diagnostics_for(root)
+        fallow_config::workspace_diagnostics_for(config)
             .into_iter()
             .filter(|diagnostic| {
                 matches!(
@@ -1160,7 +1160,7 @@ packages:
                 .map(|finding| finding.target_package.as_str())
                 .collect::<Vec<_>>()
         );
-        let diagnostics = pnpm_lock_skip_diagnostics(root);
+        let diagnostics = pnpm_lock_skip_diagnostics(&config);
         assert_eq!(diagnostics.len(), 1, "got {diagnostics:?}");
         assert_eq!(diagnostics[0].path, root.join(PNPM_LOCK_FILE));
     }
@@ -1200,9 +1200,9 @@ packages:
     }
 
     fn npm_lock_skip_diagnostics(
-        root: &std::path::Path,
+        config: &ResolvedConfig,
     ) -> Vec<fallow_config::WorkspaceDiagnostic> {
-        fallow_config::workspace_diagnostics_for(root)
+        fallow_config::workspace_diagnostics_for(config)
             .into_iter()
             .filter(|diagnostic| {
                 matches!(
@@ -1232,7 +1232,7 @@ packages:
                     .map(|finding| finding.target_package.as_str())
                     .collect::<Vec<_>>()
             );
-            let diagnostics = npm_lock_skip_diagnostics(root);
+            let diagnostics = npm_lock_skip_diagnostics(&config);
             assert_eq!(diagnostics.len(), 1, "{lock_file}: got {diagnostics:?}");
             assert_eq!(diagnostics[0].path, root.join(lock_file));
         }
@@ -1251,7 +1251,7 @@ packages:
             findings.is_empty(),
             "an unreadable package-lock.json must not produce removal advice"
         );
-        let diagnostics = npm_lock_skip_diagnostics(root);
+        let diagnostics = npm_lock_skip_diagnostics(&config);
         assert_eq!(diagnostics.len(), 1, "got {diagnostics:?}");
         assert_eq!(diagnostics[0].path, root.join(NPM_LOCK_FILE));
     }
@@ -1283,7 +1283,7 @@ packages:
             .map(|finding| finding.target_package.as_str())
             .collect();
         assert_eq!(flagged, vec!["absent-pkg"]);
-        assert!(npm_lock_skip_diagnostics(root).is_empty());
+        assert!(npm_lock_skip_diagnostics(&config).is_empty());
     }
 
     #[test]
@@ -1313,7 +1313,7 @@ packages:
             .map(|finding| finding.target_package.as_str())
             .collect();
         assert_eq!(flagged, vec!["absent-pkg"]);
-        assert!(pnpm_lock_skip_diagnostics(root).is_empty());
+        assert!(pnpm_lock_skip_diagnostics(&config).is_empty());
     }
 
     #[test]
@@ -1336,7 +1336,7 @@ packages:
             "bun.lock resolves ws transitively; left-pad stays unresolved"
         );
         assert!(
-            bun_lockb_skip_diagnostics(root).is_empty(),
+            bun_lockb_skip_diagnostics(&config).is_empty(),
             "a parseable bun.lock means resolution ran, so no skip diagnostic"
         );
     }
@@ -1363,7 +1363,7 @@ packages:
                 findings.is_empty(),
                 "{sibling} next to bun.lockb does not restore resolution: {findings:?}"
             );
-            let diagnostics: Vec<_> = fallow_config::workspace_diagnostics_for(root)
+            let diagnostics: Vec<_> = fallow_config::workspace_diagnostics_for(&config)
                 .into_iter()
                 .filter(|diagnostic| {
                     matches!(
@@ -1413,7 +1413,7 @@ packages:
             "without any lockfile the declaration-only fallback still reports"
         );
         assert!(
-            bun_lockb_skip_diagnostics(root).is_empty(),
+            bun_lockb_skip_diagnostics(&config).is_empty(),
             "the diagnostic is specific to bun.lockb, not to a missing lockfile"
         );
     }
@@ -1482,7 +1482,7 @@ packages:
         let findings = run_unused_override_detector(&config).expect("overrides are declared");
         assert_eq!(flagged_targets(&findings), vec!["ws"]);
         assert!(
-            fallow_config::workspace_diagnostics_for(root)
+            fallow_config::workspace_diagnostics_for(&config)
                 .iter()
                 .any(|diagnostic| {
                     matches!(
@@ -1509,7 +1509,7 @@ packages:
         assert!(!should_emit_override_warning(&config));
         let _ = run_unused_override_detector(&config);
         assert!(
-            fallow_config::workspace_diagnostics_for(root)
+            fallow_config::workspace_diagnostics_for(&config)
                 .iter()
                 .any(|diagnostic| {
                     matches!(
@@ -1539,7 +1539,7 @@ packages:
             findings.is_empty(),
             "bun.lockb is unreadable; the check must stay skipped: {findings:?}"
         );
-        let diagnostics = bun_lockb_skip_diagnostics(root);
+        let diagnostics = bun_lockb_skip_diagnostics(&config);
         assert_eq!(
             diagnostics.len(),
             1,
@@ -1549,7 +1549,7 @@ packages:
 
         let _ = run_unused_override_detector(&config);
         assert_eq!(
-            bun_lockb_skip_diagnostics(root).len(),
+            bun_lockb_skip_diagnostics(&config).len(),
             1,
             "the registry dedupes on kind + path"
         );
@@ -1586,7 +1586,7 @@ packages:
             "the bun hint names the resolutions origin: {hint}"
         );
         assert!(
-            bun_lockb_skip_diagnostics(root).is_empty(),
+            bun_lockb_skip_diagnostics(&config).is_empty(),
             "a parseable bun.lock means resolution ran"
         );
     }
@@ -1690,7 +1690,7 @@ packages:
             .expect("a root bun.lockb marks the repository as bun");
         assert!(findings.is_empty(), "bun.lockb is unreadable: {findings:?}");
         assert_eq!(
-            bun_lockb_skip_diagnostics(lockb_root).len(),
+            bun_lockb_skip_diagnostics(&config).len(),
             1,
             "the skip is announced for the resolutions-only manifest"
         );

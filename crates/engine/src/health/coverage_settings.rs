@@ -202,7 +202,7 @@ fn load_health_coverage(
                 );
             }
             super::diagnostics::record_health_diagnostic(
-                &config.root,
+                config,
                 Some(&auto_path),
                 fallow_types::workspace::WorkspaceDiagnosticKind::CoverageAutoDetected,
             );

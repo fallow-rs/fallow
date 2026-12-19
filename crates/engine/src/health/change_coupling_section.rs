@@ -41,10 +41,10 @@ pub(super) fn compute_change_coupling(
     if churn_fetch.result.shallow_clone {
         analysis.hidden_pairs.clear();
         if section_requested {
-            record_skipped(opts, "shallow-clone");
+            record_skipped(config, "shallow-clone");
         }
     } else if section_requested && analysis.commits_analyzed < settings.min_revisions as usize {
-        record_skipped(opts, "too-few-commits");
+        record_skipped(config, "too-few-commits");
     }
     analysis
         .hidden_pairs
@@ -79,9 +79,9 @@ pub(super) fn compute_change_coupling(
     ChangeCouplingOutcome { analysis, report }
 }
 
-fn record_skipped(opts: &HealthOptions<'_>, cause: &str) {
+fn record_skipped(config: &fallow_config::ResolvedConfig, cause: &str) {
     super::diagnostics::record_health_diagnostic(
-        opts.root,
+        config,
         None,
         fallow_types::workspace::WorkspaceDiagnosticKind::ChangeCouplingSkipped {
             cause: cause.to_owned(),
