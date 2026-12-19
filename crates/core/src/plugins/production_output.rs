@@ -314,7 +314,10 @@ pub(super) fn nitro_package_bundling(root: &Path) -> ProductionOutputBundling {
         .any(|name| project_read::probed_exists(&root.join(name)))
         || ["routes", "api", "server"]
             .iter()
-            .any(|dir| project_read::is_probed_dir(&root.join(dir)));
+            .any(|dir| project_read::is_probed_dir(&root.join(dir)))
+        || ["ts", "js", "mts", "mjs", "cts", "cjs"]
+            .iter()
+            .any(|ext| project_read::probed_exists(&root.join(format!("server.{ext}"))));
     if owns_app {
         ProductionOutputBundling::SelfContained
     } else {
