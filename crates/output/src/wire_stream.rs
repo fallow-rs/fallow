@@ -6,7 +6,7 @@
 //! to `crate::wire` and every exit-code rule to
 //! `crate::exit_code::apply_ci_gates_and_exit_code`.
 
-use std::io::{self, Write};
+use std::io::Write;
 
 use fallow_types::duplication::DuplicationReport;
 use fallow_types::envelope::{ElapsedMs, Meta, ToolVersion};
@@ -14,7 +14,6 @@ use fallow_types::finding_meta::result_finding_metas;
 use fallow_types::results::AnalysisResults;
 use fallow_types::workspace::WorkspaceDiagnosticKind;
 use serde::Serialize;
-use serde_json::ser::{CompactFormatter, Formatter};
 use serde_json::{Map, Value, json};
 
 use crate::check::{HarmonizedComments, check_envelope, compute_harmonized_comments};
@@ -24,171 +23,39 @@ use crate::exit_code::apply_ci_gates_and_exit_code;
 use crate::json_output::CheckJsonOutputInput;
 use crate::json_paths::{RootPrefix, strip_root_prefix_str};
 use crate::json_paths_stream::relative;
-use crate::json_writer::JsonOut;
+use crate::json_writer::{JsonOut, write_compact};
 use crate::lean_pass::{TypeTally, remove_shared_text, shared_action_text, tally_action};
-use crate::wire::{
-    Counts, REPORT_PROTOCOL_VERSION, complexity_rule_code, project_finding, styling_rule_code,
-};
+use crate::wire::{Counts, REPORT_PROTOCOL_VERSION, complexity_rule_code, styling_rule_code};
 use crate::{
     ARCHITECTURE_RESULT_KEYS, BaselineStaleness, CheckEnvelope, CheckOutputInput, HealthReport,
     architecture_meta, check_meta, duplication_meta, health_meta, retain_reported_rules,
 };
 
 // ---------------------------------------------------------------------------
-// Pretty formatter and streaming JSON object/array writers
+// Streaming JSON object/array writers
 // ---------------------------------------------------------------------------
-
-struct BasePrettyFormatter {
-    current_indent: usize,
-    has_value: bool,
-}
-
-impl BasePrettyFormatter {
-    const fn new(base_depth: usize) -> Self {
-        Self {
-            current_indent: base_depth,
-            has_value: false,
-        }
-    }
-}
-
-fn write_indent<W: Write + ?Sized>(writer: &mut W, n: usize) -> io::Result<()> {
-    const SPACES: &[u8] = b"                                ";
-    let mut rem = n * 2;
-    while rem > 0 {
-        let chunk = rem.min(SPACES.len());
-        writer.write_all(&SPACES[..chunk])?;
-        rem -= chunk;
-    }
-    Ok(())
-}
-
-impl Formatter for BasePrettyFormatter {
-    #[inline]
-    fn begin_array<W: Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
-        self.current_indent += 1;
-        self.has_value = false;
-        writer.write_all(b"[")
-    }
-
-    #[inline]
-    fn end_array<W: Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
-        self.current_indent -= 1;
-        if self.has_value {
-            writer.write_all(b"\n")?;
-            write_indent(writer, self.current_indent)?;
-        }
-        writer.write_all(b"]")
-    }
-
-    #[inline]
-    fn begin_array_value<W: Write + ?Sized>(
-        &mut self,
-        writer: &mut W,
-        first: bool,
-    ) -> io::Result<()> {
-        writer.write_all(if first { b"\n" } else { b",\n" })?;
-        write_indent(writer, self.current_indent)
-    }
-
-    #[inline]
-    fn end_array_value<W: Write + ?Sized>(&mut self, _writer: &mut W) -> io::Result<()> {
-        self.has_value = true;
-        Ok(())
-    }
-
-    #[inline]
-    fn begin_object<W: Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
-        self.current_indent += 1;
-        self.has_value = false;
-        writer.write_all(b"{")
-    }
-
-    #[inline]
-    fn end_object<W: Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
-        self.current_indent -= 1;
-        if self.has_value {
-            writer.write_all(b"\n")?;
-            write_indent(writer, self.current_indent)?;
-        }
-        writer.write_all(b"}")
-    }
-
-    #[inline]
-    fn begin_object_key<W: Write + ?Sized>(
-        &mut self,
-        writer: &mut W,
-        first: bool,
-    ) -> io::Result<()> {
-        writer.write_all(if first { b"\n" } else { b",\n" })?;
-        write_indent(writer, self.current_indent)
-    }
-
-    #[inline]
-    fn begin_object_value<W: Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
-        writer.write_all(b": ")
-    }
-
-    #[inline]
-    fn end_object_value<W: Write + ?Sized>(&mut self, _writer: &mut W) -> io::Result<()> {
-        self.has_value = true;
-        Ok(())
-    }
-}
-
-pub(crate) fn write_json_at_depth<T: Serialize + ?Sized>(
-    writer: &mut JsonOut<'_>,
-    value: &T,
-    pretty_depth: Option<usize>,
-) -> Result<(), serde_json::Error> {
-    match pretty_depth {
-        Some(depth) => {
-            let mut ser =
-                serde_json::Serializer::with_formatter(writer, BasePrettyFormatter::new(depth));
-            value.serialize(&mut ser)
-        }
-        None => {
-            let mut ser = serde_json::Serializer::with_formatter(writer, CompactFormatter);
-            value.serialize(&mut ser)
-        }
-    }
-}
 
 struct ObjWriter<'a, 'w> {
     writer: &'a mut JsonOut<'w>,
-    depth: Option<usize>,
     first: bool,
 }
 
 impl<'a, 'w> ObjWriter<'a, 'w> {
-    fn open(writer: &'a mut JsonOut<'w>, depth: Option<usize>) -> Result<Self, serde_json::Error> {
+    fn open(writer: &'a mut JsonOut<'w>) -> Result<Self, serde_json::Error> {
         writer.write_all(b"{").map_err(serde_json::Error::io)?;
         Ok(Self {
             writer,
-            depth,
             first: true,
         })
     }
 
     fn key(&mut self, name: &str) -> Result<(), serde_json::Error> {
-        if let Some(d) = self.depth {
-            self.writer
-                .write_all(if self.first { b"\n" } else { b",\n" })
-                .map_err(serde_json::Error::io)?;
-            write_indent(self.writer, d + 1).map_err(serde_json::Error::io)?;
-            serde_json::to_writer(&mut *self.writer, name)?;
-            self.writer
-                .write_all(b": ")
-                .map_err(serde_json::Error::io)?;
-        } else {
-            if !self.first {
-                self.writer.write_all(b",").map_err(serde_json::Error::io)?;
-            }
-            serde_json::to_writer(&mut *self.writer, name)?;
-            self.writer.write_all(b":").map_err(serde_json::Error::io)?;
+        if !self.first {
+            self.writer.write_all(b",").map_err(serde_json::Error::io)?;
         }
         self.first = false;
-        Ok(())
+        write_compact(self.writer, name)?;
+        self.writer.write_all(b":").map_err(serde_json::Error::io)
     }
 
     fn field<V: Serialize + ?Sized>(
@@ -197,64 +64,47 @@ impl<'a, 'w> ObjWriter<'a, 'w> {
         value: &V,
     ) -> Result<(), serde_json::Error> {
         self.key(name)?;
-        write_json_at_depth(self.writer, value, self.depth.map(|d| d + 1))
-    }
-
-    fn child_depth(&self) -> Option<usize> {
-        self.depth.map(|d| d + 1)
+        write_compact(self.writer, value)
     }
 
     fn close(self) -> Result<(), serde_json::Error> {
-        if let Some(d) = self.depth
-            && !self.first
-        {
-            self.writer
-                .write_all(b"\n")
-                .map_err(serde_json::Error::io)?;
-            write_indent(self.writer, d).map_err(serde_json::Error::io)?;
-        }
         self.writer.write_all(b"}").map_err(serde_json::Error::io)
     }
 }
 
 struct ArrWriter<'a, 'w> {
     writer: &'a mut JsonOut<'w>,
-    depth: Option<usize>,
     first: bool,
     scratch: Option<crate::wire_capture::RowScratch>,
 }
 
 impl<'a, 'w> ArrWriter<'a, 'w> {
-    fn open(writer: &'a mut JsonOut<'w>, depth: Option<usize>) -> Result<Self, serde_json::Error> {
+    fn open(writer: &'a mut JsonOut<'w>) -> Result<Self, serde_json::Error> {
         writer.write_all(b"[").map_err(serde_json::Error::io)?;
         Ok(Self {
             writer,
-            depth,
             first: true,
             scratch: None,
         })
     }
 
-    fn item<V: Serialize + ?Sized>(&mut self, value: &V) -> Result<(), serde_json::Error> {
-        if let Some(d) = self.depth {
-            self.writer
-                .write_all(if self.first { b"\n" } else { b",\n" })
-                .map_err(serde_json::Error::io)?;
-            write_indent(self.writer, d + 1).map_err(serde_json::Error::io)?;
-        } else if !self.first {
-            self.writer.write_all(b",").map_err(serde_json::Error::io)?;
-        }
-        self.first = false;
-        write_json_at_depth(self.writer, value, self.depth.map(|d| d + 1))
-    }
-
-    fn before_compact_item(
-        &mut self,
-    ) -> Result<(&mut JsonOut<'w>, &mut crate::wire_capture::RowScratch), serde_json::Error> {
+    fn separate(&mut self) -> Result<(), serde_json::Error> {
         if !self.first {
             self.writer.write_all(b",").map_err(serde_json::Error::io)?;
         }
         self.first = false;
+        Ok(())
+    }
+
+    fn item<V: Serialize + ?Sized>(&mut self, value: &V) -> Result<(), serde_json::Error> {
+        self.separate()?;
+        write_compact(self.writer, value)
+    }
+
+    fn before_row(
+        &mut self,
+    ) -> Result<(&mut JsonOut<'w>, &mut crate::wire_capture::RowScratch), serde_json::Error> {
+        self.separate()?;
         let scratch = self
             .scratch
             .get_or_insert_with(crate::wire_capture::RowScratch::new);
@@ -262,54 +112,13 @@ impl<'a, 'w> ArrWriter<'a, 'w> {
     }
 
     fn close(self) -> Result<(), serde_json::Error> {
-        if let Some(d) = self.depth
-            && !self.first
-        {
-            self.writer
-                .write_all(b"\n")
-                .map_err(serde_json::Error::io)?;
-            write_indent(self.writer, d).map_err(serde_json::Error::io)?;
-        }
         self.writer.write_all(b"]").map_err(serde_json::Error::io)
     }
 }
 
 // ---------------------------------------------------------------------------
-// Single-row projection helpers (delegate 100% to crate::wire::project_finding)
+// Single-row projection helpers
 // ---------------------------------------------------------------------------
-
-fn patch_suppress_comment(row: &mut Value, comment: &str) {
-    if let Some(actions) = row.get_mut("actions").and_then(Value::as_array_mut) {
-        for action in actions {
-            if action.get("type").and_then(Value::as_str) == Some("suppress-line") {
-                action["comment"] = Value::String(comment.to_owned());
-            }
-        }
-    }
-}
-
-fn patch_duplicate_export_fixable(row: &mut Value) {
-    if let Some(actions) = row.get_mut("actions").and_then(Value::as_array_mut) {
-        for action in actions {
-            if action.get("type").and_then(Value::as_str) == Some("add-to-config") {
-                action["auto_fixable"] = Value::Bool(true);
-            }
-        }
-    }
-}
-
-fn strip_lean_actions(row: &mut Value, shared: &Map<String, Value>) {
-    if shared.is_empty() {
-        return;
-    }
-    if let Some(actions) = row.get_mut("actions").and_then(Value::as_array_mut) {
-        for action in actions {
-            if let Some(map) = action.as_object_mut() {
-                remove_shared_text(map, shared);
-            }
-        }
-    }
-}
 
 fn patch_actions_value(
     actions: &mut Value,
@@ -353,35 +162,20 @@ fn emit_projected_item<T: Serialize>(
     harmonized_comment: Option<&str>,
     config_fixable_dup: bool,
     lean_shared: Option<&Map<String, Value>>,
-    counts: &mut Counts,
 ) -> Result<(), serde_json::Error> {
-    if arr.depth.is_none() {
-        let (writer, scratch) = arr.before_compact_item()?;
-        return crate::wire_capture::write_compact_wire_row(
-            writer,
-            scratch,
-            kind,
-            key,
-            default_rule,
-            &relative(item, prefix),
-            harmonized_comment,
-            config_fixable_dup,
-            lean_shared,
-            patch_actions_value,
-        );
-    }
-    let mut row = serde_json::to_value(relative(item, prefix))?;
-    if let Some(comment) = harmonized_comment {
-        patch_suppress_comment(&mut row, comment);
-    }
-    if config_fixable_dup {
-        patch_duplicate_export_fixable(&mut row);
-    }
-    if let Some(shared) = lean_shared {
-        strip_lean_actions(&mut row, shared);
-    }
-    let projected = project_finding(kind, key, default_rule, row, counts);
-    arr.item(&projected)
+    let (writer, scratch) = arr.before_row()?;
+    crate::wire_capture::write_compact_wire_row(
+        writer,
+        scratch,
+        kind,
+        key,
+        default_rule,
+        &relative(item, prefix),
+        harmonized_comment,
+        config_fixable_dup,
+        lean_shared,
+        patch_actions_value,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -655,11 +449,9 @@ fn collect_lean_shared_actions(
             let fix_dup = config_fixable && $meta.result_key == "duplicate_exports";
             for (idx, item) in $items.iter().enumerate() {
                 let mut row = serde_json::to_value(relative(item, prefix))?;
-                if let Some(comment) = harmonized.get(&($meta.result_key, idx)) {
-                    patch_suppress_comment(&mut row, comment);
-                }
-                if fix_dup {
-                    patch_duplicate_export_fixable(&mut row);
+                if let Some(actions) = row.get_mut("actions") {
+                    let comment = harmonized.get(&($meta.result_key, idx));
+                    patch_actions_value(actions, comment.map(String::as_str), fix_dup, None);
                 }
                 if let Some(actions) = row.get("actions").and_then(Value::as_array) {
                     for action in actions {
@@ -689,7 +481,6 @@ fn write_check_findings(
     config_fixable: bool,
     lean_shared: Option<&Map<String, Value>>,
 ) -> Result<(), serde_json::Error> {
-    let mut counts = Counts::new();
     macro_rules! emit_slice {
         ($meta:expr, $items:expr) => {{
             let fix_dup = config_fixable && $meta.result_key == "duplicate_exports";
@@ -704,16 +495,11 @@ fn write_check_findings(
                     harmonized.get(&($meta.result_key, idx)).map(String::as_str),
                     fix_dup,
                     lean_shared,
-                    &mut counts,
                 )?;
             }
         }};
     }
-    if arr.depth.is_none()
-        && lean_shared.is_none()
-        && slice.includes("unused_files")
-        && !results.unused_files.is_empty()
-    {
+    if lean_shared.is_none() && slice.includes("unused_files") && !results.unused_files.is_empty() {
         for meta in result_finding_metas() {
             if !slice.includes(meta.result_key) {
                 continue;
@@ -731,10 +517,9 @@ fn write_check_findings(
                             Some(comment.as_str()),
                             false,
                             None,
-                            &mut counts,
                         )?;
                     } else {
-                        let (writer, scratch) = arr.before_compact_item()?;
+                        let (writer, scratch) = arr.before_row()?;
                         crate::wire_capture::write_compact_unused_file_row(
                             writer, scratch, kind, item, prefix,
                         )?;
@@ -862,9 +647,8 @@ pub fn write_check_wire_json(
         map.insert("total_findings".into(), json!(total_projected));
     }
 
-    let root_depth = pretty.then_some(0);
-    let mut buffered = JsonOut::stream(writer);
-    let mut obj = ObjWriter::open(&mut buffered, root_depth)?;
+    let mut buffered = JsonOut::stream(writer, pretty);
+    let mut obj = ObjWriter::open(&mut buffered)?;
     obj.field("kind", kind)?;
     obj.field("protocol_version", &REPORT_PROTOCOL_VERSION)?;
     obj.field("schema_version", &1_u32)?;
@@ -897,7 +681,7 @@ pub fn write_check_wire_json(
     )?;
 
     obj.key("findings")?;
-    let mut arr = ArrWriter::open(obj.writer, obj.child_depth())?;
+    let mut arr = ArrWriter::open(obj.writer)?;
     write_check_findings(
         &mut arr,
         kind,
@@ -1122,9 +906,8 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
     );
 
     let combined_meta = build_combined_wire_meta(&input, duplication_report.is_some());
-    let root_depth = pretty.then_some(0);
-    let mut buffered = JsonOut::stream(writer);
-    let mut obj = ObjWriter::open(&mut buffered, root_depth)?;
+    let mut buffered = JsonOut::stream(writer, pretty);
+    let mut obj = ObjWriter::open(&mut buffered)?;
 
     obj.field("kind", "combined")?;
     obj.field("protocol_version", &REPORT_PROTOCOL_VERSION)?;
@@ -1249,7 +1032,7 @@ fn write_combined_hoisted_baselines(
         return Ok(());
     }
     obj.key("baseline_staleness")?;
-    let mut bs = ObjWriter::open(obj.writer, obj.child_depth())?;
+    let mut bs = ObjWriter::open(obj.writer)?;
     for &section_key in crate::wire::BASELINE_STALENESS_SECTION_ORDER {
         let value = match section_key {
             "dead_code" => check_baseline,
@@ -1297,7 +1080,7 @@ fn write_combined_check_section(
     }
 
     obj.key("dead_code")?;
-    let mut sec = ObjWriter::open(obj.writer, obj.child_depth())?;
+    let mut sec = ObjWriter::open(obj.writer)?;
     sec.field("schema_version", &1_u32)?;
     sec.field("version", &relative(&output.version, prefix))?;
     sec.field("elapsed_ms", &output.elapsed_ms)?;
@@ -1348,7 +1131,7 @@ fn write_combined_check_section(
         )?;
     }
     sec.key("findings")?;
-    let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    let mut arr = ArrWriter::open(sec.writer)?;
     write_check_findings(
         &mut arr,
         "dead-code",
@@ -1394,12 +1177,12 @@ fn write_combined_architecture_section(
     summary.insert("by_rule".into(), serde_json::to_value(counts)?);
 
     obj.key("architecture")?;
-    let mut sec = ObjWriter::open(obj.writer, obj.child_depth())?;
+    let mut sec = ObjWriter::open(obj.writer)?;
     sec.field("schema_version", &1_u32)?;
     sec.field("total_findings", &arch_total)?;
     sec.field("summary", &Value::Object(summary))?;
     sec.key("findings")?;
-    let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    let mut arr = ArrWriter::open(sec.writer)?;
     write_check_findings(
         &mut arr,
         "architecture",
@@ -1444,11 +1227,11 @@ fn write_combined_duplication_from_report<M: CloneMetadata>(
     let total_findings: usize = counts.values().sum();
 
     obj.key("duplication")?;
-    let mut sec = ObjWriter::open(obj.writer, obj.child_depth())?;
+    let mut sec = ObjWriter::open(obj.writer)?;
     sec.field("schema_version", &1_u32)?;
 
     sec.key("near_clone_groups")?;
-    let mut near_arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    let mut near_arr = ArrWriter::open(sec.writer)?;
     for (group, fp) in report.near_clone_groups.iter().zip(near_ordered) {
         let suggested_name = M::dominant_identifier(group).map(std::borrow::Cow::Owned);
         let finding = crate::duplication_output::BorrowedCloneGroupFinding::new(
@@ -1461,7 +1244,7 @@ fn write_combined_duplication_from_report<M: CloneMetadata>(
     near_arr.close()?;
 
     sec.key("clone_families")?;
-    let mut fam_arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    let mut fam_arr = ArrWriter::open(sec.writer)?;
     for family in &report.clone_families {
         let finding = crate::duplication_output::build_clone_family_finding_for_stream::<M>(
             family,
@@ -1484,7 +1267,7 @@ fn write_combined_duplication_from_report<M: CloneMetadata>(
     sec.field("stats", &relative(&report.stats, prefix))?;
 
     sec.key("findings")?;
-    let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
+    let mut arr = ArrWriter::open(sec.writer)?;
     write_combined_duplication_report_findings(
         &mut arr,
         report,
@@ -1507,7 +1290,6 @@ fn write_combined_duplication_report_findings(
     suggested_names: &[Option<String>],
     prefix: &RootPrefix<'_>,
 ) -> Result<(), serde_json::Error> {
-    let mut dummy_counts = Counts::new();
     for ((group, fp), suggested_name) in
         report.clone_groups.iter().zip(ordered).zip(suggested_names)
     {
@@ -1526,7 +1308,6 @@ fn write_combined_duplication_report_findings(
             None,
             false,
             None,
-            &mut dummy_counts,
         )?;
     }
     for problem in &report.range_marker_problems {
@@ -1540,7 +1321,6 @@ fn write_combined_duplication_report_findings(
             None,
             false,
             None,
-            &mut dummy_counts,
         )?;
     }
     for supp in &report.stale_suppressions {
@@ -1554,7 +1334,6 @@ fn write_combined_duplication_report_findings(
             None,
             false,
             None,
-            &mut dummy_counts,
         )?;
     }
     Ok(())
@@ -1568,7 +1347,7 @@ fn write_combined_duplication_from_payload<M: CloneMetadata>(
 ) -> Result<(), serde_json::Error> {
     let total_findings: usize = counts.values().sum();
     obj.key("duplication")?;
-    let mut sec = ObjWriter::open(obj.writer, obj.child_depth())?;
+    let mut sec = ObjWriter::open(obj.writer)?;
     sec.field("schema_version", &1_u32)?;
     sec.field(
         "near_clone_groups",
@@ -1586,8 +1365,7 @@ fn write_combined_duplication_from_payload<M: CloneMetadata>(
         sec.field("clone_regions", &relative(&payload.clone_regions, prefix))?;
     }
     sec.key("findings")?;
-    let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
-    let mut dummy_counts = Counts::new();
+    let mut arr = ArrWriter::open(sec.writer)?;
     for group in &payload.clone_groups {
         emit_projected_item(
             &mut arr,
@@ -1599,7 +1377,6 @@ fn write_combined_duplication_from_payload<M: CloneMetadata>(
             None,
             false,
             None,
-            &mut dummy_counts,
         )?;
     }
     for problem in &payload.range_marker_problems {
@@ -1613,7 +1390,6 @@ fn write_combined_duplication_from_payload<M: CloneMetadata>(
             None,
             false,
             None,
-            &mut dummy_counts,
         )?;
     }
     for supp in &payload.stale_suppressions {
@@ -1627,7 +1403,6 @@ fn write_combined_duplication_from_payload<M: CloneMetadata>(
             None,
             false,
             None,
-            &mut dummy_counts,
         )?;
     }
     arr.close()?;
@@ -1638,10 +1413,6 @@ fn write_combined_duplication_from_payload<M: CloneMetadata>(
     sec.close()
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "sequential health section emission preserves exact wire JSON key order"
-)]
 fn write_combined_health_section(
     obj: &mut ObjWriter<'_, '_>,
     report: &HealthReport,
@@ -1658,15 +1429,14 @@ fn write_combined_health_section(
     }
 
     obj.key("health")?;
-    let mut sec = ObjWriter::open(obj.writer, obj.child_depth())?;
+    let mut sec = ObjWriter::open(obj.writer)?;
     sec.field("schema_version", &1_u32)?;
     sec.field("summary", &summary)?;
     write_health_score_and_gap_fields(&mut sec, report, prefix)?;
     write_health_runtime_and_style_fields(&mut sec, report, prefix)?;
 
     sec.key("findings")?;
-    let mut arr = ArrWriter::open(sec.writer, sec.child_depth())?;
-    let mut dummy_counts = Counts::new();
+    let mut arr = ArrWriter::open(sec.writer)?;
     for (idx, item) in report.findings.iter().enumerate() {
         emit_projected_item(
             &mut arr,
@@ -1678,7 +1448,6 @@ fn write_combined_health_section(
             harmonized.health_findings.get(&idx).map(String::as_str),
             false,
             None,
-            &mut dummy_counts,
         )?;
     }
     for item in &report.threshold_findings {
@@ -1692,7 +1461,6 @@ fn write_combined_health_section(
             None,
             false,
             None,
-            &mut dummy_counts,
         )?;
     }
     for item in &report.styling_findings {
@@ -1706,7 +1474,6 @@ fn write_combined_health_section(
             None,
             false,
             None,
-            &mut dummy_counts,
         )?;
     }
     for (idx, item) in report.prop_drilling_chains.iter().enumerate() {
@@ -1723,7 +1490,6 @@ fn write_combined_health_section(
                 .map(String::as_str),
             false,
             None,
-            &mut dummy_counts,
         )?;
     }
     if let Some(gaps) = &report.coverage_gaps {
@@ -1738,7 +1504,6 @@ fn write_combined_health_section(
                 None,
                 false,
                 None,
-                &mut dummy_counts,
             )?;
         }
         for item in &gaps.exports {
@@ -1752,7 +1517,6 @@ fn write_combined_health_section(
                 None,
                 false,
                 None,
-                &mut dummy_counts,
             )?;
         }
     }
