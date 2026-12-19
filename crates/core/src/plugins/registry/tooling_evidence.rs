@@ -517,9 +517,54 @@ fn is_file_inside(root: &Path, path: &Path) -> bool {
 }
 
 fn first_file_match(root: &Path, pattern: &str) -> Option<PathBuf> {
+    if listing_rules_out(root, pattern) {
+        return None;
+    }
+    probe_expansions(root, pattern)
+}
+
+/// Probe each `{a,b}` expansion of `pattern` under `root`.
+fn probe_expansions(root: &Path, pattern: &str) -> Option<PathBuf> {
     expand_brace_pattern(pattern)
         .into_iter()
         .find_map(|expanded| first_expanded_file_match(root, &expanded))
+}
+
+/// The widest listing that [`listing_rules_out`] scans. The scan compares each
+/// entry, so in a wider directory the probes cost less.
+const MAX_SCANNED_ENTRIES: usize = 512;
+
+/// Whether the cached listing of `root` shows that no expansion of `pattern`
+/// matches a file. Each expansion starts with the literal text before the
+/// first wildcard, brace or separator, so a match needs an entry with that
+/// prefix. One comparison replaces the probe of each expansion.
+///
+/// The prefix compares without ASCII case, and a name that is not ASCII gives
+/// no answer, as in [`crate::discover::project_read::is_listed_absent`].
+///
+/// The answer comes from the listing of the current epoch. A file or folder
+/// that appears during a run counts from the next run.
+fn listing_rules_out(root: &Path, pattern: &str) -> bool {
+    let end = pattern
+        .find(['{', '*', '?', '[', '/', '\\'])
+        .unwrap_or(pattern.len());
+    let prefix = &pattern.as_bytes()[..end];
+    // `.` and `..` name a directory that no listing holds.
+    if !prefix.is_ascii() || prefix.iter().all(|byte| *byte == b'.') {
+        return false;
+    }
+    crate::discover::project_read::with_listed_dir_entries(root, |entries| {
+        entries.len() <= MAX_SCANNED_ENTRIES
+            && entries.iter().all(|entry| {
+                entry.name.is_ascii()
+                    && !entry
+                        .name
+                        .as_bytes()
+                        .get(..prefix.len())
+                        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+            })
+    })
+    .unwrap_or(false)
 }
 
 fn first_expanded_file_match(root: &Path, expanded: &str) -> Option<PathBuf> {
@@ -604,6 +649,115 @@ mod tests {
             first_file_match(&root, "{inside,x}.txt"),
             Some(root.join("inside.txt"))
         );
+    }
+
+    /// Compare the listing check with the probe of each expansion, with and
+    /// without an open listing scope. A wrong answer turns a plugin off
+    /// without a message.
+    fn assert_listing_agrees(root: &Path, patterns: &[&str]) {
+        let probed: Vec<_> = patterns
+            .iter()
+            .map(|pattern| probe_expansions(root, pattern))
+            .collect();
+        for (pattern, expected) in patterns.iter().zip(&probed) {
+            assert_eq!(&first_file_match(root, pattern), expected, "{pattern}");
+        }
+        let _scope = crate::discover::project_read::ListingScope::open();
+        for (pattern, expected) in patterns.iter().zip(&probed) {
+            assert_eq!(&first_file_match(root, pattern), expected, "{pattern}");
+        }
+    }
+
+    const PROBE_PATTERNS: &[&str] = &[
+        "postcss.config.{ts,js}",
+        ".postcssrc",
+        ".postcssrc.{json,yaml}",
+        "./tool.config.mts",
+        "{other,tool}.config.mts",
+        "*.config.mts",
+        "too?.config.mts",
+        "to[o]l.config.mts",
+        "config/{tool,x}.json",
+        "config\\tool.json",
+        "conf*/tool.json",
+        ".hidden/tool.json",
+        "dist/tool.json",
+        "linked.config.{ts,js}",
+        "broken.config.js",
+        "absent.config.{ts,js}",
+    ];
+
+    fn write_probe_project(root: &Path) {
+        for dir in ["config", ".hidden", "dist"] {
+            std::fs::create_dir(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("tool.json"), "").unwrap();
+        }
+        for file in ["PostCSS.config.js", ".postcssrc", "tool.config.mts"] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        std::fs::write(root.join(".gitignore"), "dist\n").unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn the_listing_check_agrees_with_the_probes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        write_probe_project(&root);
+        #[cfg(unix)]
+        for (target, link) in [
+            ("tool.config.mts", "linked.config.ts"),
+            ("gone.js", "broken.config.js"),
+        ] {
+            std::os::unix::fs::symlink(target, root.join(link)).unwrap();
+        }
+        assert_listing_agrees(&root, PROBE_PATTERNS);
+        // No entry of `config` starts with a dot.
+        assert_listing_agrees(&root.join("config"), &["./tool.json"]);
+
+        let _scope = crate::discover::project_read::ListingScope::open();
+        let found = |pattern: &str| first_file_match(&root, pattern).is_some();
+        assert!(found("too?.config.mts") && found("to[o]l.config.mts"));
+        assert!(first_file_match(&root.join("config"), "./tool.json").is_some());
+        assert!(found(".postcssrc") && found(".hidden/tool.json") && found("dist/tool.json"));
+        assert_eq!(found("linked.config.{ts,js}"), cfg!(unix));
+        // The file system decides whether `PostCSS.config.js` has this name.
+        assert!(!listing_rules_out(&root, "postcss.config.{ts,js}"));
+        assert!(listing_rules_out(&root, "absent.config.{ts,js}"));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn a_listing_that_cannot_answer_leaves_the_probes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        write_probe_project(&root);
+        std::fs::write(root.join("\u{e9}t\u{e9}.ts"), "").unwrap();
+        assert_listing_agrees(&root, PROBE_PATTERNS);
+        {
+            let _scope = crate::discover::project_read::ListingScope::open();
+            assert!(!listing_rules_out(&root, "absent.config.{ts,js}"));
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let closed = root.join("config");
+            let set_mode = |mode| {
+                std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).unwrap();
+            };
+            // The owner can open a file by name, but cannot list the directory.
+            set_mode(0o300);
+            let unreadable = std::fs::read_dir(&closed).is_err();
+            let result = std::panic::catch_unwind(|| {
+                assert_listing_agrees(&closed, &["tool.json", "absent.json"]);
+                let _scope = crate::discover::project_read::ListingScope::open();
+                assert!(first_file_match(&closed, "tool.json").is_some());
+                assert!(!unreadable || !listing_rules_out(&closed, "absent.json"));
+            });
+            set_mode(0o700);
+            result.unwrap();
+        }
     }
 
     #[test]
