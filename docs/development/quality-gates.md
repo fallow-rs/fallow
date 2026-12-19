@@ -694,6 +694,9 @@ Each gate fails the run:
   - The source rules keep the semantic client in `fallow-type-aware` and the
     process-tree code in `fallow-process`. By default, a source rule matches tokens.
     Set `match = "text"` to check comments and strings too.
+  - To deny each longer name that contains a pattern, keep the token match. Add
+    the rule to `LONGER_NAME_RULES` in
+    `crates/cli/src/architecture_boundaries_source_rules.rs`.
   - `parse-through-parse-bounded` lists each file with production parser
     calls and the count. A new call needs `parse_bounded` and a higher `max`.
     An entry with fewer calls than `max` fails, so the list stays exact. An
