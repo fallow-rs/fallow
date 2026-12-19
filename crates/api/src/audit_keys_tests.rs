@@ -15,7 +15,7 @@ use fallow_output::{
 };
 
 use super::{
-    AuditDomainLedger, annotate_dead_code_json, annotate_dupes_json, annotate_health_json,
+    AuditDomainLedger, KeyForm, annotate_dead_code_json, annotate_dupes_json, annotate_health_json,
     annotate_stale_suppressions_json, dead_code_audit_ledger, dead_code_keys, dupe_group_key,
     dupes_keys, health_keys, relative_key_path, remap_keys_for_renames,
     retain_introduced_dead_code,
@@ -1804,8 +1804,9 @@ fn remap_keys_for_renames_relocates_path_segments() {
         "src/renamed/impl.ts".to_string(),
     );
 
+    let complexity =
+        FxHashSet::from_iter(["complexity:src/old/impl.ts:complexFn:[Cyclomatic]".to_string()]);
     let keys: FxHashSet<String> = [
-        "complexity:src/old/impl.ts:complexFn:[Cyclomatic]".to_string(),
         "unused-export:src/old/impl.ts:unusedHelper".to_string(),
         "unused-file:src/old/impl.ts".to_string(),
         "unused-export:src/other.ts:src/old/impl.ts-unrelated".to_string(),
@@ -1813,9 +1814,12 @@ fn remap_keys_for_renames_relocates_path_segments() {
     .into_iter()
     .collect();
 
-    let remapped = remap_keys_for_renames(&keys, &renames);
+    let remapped = remap_keys_for_renames(&keys, &renames, KeyForm::DeadCode);
 
-    assert!(remapped.contains("complexity:src/renamed/impl.ts:complexFn:[Cyclomatic]"));
+    assert!(
+        remap_keys_for_renames(&complexity, &renames, KeyForm::Plain)
+            .contains("complexity:src/renamed/impl.ts:complexFn:[Cyclomatic]")
+    );
     assert!(remapped.contains("unused-export:src/renamed/impl.ts:unusedHelper"));
     assert!(remapped.contains("unused-file:src/renamed/impl.ts"));
     assert!(
@@ -1831,16 +1835,13 @@ fn remap_keys_for_renames_recanonicalizes_sorted_path_lists() {
     let mut renames = FxHashMap::default();
     renames.insert("src/a.ts".to_string(), "src/z.ts".to_string());
 
-    let keys: FxHashSet<String> = [
-        // The base list was sorted as [src/a.ts, src/m.ts]; after the
-        // rename the head list sorts as [src/m.ts, src/z.ts].
-        "dupe:src/a.ts|src/m.ts:120:12:deadbeef".to_string(),
-        "circular-dependency:src/a.ts|src/m.ts".to_string(),
-    ]
-    .into_iter()
-    .collect();
+    // The base list was sorted as [src/a.ts, src/m.ts]; after the rename the
+    // head list sorts as [src/m.ts, src/z.ts].
+    let clones = FxHashSet::from_iter(["dupe:src/a.ts|src/m.ts:120:12:deadbeef".to_string()]);
+    let cycles = FxHashSet::from_iter(["circular-dependency:src/a.ts|src/m.ts".to_string()]);
 
-    let remapped = remap_keys_for_renames(&keys, &renames);
+    let mut remapped = remap_keys_for_renames(&clones, &renames, KeyForm::Plain);
+    remapped.extend(remap_keys_for_renames(&cycles, &renames, KeyForm::DeadCode));
 
     assert!(
         remapped.contains("dupe:src/m.ts|src/z.ts:120:12:deadbeef"),
@@ -2310,33 +2311,11 @@ fn a_renamed_file_keeps_its_findings_and_occurrences_inherited() {
     let renames =
         rustc_hash::FxHashMap::from_iter([("src/old.ts".to_string(), "src/new.ts".to_string())]);
 
-    let base = remap_keys_for_renames(&dead_code_keys(&base_results, &root), &renames);
-
-    assert_eq!(base, dead_code_keys(&head, &root));
-}
-
-#[test]
-fn a_renamed_file_with_an_escaped_path_keeps_its_findings_inherited() {
-    let root = root();
-    let finding = |path: &str| {
-        let mut suppression = audit_suppression(&root, 3, None);
-        suppression.path = root.join(path);
-        suppression
-    };
-    let base_results = AnalysisResults {
-        stale_suppressions: vec![finding("src/100%old.ts")],
-        ..AnalysisResults::default()
-    };
-    let head = AnalysisResults {
-        stale_suppressions: vec![finding("src/100%new.ts")],
-        ..AnalysisResults::default()
-    };
-    let renames = rustc_hash::FxHashMap::from_iter([(
-        "src/100%old.ts".to_string(),
-        "src/100%new.ts".to_string(),
-    )]);
-
-    let base = remap_keys_for_renames(&dead_code_keys(&base_results, &root), &renames);
+    let base = remap_keys_for_renames(
+        &dead_code_keys(&base_results, &root),
+        &renames,
+        KeyForm::DeadCode,
+    );
 
     assert_eq!(base, dead_code_keys(&head, &root));
 }
@@ -2358,19 +2337,54 @@ fn cycle_results(root: &Path, files: &[&str]) -> AnalysisResults {
     results
 }
 
+/// A dead-code key escapes `%` and `:` in a path, and `%` and `|` in a member
+/// of a path set. A rename can add or remove these characters.
 #[test]
-fn a_renamed_cycle_member_with_an_escaped_path_keeps_the_cycle_inherited() {
+fn a_rename_to_or_from_an_escaped_path_keeps_the_findings_inherited() {
     let root = root();
-    let base = cycle_results(&root, &["src/100%old.ts", "src/b.ts"]);
-    let head = cycle_results(&root, &["src/100%new.ts", "src/b.ts"]);
-    let renames = rustc_hash::FxHashMap::from_iter([(
-        "src/100%old.ts".to_string(),
-        "src/100%new.ts".to_string(),
-    )]);
+    let results = |renamed: &str| {
+        let mut results = cycle_results(&root, &[renamed, "src/m.ts"]);
+        let mut suppression = audit_suppression(&root, 3, None);
+        suppression.path = root.join(renamed);
+        results.stale_suppressions.push(suppression);
+        let mut duplicate = duplicate_export(&root);
+        duplicate.export.locations[0].path = root.join(renamed);
+        results.duplicate_exports.push(duplicate);
+        for (files, kind) in [
+            (vec![renamed, "src/m.ts"], ReExportCycleKind::MultiNode),
+            (vec![renamed], ReExportCycleKind::SelfLoop),
+        ] {
+            results
+                .re_export_cycles
+                .push(ReExportCycleFinding::with_actions(ReExportCycle {
+                    files: files.into_iter().map(|file| root.join(file)).collect(),
+                    kind,
+                    line: 0,
+                    col: 0,
+                }));
+        }
+        results
+    };
+    for (from, to) in [
+        ("src/old.ts", "src/a%20b.ts"),
+        ("src/a%20b.ts", "src/new.ts"),
+        ("src/100%old.ts", "src/100%new.ts"),
+        ("src/old.ts", "src/x:y.ts"),
+        ("src/old.ts", "src/x|y.ts"),
+        ("src/x|y.ts", "src/new.ts"),
+    ] {
+        let renames = rustc_hash::FxHashMap::from_iter([(from.to_string(), to.to_string())]);
+        let base = dead_code_keys(&results(from), &root);
+        assert_eq!(base.len(), 5, "one key for each finding: {base:#?}");
 
-    let remapped = remap_keys_for_renames(&dead_code_keys(&base, &root), &renames);
+        let remapped = remap_keys_for_renames(&base, &renames, KeyForm::DeadCode);
 
-    assert_eq!(remapped, dead_code_keys(&head, &root));
+        assert_eq!(
+            remapped,
+            dead_code_keys(&results(to), &root),
+            "{from} -> {to}"
+        );
+    }
 }
 
 #[test]
@@ -2381,7 +2395,8 @@ fn a_renamed_cycle_member_sorts_like_the_head_key() {
     let renames =
         rustc_hash::FxHashMap::from_iter([("src/a/old.ts".to_string(), "src/a/y.ts".to_string())]);
 
-    let remapped = remap_keys_for_renames(&dead_code_keys(&base, &root), &renames);
+    let remapped =
+        remap_keys_for_renames(&dead_code_keys(&base, &root), &renames, KeyForm::DeadCode);
 
     assert_eq!(remapped, dead_code_keys(&head, &root));
 }

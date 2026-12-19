@@ -12,7 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{AuditAnalysesView, DeadCodeView, UnscopedKeys};
 use crate::AuditProgrammaticKeySnapshot;
 use crate::audit_keys::{
-    ComplexityBaseline, collection_keys, complexity_baseline, complexity_baseline_keys,
+    ComplexityBaseline, KeyForm, collection_keys, complexity_baseline, complexity_baseline_keys,
     dead_code_audit_ledger, dead_code_keys, relative_key_path,
     remap_complexity_baseline_for_renames, remap_key_for_renames, remap_keys_for_renames,
     remap_public_export_key, remap_unscoped_dead_code_keys, styling_keys,
@@ -396,25 +396,30 @@ impl AuditKeySnapshot {
         if rename_map.is_empty() {
             return;
         }
-        self.dead_code = remap_keys_for_renames(&self.dead_code, &rename_map);
+        self.dead_code = remap_keys_for_renames(&self.dead_code, &rename_map, KeyForm::DeadCode);
         if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
-            *syntactic = remap_keys_for_renames(syntactic, &rename_map);
+            *syntactic = remap_keys_for_renames(syntactic, &rename_map, KeyForm::DeadCode);
         }
         self.assumed_used_types = self
             .assumed_used_types
             .drain()
-            .map(|(key, config)| (remap_key_for_renames(&key, &rename_map), config))
+            .map(|(key, config)| {
+                (
+                    remap_key_for_renames(&key, &rename_map, KeyForm::DeadCode),
+                    config,
+                )
+            })
             .collect();
         self.unscoped_dead_code =
             remap_unscoped_dead_code_keys(&self.unscoped_dead_code, &rename_map);
         if let Some(own) = self.own_config_unused_code.as_mut() {
-            *own = remap_keys_for_renames(own, &rename_map);
+            *own = remap_keys_for_renames(own, &rename_map, KeyForm::DeadCode);
         }
         self.health =
             remap_complexity_baseline_for_renames(std::mem::take(&mut self.health), &rename_map);
-        self.styling = remap_keys_for_renames(&self.styling, &rename_map);
-        self.dupes = remap_keys_for_renames(&self.dupes, &rename_map);
-        self.cycles = remap_keys_for_renames(&self.cycles, &rename_map);
+        self.styling = remap_keys_for_renames(&self.styling, &rename_map, KeyForm::Plain);
+        self.dupes = remap_keys_for_renames(&self.dupes, &rename_map, KeyForm::Plain);
+        self.cycles = remap_keys_for_renames(&self.cycles, &rename_map, KeyForm::Plain);
         self.public_api = self
             .public_api
             .iter()

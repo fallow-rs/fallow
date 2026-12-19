@@ -48,7 +48,7 @@ use fallow_output::{
 use fallow_types::output_dead_code::EffectiveSeverity;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::audit_keys::{health_finding_key, remap_key_for_renames};
+use crate::audit_keys::{KeyForm, health_finding_key, remap_key_for_renames};
 
 /// Metric values of one base complexity finding.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -295,7 +295,7 @@ pub fn remap_complexity_baseline_for_renames(
     let mut remapped = ComplexityBaseline::default();
     for (key, findings) in baseline {
         remapped
-            .entry(remap_key_for_renames(&key, renames))
+            .entry(remap_key_for_renames(&key, renames, KeyForm::Plain))
             .or_default()
             .extend(findings);
     }

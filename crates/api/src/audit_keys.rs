@@ -430,6 +430,26 @@ impl AuditComparison {
     }
 }
 
+/// How an attribution key holds its paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyForm {
+    /// A canonical dead-code key ([`fallow_types::identity`]): each part
+    /// escapes `%` and `:`, and each member of a path set also escapes `%` and
+    /// `|` before that.
+    DeadCode,
+    /// A complexity, duplication, styling or cycle key: plain paths.
+    Plain,
+}
+
+/// The dead-code rules whose key has a path set. A set with one member has no
+/// `|`, so the rule and not the part tells the encoding.
+const PATH_SET_RULES: [&str; 4] = [
+    "duplicate-export",
+    "circular-dependency",
+    "re-export-cycle",
+    "package-cycle",
+];
+
 /// Remap root-relative path tokens inside base-snapshot attribution keys so a
 /// finding on a renamed file matches its base counterpart under the old path.
 ///
@@ -440,7 +460,8 @@ impl AuditComparison {
 /// exports). Segments are remapped only on an exact path match, and
 /// multi-path list segments are re-sorted after remapping so they stay
 /// canonical. Non-path segments (names, lines, hashes) never collide with a
-/// relative path and pass through unchanged.
+/// relative path and pass through unchanged. `form` tells how the keys hold a
+/// path, so a path with `%`, `:` or `|` gets the encoding of the head key.
 #[must_use]
 #[expect(
     clippy::implicit_hasher,
@@ -449,9 +470,10 @@ impl AuditComparison {
 pub fn remap_keys_for_renames(
     keys: &FxHashSet<String>,
     renames: &FxHashMap<String, String>,
+    form: KeyForm,
 ) -> FxHashSet<String> {
     keys.iter()
-        .map(|key| remap_key_for_renames(key, renames))
+        .map(|key| remap_key_for_renames(key, renames, form))
         .collect()
 }
 
@@ -482,7 +504,7 @@ pub(crate) fn remap_unscoped_dead_code_keys(
             let Some((origin, tail)) = rest.split_once(':') else {
                 return key.clone();
             };
-            match renamed_part(origin, renames) {
+            match renamed_part(origin, renames, PartForm::Escaped) {
                 Some(renamed) => format!("prop-drilling:{renamed}:{tail}"),
                 None => key.clone(),
             }
@@ -490,14 +512,30 @@ pub(crate) fn remap_unscoped_dead_code_keys(
         .collect()
 }
 
-pub(crate) fn remap_key_for_renames(key: &str, renames: &FxHashMap<String, String>) -> String {
+pub(crate) fn remap_key_for_renames(
+    key: &str,
+    renames: &FxHashMap<String, String>,
+    form: KeyForm,
+) -> String {
+    let (has_sets, part_form) = match form {
+        KeyForm::Plain => (true, PartForm::Plain),
+        KeyForm::DeadCode => {
+            let rule = key.split(':').next().unwrap_or_default();
+            if PATH_SET_RULES.contains(&rule) {
+                (true, PartForm::EscapedSetMember)
+            } else {
+                (false, PartForm::Escaped)
+            }
+        }
+    };
+    let is_set = |segment: &str| has_sets && segment.contains('|');
     let renamed = |segment: &str| {
-        if segment.contains('|') {
+        if is_set(segment) {
             segment
                 .split('|')
-                .any(|piece| renamed_set_member(piece, renames).is_some())
+                .any(|piece| renamed_part(piece, renames, part_form).is_some())
         } else {
-            renamed_part(segment, renames).is_some()
+            renamed_part(segment, renames, part_form).is_some()
         }
     };
     if !key.split(':').any(renamed) {
@@ -506,61 +544,64 @@ pub(crate) fn remap_key_for_renames(key: &str, renames: &FxHashMap<String, Strin
     let segments: Vec<String> = key
         .split(':')
         .map(|segment| {
-            if segment.contains('|') {
+            if is_set(segment) {
                 let mut pieces: Vec<String> = segment
                     .split('|')
                     .map(|piece| {
-                        renamed_set_member(piece, renames).unwrap_or_else(|| piece.to_string())
+                        renamed_part(piece, renames, part_form).unwrap_or_else(|| piece.to_string())
                     })
                     .collect();
-                // The key sorts the set members before it escapes the part.
-                pieces.sort_unstable_by_key(|piece| unescape_key_part(piece));
+                match form {
+                    // The key sorts the set members before it escapes the part.
+                    KeyForm::DeadCode => {
+                        pieces.sort_unstable_by_key(|piece| unescape_key_part(piece));
+                    }
+                    KeyForm::Plain => pieces.sort_unstable(),
+                }
                 pieces.dedup();
                 pieces.join("|")
             } else {
-                renamed_part(segment, renames).unwrap_or_else(|| segment.to_string())
+                renamed_part(segment, renames, part_form).unwrap_or_else(|| segment.to_string())
             }
         })
         .collect();
     segments.join(":")
 }
 
-/// The head path of a renamed key part, in the form of the part.
-///
-/// A dead-code key escapes `%` and `:` in each part, and the rename map holds
-/// plain paths, so an escaped part is compared and returned in the escaped
-/// form. Other keys hold the plain path.
-fn renamed_part(part: &str, renames: &FxHashMap<String, String>) -> Option<String> {
-    if let Some(renamed) = renames.get(part) {
-        return Some(renamed.clone());
-    }
-    if !part.contains('%') {
-        return None;
-    }
-    renames
-        .get(&unescape_key_part(part))
-        .map(|renamed| escape_key_part(renamed))
+/// How one key part, or one member of a path set, holds a path.
+#[derive(Debug, Clone, Copy)]
+enum PartForm {
+    Plain,
+    /// `%` is `%25` and `:` is `%3A`.
+    Escaped,
+    /// The member escapes `%` as `%25` and `|` as `%7C`, and then the part
+    /// escapes it again.
+    EscapedSetMember,
 }
 
-/// The head path of a renamed member of a `|`-separated path set, in the form
-/// of the member.
-///
-/// A dead-code key escapes each set member (`%` as `%25`, `|` as `%7C`) and
-/// then the whole part, so an escaped member is decoded twice and encoded
-/// twice. Other keys hold the plain path.
-fn renamed_set_member(member: &str, renames: &FxHashMap<String, String>) -> Option<String> {
-    if let Some(renamed) = renames.get(member) {
-        return Some(renamed.clone());
-    }
-    if !member.contains('%') {
-        return None;
-    }
-    let path = unescape_key_part(member)
-        .replace("%7C", "|")
-        .replace("%25", "%");
-    renames
-        .get(&path)
-        .map(|renamed| escape_key_part(&renamed.replace('%', "%25").replace('|', "%7C")))
+/// The head path of a renamed key part, in the encoding of the part. The
+/// rename map holds plain paths.
+fn renamed_part(part: &str, renames: &FxHashMap<String, String>, form: PartForm) -> Option<String> {
+    let renamed = if part.contains('%') {
+        match form {
+            PartForm::Plain => renames.get(part),
+            PartForm::Escaped => renames.get(&unescape_key_part(part)),
+            PartForm::EscapedSetMember => renames.get(
+                &unescape_key_part(part)
+                    .replace("%7C", "|")
+                    .replace("%25", "%"),
+            ),
+        }
+    } else {
+        renames.get(part)
+    }?;
+    Some(match form {
+        PartForm::Plain => renamed.clone(),
+        PartForm::Escaped => escape_key_part(renamed),
+        PartForm::EscapedSetMember => {
+            escape_key_part(&renamed.replace('%', "%25").replace('|', "%7C"))
+        }
+    })
 }
 
 /// A key part as the finding holds it: `%3A` is `:` and `%25` is `%`.
