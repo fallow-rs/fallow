@@ -1,0 +1,488 @@
+name: Probe release validation
+on:
+  push:
+    branches: [test/release-validation-windows]
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  # A background git repack after a fixture commit races the next git add.
+  # See scripts/workflow-policy.test.mjs.
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: maintenance.auto
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: gc.auto
+  GIT_CONFIG_VALUE_1: '0'
+
+jobs:
+  windows-verify:
+    name: Windows correctness and lifecycle
+    runs-on: windows-latest
+    # The job takes about 75 minutes on a hosted Windows runner.
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          save-if: ${{ github.event_name != 'schedule' && github.ref == 'refs/heads/main' }}
+          components: clippy, rustfmt
+          cache-key: release-windows-verify
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.25.0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Install type-aware sidecar dependencies
+        run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
+
+      - name: Test Windows npm launcher
+        run: npm --prefix npm/fallow test
+      - name: Test Windows child-process wiring
+        run: node --test tools/type-aware-sidecar/test/windows-child-process.test.mjs
+
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
+
+      # Without --no-fail-fast, cargo stops at the first failing test binary,
+      # so one Windows failure hides the failures in later binaries.
+      - name: Run workspace tests
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --no-fail-fast --lib --bins --tests --examples
+
+      - name: Run runtime-coverage integration tests
+        if: ${{ !cancelled() }}
+        run: cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests --test wire
+
+      - name: Run schema drift gate
+        if: ${{ !cancelled() }}
+        run: cargo test -p fallow-cli --features schema-emit --bin fallow-schema-emit
+
+      - name: Install contract bundle dependencies
+        if: ${{ !cancelled() }}
+        run: cd editors/vscode && pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build current CLI and LSP binaries
+        if: ${{ !cancelled() }}
+        run: cargo build -p fallow-cli --bin fallow -p fallow-lsp --bin fallow-lsp
+
+      - name: Run installed npm candidate against pinned Preact
+        if: ${{ !cancelled() }}
+        env:
+          FALLOW_CANDIDATE_BIN: ${{ github.workspace }}\target\debug\fallow.exe
+        run: node scripts/type-aware-windows-candidate-smoke.mjs
+
+      - name: Run staged subgenerator integration tests
+        if: ${{ !cancelled() }}
+        run: node --test scripts/subgenerator-staging.test.mjs
+
+      - name: Run contract bundle drift gate
+        if: ${{ !cancelled() }}
+        run: npm run generate:contracts:check
+        env:
+          CI: true
+
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Clippy (test-sidecar-key feature)
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p fallow-cli --features test-sidecar-key --all-targets -- -D warnings
+
+      - name: Clippy (schema-emit feature)
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p fallow-cli --features schema-emit --bin fallow-schema-emit --tests -- -D warnings
+
+      - name: Format
+        if: ${{ !cancelled() }}
+        run: cargo fmt --all -- --check
+
+      - name: Install NAPI package dependencies
+        if: ${{ !cancelled() }}
+        run: cd crates/napi && npm ci --omit=optional --ignore-scripts
+
+      - name: Build NAPI package
+        if: ${{ !cancelled() }}
+        run: cd crates/napi && npx napi build --platform --profile napi-release --no-js && npm run publish:prepare
+
+      - name: Run NAPI smoke test
+        if: ${{ !cancelled() }}
+        run: cd crates/napi && npm test
+
+      - name: Run audit orphan-sweep and lock lifecycle tests
+        if: ${{ !cancelled() }}
+        run: >
+          cargo test -p fallow-cli --lib --
+          --exact
+          audit::tests::audit_orphan_sweep_removes_dead_pid_worktree
+          audit::tests::audit_orphan_sweep_keeps_live_pid_worktree
+          audit::tests::reusable_worktree_lock_excludes_concurrent_acquires
+
+      - name: Run MCP timeout process-tree lifecycle test
+        if: ${{ !cancelled() }}
+        run: >
+          cargo test -p fallow-mcp --bin fallow-mcp
+          server::tests::run::run_fallow_timeout_terminates_and_reaps_windows_job_tree
+          -- --exact
+
+      - name: Probe the printed recovery command in each shell
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $env:PATH = "$env:GITHUB_WORKSPACE\target\debug;$env:PATH"
+          $failed = $false
+          foreach ($shell in 'cmd','powershell','pwsh') {
+            $parent = Join-Path $env:TEMP "probe-$shell"
+            New-Item -ItemType Directory -Force "$parent\project\src" | Out-Null
+            Set-Content "$parent\project\package.json" '{"name":"probe"}'
+            Set-Content "$parent\project\src\index.ts" 'export const a = 1;'
+            Set-Content "$parent\project\counts.json" '{"schema_version":2,"timestamp":"t","fallow_version":"3","check":{}}'
+            Push-Location $parent
+            $out = fallow dead-code --root project --fail-on-regression --regression-baseline project/counts.json --format json --quiet | Out-String
+            $message = ($out | ConvertFrom-Json).message
+            $command = [regex]::Match($message, 'then `([^`]+)`').Groups[1].Value
+            Write-Host "$shell > $command"
+            if ($shell -eq 'cmd') {
+              Set-Content run.cmd "@$command"
+              cmd /d /c run.cmd
+            } else {
+              Set-Content run.ps1 $command
+              & $shell -NoProfile -ExecutionPolicy Bypass -File run.ps1
+            }
+            $after = Get-Content project\counts.json -Raw
+            Write-Host $after
+            if (($after | ConvertFrom-Json).schema_version -ne 3) { $failed = $true; Write-Host "FAILED in $shell" }
+            Pop-Location
+          }
+          if ($failed) { exit 1 }
+          exit 0
+
+      - name: Check for uncommitted changes
+        if: ${{ !cancelled() }}
+        run: git diff --exit-code
+
+  arm64-verify:
+    name: arm64 correctness (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # The macOS job takes about 75 minutes on a hosted runner.
+    timeout-minutes: 110
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          save-if: ${{ github.event_name != 'schedule' && github.ref == 'refs/heads/main' }}
+          cache-key: release-arm64-verify-${{ matrix.os }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Install type-aware sidecar dependencies
+        run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
+
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
+
+      # Without --no-fail-fast, cargo stops at the first failing test binary.
+      - name: Run workspace tests
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --no-fail-fast --lib --bins --tests --examples
+
+      - name: Run runtime-coverage integration tests
+        if: ${{ !cancelled() }}
+        run: cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests --test wire
+
+      - name: Install NAPI package dependencies
+        if: ${{ !cancelled() }}
+        run: cd crates/napi && npm ci --omit=optional --ignore-scripts
+
+      - name: Build NAPI package
+        if: ${{ !cancelled() }}
+        run: cd crates/napi && npx napi build --platform --profile napi-release --no-js && npm run publish:prepare
+
+      - name: Run NAPI smoke test
+        if: ${{ !cancelled() }}
+        run: cd crates/napi && npm test
+
+      - name: Check for uncommitted changes
+        if: ${{ !cancelled() }}
+        run: git diff --exit-code
+
+  coverage-fixed:
+    name: coverage-fixed
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    outputs:
+      badge_color: ${{ steps.badge.outputs.color }}
+      percentage: ${{ steps.compute.outputs.percentage }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Install type-aware sidecar dependencies
+        run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Build CLI binary for e2e tests
+        run: |
+          echo "Disk space before CLI build:"
+          df -h "$GITHUB_WORKSPACE"
+          cargo build -p fallow-cli
+          echo "Disk space after CLI build:"
+          df -h "$GITHUB_WORKSPACE"
+
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
+
+      - name: Run tests with coverage
+        env:
+          FALLOW_BIN: ${{ github.workspace }}/target/debug/fallow
+          # Pool raw profiles in 8 files per binary signature instead of one file per PID.
+          # Without pooling, spawned test processes exhaust runner disk space.
+          LLVM_PROFILE_FILE_NAME: fallow-%8m.profraw
+        run: |
+          mkdir -p coverage
+          echo "Disk space before coverage run:"
+          df -h "$GITHUB_WORKSPACE"
+
+          min_avail_file=$(mktemp)
+          cleanup_disk_monitor() {
+            status=$?
+            if [ -n "${disk_mon_pid:-}" ]; then
+              kill "$disk_mon_pid" 2>/dev/null || true
+              wait "$disk_mon_pid" 2>/dev/null || true
+            fi
+            echo "Disk space after coverage run:"
+            df -h "$GITHUB_WORKSPACE" || true
+            if [ -s "$min_avail_file" ]; then
+              awk 'NR == 1 || $1 < min { min = $1 } END { if (NR > 0) printf "Minimum free disk space during coverage run: %.2f GiB\n", min / 1048576 }' "$min_avail_file" || true
+            fi
+            rm -f "$min_avail_file" || true
+            if [ -d target/llvm-cov-target ]; then
+              find target/llvm-cov-target -maxdepth 1 -name '*.profraw' -exec du -k {} + 2>/dev/null | \
+                awk '{sum += $1; count += 1} END { if (count > 0) printf "Raw profile files: %d (%.1f MiB total)\n", count, sum / 1024 }' || true
+            fi
+            return "$status"
+          }
+          trap cleanup_disk_monitor EXIT
+
+          (
+            sleep_pid=""
+            trap 'if [ -n "$sleep_pid" ]; then kill "$sleep_pid" 2>/dev/null || true; fi; exit 0' TERM
+            while true; do
+              df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}' >> "$min_avail_file" 2>/dev/null || true
+              sleep 15 &
+              sleep_pid=$!
+              wait "$sleep_pid" 2>/dev/null || true
+            done
+          ) </dev/null >/dev/null 2>&1 &
+          disk_mon_pid=$!
+
+          # The MCP tests look for the extensions next to their own binary.
+          # The clean step removes them, so it runs before the copy.
+          cargo llvm-cov clean --workspace
+          mkdir -p target/llvm-cov-target/debug
+          cp target/debug/fallow-connect target/debug/fallow-coverage target/llvm-cov-target/debug/
+          cargo llvm-cov --no-clean --workspace --lcov --output-path coverage/lcov.info
+
+      - name: Compute coverage
+        id: compute
+        run: |
+          COVERAGE=$(awk -F: '
+            /^LF:/ { total += $2 }
+            /^LH:/ { hit += $2 }
+            END { if (total > 0) printf "%.1f", (hit/total)*100; else print "0" }
+          ' coverage/lcov.info)
+          echo "COVERAGE=$COVERAGE" >> "$GITHUB_ENV"
+          echo "percentage=$COVERAGE" >> "$GITHUB_OUTPUT"
+          echo "Coverage: $COVERAGE%"
+
+      - name: Enforce coverage floor
+        # Hard gate: fail if workspace line coverage drops below the floor.
+        # Ratcheted upward over time; raise only, never lower. Current main ~92.7%.
+        run: |
+          FLOOR=92.0
+          awk -v cov="$COVERAGE" -v floor="$FLOOR" 'BEGIN {
+            if (cov + 0 < floor + 0) {
+              printf "FAIL: coverage %.1f%% is below the floor of %.1f%%\n", cov, floor
+              exit 1
+            }
+            printf "OK: coverage %.1f%% meets the floor of %.1f%%\n", cov, floor
+          }'
+
+      - name: Compute badge color
+        id: badge
+        run: |
+          int=${COVERAGE%.*}
+          if [ "$int" -ge 90 ]; then color="brightgreen"
+          elif [ "$int" -ge 80 ]; then color="green"
+          elif [ "$int" -ge 70 ]; then color="yellowgreen"
+          elif [ "$int" -ge 60 ]; then color="yellow"
+          elif [ "$int" -ge 50 ]; then color="orange"
+          else color="red"
+          fi
+          echo "BADGE_COLOR=$color" >> "$GITHUB_ENV"
+          echo "color=$color" >> "$GITHUB_OUTPUT"
+
+  coverage-v4-before:
+    name: coverage-v4-before
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    outputs:
+      badge_color: ${{ steps.badge.outputs.color }}
+      percentage: ${{ steps.compute.outputs.percentage }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 8b31097356a1d619f9645e2171b2876f230b6a0c
+
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Install type-aware sidecar dependencies
+        run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Build CLI binary for e2e tests
+        run: |
+          echo "Disk space before CLI build:"
+          df -h "$GITHUB_WORKSPACE"
+          cargo build -p fallow-cli
+          echo "Disk space after CLI build:"
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Run tests with coverage
+        env:
+          FALLOW_BIN: ${{ github.workspace }}/target/debug/fallow
+          # Pool raw profiles in 8 files per binary signature instead of one file per PID.
+          # Without pooling, spawned test processes exhaust runner disk space.
+          LLVM_PROFILE_FILE_NAME: fallow-%8m.profraw
+        run: |
+          mkdir -p coverage
+          echo "Disk space before coverage run:"
+          df -h "$GITHUB_WORKSPACE"
+
+          min_avail_file=$(mktemp)
+          cleanup_disk_monitor() {
+            status=$?
+            if [ -n "${disk_mon_pid:-}" ]; then
+              kill "$disk_mon_pid" 2>/dev/null || true
+              wait "$disk_mon_pid" 2>/dev/null || true
+            fi
+            echo "Disk space after coverage run:"
+            df -h "$GITHUB_WORKSPACE" || true
+            if [ -s "$min_avail_file" ]; then
+              awk 'NR == 1 || $1 < min { min = $1 } END { if (NR > 0) printf "Minimum free disk space during coverage run: %.2f GiB\n", min / 1048576 }' "$min_avail_file" || true
+            fi
+            rm -f "$min_avail_file" || true
+            if [ -d target/llvm-cov-target ]; then
+              find target/llvm-cov-target -maxdepth 1 -name '*.profraw' -exec du -k {} + 2>/dev/null | \
+                awk '{sum += $1; count += 1} END { if (count > 0) printf "Raw profile files: %d (%.1f MiB total)\n", count, sum / 1024 }' || true
+            fi
+            return "$status"
+          }
+          trap cleanup_disk_monitor EXIT
+
+          (
+            sleep_pid=""
+            trap 'if [ -n "$sleep_pid" ]; then kill "$sleep_pid" 2>/dev/null || true; fi; exit 0' TERM
+            while true; do
+              df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}' >> "$min_avail_file" 2>/dev/null || true
+              sleep 15 &
+              sleep_pid=$!
+              wait "$sleep_pid" 2>/dev/null || true
+            done
+          ) </dev/null >/dev/null 2>&1 &
+          disk_mon_pid=$!
+
+          cargo llvm-cov --workspace --lcov --output-path coverage/lcov.info
+
+      - name: Compute coverage
+        id: compute
+        run: |
+          COVERAGE=$(awk -F: '
+            /^LF:/ { total += $2 }
+            /^LH:/ { hit += $2 }
+            END { if (total > 0) printf "%.1f", (hit/total)*100; else print "0" }
+          ' coverage/lcov.info)
+          echo "COVERAGE=$COVERAGE" >> "$GITHUB_ENV"
+          echo "percentage=$COVERAGE" >> "$GITHUB_OUTPUT"
+          echo "Coverage: $COVERAGE%"
+
+      - name: Enforce coverage floor
+        # Hard gate: fail if workspace line coverage drops below the floor.
+        # Ratcheted upward over time; raise only, never lower. Current main ~92.7%.
+        run: |
+          FLOOR=92.0
+          awk -v cov="$COVERAGE" -v floor="$FLOOR" 'BEGIN {
+            if (cov + 0 < floor + 0) {
+              printf "FAIL: coverage %.1f%% is below the floor of %.1f%%\n", cov, floor
+              exit 1
+            }
+            printf "OK: coverage %.1f%% meets the floor of %.1f%%\n", cov, floor
+          }'
+
+      - name: Compute badge color
+        id: badge
+        run: |
+          int=${COVERAGE%.*}
+          if [ "$int" -ge 90 ]; then color="brightgreen"
+          elif [ "$int" -ge 80 ]; then color="green"
+          elif [ "$int" -ge 70 ]; then color="yellowgreen"
+          elif [ "$int" -ge 60 ]; then color="yellow"
+          elif [ "$int" -ge 50 ]; then color="orange"
+          else color="red"
+          fi
+          echo "BADGE_COLOR=$color" >> "$GITHUB_ENV"
+          echo "color=$color" >> "$GITHUB_OUTPUT"
+
