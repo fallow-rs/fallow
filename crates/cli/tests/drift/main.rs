@@ -32,7 +32,7 @@ mod surfaces;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use proptest::test_runner::{
     Config, FileFailurePersistence, RngSeed, TestCaseError, TestError, TestRunner,
@@ -53,11 +53,11 @@ use crate::model::{Materialized, ProjectModel, SELECTED_WORKSPACE, project_strat
 use crate::surfaces::{
     Analysis, McpPath, McpServer, Scope, api_audit, api_audit_with_health,
     api_dead_code_envelope_with_baseline, api_envelope, api_finding_id_query, api_security,
-    architecture_envelopes, architecture_keys, cli_analysis_envelope, cli_audit,
-    cli_audit_skipping, cli_combined, cli_envelope, cli_finding_id_query, cli_human_verdict_code,
-    cli_keys, cli_save_baseline, cli_security, cli_verdict_envelope, mcp_audit, mcp_audit_skipping,
-    mcp_bin, mcp_envelope, mcp_finding_id_query, mcp_security, mcp_supports, run_cli,
-    run_cli_format,
+    architecture_envelopes, architecture_keys, cli_analysis_envelope, cli_architecture_keys,
+    cli_audit, cli_audit_skipping, cli_combined, cli_envelope, cli_finding_id_query,
+    cli_human_verdict_code, cli_keys, cli_save_baseline, cli_security, cli_verdict_envelope,
+    mcp_audit, mcp_audit_skipping, mcp_bin, mcp_envelope, mcp_finding_id_query, mcp_security,
+    mcp_supports, run_cli, run_cli_format,
 };
 
 /// Cases per invariant when `FALLOW_DRIFT_CASES` is unset. Small, so the
@@ -1803,6 +1803,55 @@ fn audit_controls_see_each_stale_suppression() {
         .unwrap_or_else(|err| panic!("stale suppression control: {err}"));
 }
 
+/// `audit` reports the circular dependencies of `fallow architecture`. The
+/// head edits a file of a cycle that the base has, so that cycle is inherited.
+/// The head also closes a second cycle, so that one is introduced and fails
+/// the audit. No generated change adds an import, so the generated projects do
+/// not cover a cycle that the head closes.
+#[test]
+fn audit_controls_split_circular_dependencies() {
+    use crate::model::{ChangeSpec, ExportSpec, FileSpec};
+    let importer_of = |file: usize| FileSpec {
+        second_package: false,
+        entry_imported: false,
+        suppress_file: false,
+        exports: vec![ExportSpec {
+            is_type: false,
+            suppressed: false,
+        }],
+        imports: vec![(file, 0)],
+    };
+    let mut files = ProjectModel {
+        workspaces: false,
+        files: [1, 0, 3, 2].map(importer_of).to_vec(),
+        deps: Vec::new(),
+        duplicate: None,
+        complex: None,
+        changes: vec![ChangeSpec::Edit(0)],
+        baseline_mask: vec![false],
+    }
+    .materialize(true);
+    files.base.insert(
+        "src/f3.ts".to_string(),
+        "export const e3x0 = 30;\n".to_string(),
+    );
+    let project = Project::from_files(files);
+    let expected = expected_audit_split(&project);
+    let cycles = |keys: &KeySet| -> Vec<String> {
+        keys.iter()
+            .filter(|key| key.kind == "circular_dependencies")
+            .map(|key| key.path.clone())
+            .collect()
+    };
+    assert_eq!(cycles(&expected.inherited), ["src/f0.ts -> src/f1.ts"]);
+    assert_eq!(cycles(&expected.introduced), ["src/f2.ts -> src/f3.ts"]);
+    let cli = audit_keys(&cli_audit(&project.root));
+    project
+        .explain(invariants::i4_audit_attribution(&expected, &cli))
+        .unwrap_or_else(|err| panic!("circular dependency control: {err}"));
+    assert_eq!(cli.verdict, "fail", "an introduced cycle fails the audit");
+}
+
 /// The [`audit_control_model`] project with `config` as `.fallowrc.json` on
 /// the base and the head commit.
 fn audit_config_project(config: &str) -> Project {
@@ -1871,6 +1920,8 @@ const MOVABLE_KINDS: [&str; 2] = ["unused_exports", "unused_types"];
 ///   export is in scope only when the base does not have it. The default
 ///   `new-only` gate counts unused code that a change creates there, and
 ///   leaves out unused code that was already there.
+/// - The standalone commands are `dead-code`, `architecture`, `duplication`
+///   and `health`: `audit` runs these four.
 /// - Identity: the kind, the paths, and the symbol, without line numbers. The
 ///   base paths follow the renames of the head commit first. The renames come
 ///   from git, not from the model: a rename counts only when git detects it.
@@ -1898,10 +1949,14 @@ fn expected_audit_split(project: &Project) -> AuditKeys {
     let added = project.added_lines();
     let unscoped = Scope::default();
     let mut base_counts: BTreeMap<Identity, usize> = BTreeMap::new();
-    let base_keys: Vec<FindingKey> = Analysis::ALL
-        .into_iter()
-        .flat_map(|analysis| cli_keys(analysis, &base_root, &unscoped, None))
-        .collect();
+    let commit_keys = |root: &Path| -> Vec<FindingKey> {
+        Analysis::ALL
+            .into_iter()
+            .flat_map(|analysis| cli_keys(analysis, root, &unscoped, None))
+            .chain(cli_architecture_keys(root, None))
+            .collect()
+    };
+    let base_keys = commit_keys(&base_root);
     for key in &base_keys {
         *base_counts
             .entry(identity(key, &renames, &project.files.base))
@@ -1926,10 +1981,7 @@ fn expected_audit_split(project: &Project) -> AuditKeys {
         renames: &renamed,
     };
     let min_lines = case_min_lines(&project.files.head);
-    let mut head_keys: Vec<FindingKey> = Analysis::ALL
-        .into_iter()
-        .flat_map(|analysis| cli_keys(analysis, &project.root, &unscoped, None))
-        .collect();
+    let mut head_keys = commit_keys(&project.root);
     head_keys.sort_by_key(|key| key.line);
     let mut head_seen: BTreeMap<Identity, usize> = BTreeMap::new();
     let mut expected = AuditKeys::default();
@@ -2211,15 +2263,17 @@ fn combined_sections_agree(project: &Project, baselines: Option<&[PathBuf; 3]>) 
     let cli_envelope = cli_combined(&project.root, baselines);
     let sections = combined_keys(&cli_envelope);
     let unscoped = Scope::default();
-    let rows: Vec<(String, KeySet, KeySet)> = Analysis::ALL
+    // The normalized envelope holds the architecture findings in the
+    // dead-code section.
+    let (architecture, dead_code): (KeySet, KeySet) = sections
+        .dead_code
+        .iter()
+        .cloned()
+        .partition(|key| fallow_output::ARCHITECTURE_RESULT_KEYS.contains(&key.kind.as_str()));
+    let mut rows: Vec<(String, KeySet, KeySet)> = Analysis::ALL
         .into_iter()
         .zip([
-            sections
-                .dead_code
-                .iter()
-                .filter(|key| !fallow_output::ARCHITECTURE_RESULT_KEYS.contains(&key.kind.as_str()))
-                .cloned()
-                .collect(),
+            dead_code,
             sections.duplication.clone(),
             sections.health.clone(),
         ])
@@ -2233,6 +2287,14 @@ fn combined_sections_agree(project: &Project, baselines: Option<&[PathBuf; 3]>) 
             )
         })
         .collect();
+    rows.push((
+        "architecture".to_string(),
+        architecture,
+        cli_architecture_keys(
+            &project.root,
+            baselines.map(|[dead_code, ..]| dead_code.as_path()),
+        ),
+    ));
     invariants::i3_sections_equal_standalone(
         if baselines.is_some() {
             "with partial baselines"

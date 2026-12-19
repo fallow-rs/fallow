@@ -110,10 +110,10 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 - **Statement**: each section of bare `fallow` equals the standalone command
   with the same flags and baselines.
-- **Surfaces**: CLI bare `fallow` against `dead-code`, `duplication`, `health` and
-  `fallow_engine::programmatic::run_combined`.
-  Bare `fallow` loads the dead-code baseline with `--baseline`, and the health
-  and duplication baselines with the `baselines` config section.
+- **Surfaces**: CLI bare `fallow` against `dead-code`, `architecture`,
+  `duplication`, `health` and `fallow_engine::programmatic::run_combined`.
+  Bare `fallow` loads the three baselines with the `baselines` config section.
+  `architecture` and `dead-code` use the same dead-code baseline.
 - **Comparison**: finding keys for each section. The harness compares each
   project twice: without baselines, and with a partial baseline of each
   analysis (the same partial files as I6).
@@ -133,9 +133,10 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Surfaces**: CLI `audit`.
 - **Comparison**: finding keys, split by attribution. The harness builds the
   expected split without the audit code:
-  - The head findings are the keys of `dead-code`, `duplication` and `health` on
-    the head commit. A key is in scope when one of its paths is a changed
-    file: a file whose content differs from the base commit, or a new path.
+  - The head findings are the keys of `dead-code`, `architecture`,
+    `duplication` and `health` on the head commit. A key is in scope when one
+    of its paths is a changed file: a file whose content differs from the base
+    commit, or a new path.
     A dependency finding has its manifest as its path.
   - The base findings are the keys of the same commands on a copy of the
     base commit. Their paths follow the renames of the head commit.
@@ -167,6 +168,9 @@ tests are in `crates/engine/src/changed_files.rs`,
   dependency as introduced, and the audit matches it. Git detects the rename
   of the control. The same project
   without the manifest change has no dependency finding in the audit.
+- **Cycle control**: on a fixed project with two circular dependencies, the
+  cycle that the base has is inherited, and the cycle that the head closes is
+  introduced and fails the audit.
 - **Clone control**: one added line in each copy of a clone, and a one-line
   edit in each copy after a delete, are inherited. A clone that changes
   shape only because a deleted file took an import away is inherited.
