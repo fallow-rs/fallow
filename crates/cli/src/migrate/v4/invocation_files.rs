@@ -632,7 +632,7 @@ fn key_line(line: &str) -> Option<KeyLine<'_>> {
     let after_dash = after_indent.strip_prefix("- ").unwrap_or(after_indent);
     let indent = &body[..body.len() - after_dash.len()];
     let colon = after_dash.find(':')?;
-    let key = &after_dash[..colon];
+    let key = after_dash[..colon].trim_end().trim_matches(['"', '\'']);
     if key.is_empty() || key.contains(char::is_whitespace) {
         return None;
     }
@@ -786,7 +786,13 @@ struct CiLines {
 }
 
 impl CiLines {
-    fn exclude_anchors(&mut self, shared: &FxHashSet<usize>) {
+    fn exclude_anchors(
+        &mut self,
+        shared: &FxHashSet<usize>,
+        lines: &[String],
+        notes: &mut Vec<Note>,
+    ) {
+        wrapper_args::note_anchored_mode(lines, &self.inputs, shared, notes);
         self.headers.retain(|line| !shared.contains(line));
         for group in &mut self.inputs {
             group.retain(|line| !shared.contains(line));
@@ -839,6 +845,12 @@ fn action_inputs(
                 .byte_range()
                 .map_or(1, |span| line_of(source, span.start));
             if shared.contains(&(line - 1)) {
+                // Keep only the anchored inputs. They get notes and no edits.
+                let mut inputs = step
+                    .get("with")
+                    .map_or_else(Vec::new, |inputs| mapping_lines(source, inputs));
+                inputs.retain(|line| shared.contains(line));
+                groups.inputs.push(inputs);
                 continue;
             }
             groups.requests.private_leak |= step.get("with").is_some_and(|inputs| {
@@ -985,18 +997,6 @@ fn yaml_document(source: &str, notes: &mut Vec<Note>) -> Option<support::yaml::Y
     }
 }
 
-fn conflicting_input(lines: &[String], indices: &[usize], name: &str) -> bool {
-    indices.iter().any(|&index| {
-        key_line(&lines[index]).is_some_and(|key| {
-            key.key == name
-                || matches!(
-                    (name, key.key),
-                    ("only-rules", "skip-rules") | ("FALLOW_ONLY_RULES", "FALLOW_SKIP_RULES")
-                )
-        })
-    })
-}
-
 fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String {
     let Some(document) = yaml_document(source, notes) else {
         return source.to_owned();
@@ -1007,7 +1007,7 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
     if after != source {
         lines = after.split_inclusive('\n').map(str::to_owned).collect();
     }
-    groups.exclude_anchors(&shared);
+    groups.exclude_anchors(&shared, &lines, notes);
     command_lines(&mut lines, &["run"], &groups.headers, notes, mode);
     for step in groups.inputs {
         mode.wrapper_args(&mut lines, &step, ["command", "args"], false, notes);
@@ -1068,7 +1068,7 @@ fn rewrite_step(
             "command" => "command",
             _ => continue,
         };
-        if key.key != new_key && conflicting_input(lines, step, new_key) {
+        if key.key != new_key && wrapper_args::conflicting_input(lines, step, new_key) {
             notes.push((
                 index + 1,
                 format!(
@@ -1209,7 +1209,9 @@ fn gitlab_document(
     let selections =
         mode.pipeline
             .shared_selection(source, root, &lines, &groups.inputs, &anchored);
-    groups.exclude_anchors(&anchored);
+    groups.exclude_anchors(&anchored, &lines, notes);
+    mode.pipeline
+        .note_conditional_type_aware(source, root, notes);
     command_lines(
         &mut lines,
         &["script", "before_script", "after_script"],
@@ -1304,7 +1306,7 @@ fn rewrite_variables(
             continue;
         }
         if dynamic_value(key.value)
-            || (key.key != new_key && conflicting_input(lines, indices, new_key))
+            || (key.key != new_key && wrapper_args::conflicting_input(lines, indices, new_key))
         {
             notes.push((
                 index + 1,

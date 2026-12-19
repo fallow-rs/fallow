@@ -843,6 +843,26 @@ pub(super) struct WrapperArgsResult {
     pub audit_brief: bool,
 }
 
+/// Whether the report mode in the extra arguments ignored the type-aware switch
+/// of the wrapper in version 3 and makes it invalid in version 4. The wrappers
+/// never forward the switch to `security` and `duplication`.
+pub(super) fn wrapper_rejects_type_aware(command: &str, args: &str) -> bool {
+    use super::unread::{Migration, Target};
+    let line = format!("{command} {args}");
+    let parts = commands(&line);
+    let [words] = parts.as_slice() else {
+        return false;
+    };
+    unread_args::target(options_part(words)).is_some_and(|target| {
+        !matches!(
+            target,
+            Target::Security | Target::Duplication | Target::WithoutReader(_)
+        ) && ["--type-aware", "--no-type-aware"]
+            .iter()
+            .all(|flag| target.classify(flag, false) == Some(Migration::Remove))
+    })
+}
+
 /// The CI wrappers select JSON and own the command name. Only edit arguments.
 pub(super) fn wrapper_args(
     command: &str,
