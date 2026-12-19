@@ -1,47 +1,76 @@
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use fallow_config::OutputFormat;
 
 use crate::exit_codes::{ErrorExitCode, INVALID_INPUT};
 
-/// Each error is printed.
-const PRINT_EACH: u8 = 0;
-/// The next error is printed, and the errors after it are not.
-const PRINT_NEXT: u8 = 1;
-/// An error was printed, so no other error is printed.
-const PRINTED: u8 = 2;
+/// The errors that a [`SingleError`] let through.
+enum ErrorLimit {
+    /// No limit: each error is printed as it is.
+    Off,
+    /// The limit is on, and no error was printed yet.
+    NoError,
+    /// The limit is on, and the error with this message was printed.
+    Printed(String),
+}
 
-static ERROR_OUTPUT: AtomicU8 = AtomicU8::new(PRINT_EACH);
+static ERROR_LIMIT: Mutex<ErrorLimit> = Mutex::new(ErrorLimit::Off);
 
-/// While this value lives, the process prints one error.
+/// While this value lives, stdout gets one JSON error document, because two
+/// documents are not valid JSON.
 ///
-/// Use it around two passes that run at the same time: the head and the base of
+/// Use it around two passes that can both fail: the head and the base of
 /// `fallow audit`, or the dead-code and the duplication pass of a combined run.
-/// One cause can fail both passes, and each pass reports it. Two JSON documents
-/// on stdout are not valid JSON, so only the first error is printed.
+/// An error with the message of the first error is not printed: one cause can
+/// fail both passes. Another error is printed as text on stderr.
 #[must_use = "the limit ends when this value is dropped"]
 pub struct SingleError(());
 
 impl SingleError {
     pub fn start() -> Self {
-        ERROR_OUTPUT.store(PRINT_NEXT, Ordering::SeqCst);
+        set_limit(ErrorLimit::NoError);
         Self(())
     }
 }
 
 impl Drop for SingleError {
     fn drop(&mut self) {
-        ERROR_OUTPUT.store(PRINT_EACH, Ordering::SeqCst);
+        set_limit(ErrorLimit::Off);
     }
 }
 
-/// True when an emitter must print nothing: a signal handler ends the process,
-/// or a [`SingleError`] already let its one error through.
-fn silenced() -> bool {
-    crate::signal::exit_pending()
-        || ERROR_OUTPUT.compare_exchange(PRINT_NEXT, PRINTED, Ordering::SeqCst, Ordering::SeqCst)
-            == Err(PRINTED)
+fn set_limit(limit: ErrorLimit) {
+    *ERROR_LIMIT.lock().unwrap_or_else(PoisonError::into_inner) = limit;
+}
+
+/// Where an emitter prints its error.
+enum ErrorTarget {
+    /// A JSON document on stdout.
+    Json,
+    /// Text on stderr.
+    Text,
+    /// Nowhere: a signal handler ends the process, or the error repeats the
+    /// first error of a [`SingleError`].
+    Nothing,
+}
+
+fn error_target(message: &str, output: OutputFormat) -> ErrorTarget {
+    if crate::signal::exit_pending() {
+        return ErrorTarget::Nothing;
+    }
+    let mut limit = ERROR_LIMIT.lock().unwrap_or_else(PoisonError::into_inner);
+    match &*limit {
+        ErrorLimit::Printed(first) if first == message => return ErrorTarget::Nothing,
+        ErrorLimit::Printed(_) => return ErrorTarget::Text,
+        ErrorLimit::NoError => *limit = ErrorLimit::Printed(message.to_owned()),
+        ErrorLimit::Off => {}
+    }
+    if matches!(output, OutputFormat::Json) {
+        ErrorTarget::Json
+    } else {
+        ErrorTarget::Text
+    }
 }
 
 /// Emit an error as structured JSON on stdout when `--format json` is active,
@@ -95,20 +124,23 @@ pub fn emit_programmatic_error(
     output: OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    if silenced() {
-        return ExitCode::from(error.exit_code);
-    }
-    if matches!(output, OutputFormat::Json) {
-        let error_obj = fallow_output::ErrorOutput::new(&error.message, error.exit_code)
-            .with_code(error.code.clone())
-            .with_help(error.help.clone());
-        if let Ok(json) = json_style.serialize(&error_obj) {
-            println!("{json}");
+    match error_target(&error.message, output) {
+        ErrorTarget::Nothing => {}
+        ErrorTarget::Json => {
+            let error_obj = fallow_output::ErrorOutput::new(&error.message, error.exit_code)
+                .with_code(error.code.clone())
+                .with_help(error.help.clone());
+            if let Ok(json) = json_style.serialize(&error_obj) {
+                println!("{json}");
+            }
         }
-    } else if let Some(help) = &error.help {
-        eprintln!("Error: {}\n  hint: {help}", error.message);
-    } else {
-        eprintln!("Error: {}", error.message);
+        ErrorTarget::Text => {
+            if let Some(help) = &error.help {
+                eprintln!("Error: {}\n  hint: {help}", error.message);
+            } else {
+                eprintln!("Error: {}", error.message);
+            }
+        }
     }
     ExitCode::from(error.exit_code)
 }
@@ -130,17 +162,18 @@ pub fn emit_error_with_hint(
     exit_code: ErrorExitCode,
     output: OutputFormat,
 ) -> ExitCode {
-    if silenced() {
-        return ExitCode::from(exit_code);
-    }
-    if matches!(output, OutputFormat::Json) {
-        let error_obj = fallow_output::ErrorOutput::new(message, exit_code.get())
-            .with_help(Some(hint.to_string()));
-        if let Ok(json) = requested_json_style().serialize(&error_obj) {
-            println!("{json}");
+    match error_target(message, output) {
+        ErrorTarget::Nothing => {}
+        ErrorTarget::Json => {
+            let error_obj = fallow_output::ErrorOutput::new(message, exit_code.get())
+                .with_help(Some(hint.to_string()));
+            if let Ok(json) = requested_json_style().serialize(&error_obj) {
+                println!("{json}");
+            }
         }
-    } else {
-        eprintln!("Error: {message}\n  hint: {hint}");
+        ErrorTarget::Text => {
+            eprintln!("Error: {message}\n  hint: {hint}");
+        }
     }
     ExitCode::from(exit_code)
 }
@@ -168,17 +201,18 @@ pub fn emit_coded_error_with_style(
     output: OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    if silenced() {
-        return ExitCode::from(exit_code);
-    }
-    if matches!(output, OutputFormat::Json) {
-        let error_obj = fallow_output::ErrorOutput::new(message, exit_code.get())
-            .with_code(code.map(str::to_owned));
-        if let Ok(json) = json_style.serialize(&error_obj) {
-            println!("{json}");
+    match error_target(message, output) {
+        ErrorTarget::Nothing => {}
+        ErrorTarget::Json => {
+            let error_obj = fallow_output::ErrorOutput::new(message, exit_code.get())
+                .with_code(code.map(str::to_owned));
+            if let Ok(json) = json_style.serialize(&error_obj) {
+                println!("{json}");
+            }
         }
-    } else {
-        eprintln!("Error: {message}");
+        ErrorTarget::Text => {
+            eprintln!("Error: {message}");
+        }
     }
     ExitCode::from(exit_code)
 }

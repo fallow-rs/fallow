@@ -519,8 +519,9 @@ fn run_combined_check_and_dupes(
                     return Ok(());
                 };
                 dupes.set_files(files);
+                let _single_error = crate::error::SingleError::start();
                 // The dead-code pass runs even when the duplication pass
-                // fails, so it saves its baseline, and its error wins.
+                // fails, so it saves its baseline, and its exit code wins.
                 *check_result = Some(crate::check::execute_check(check_opts)?);
                 *dupes_result = Some(dupes.finish()?);
             }
