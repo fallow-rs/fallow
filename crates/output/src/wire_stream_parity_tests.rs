@@ -483,3 +483,99 @@ fn f3_stream_combined_matches_value_oracle_with_baseline_regression_and_abstain(
         }
     }
 }
+
+/// Takes a number of bytes and then fails, as a pipe with a closed reader.
+struct ClosingPipe {
+    left: usize,
+}
+
+impl std::io::Write for ClosingPipe {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if self.left == 0 {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
+        let taken = data.len().min(self.left);
+        self.left -= taken;
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `--sarif-file` reports a write failure or a serialization failure by the
+/// class of this error.
+#[test]
+fn a_closed_sink_is_an_io_error_in_each_writer() {
+    let root = Path::new("/project");
+    let mut results = sample_results_with_f1_tail(root);
+    let file = results.unused_files[0].clone();
+    results.unused_files.resize(2_000, file);
+    let check = || CheckJsonOutputInput {
+        envelope: CheckEnvelope::DeadCode,
+        results: &results,
+        root,
+        elapsed: Duration::ZERO,
+        config_fixable: false,
+        meta: None,
+        extras: CheckJsonExtraOutputs::default(),
+        workspace_diagnostics: Vec::new(),
+        next_steps: Vec::new(),
+        telemetry_analysis_run_id: None,
+    };
+    let combined = || CombinedJsonOutputInput::<TestMetadata> {
+        package_baselines: Vec::new(),
+        gate_outcomes: None,
+        request_outcomes: None,
+        check: Some(CombinedCheckJsonSection {
+            results: &results,
+            root,
+            elapsed: Duration::ZERO,
+            config_fixable: false,
+            extras: CheckJsonExtraOutputs::default(),
+        }),
+        duplication: None,
+        health: None,
+        root,
+        elapsed: Duration::ZERO,
+        explain: false,
+        type_aware: None,
+        health_type_aware: None,
+        workspace_diagnostics: Vec::new(),
+        next_steps: Vec::new(),
+        telemetry_analysis_run_id: None,
+        skipped: Vec::new(),
+    };
+    let document = vec!["finding"; 20_000];
+
+    type Report<'a> = &'a dyn Fn(&mut dyn std::io::Write, bool) -> serde_json::Result<()>;
+    let reports: [(&str, Report<'_>); 4] = [
+        ("check", &|out, pretty| {
+            write_check_wire_json(out, check(), pretty, false)
+        }),
+        ("lean check", &|out, pretty| {
+            write_check_wire_json(out, check(), pretty, true)
+        }),
+        ("combined", &|out, pretty| {
+            write_combined_wire_json(out, combined(), None, None, pretty)
+        }),
+        ("document", &|out, pretty| {
+            crate::write_json(out, &document, pretty)
+        }),
+    ];
+    for (name, report) in reports {
+        for pretty in [false, true] {
+            let mut complete = Vec::new();
+            report(&mut complete, pretty).expect("write to memory");
+            for left in [0, complete.len() / 2, complete.len() - 1] {
+                let error = report(&mut ClosingPipe { left }, pretty)
+                    .expect_err("the sink closes before the end");
+                assert!(
+                    error.is_io(),
+                    "{name}, pretty={pretty}, left={left}: {error}"
+                );
+            }
+        }
+    }
+}

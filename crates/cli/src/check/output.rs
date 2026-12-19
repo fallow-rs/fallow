@@ -397,18 +397,37 @@ enum SarifWriteFailure {
     },
     /// The document could not be serialized into the created file.
     Serialize { error: String },
-    /// The created file could not be flushed to disk.
-    Flush { error: String },
+    /// The created file did not take all bytes of the document.
+    Write { error: String },
+}
+
+impl From<serde_json::Error> for SarifWriteFailure {
+    /// The document streams to its target, so a write can fail in the middle
+    /// of the serialization.
+    fn from(error: serde_json::Error) -> Self {
+        if error.is_io() {
+            return Self::write(&error.into());
+        }
+        Self::Serialize {
+            error: error.to_string(),
+        }
+    }
 }
 
 impl SarifWriteFailure {
+    fn write(error: &std::io::Error) -> Self {
+        Self::Write {
+            error: error.to_string(),
+        }
+    }
+
     fn reason(&self) -> &'static str {
         match self {
             Self::Create {
                 directory_failed: true,
                 ..
             } => "directory-create-failed",
-            Self::Create { .. } | Self::Flush { .. } => "write-failed",
+            Self::Create { .. } | Self::Write { .. } => "write-failed",
             Self::Serialize { .. } => "serialize-failed",
         }
     }
@@ -438,7 +457,7 @@ impl SarifWriteFailure {
                  is not in that file, so anything reading that path receives no findings from \
                  this run. Rerun, and report this if it persists."
             ),
-            Self::Flush { error } => format!(
+            Self::Write { error } => format!(
                 "failed to write SARIF file '{path}': {error}. The report is not in that \
                  file, so anything reading that path, including code scanning, receives no \
                  findings from this run. Check the available disk space and the directory permissions."
@@ -463,21 +482,23 @@ fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFail
         directory_failed: e.is_directory(),
         error: e.to_string(),
     })?;
-    let mut writer = BufWriter::new(file);
     // The document reads source lines while it is written, and the file can
     // be one of those sources. The file gets its new content at the commit.
-    fallow_output::write_json(&mut writer, &sarif, true).map_err(|e| {
-        SarifWriteFailure::Serialize {
-            error: e.to_string(),
-        }
-    })?;
+    stream_sarif(file, &sarif)?
+        .commit()
+        .map_err(|error| SarifWriteFailure::write(&error))
+}
+
+/// Write the document to `target` and return the target when it has all bytes.
+fn stream_sarif<W: std::io::Write>(
+    target: W,
+    document: &impl serde::Serialize,
+) -> Result<W, SarifWriteFailure> {
+    let mut writer = BufWriter::new(target);
+    fallow_output::write_json(&mut writer, document, true)?;
     writer
         .into_inner()
-        .map_err(std::io::IntoInnerError::into_error)
-        .and_then(|mut file| file.commit())
-        .map_err(|e| SarifWriteFailure::Flush {
-            error: e.to_string(),
-        })
+        .map_err(|error| SarifWriteFailure::write(error.error()))
 }
 
 /// Run duplication cross-reference and print combined findings.
@@ -654,5 +675,48 @@ mod tests {
         });
 
         assert!(sarif_path.exists());
+    }
+
+    /// Takes a number of bytes and then fails, as a pipe with a closed reader.
+    struct ClosingPipe {
+        left: usize,
+    }
+
+    impl std::io::Write for ClosingPipe {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.left == 0 {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            let taken = data.len().min(self.left);
+            self.left -= taken;
+            Ok(taken)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The class of a failure must not depend on the buffer that holds the
+    /// bytes at that moment. The short document leaves the serializer in one
+    /// write, the long one in several.
+    #[test]
+    fn a_sarif_write_that_fails_early_or_late_is_a_write_failure() {
+        let path = std::path::Path::new("out.sarif");
+        let expected = SarifWriteFailure::write(&std::io::ErrorKind::BrokenPipe.into());
+        for entries in [3_000, 20_000] {
+            let document = vec!["finding"; entries];
+            let size = stream_sarif(Vec::new(), &document)
+                .ok()
+                .expect("write to memory")
+                .len();
+            for left in [size - 1, size / 2, 0] {
+                let failure = stream_sarif(ClosingPipe { left }, &document)
+                    .err()
+                    .expect("the pipe closes before the end");
+                assert_eq!(failure.reason(), "write-failed", "{left} of {size} bytes");
+                assert_eq!(failure.message(path), expected.message(path));
+            }
+        }
     }
 }

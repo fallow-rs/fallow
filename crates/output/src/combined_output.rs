@@ -88,14 +88,14 @@ pub struct CombinedJsonOutputInput<'a, M: CloneMetadata> {
 ///
 /// Returns a serde error when serialization or writing fails.
 pub fn write_combined_json<M: CloneMetadata, W: std::io::Write>(
-    writer: W,
+    mut writer: W,
     input: CombinedJsonOutputInput<'_, M>,
     duplication_report: Option<&fallow_types::duplication::DuplicationReport>,
     duplication_baseline: Option<&crate::BaselineStaleness>,
     pretty: bool,
 ) -> Result<(), serde_json::Error> {
     crate::wire_stream::write_combined_wire_json(
-        writer,
+        &mut writer,
         input,
         duplication_report,
         duplication_baseline,
@@ -110,7 +110,7 @@ pub fn write_combined_json<M: CloneMetadata, W: std::io::Write>(
 ///
 /// Returns a serde error when serialization or writing fails.
 pub fn write_combined_json_with_fingerprints<M: CloneMetadata, W: std::io::Write>(
-    writer: W,
+    mut writer: W,
     input: CombinedJsonOutputInput<'_, M>,
     duplication_report: Option<&fallow_types::duplication::DuplicationReport>,
     duplication_baseline: Option<&crate::BaselineStaleness>,
@@ -118,7 +118,7 @@ pub fn write_combined_json_with_fingerprints<M: CloneMetadata, W: std::io::Write
     pretty: bool,
 ) -> Result<(), serde_json::Error> {
     crate::wire_stream::write_combined_wire_json_with_fingerprints(
-        writer,
+        &mut writer,
         input,
         duplication_report,
         duplication_baseline,

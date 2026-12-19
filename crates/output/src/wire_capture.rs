@@ -15,6 +15,7 @@ use serde::ser::{
 };
 use serde_json::{Map, Value};
 
+use crate::json_writer::JsonOut;
 use crate::wire::{
     ExplicitFindingId, NAME_KEYS, PATH_KEYS, SITE_ARRAY_KEYS, complexity_rule_code,
     resolve_wire_severity, styling_rule_code, write_wire_finding_id,
@@ -260,8 +261,8 @@ impl RowMeta {
     clippy::too_many_arguments,
     reason = "threads kind, rule key, scratch buffers, and optional action overlays directly"
 )]
-pub fn write_compact_wire_row<W: Write, T: Serialize>(
-    writer: &mut W,
+pub fn write_compact_wire_row<T: Serialize>(
+    writer: &mut JsonOut<'_>,
     scratch: &mut RowScratch,
     kind: &str,
     key: &str,
@@ -394,8 +395,8 @@ fn standard_unused_file_fix_note(actions: &[fallow_types::output::FindingAction]
     }
 }
 
-fn write_unused_file_actions<W: Write>(
-    writer: &mut W,
+fn write_unused_file_actions(
+    writer: &mut JsonOut<'_>,
     scratch: &mut RowScratch,
     actions: &[fallow_types::output::FindingAction],
     prefix: &crate::json_paths::RootPrefix<'_>,
@@ -417,7 +418,7 @@ fn write_unused_file_actions<W: Write>(
     }
 }
 
-fn write_json_str<W: Write>(writer: &mut W, s: &str) -> Result<(), serde_json::Error> {
+fn write_json_str(writer: &mut JsonOut<'_>, s: &str) -> Result<(), serde_json::Error> {
     if s.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
         serde_json::to_writer(writer, s)
     } else {
@@ -431,8 +432,8 @@ fn write_json_str<W: Write>(writer: &mut W, s: &str) -> Result<(), serde_json::E
 
 /// Emit one compact v4 wire JSON row for an `UnusedFileFinding` directly to
 /// `writer` without running `RowCaptureSerializer` or double-buffering.
-pub fn write_compact_unused_file_row<W: Write>(
-    writer: &mut W,
+pub fn write_compact_unused_file_row(
+    writer: &mut JsonOut<'_>,
     scratch: &mut RowScratch,
     kind: &str,
     item: &fallow_types::output_dead_code::UnusedFileFinding,
@@ -536,7 +537,7 @@ pub fn write_compact_unused_file_row<W: Write>(
     writer.write_all(b"}}").map_err(serde_json::Error::io)
 }
 
-fn write_u64_ascii<W: Write>(writer: &mut W, mut value: u64) -> std::io::Result<()> {
+fn write_u64_ascii(writer: &mut JsonOut<'_>, mut value: u64) -> std::io::Result<()> {
     let mut buf = [0_u8; 20];
     let mut pos = buf.len();
     loop {
