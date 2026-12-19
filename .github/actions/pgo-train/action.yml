@@ -137,8 +137,8 @@ runs:
     # the hash. `-Clinker-plugin-lto=no` makes the crates emit object code,
     # because a build without LTO cannot link bitcode-only crates. The
     # aarch64 gnu leg uses the cross linker and the job limit of its build leg.
-    # The macOS legs link with link-keep-unused.sh, so the profile also holds
-    # a record for each unused function, as on the other targets.
+    # The macOS legs link with link-keep-unused.sh, so the linker does not
+    # remove the profile records of unused functions.
     - name: Build instrumented multicall binary
       if: inputs.stage != 'train'
       shell: bash

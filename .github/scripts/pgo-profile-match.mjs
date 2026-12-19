@@ -12,10 +12,10 @@
 // A profile from another target, another host toolchain, or another package
 // set matches almost no function, because Cargo hashes these into the crate
 // symbol names. Such a profile still changes the code, so a size or identity
-// check cannot find it. The training build keeps the records of unused
-// functions on each target, so a matching build has almost no missing
-// functions. On macOS, .github/actions/pgo-train/link-keep-unused.sh does
-// this. Without it, the Apple linker removes these records.
+// check cannot find it. A matching build has almost no missing functions.
+// On macOS, this needs .github/actions/pgo-train/link-keep-unused.sh in the
+// training build. Without it, the Apple linker removes the records of unused
+// functions.
 
 import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
