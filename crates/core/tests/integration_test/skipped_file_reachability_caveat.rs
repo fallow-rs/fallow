@@ -33,8 +33,10 @@ fn write_oversized_importer(path: &Path, import_line: &str, min_bytes: usize) {
     std::fs::write(path, source).expect("write oversized module");
 }
 
-fn skipped_large_file_diagnostics(root: &Path) -> Vec<std::path::PathBuf> {
-    fallow_config::workspace_diagnostics_for(root)
+fn skipped_large_file_diagnostics(
+    config: &fallow_config::ResolvedConfig,
+) -> Vec<std::path::PathBuf> {
+    fallow_config::workspace_diagnostics_for(config)
         .into_iter()
         .filter(|diagnostic| {
             matches!(
@@ -84,7 +86,7 @@ fn a_file_only_a_skipped_file_imports_carries_the_caveat() {
 
     let results = crate::run(&config).expect("analysis succeeds");
 
-    let skipped = skipped_large_file_diagnostics(&config.root);
+    let skipped = skipped_large_file_diagnostics(&config);
     assert_eq!(
         skipped.len(),
         1,

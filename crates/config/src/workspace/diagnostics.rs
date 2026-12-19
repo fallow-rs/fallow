@@ -21,10 +21,11 @@
 //! #467).
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::ResolvedConfig;
 use fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET;
 use fallow_types::path_util::display_relative;
 pub use fallow_types::workspace::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
@@ -266,7 +267,7 @@ fn per_instance_warning(canonical: &Path, diag: &WorkspaceDiagnostic) -> Planned
 /// only the stderr surface is bounded, so structured JSON consumers still see
 /// every diagnostic.
 pub(super) fn emit_diagnostics(root: &Path, diagnostics: &[WorkspaceDiagnostic]) {
-    if scratch_run() {
+    if fallow_types::diagnostic_scope::is_scratch_run() {
         return;
     }
     #[cfg(test)]
@@ -405,35 +406,53 @@ pub fn capture_workspace_warnings<F: FnOnce() -> R, R>(body: F) -> (R, Vec<Works
     (result, findings)
 }
 
-/// Process-wide registry of workspace-discovery diagnostics, keyed by
-/// canonical root. Populated by callers that run
-/// [`super::discover_workspaces_with_diagnostics`] and (after config load
-/// completes) by the analysis pipeline's `find_undeclared_workspaces_*`
-/// pass. Consumers (`fallow list --workspaces`, the JSON envelope on
-/// `fallow dead-code / dupes / health`) read via [`workspace_diagnostics_for`].
+/// The registry of the workspace diagnostics of one run.
 ///
-/// Canonicalisation matches the dedupe-key canonicalisation in
-/// [`plan_warnings`]: two callers on the same physical root coalesce, and
-/// nested-monorepo callers on different roots stay independent.
-static WORKSPACE_DIAGNOSTICS: OnceLock<Mutex<FxHashMap<PathBuf, Vec<WorkspaceDiagnostic>>>> =
-    OnceLock::new();
+/// [`ResolvedConfig::diagnostics`] holds the registry, and clones of a config
+/// share it. A stage that has only the config can therefore record a
+/// diagnostic that a later stage of the same run reads with
+/// [`workspace_diagnostics_for`].
+///
+/// Each config resolution makes a new registry. The two production modes of
+/// one run share one registry. Two runs on the same root never read the
+/// diagnostics of each other, also when they overlap in one process, as calls
+/// of the MCP server do (issue #7009).
+#[derive(Debug, Clone, Default)]
+pub struct RunDiagnostics(Arc<Mutex<Vec<WorkspaceDiagnostic>>>);
 
-/// Whether the current thread runs inside
-/// [`fallow_types::diagnostic_scope::with_scratch_diagnostics`].
-fn scratch_run() -> bool {
-    fallow_types::diagnostic_scope::is_scratch_run()
+impl RunDiagnostics {
+    /// Change the recorded list in one operation. Inside
+    /// [`fallow_types::diagnostic_scope::with_scratch_diagnostics`] the list
+    /// stays as it is.
+    fn update(&self, change: impl FnOnce(&mut Vec<WorkspaceDiagnostic>)) {
+        if fallow_types::diagnostic_scope::is_scratch_run() {
+            return;
+        }
+        if let Ok(mut recorded) = self.0.lock() {
+            change(&mut recorded);
+        }
+    }
+
+    /// A copy of the recorded entries that `keep` accepts.
+    fn collect(&self, keep: impl Fn(&WorkspaceDiagnostic) -> bool) -> Vec<WorkspaceDiagnostic> {
+        self.0.lock().map_or_else(
+            |_| Vec::new(),
+            |recorded| {
+                recorded
+                    .iter()
+                    .filter(|diagnostic| keep(diagnostic))
+                    .cloned()
+                    .collect()
+            },
+        )
+    }
 }
 
-/// The registry for a write, or `None` inside a scratch run.
-fn writable_registry() -> Option<&'static Mutex<FxHashMap<PathBuf, Vec<WorkspaceDiagnostic>>>> {
-    (!scratch_run()).then(|| WORKSPACE_DIAGNOSTICS.get_or_init(|| Mutex::new(FxHashMap::default())))
-}
-
-/// Replace the workspace-discovery diagnostics for `root` with `diagnostics`,
+/// Replace the workspace-discovery diagnostics of the run with `diagnostics`,
 /// PRESERVING any source-discovery diagnostics (see
 /// [`WorkspaceDiagnosticKind::is_source_discovery`]) and analysis-stage
 /// diagnostics (see [`WorkspaceDiagnosticKind::is_analysis_stage`]) already
-/// appended for the root.
+/// appended in the run.
 ///
 /// Called at config-load time after [`super::discover_workspaces_with_diagnostics`]
 /// completes; the analyze pipeline then APPENDS undeclared-workspace and
@@ -462,32 +481,21 @@ fn writable_registry() -> Option<&'static Mutex<FxHashMap<PathBuf, Vec<Workspace
 /// fold is: a repository that declares one glob in both `package.json` and
 /// `pnpm-workspace.yaml` produces the same diagnostic twice at config load, and
 /// the standalone envelopes read this registry verbatim (issue #2366).
-pub fn stash_workspace_diagnostics(root: &Path, diagnostics: Vec<WorkspaceDiagnostic>) {
-    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if let Some(registry) = writable_registry()
-        && let Ok(mut map) = registry.lock()
-    {
-        let preserved = map.get(&canonical).map_or_else(Vec::new, |existing| {
-            existing
-                .iter()
-                .filter(|d| {
-                    d.kind.is_source_discovery()
-                        || d.kind.is_analysis_stage()
-                        || d.kind.is_health_stage()
-                        || d.kind.is_plugin_stage()
-                        || matches!(d.kind, WorkspaceDiagnosticKind::InertFlag { .. })
-                })
-                .cloned()
-                .collect()
+pub fn stash_workspace_diagnostics(config: &ResolvedConfig, diagnostics: Vec<WorkspaceDiagnostic>) {
+    config.diagnostics.update(|recorded| {
+        let mut preserved = std::mem::take(recorded);
+        preserved.retain(|d| {
+            d.kind.is_source_discovery()
+                || d.kind.is_analysis_stage()
+                || d.kind.is_health_stage()
+                || d.kind.is_plugin_stage()
+                || matches!(d.kind, WorkspaceDiagnosticKind::InertFlag { .. })
         });
-        map.insert(
-            canonical,
-            fallow_types::workspace::merge_workspace_diagnostics(diagnostics, preserved),
-        );
-    }
+        *recorded = fallow_types::workspace::merge_workspace_diagnostics(diagnostics, preserved);
+    });
 }
 
-/// Append `additions` to the workspace-discovery diagnostics for `root`,
+/// Append `additions` to the workspace-discovery diagnostics of the run,
 /// skipping any entry whose `(kind id, canonical path, message)` is already
 /// present.
 ///
@@ -501,15 +509,11 @@ pub fn stash_workspace_diagnostics(root: &Path, diagnostics: Vec<WorkspaceDiagno
 /// config-load pass already surfaced (e.g. a directory whose `package.json`
 /// is malformed should NOT also produce a separate "undeclared" diagnostic
 /// alongside the malformed-package-json one).
-pub fn append_workspace_diagnostics(root: &Path, additions: Vec<WorkspaceDiagnostic>) {
+pub fn append_workspace_diagnostics(config: &ResolvedConfig, additions: Vec<WorkspaceDiagnostic>) {
     if additions.is_empty() {
         return;
     }
-    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if let Some(registry) = writable_registry()
-        && let Ok(mut map) = registry.lock()
-    {
-        let existing = map.entry(canonical).or_default();
+    config.diagnostics.update(|existing| {
         let keep: Vec<bool> = {
             let mut addition_counts: FxHashMap<(&str, &str), usize> =
                 FxHashMap::with_capacity_and_hasher(additions.len(), rustc_hash::FxBuildHasher);
@@ -566,23 +570,26 @@ pub fn append_workspace_diagnostics(root: &Path, additions: Vec<WorkspaceDiagnos
                 existing.push(addition);
             }
         }
-    }
+    });
 }
 
-/// Append `diagnostics` to the registry for `root` AND emit their deduplicated
+/// Append `diagnostics` to the registry of the run AND emit their deduplicated
 /// stderr warnings, for analysis-stage callers outside this crate (e.g. the
 /// pnpm catalog/override gathers in `fallow-core`) that surface a diagnostic
 /// after config load completed. [`append_workspace_diagnostics`] alone would
 /// reach `workspace_diagnostics[]` JSON but never warn a human on stderr.
-pub fn record_workspace_diagnostics(root: &Path, diagnostics: Vec<WorkspaceDiagnostic>) {
+pub fn record_workspace_diagnostics(
+    config: &ResolvedConfig,
+    diagnostics: Vec<WorkspaceDiagnostic>,
+) {
     if diagnostics.is_empty() {
         return;
     }
-    emit_diagnostics(root, &diagnostics);
-    append_workspace_diagnostics(root, diagnostics);
+    emit_diagnostics(&config.root, &diagnostics);
+    append_workspace_diagnostics(config, diagnostics);
 }
 
-/// Replace the plugin-stage diagnostics for `root` with `diagnostics` in ONE
+/// Replace the plugin-stage diagnostics of the run with `diagnostics` in ONE
 /// registry operation, emit their deduplicated stderr warnings, and hand the
 /// same list back to the caller.
 ///
@@ -600,33 +607,30 @@ pub fn record_workspace_diagnostics(root: &Path, diagnostics: Vec<WorkspaceDiagn
 /// `(kind, path)` the way every other fold does (issue #2736).
 #[must_use]
 pub fn record_plugin_config_diagnostics(
-    root: &Path,
+    config: &ResolvedConfig,
     diagnostics: Vec<WorkspaceDiagnostic>,
 ) -> Vec<WorkspaceDiagnostic> {
     let diagnostics = fallow_types::workspace::dedupe_workspace_diagnostics(diagnostics);
-    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if let Some(registry) = writable_registry()
-        && let Ok(mut map) = registry.lock()
-    {
-        let existing = map.entry(canonical).or_default();
+    config.diagnostics.update(|existing| {
         existing.retain(|diagnostic| !diagnostic.kind.is_plugin_stage());
         existing.extend(diagnostics.iter().cloned());
-    }
-    emit_diagnostics(root, &diagnostics);
+    });
+    emit_diagnostics(&config.root, &diagnostics);
     diagnostics
 }
 
-/// Replace source-read-failure diagnostics for `root` with the failures from
+/// Replace source-read-failure diagnostics of the run with the failures from
 /// the current parse while preserving every workspace and discovery diagnostic
 /// produced by other stages.
 ///
 /// Returns the structured diagnostics so session-owned outputs can carry the
-/// exact same values as the process registry used by direct core and CLI paths.
+/// exact same values as the run registry used by direct core and CLI paths.
 #[must_use]
 pub fn record_source_read_failures(
-    root: &Path,
+    config: &ResolvedConfig,
     failures: &[fallow_types::extract::SourceReadFailure],
 ) -> Vec<WorkspaceDiagnostic> {
+    let root = config.root.as_path();
     let diagnostics: Vec<WorkspaceDiagnostic> = failures
         .iter()
         .map(|failure| {
@@ -639,11 +643,7 @@ pub fn record_source_read_failures(
             )
         })
         .collect();
-    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if let Some(registry) = writable_registry()
-        && let Ok(mut map) = registry.lock()
-    {
-        let existing = map.entry(canonical).or_default();
+    config.diagnostics.update(|existing| {
         existing.retain(|diagnostic| {
             !matches!(
                 diagnostic.kind,
@@ -651,7 +651,7 @@ pub fn record_source_read_failures(
             )
         });
         existing.extend(diagnostics.iter().cloned());
-    }
+    });
     emit_diagnostics(root, &diagnostics);
     diagnostics
 }
@@ -696,7 +696,7 @@ pub fn missing_node_modules_diagnostic(root: &Path) -> Option<WorkspaceDiagnosti
     })
 }
 
-/// Replace source-parse-degraded diagnostics for `root` with the degradations
+/// Replace source-parse-degraded diagnostics of the run with the degradations
 /// from the current parse while preserving every workspace and discovery
 /// diagnostic produced by other stages.
 ///
@@ -704,7 +704,7 @@ pub fn missing_node_modules_diagnostic(root: &Path) -> Option<WorkspaceDiagnosti
 /// a fixed file drops out of the set on the next run instead of persisting.
 ///
 /// Returns the structured diagnostics so session-owned outputs can carry the
-/// exact same values as the process registry used by direct core and CLI paths.
+/// exact same values as the run registry used by direct core and CLI paths.
 #[must_use]
 pub fn record_source_parse_degradations(
     config: &crate::ResolvedConfig,
@@ -729,11 +729,7 @@ pub fn record_source_parse_degradations(
             WorkspaceDiagnostic::new(root, degradation.path.clone(), kind)
         })
         .collect();
-    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if let Some(registry) = writable_registry()
-        && let Ok(mut map) = registry.lock()
-    {
-        let existing = map.entry(canonical).or_default();
+    config.diagnostics.update(|existing| {
         existing.retain(|diagnostic| {
             !matches!(
                 diagnostic.kind,
@@ -742,12 +738,12 @@ pub fn record_source_parse_degradations(
             )
         });
         existing.extend(diagnostics.iter().cloned());
-    }
+    });
     emit_diagnostics(root, &diagnostics);
     diagnostics
 }
 
-/// Replace every source-discovery diagnostic for `root` with `diagnostics` in
+/// Replace every source-discovery diagnostic of the run with `diagnostics` in
 /// ONE registry operation, and hand the same list back to the caller.
 ///
 /// Called at the END of each source walk (`discover_files`) so a stale
@@ -779,23 +775,19 @@ pub fn record_source_parse_degradations(
 /// read-failure set to its own recorder entirely.
 #[must_use]
 pub fn replace_source_discovery_diagnostics(
-    root: &Path,
+    config: &ResolvedConfig,
     diagnostics: Vec<WorkspaceDiagnostic>,
 ) -> Vec<WorkspaceDiagnostic> {
-    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if let Some(registry) = writable_registry()
-        && let Ok(mut map) = registry.lock()
-    {
-        let existing = map.entry(canonical).or_default();
+    config.diagnostics.update(|existing| {
         existing.retain(|d| !d.kind.is_source_discovery());
         existing.extend(diagnostics.iter().cloned());
-    }
+    });
     diagnostics
 }
 
 /// Remove all analysis-stage diagnostics (see
-/// [`WorkspaceDiagnosticKind::is_analysis_stage`]) for `root` from the
-/// registry, keeping every workspace-discovery and source-discovery entry.
+/// [`WorkspaceDiagnosticKind::is_analysis_stage`]) from the registry of
+/// the run, keeping every workspace-discovery and source-discovery entry.
 ///
 /// Called at the START of each dead-code analyze pass so a stale
 /// `malformed-pnpm-workspace-yaml` or `bun-lockb-override-resolution-skipped`
@@ -804,43 +796,24 @@ pub fn replace_source_discovery_diagnostics(
 /// dropped before the detectors re-record only what still applies. Mirrors
 /// [`replace_source_discovery_diagnostics`] and pairs with the preserve in
 /// [`stash_workspace_diagnostics`] (issue #2366).
-pub fn clear_analysis_stage_diagnostics(root: &Path) {
-    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if scratch_run() {
-        return;
-    }
-    let Some(registry) = WORKSPACE_DIAGNOSTICS.get() else {
-        return;
-    };
-    if let Ok(mut map) = registry.lock()
-        && let Some(existing) = map.get_mut(&canonical)
-    {
-        existing.retain(|d| !d.kind.is_analysis_stage());
-    }
+pub fn clear_analysis_stage_diagnostics(config: &ResolvedConfig) {
+    retain_workspace_diagnostics(config, |d| !d.kind.is_analysis_stage());
 }
 
-/// Keep only the entries for `root` that `keep` accepts.
+/// Keep only the entries of the run that `keep` accepts.
 ///
 /// A run scope uses it to drop an entry about a part of the project that the
 /// scope leaves out. The next dead-code pass records the analysis-stage
 /// entries again, so a later full run gets them back.
-pub fn retain_workspace_diagnostics(root: &Path, keep: impl FnMut(&WorkspaceDiagnostic) -> bool) {
-    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if scratch_run() {
-        return;
-    }
-    let Some(registry) = WORKSPACE_DIAGNOSTICS.get() else {
-        return;
-    };
-    if let Ok(mut map) = registry.lock()
-        && let Some(existing) = map.get_mut(&canonical)
-    {
-        existing.retain(keep);
-    }
+pub fn retain_workspace_diagnostics(
+    config: &ResolvedConfig,
+    keep: impl FnMut(&WorkspaceDiagnostic) -> bool,
+) {
+    config.diagnostics.update(|recorded| recorded.retain(keep));
 }
 
 /// Remove all health-stage diagnostics (see
-/// [`WorkspaceDiagnosticKind::is_health_stage`]) for `root` from the registry,
+/// [`WorkspaceDiagnosticKind::is_health_stage`]) from the registry of the run,
 /// keeping every other entry.
 ///
 /// Called at the START of each health run so a stale `shallow-clone` or
@@ -849,75 +822,38 @@ pub fn retain_workspace_diagnostics(root: &Path, keep: impl FnMut(&WorkspaceDiag
 /// audit`) is dropped before the pipeline re-records only what still applies.
 /// Mirrors [`clear_analysis_stage_diagnostics`] and pairs with the preserve in
 /// [`stash_workspace_diagnostics`] (issue #2689).
-pub fn clear_health_stage_diagnostics(root: &Path) {
-    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if scratch_run() {
-        return;
-    }
-    let Some(registry) = WORKSPACE_DIAGNOSTICS.get() else {
-        return;
-    };
-    if let Ok(mut map) = registry.lock()
-        && let Some(existing) = map.get_mut(&canonical)
-    {
-        existing.retain(|d| !d.kind.is_health_stage());
-    }
+pub fn clear_health_stage_diagnostics(config: &ResolvedConfig) {
+    retain_workspace_diagnostics(config, |d| !d.kind.is_health_stage());
 }
 
 /// Read only the health-stage diagnostics (see
-/// [`WorkspaceDiagnosticKind::is_health_stage`]) the registry holds for `root`.
+/// [`WorkspaceDiagnosticKind::is_health_stage`]) the registry of the run holds.
 ///
 /// The health envelope captures `workspace_diagnostics` before the analysis
 /// runs, so the pipeline's own diagnostics reach it through this read at
 /// finalize time rather than by threading a mutable list through scoring,
 /// churn, ownership, trend and coverage resolution (issue #2689).
 #[must_use]
-pub fn health_stage_workspace_diagnostics(root: &Path) -> Vec<WorkspaceDiagnostic> {
-    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let Some(registry) = WORKSPACE_DIAGNOSTICS.get() else {
-        return Vec::new();
-    };
-    registry
-        .lock()
-        .ok()
-        .map(|map| {
-            map.get(&canonical).map_or_else(Vec::new, |existing| {
-                existing
-                    .iter()
-                    .filter(|d| d.kind.is_health_stage())
-                    .cloned()
-                    .collect()
-            })
-        })
-        .unwrap_or_default()
+pub fn health_stage_workspace_diagnostics(config: &ResolvedConfig) -> Vec<WorkspaceDiagnostic> {
+    config.diagnostics.collect(|d| d.kind.is_health_stage())
 }
 
-/// Read the workspace-discovery diagnostics produced by the most recent
-/// `stash_workspace_diagnostics` + any subsequent
-/// `append_workspace_diagnostics` calls for `root`. Returns an empty vector
-/// when nothing has been stashed for this root yet (e.g. programmatic
-/// callers bypassing the standard loader).
+/// Read every diagnostic that the registry of the run holds: the list of the
+/// last [`stash_workspace_diagnostics`] call and the entries that later stages
+/// recorded. Empty when no stage of the run recorded a diagnostic.
 #[must_use]
-pub fn workspace_diagnostics_for(root: &Path) -> Vec<WorkspaceDiagnostic> {
-    let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let Some(registry) = WORKSPACE_DIAGNOSTICS.get() else {
-        return Vec::new();
-    };
-    registry
-        .lock()
-        .ok()
-        .and_then(|map| map.get(&canonical).cloned())
-        .unwrap_or_default()
+pub fn workspace_diagnostics_for(config: &ResolvedConfig) -> Vec<WorkspaceDiagnostic> {
+    config.diagnostics.collect(|_| true)
 }
 
 /// Read the registry leg of a diagnostics FOLD: everything
-/// [`workspace_diagnostics_for`] holds for `root` EXCEPT the entries a source
+/// [`workspace_diagnostics_for`] returns EXCEPT the entries a source
 /// walk records (see
 /// [`WorkspaceDiagnosticKind::is_source_walk_recorded`]).
 ///
 /// A fold combines an analysis's own captured list with the registry. The
 /// analysis already carries its own walk's skips by value, and each walk
-/// replaces the registry's source-discovery set for the root, so an unfiltered
+/// replaces the registry's source-discovery set, so an unfiltered
 /// registry read imports ANOTHER walk's file set: under a per-analysis
 /// `production` split the dead-code and duplication walks see different files,
 /// and the read answers whichever walk wrote last. That made the audit family
@@ -940,11 +876,10 @@ pub fn workspace_diagnostics_for(root: &Path) -> Vec<WorkspaceDiagnostic> {
 /// The caller's own list keeps its meaningful discovery order; only this leg
 /// is sorted, and `merge_workspace_diagnostics` puts it after that list.
 #[must_use]
-pub fn registry_diagnostics_to_fold(root: &Path) -> Vec<WorkspaceDiagnostic> {
-    let mut diagnostics: Vec<WorkspaceDiagnostic> = workspace_diagnostics_for(root)
-        .into_iter()
-        .filter(|diagnostic| !diagnostic.kind.is_source_walk_recorded())
-        .collect();
+pub fn registry_diagnostics_to_fold(config: &ResolvedConfig) -> Vec<WorkspaceDiagnostic> {
+    let mut diagnostics = config
+        .diagnostics
+        .collect(|diagnostic| !diagnostic.kind.is_source_walk_recorded());
     diagnostics.sort_by(|left, right| {
         left.path
             .cmp(&right.path)
@@ -987,6 +922,17 @@ mod tests {
     use fallow_types::discover::FileId;
     use fallow_types::extract::SourceReadFailure;
 
+    fn config_at(root: &Path) -> ResolvedConfig {
+        crate::FallowConfig::default().resolve(
+            root.to_path_buf(),
+            crate::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        )
+    }
+
     fn glob_diag(root: &Path, pattern: &str, rel_path: &str) -> WorkspaceDiagnostic {
         WorkspaceDiagnostic::new(
             root,
@@ -999,9 +945,8 @@ mod tests {
 
     #[test]
     fn stash_preserves_appended_skipped_large_file_across_restash() {
-        // Unique synthetic root so the process-global registry does not collide
-        // with sibling tests.
         let root = Path::new("/fallow-test-1086-stash-preserve");
+        let config = config_at(root);
         let undeclared = || {
             WorkspaceDiagnostic::new(
                 root,
@@ -1010,10 +955,10 @@ mod tests {
             )
         };
         // First analysis loads config and stashes the workspace-discovery set.
-        stash_workspace_diagnostics(root, vec![undeclared()]);
+        stash_workspace_diagnostics(&config, vec![undeclared()]);
         // Its source discovery appends a skipped-large-file diagnostic.
         append_workspace_diagnostics(
-            root,
+            &config,
             vec![WorkspaceDiagnostic::new(
                 root,
                 root.join("vendor/big.js"),
@@ -1024,9 +969,9 @@ mod tests {
         );
         // A sibling analysis (combined-mode dupes/health) re-loads config and
         // re-stashes the same workspace-discovery set.
-        stash_workspace_diagnostics(root, vec![undeclared()]);
+        stash_workspace_diagnostics(&config, vec![undeclared()]);
 
-        let after = workspace_diagnostics_for(root);
+        let after = workspace_diagnostics_for(&config);
         assert_eq!(
             after
                 .iter()
@@ -1048,6 +993,7 @@ mod tests {
     #[test]
     fn append_keeps_two_spellings_of_a_missing_path_and_drops_an_equal_addition() {
         let root = Path::new("/fallow-test-append-path-spelling");
+        let config = config_at(root);
         let undeclared = |path: &str| {
             let mut diagnostic = WorkspaceDiagnostic::new(
                 root,
@@ -1059,9 +1005,9 @@ mod tests {
         };
         let plain = "/fallow-test-append-path-spelling/pkg";
         let trailing = "/fallow-test-append-path-spelling/pkg/";
-        stash_workspace_diagnostics(root, vec![undeclared(plain)]);
+        stash_workspace_diagnostics(&config, vec![undeclared(plain)]);
         append_workspace_diagnostics(
-            root,
+            &config,
             vec![
                 undeclared(trailing),
                 undeclared(trailing),
@@ -1069,7 +1015,7 @@ mod tests {
             ],
         );
 
-        let paths: Vec<String> = workspace_diagnostics_for(root)
+        let paths: Vec<String> = workspace_diagnostics_for(&config)
             .iter()
             .map(|d| d.path.display().to_string())
             .collect();
@@ -1100,6 +1046,7 @@ mod tests {
     #[test]
     fn stash_preserves_recorded_analysis_stage_diagnostics_across_restash() {
         let root = Path::new("/fallow-test-2366-stash-preserve");
+        let config = config_at(root);
         let undeclared = || {
             WorkspaceDiagnostic::new(
                 root,
@@ -1109,13 +1056,13 @@ mod tests {
         };
         // The check analysis loads config, then its analyze pass records both
         // analysis-stage kinds.
-        stash_workspace_diagnostics(root, vec![undeclared()]);
-        record_workspace_diagnostics(root, analysis_stage_diagnostics(root));
+        stash_workspace_diagnostics(&config, vec![undeclared()]);
+        record_workspace_diagnostics(&config, analysis_stage_diagnostics(root));
         // Combined-mode dupes/health re-load config and re-stash the same
         // workspace-discovery set before the JSON envelope is built.
-        stash_workspace_diagnostics(root, vec![undeclared()]);
+        stash_workspace_diagnostics(&config, vec![undeclared()]);
 
-        let after = workspace_diagnostics_for(root);
+        let after = workspace_diagnostics_for(&config);
         assert_eq!(
             count_kind(&after, "malformed-pnpm-workspace-yaml"),
             1,
@@ -1136,8 +1083,9 @@ mod tests {
     #[test]
     fn source_read_failures_replace_only_their_previous_parse_set() {
         let root = Path::new("/fallow-test-source-read-replace");
+        let config = config_at(root);
         stash_workspace_diagnostics(
-            root,
+            &config,
             vec![WorkspaceDiagnostic::new(
                 root,
                 root.join("pkg"),
@@ -1145,7 +1093,7 @@ mod tests {
             )],
         );
         append_workspace_diagnostics(
-            root,
+            &config,
             vec![WorkspaceDiagnostic::new(
                 root,
                 root.join("vendor/big.js"),
@@ -1157,16 +1105,16 @@ mod tests {
             path: root.join("src/first.ts"),
             error: "removed".to_string(),
         };
-        let _ = record_source_read_failures(root, &[first]);
+        let _ = record_source_read_failures(&config, &[first]);
         let second = SourceReadFailure {
             file_id: FileId(2),
             path: root.join("src/second.ts"),
             error: "permission denied".to_string(),
         };
 
-        let _ = record_source_read_failures(root, std::slice::from_ref(&second));
+        let _ = record_source_read_failures(&config, std::slice::from_ref(&second));
 
-        let diagnostics = workspace_diagnostics_for(root);
+        let diagnostics = workspace_diagnostics_for(&config);
         let source_failures: Vec<_> = diagnostics
             .iter()
             .filter(|diagnostic| {
@@ -1187,8 +1135,8 @@ mod tests {
             WorkspaceDiagnosticKind::SkippedLargeFile { .. }
         )));
 
-        let _ = record_source_read_failures(root, &[]);
-        assert!(workspace_diagnostics_for(root).iter().all(|diagnostic| {
+        let _ = record_source_read_failures(&config, &[]);
+        assert!(workspace_diagnostics_for(&config).iter().all(|diagnostic| {
             !matches!(
                 diagnostic.kind,
                 WorkspaceDiagnosticKind::SourceReadFailure { .. }
@@ -1199,8 +1147,9 @@ mod tests {
     #[test]
     fn clear_source_discovery_drops_stale_skip_keeps_workspace_diag() {
         let root = Path::new("/fallow-test-1086-clear-stale");
+        let config = config_at(root);
         stash_workspace_diagnostics(
-            root,
+            &config,
             vec![WorkspaceDiagnostic::new(
                 root,
                 root.join("pkg"),
@@ -1208,7 +1157,7 @@ mod tests {
             )],
         );
         append_workspace_diagnostics(
-            root,
+            &config,
             vec![WorkspaceDiagnostic::new(
                 root,
                 root.join("vendor/big.js"),
@@ -1218,13 +1167,13 @@ mod tests {
             )],
         );
         // A later walk (the file is no longer skipped) clears the stale entry.
-        let replaced = replace_source_discovery_diagnostics(root, Vec::new());
+        let replaced = replace_source_discovery_diagnostics(&config, Vec::new());
         assert!(
             replaced.is_empty(),
             "the walk's own list is what it wrote, not what it removed"
         );
 
-        let after = workspace_diagnostics_for(root);
+        let after = workspace_diagnostics_for(&config);
         assert!(
             !after.iter().any(|d| d.kind.is_source_discovery()),
             "stale skipped-large-file is dropped on the next walk (#1086 watch-mode): {after:?}"
@@ -1240,8 +1189,9 @@ mod tests {
     #[test]
     fn clear_analysis_stage_drops_stale_entries_keeps_other_kinds() {
         let root = Path::new("/fallow-test-2366-clear-stale");
+        let config = config_at(root);
         stash_workspace_diagnostics(
-            root,
+            &config,
             vec![WorkspaceDiagnostic::new(
                 root,
                 root.join("pkg"),
@@ -1249,7 +1199,7 @@ mod tests {
             )],
         );
         append_workspace_diagnostics(
-            root,
+            &config,
             vec![WorkspaceDiagnostic::new(
                 root,
                 root.join("vendor/big.js"),
@@ -1258,12 +1208,12 @@ mod tests {
                 },
             )],
         );
-        record_workspace_diagnostics(root, analysis_stage_diagnostics(root));
+        record_workspace_diagnostics(&config, analysis_stage_diagnostics(root));
         // The next analyze pass (the yaml is fixed, a text bun.lock exists)
         // clears the stale entries before re-recording nothing.
-        clear_analysis_stage_diagnostics(root);
+        clear_analysis_stage_diagnostics(&config);
 
-        let after = workspace_diagnostics_for(root);
+        let after = workspace_diagnostics_for(&config);
         assert!(
             !after.iter().any(|d| d.kind.is_analysis_stage()),
             "stale analysis-stage entries are dropped on the next analyze pass (#2366): {after:?}"
@@ -1287,8 +1237,9 @@ mod tests {
     #[test]
     fn health_stage_entries_survive_a_config_reload_and_not_the_next_health_run() {
         let root = Path::new("/fallow-test-2689-health-stage");
+        let config = config_at(root);
         stash_workspace_diagnostics(
-            root,
+            &config,
             vec![WorkspaceDiagnostic::new(
                 root,
                 root.join("pkg"),
@@ -1296,7 +1247,7 @@ mod tests {
             )],
         );
         append_workspace_diagnostics(
-            root,
+            &config,
             vec![
                 WorkspaceDiagnostic::new(
                     root,
@@ -1315,27 +1266,27 @@ mod tests {
 
         // Combined mode re-loads config for the next analysis.
         stash_workspace_diagnostics(
-            root,
+            &config,
             vec![WorkspaceDiagnostic::new(
                 root,
                 root.join("pkg"),
                 WorkspaceDiagnosticKind::UndeclaredWorkspace,
             )],
         );
-        let after_reload = workspace_diagnostics_for(root);
+        let after_reload = workspace_diagnostics_for(&config);
         assert_eq!(count_kind(&after_reload, "hotspots-skipped"), 1);
         assert_eq!(count_kind(&after_reload, "coverage-auto-detected"), 1);
 
         // The dead-code analyze pass inside the health run must not take them.
-        clear_analysis_stage_diagnostics(root);
+        clear_analysis_stage_diagnostics(&config);
         assert_eq!(
-            health_stage_workspace_diagnostics(root).len(),
+            health_stage_workspace_diagnostics(&config).len(),
             2,
             "the analysis-stage clear must leave health-stage entries alone"
         );
 
-        clear_health_stage_diagnostics(root);
-        let after = workspace_diagnostics_for(root);
+        clear_health_stage_diagnostics(&config);
+        let after = workspace_diagnostics_for(&config);
         assert!(
             !after.iter().any(|d| d.kind.is_health_stage()),
             "the next health run starts from nothing: {after:?}"
@@ -1366,6 +1317,7 @@ mod tests {
     #[test]
     fn plugin_stage_entries_survive_a_config_reload_and_are_replaced_by_the_next_run() {
         let root = Path::new("/fallow-test-2736-plugin-stage");
+        let config = config_at(root);
         let undeclared = || {
             WorkspaceDiagnostic::new(
                 root,
@@ -1373,16 +1325,16 @@ mod tests {
                 WorkspaceDiagnosticKind::UndeclaredWorkspace,
             )
         };
-        stash_workspace_diagnostics(root, vec![undeclared()]);
+        stash_workspace_diagnostics(&config, vec![undeclared()]);
         let recorded = record_plugin_config_diagnostics(
-            root,
+            &config,
             vec![plugin_diagnostic(root, "exposes", "not-object-literal")],
         );
         assert_eq!(recorded.len(), 1, "the caller gets its own copy back");
 
         // Combined mode re-loads config for the next analysis.
-        stash_workspace_diagnostics(root, vec![undeclared()]);
-        let after_reload = workspace_diagnostics_for(root);
+        stash_workspace_diagnostics(&config, vec![undeclared()]);
+        let after_reload = workspace_diagnostics_for(&config);
         assert_eq!(
             count_kind(&after_reload, "plugin-config-unreadable"),
             1,
@@ -1392,17 +1344,20 @@ mod tests {
 
         // The dead-code analyze pass clears its own stage on entry, and plugins
         // run inside that pass's prelude.
-        clear_analysis_stage_diagnostics(root);
+        clear_analysis_stage_diagnostics(&config);
         assert_eq!(
-            count_kind(&workspace_diagnostics_for(root), "plugin-config-unreadable"),
+            count_kind(
+                &workspace_diagnostics_for(&config),
+                "plugin-config-unreadable"
+            ),
             1,
             "the analysis-stage clear must leave plugin-stage entries alone"
         );
 
         // A rerun after the config was fixed reports nothing, and the stale
         // entry goes with it.
-        let _ = record_plugin_config_diagnostics(root, Vec::new());
-        let after = workspace_diagnostics_for(root);
+        let _ = record_plugin_config_diagnostics(&config, Vec::new());
+        let after = workspace_diagnostics_for(&config);
         assert!(
             !after.iter().any(|d| d.kind.is_plugin_stage()),
             "each plugin run replaces the previous set: {after:?}"
@@ -1420,9 +1375,10 @@ mod tests {
     #[test]
     fn two_unreadable_keys_in_one_config_are_recorded_and_printed_twice() {
         let root = Path::new("/fallow-test-2736-two-keys");
+        let config = config_at(root);
         let (_, captured) = capture_workspace_warnings(|| {
             record_plugin_config_diagnostics(
-                root,
+                &config,
                 vec![
                     plugin_diagnostic(root, "exposes", "not-object-literal"),
                     plugin_diagnostic(root, "remotes", "spread"),
@@ -1434,7 +1390,7 @@ mod tests {
             2,
             "both keys reach the emitter: {captured:?}"
         );
-        let stored = workspace_diagnostics_for(root);
+        let stored = workspace_diagnostics_for(&config);
         assert_eq!(
             count_kind(&stored, "plugin-config-unreadable"),
             2,
@@ -1461,6 +1417,7 @@ mod tests {
     #[test]
     fn the_not_modeled_kind_is_recorded_without_a_stderr_line() {
         let root = Path::new("/fallow-test-2736-not-modeled");
+        let config = config_at(root);
         let diagnostic = WorkspaceDiagnostic::new(
             root,
             root.join("nuxt.config.ts"),
@@ -1470,10 +1427,10 @@ mod tests {
                 reason: "key-effect-not-modeled".to_owned(),
             },
         );
-        let _ = record_plugin_config_diagnostics(root, vec![diagnostic.clone()]);
+        let _ = record_plugin_config_diagnostics(&config, vec![diagnostic.clone()]);
         assert_eq!(
             count_kind(
-                &workspace_diagnostics_for(root),
+                &workspace_diagnostics_for(&config),
                 "plugin-effect-not-modeled"
             ),
             1

@@ -198,7 +198,7 @@ pub(super) fn record_candidate_diagnostics(
         return;
     }
     fallow_config::record_workspace_diagnostics(
-        &config.root,
+        config,
         candidate_diagnostics(graph, config, workspaces, results),
     );
 }

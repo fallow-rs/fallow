@@ -57,17 +57,33 @@ pub enum InertReason {
     NotReadByCommand,
 }
 
-/// Record that `flag` had no effect on `analysis` of the run at `root`: the
-/// notice goes into the workspace diagnostics of the root, which every
+/// Record that `flag` had no effect on `analysis` of `run`: the
+/// notice goes into the workspace diagnostics of the run, which every
 /// analysis of the run folds into its output, and prints as a note.
 pub fn record_inert_flag(
-    root: &Path,
+    run: &fallow_engine::resolved_run::ResolvedRun,
     flag: &str,
     analysis: PlannedAnalysis,
     reason: InertReason,
     output: OutputFormat,
     quiet: bool,
 ) {
+    let notice = print_inert_flag(run.root().value(), flag, analysis, reason, output, quiet);
+    if let Some(config) = run.mode_config() {
+        fallow_config::append_workspace_diagnostics(config, vec![notice]);
+    }
+}
+
+/// Print the note of an inert flag and return its notice. A command line that
+/// resolves no run has no output that can hold the notice.
+pub fn print_inert_flag(
+    root: &Path,
+    flag: &str,
+    analysis: PlannedAnalysis,
+    reason: InertReason,
+    output: OutputFormat,
+    quiet: bool,
+) -> WorkspaceDiagnostic {
     let (reason, key) = match reason {
         InertReason::OffByConfig(key) => ("off-by-config", Some(key.to_owned())),
         InertReason::NotReadByCommand => ("not-read-by-command", None),
@@ -84,7 +100,7 @@ pub fn record_inert_flag(
     )
     .into_root_relative(root);
     print_run_notices(std::slice::from_ref(&notice), output, quiet);
-    fallow_config::append_workspace_diagnostics(root, vec![notice]);
+    notice
 }
 
 /// The run notices of an audit, for the root `workspace_diagnostics` of its

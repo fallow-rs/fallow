@@ -14,7 +14,7 @@ pub fn is_scratch_run() -> bool {
 }
 
 /// Run `body` so that the workspace diagnostics it records stay out of the
-/// process-wide registry and off stderr. The recorders still return their
+/// registry of the run and off stderr. The recorders still return their
 /// diagnostics to the caller.
 ///
 /// A pass that runs a second analysis of the same root for its own facts

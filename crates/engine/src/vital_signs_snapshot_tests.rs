@@ -40,7 +40,9 @@ fn trend_baseline_is_the_last_save_of_one_second() {
         .unwrap();
     }
 
-    let baseline = load_trend_baseline(root, None).unwrap().unwrap();
+    let baseline = load_trend_baseline(root, None, &|_, _| {})
+        .unwrap()
+        .unwrap();
 
     assert_eq!(baseline.snapshot.score, Some(20.0));
     assert!(baseline.path.ends_with("2026-01-01T00-00-00Z-11.json"));
@@ -61,7 +63,11 @@ fn trend_baseline_skips_snapshot_links_out_of_the_project() {
     std::fs::write(&outside_snapshot, serde_json::to_string(&snapshot).unwrap()).unwrap();
 
     std::os::unix::fs::symlink(&outside, root.join(".fallow/snapshots")).unwrap();
-    assert!(load_trend_baseline(&root, None).unwrap().is_none());
+    assert!(
+        load_trend_baseline(&root, None, &|_, _| {})
+            .unwrap()
+            .is_none()
+    );
 
     std::fs::remove_file(root.join(".fallow/snapshots")).unwrap();
     std::fs::create_dir(root.join(".fallow/snapshots")).unwrap();
@@ -70,5 +76,9 @@ fn trend_baseline_skips_snapshot_links_out_of_the_project() {
         root.join(".fallow/snapshots/2026-01-01T00-00-00Z.json"),
     )
     .unwrap();
-    assert!(load_trend_baseline(&root, None).unwrap().is_none());
+    assert!(
+        load_trend_baseline(&root, None, &|_, _| {})
+            .unwrap()
+            .is_none()
+    );
 }

@@ -2736,7 +2736,7 @@ fn combined_json_only_dupes_carries_workspace_discovery_diagnostics() {
 /// is ONE diagnostic per matched directory.
 ///
 /// Config load expands both manifests and records a diagnostic from each, so
-/// the process registry the standalone envelopes read verbatim held the same
+/// the run registry the standalone envelopes read verbatim held the same
 /// finding twice, with `./pkgs/*` and `pkgs/*` as its `pattern`. Keying the
 /// fold on the typed payload would have kept both spellings as distinct
 /// entries, doubling the array on a real monorepo, so the recorded pattern

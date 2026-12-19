@@ -186,7 +186,7 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         });
     let grouping = grouping.map(|mut built| {
         if let Some(baseline) = vital_data.trend_baseline.as_ref() {
-            grouping::apply_group_trends(&mut built, baseline, &build.config.root, opts.quiet);
+            grouping::apply_group_trends(&mut built, baseline, build.config, opts.quiet);
         }
         built
     });

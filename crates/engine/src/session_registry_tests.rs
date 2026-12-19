@@ -1,4 +1,4 @@
-//! Workspace diagnostics that a session reads from the process registry.
+//! Workspace diagnostics that a session reads from the registry of its run.
 
 use super::*;
 
@@ -92,7 +92,7 @@ fn watch_style_rerun_drops_bun_lockb_skip_once_text_lockfile_exists() {
         let (_, diagnostics) =
             fallow_config::discover_workspaces_with_diagnostics(root, &config.ignore_patterns)
                 .expect("workspace discovery succeeds");
-        fallow_config::stash_workspace_diagnostics(root, diagnostics);
+        fallow_config::stash_workspace_diagnostics(&config, diagnostics);
     };
 
     reload_config();
@@ -166,7 +166,7 @@ fn session_keeps_its_own_walk_skips_and_ignores_another_walks_registry_write() {
     // replace-in-one-operation call, which an architecture guard reserves
     // for the walk itself, so the append is the stand-in here.
     fallow_config::append_workspace_diagnostics(
-        root,
+        session.config(),
         vec![WorkspaceDiagnostic::new(
             root,
             root.join("src/other-walk-only.ts"),
@@ -193,11 +193,10 @@ fn session_keeps_its_own_walk_skips_and_ignores_another_walks_registry_write() {
 
 /// Issue #2366: a config reload that happens AFTER the analyze pass, with
 /// no further pass to re-record, must not wipe the analysis-stage entry
-/// from the process registry. This is the long-lived-server shape: an MCP
-/// or LSP process analyzes once, a later request reloads config for a
-/// different analysis family, and a session built after that reload still
-/// reads the registry live. Pins the analysis-stage preserve in
-/// `stash_workspace_diagnostics`; without it this session reports nothing.
+/// from the registry of the run. The sessions of one run share the registry,
+/// so a later stage of that run still reads the entry. Pins the
+/// analysis-stage preserve in `stash_workspace_diagnostics`; without it this
+/// session reports nothing.
 #[test]
 fn config_reload_after_the_analyze_pass_keeps_the_bun_lockb_skip_readable() {
     let project = tempfile::tempdir().expect("project");
@@ -220,7 +219,7 @@ fn config_reload_after_the_analyze_pass_keeps_the_bun_lockb_skip_readable() {
         let (_, diagnostics) =
             fallow_config::discover_workspaces_with_diagnostics(root, &config.ignore_patterns)
                 .expect("workspace discovery succeeds");
-        fallow_config::stash_workspace_diagnostics(root, diagnostics);
+        fallow_config::stash_workspace_diagnostics(&config, diagnostics);
     };
 
     reload_config();
@@ -229,7 +228,7 @@ fn config_reload_after_the_analyze_pass_keeps_the_bun_lockb_skip_readable() {
         .analyze_dead_code()
         .expect("analysis with bun.lockb only succeeds");
 
-    // A later request reloads config for another analysis family and never
+    // A later analysis of the run stashes the discovery set again and never
     // runs a second dead-code pass.
     reload_config();
 
@@ -260,10 +259,11 @@ fn later_session_drops_stale_plugin_stage_diagnostic_after_plugin_rerun() {
             reason: "not-object-literal".to_owned(),
         },
     );
+    let config = crate::project_config::default_project_config(root).config;
     // The registry holds the entry of an earlier plugin run.
-    fallow_config::append_workspace_diagnostics(root, vec![stale]);
+    fallow_config::append_workspace_diagnostics(&config, vec![stale]);
 
-    let session = AnalysisSession::load(root, None).expect("session loads");
+    let session = AnalysisSession::from_resolved_config(config).expect("session loads");
     session
         .analyze_dead_code()
         .expect("analysis without a plugin config succeeds");

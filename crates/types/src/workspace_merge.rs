@@ -11,7 +11,7 @@ use super::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 /// `secondary` has.
 ///
 /// The single place diagnostics from two observation points are folded
-/// together: an engine session's own capture plus the process registry, and
+/// together: an engine session's own capture plus the run registry, and
 /// the combined run's per-analysis lists (issue #2366). A combined run walks
 /// the project once per analysis, and per-analysis `production` modes can make
 /// those walks see different file sets, so no single observation point holds
@@ -103,7 +103,7 @@ pub fn merge_workspace_diagnostic_slices(
 /// `tsconfig.json` references additively, so a repository that declares one
 /// glob in two of them reports every package-less directory under it twice.
 /// Deduplicating at that source is what keeps the JSON envelopes, the
-/// aggregated stderr warning and the process registry telling one story
+/// aggregated stderr warning and the run registry telling one story
 /// (issue #2366).
 #[must_use]
 pub fn dedupe_workspace_diagnostics(

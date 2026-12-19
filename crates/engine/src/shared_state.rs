@@ -127,7 +127,7 @@ pub fn sources_complete(
     config: &ResolvedConfig,
     discovery: &crate::discover::AnalysisDiscovery,
 ) -> bool {
-    let recorded = fallow_config::registry_diagnostics_to_fold(&config.root);
+    let recorded = fallow_config::registry_diagnostics_to_fold(config);
     discovery.source_diagnostics().iter().chain(&recorded).all(|diagnostic| {
         !diagnostic.kind.source_never_analyzed()
             && !matches!(diagnostic.kind,

@@ -65,6 +65,8 @@ impl AnalysisSession {
             let mut resolved =
                 resolve_with_env_from((**config).clone(), &self.config.root, *options, env);
             given.apply(&mut resolved);
+            // The walk of this config is a stage of the same run.
+            resolved.diagnostics = self.config.diagnostics.clone();
             resolved
         }))
     }

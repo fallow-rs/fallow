@@ -698,7 +698,7 @@ pub fn apply_scope(
 /// [`apply_scope`] gets the narrowed set.
 fn scope_public_package_candidates(scope: &DeadCodeScope<'_>, config: &ResolvedConfig) {
     if scope.narrows() {
-        fallow_config::retain_workspace_diagnostics(&config.root, |diagnostic| {
+        fallow_config::retain_workspace_diagnostics(config, |diagnostic| {
             scope.keeps_diagnostic(diagnostic)
         });
     }

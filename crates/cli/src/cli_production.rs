@@ -125,7 +125,7 @@ impl crate::DispatchContext<'_> {
         crate::cli_startup::warn_production_env(self.run_inputs, run, self.quiet, command);
         if self.cli.production {
             crate::report::notices::record_inert_flag(
-                run.root().value(),
+                run,
                 "--production",
                 PlannedAnalysis::DeadCode,
                 crate::report::notices::InertReason::NotReadByCommand,
@@ -142,7 +142,14 @@ impl crate::DispatchContext<'_> {
                     && *cause == EmptyCause::Config
                     && self.cli.dupes_baseline.is_some()
                 {
-                    crate::combined::note_inert_dupes_baseline(self.root, self.output, self.quiet);
+                    crate::report::notices::print_inert_flag(
+                        self.root,
+                        "--dupes-baseline",
+                        PlannedAnalysis::Duplication,
+                        crate::report::notices::InertReason::OffByConfig("duplicates.enabled"),
+                        self.output,
+                        self.quiet,
+                    );
                 }
                 nothing_selected_message(*command, *cause)
                     .map_or_else(|| err.message(), str::to_owned)

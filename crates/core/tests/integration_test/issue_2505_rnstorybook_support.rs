@@ -67,7 +67,7 @@ fn react_native_storybook_configuration_forms_one_reachable_graph() {
         );
     }
 
-    let skipped_hidden_dirs: Vec<_> = workspace_diagnostics_for(&root)
+    let skipped_hidden_dirs: Vec<_> = workspace_diagnostics_for(&config)
         .into_iter()
         .filter(|diagnostic| {
             matches!(

@@ -56,7 +56,7 @@ pub(super) fn record_diagnostics(
         return;
     }
     fallow_config::record_workspace_diagnostics(
-        &config.root,
+        config,
         diagnostics(graph, config, workspaces, results),
     );
 }

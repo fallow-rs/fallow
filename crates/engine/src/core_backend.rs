@@ -233,7 +233,7 @@ pub use fallow_core::discover::DiscoveredSources;
 pub use fallow_core::discover::BinScripts;
 
 /// The same walk, keeping the source-discovery diagnostics it produced so a
-/// session can carry its own snapshot instead of reading the process registry
+/// session can carry its own snapshot instead of reading the run registry
 /// a concurrent walk may already have replaced (issue #2366).
 pub fn discover_files_config_candidates_and_diagnostics(
     config: &ResolvedConfig,
