@@ -48,13 +48,13 @@ mod resolution_inputs;
 pub mod results;
 mod script_entries;
 pub(crate) mod scripts;
+/// Keeps a workspace scan alive for the snapshot isolation test.
+#[doc(hidden)]
+pub use scripts::BinScanGuard;
 /// Public hook for the fuzz harness (fuzz/fuzz_targets/fuzz_scripts.rs) only;
 /// not a supported API. The module itself stays crate-private.
 #[doc(hidden)]
 pub use scripts::parse_script;
-/// Keeps a workspace scan alive for the snapshot isolation test.
-#[doc(hidden)]
-pub use scripts::resolve::BinScanGuard;
 mod command_credits;
 pub mod suppress;
 #[cfg(test)]

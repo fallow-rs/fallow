@@ -34,7 +34,7 @@ pub mod nx_targets;
 use manager_prefix::{ManagerPrefix, package_manager_exec_binary, package_manager_prefix};
 mod pnpm_flags;
 use pnpm_flags::skip_pnpm_flags;
-pub mod resolve;
+mod resolve;
 mod runner_packages;
 use runner_packages::collect_runner_package_flags;
 mod shell;
@@ -48,8 +48,7 @@ mod yarn_run;
     reason = "package.json scripts are deserialized as std HashMap"
 )]
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -61,8 +60,9 @@ use command_wrappers::{command_wrapper_child_index, skip_command_wrappers};
 pub use config_tasks::config_task_scripts;
 pub use file_target_tools::{file_target_tool_loaded_files, is_file_target_tool};
 pub use resolve::{
-    DependencyBinaries, all_dependency_names, build_bin_to_package_map, credit_npm_aliases,
-    project_bin_map, resolve_binary_to_packages, resolve_known_dependency_binary,
+    BinScanGuard, DependencyBinaries, all_dependency_names, build_bin_to_package_map,
+    credit_npm_aliases, project_bin_map, resolve_binary_to_packages,
+    resolve_known_dependency_binary,
 };
 use shell::is_builtin_command;
 pub use shell::{command_substitutions, split_shell_operators, split_unquoted_tokens};
