@@ -2,7 +2,7 @@
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
@@ -92,7 +92,8 @@ fn shard_index(path: &Path) -> usize {
 /// before clone detection.
 pub struct SharedParseTokens {
     root: PathBuf,
-    ignores: Option<IgnoreSet>,
+    ignore_config: DuplicationConfig,
+    ignores: OnceLock<Option<IgnoreSet>>,
     normalization: NormalizationPlan,
     type_stripping: TypeStripping,
     skip_imports: bool,
@@ -107,6 +108,41 @@ pub struct SharedParseTokens {
     compact_min_tokens: Option<usize>,
     /// The tokens of each file, sharded by path hash.
     entries: [Mutex<FxHashMap<PathBuf, SharedParseEntry>>; SHARED_PARSE_SHARDS],
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static IGNORE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The detector can use different ignore patterns with the same tokens.
+pub(super) fn detection_ignores<'a>(
+    config: &DuplicationConfig,
+    shared: Option<&'a SharedParseTokens>,
+    local: &'a OnceLock<Option<IgnoreSet>>,
+) -> Option<&'a IgnoreSet> {
+    let slot = shared
+        .filter(|store| {
+            store.ignore_config.ignore_defaults == config.ignore_defaults
+                && store.ignore_config.ignore == config.ignore
+                && store.ignore_config.tests == config.tests
+        })
+        .map_or(local, |store| &store.ignores);
+    ignore_set(config, slot)
+}
+
+/// Only the built-in patterns stay the same across projects.
+fn ignore_set<'a>(
+    config: &DuplicationConfig,
+    local: &'a OnceLock<Option<IgnoreSet>>,
+) -> Option<&'a IgnoreSet> {
+    static DEFAULTS: OnceLock<Option<IgnoreSet>> = OnceLock::new();
+    let slot = if config.ignore_defaults && !config.tests.ignore && config.ignore.is_empty() {
+        &DEFAULTS
+    } else {
+        local
+    };
+    slot.get_or_init(|| build_ignore_set(config)).as_ref()
 }
 
 impl SharedParseTokens {
@@ -157,7 +193,14 @@ impl SharedParseTokens {
     ) -> Self {
         Self {
             root: root.to_path_buf(),
-            ignores: build_ignore_set(config),
+            // A full cache hit supplies no programs. Defer the globs until the first path check.
+            ignore_config: DuplicationConfig {
+                ignore_defaults: config.ignore_defaults,
+                ignore: config.ignore.clone(),
+                tests: config.tests.clone(),
+                ..DuplicationConfig::default()
+            },
+            ignores: OnceLock::new(),
             normalization: NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
                 config.mode,
                 &config.normalization,
@@ -225,7 +268,7 @@ impl SharedParseTokens {
     /// The analysis checks the pattern and the symlinks again, so a file that
     /// this check keeps only costs the tokenization.
     fn ignored(&self, path: &Path) -> bool {
-        let Some(ignores) = &self.ignores else {
+        let Some(ignores) = ignore_set(&self.ignore_config, &self.ignores) else {
             return false;
         };
         let relative = path.strip_prefix(&self.root).unwrap_or(path);
@@ -640,6 +683,33 @@ mod tests {
             store.take(&files[2].path).is_some(),
             "a script file has shared tokens"
         );
+    }
+
+    #[test]
+    fn shared_parse_compiles_custom_ignores_only_on_first_use() {
+        use super::super::detect_duplication_sharing_parse;
+
+        let root = Path::new("/project");
+        let config = DuplicationConfig {
+            ignore: vec!["**/generated/**".into()],
+            ..DuplicationConfig::default()
+        };
+        let before = IGNORE_BUILDS.get();
+        let store = SharedParseTokens::new_compact(root, &config);
+        assert_eq!(IGNORE_BUILDS.get(), before);
+        assert!(store.ignored(&root.join("generated/a.ts")));
+        assert!(!store.ignored(&root.join("src/a.ts")));
+        let detect = |config: &DuplicationConfig| {
+            detect_duplication_sharing_parse(root, &[], config, None, None, Some(&store));
+        };
+        detect(&config);
+        assert_eq!(IGNORE_BUILDS.get(), before + 1);
+
+        detect(&DuplicationConfig {
+            ignore: vec!["**/vendor/**".into()],
+            ..config
+        });
+        assert_eq!(IGNORE_BUILDS.get(), before + 2);
     }
 
     #[test]
