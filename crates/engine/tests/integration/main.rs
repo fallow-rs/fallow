@@ -24,6 +24,7 @@ mod audit_production;
 mod capability_parity;
 mod combined_duplication_enabled;
 mod combined_production_overrides;
+mod combined_source_diagnostics;
 mod common;
 mod config_baselines;
 mod dead_code_baseline;

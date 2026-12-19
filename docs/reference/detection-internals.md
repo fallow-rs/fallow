@@ -1957,6 +1957,9 @@ also at the same time, and each report must hold only its own entries.
 
 A session that an editor or watch mode keeps has one registry for all its
 passes. The clear and replace steps of each stage keep that registry current.
+Each stage replaces only the kinds that it records. A source walk must not
+clear `source-read-failure` or `source-parse-degraded`: the parse records them,
+and a pass that finds no changed file does not parse again.
 
 ## The plugin stage as a diagnostic stage
 
