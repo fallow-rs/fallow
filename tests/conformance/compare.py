@@ -13,6 +13,7 @@ Outputs a structured JSON report to stdout.
 import json
 import os
 import sys
+from collections import Counter
 
 
 # Rule mapping: fallow key -> knip key
@@ -89,10 +90,15 @@ def fallow_rows(data):
     """
     if data.get("kind") != "dead-code" or data.get("protocol_version") != 1:
         sys.exit("Error: the fallow output is not a v4 dead-code report")
-    findings = data["findings"]
-    total = data["summary"]["total_findings"]
+    findings = data.get("findings")
+    if not isinstance(findings, list):
+        sys.exit("Error: the fallow report has no findings list")
+    summary = data.get("summary") or {}
+    total = summary.get("total_findings")
     if len(findings) != total:
         sys.exit(f"Error: fallow reports {total} findings but lists {len(findings)}")
+    if Counter(row["rule"] for row in findings) != summary.get("by_rule"):
+        sys.exit("Error: the fallow findings differ from summary.by_rule")
     return findings
 
 
@@ -116,32 +122,49 @@ def extract_fallow_findings(data, project_root):
     return issues
 
 
+def flat_items(items):
+    """Yield each item, and each member of a nested group of items."""
+    for item in items:
+        if isinstance(item, list):
+            yield from item
+        else:
+            yield item
+
+
+def member_names(members):
+    """Return `Parent.member` for each Knip member, in the v5 and v6 shapes."""
+    if isinstance(members, dict):
+        return [f"{parent}.{item['name']}" for parent, items in members.items() for item in items]
+    return [f"{item['namespace']}.{item['name']}" for item in members]
+
+
 def extract_knip_findings(data, project_root):
     """Extract normalized (file, name, rule) tuples from knip JSON.
 
-    Knip JSON format (v5+):
+    Knip JSON format (v6):
     {
-      "files": ["path1", "path2"],
       "issues": [
         {
           "file": "path",
+          "files": [{"name": "path"}],
           "dependencies": [{"name": "...", "line": N, "col": N, "pos": N}],
           "devDependencies": [...],
           "exports": [{"name": "...", "line": N, "col": N, "pos": N}],
           "types": [...],
           "unresolved": [...],
           "unlisted": [...],
-          "duplicates": [...],
-          "enumMembers": {"EnumName": [{"name": "...", ...}]},
-          "classMembers": {"ClassName": [{"name": "...", ...}]},
+          "duplicates": [[{"name": "..."}, {"name": "..."}]],
+          "enumMembers": [{"name": "...", "namespace": "EnumName"}],
           ...
         }
       ]
     }
+
+    Knip v5 lists unused files at the root, and lists enum and class members
+    in an object with the parent name as key.
     """
     issues = set()
 
-    # Unused files are listed at the top level
     for filepath in data.get("files", []):
         path = normalize_path(filepath, project_root)
         issues.add((path, "", "unused_files"))
@@ -150,6 +173,9 @@ def extract_knip_findings(data, project_root):
     for file_entry in data.get("issues", []):
         filepath = file_entry.get("file", "")
         path = normalize_path(filepath, project_root)
+
+        if file_entry.get("files"):
+            issues.add((path, "", "unused_files"))
 
         # Named rules where values are [{name, line, col, pos}]
         named_types = {
@@ -163,7 +189,7 @@ def extract_knip_findings(data, project_root):
         }
 
         for knip_key, fallow_type in named_types.items():
-            for item in file_entry.get(knip_key, []):
+            for item in flat_items(file_entry.get(knip_key, [])):
                 name = item.get("name", "") if isinstance(item, dict) else str(item)
                 # For dependency types, use package.json as the file
                 if fallow_type in (
@@ -175,39 +201,12 @@ def extract_knip_findings(data, project_root):
                 else:
                     issues.add((path, name, fallow_type))
 
-        # Enum members: {"EnumName": [{"name": "MemberName", ...}]}
-        enum_members = file_entry.get("enumMembers", {})
-        if isinstance(enum_members, dict):
-            for parent_name, members in enum_members.items():
-                if isinstance(members, list):
-                    for member in members:
-                        member_name = (
-                            member.get("name", "")
-                            if isinstance(member, dict)
-                            else str(member)
-                        )
-                        issues.add(
-                            (path, f"{parent_name}.{member_name}", "unused_enum_members")
-                        )
-
-        # Class members: {"ClassName": [{"name": "MemberName", ...}]}
-        class_members = file_entry.get("classMembers", {})
-        if isinstance(class_members, dict):
-            for parent_name, members in class_members.items():
-                if isinstance(members, list):
-                    for member in members:
-                        member_name = (
-                            member.get("name", "")
-                            if isinstance(member, dict)
-                            else str(member)
-                        )
-                        issues.add(
-                            (
-                                path,
-                                f"{parent_name}.{member_name}",
-                                "unused_class_members",
-                            )
-                        )
+        for knip_key, fallow_type in (
+            ("enumMembers", "unused_enum_members"),
+            ("classMembers", "unused_class_members"),
+        ):
+            for name in member_names(file_entry.get(knip_key, [])):
+                issues.add((path, name, fallow_type))
 
     return issues
 

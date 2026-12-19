@@ -68,7 +68,7 @@ test("styling corpus smoke selects each repeated --project", () => {
 const HEALTH_REPORT = JSON.stringify({
   kind: "health",
   protocol_version: 1,
-  summary: { total_findings: 1 },
+  summary: { total_findings: 1, by_rule: { "css-token-drift": 1 } },
   findings: [
     {
       rule: "css-token-drift",

@@ -98,13 +98,22 @@ function parseFallow(stdout, projectDir) {
   return result;
 }
 
+// Knip 6 lists members as rows with a `namespace`. Knip 5 groups them by it.
+const knipMemberNames = (members) =>
+  Array.isArray(members)
+    ? members.map(({ namespace, name }) => `${namespace}.${name}`)
+    : Object.entries(members).flatMap(([namespace, rows]) =>
+        rows.map(({ name }) => `${namespace}.${name}`),
+      );
+
 function parseKnip(stdout, _projectDir) {
   const data = parseJsonOutput(stdout);
   const result = emptyCategories();
-  // Knip "files" = unused files
+  // Knip 5 lists unused files at the root, Knip 6 in the rows.
   for (const f of data.files ?? []) result.unused_files.add(f);
   // Knip "issues" = per-file issues
   for (const issue of data.issues ?? []) {
+    if (issue.files?.length > 0) result.unused_files.add(issue.file);
     for (const d of issue.dependencies ?? []) result.unused_dependencies.add(d.name);
     for (const d of issue.devDependencies ?? []) result.unused_dev_dependencies.add(d.name);
     for (const e of issue.exports ?? []) result.unused_exports.add(`${issue.file}:${e.name}`);
@@ -113,11 +122,10 @@ function parseKnip(stdout, _projectDir) {
       result.unresolved_imports.add(`${issue.file}:${u.name}`);
     for (const u of issue.unlisted ?? [])
       result.unlisted_dependencies.add(`${issue.file}:${u.name}`);
-    for (const [enumName, members] of Object.entries(issue.enumMembers ?? {})) {
-      for (const m of members)
-        result.unused_enum_members.add(`${issue.file}:${enumName}.${m.name}`);
-    }
-    for (const d of issue.duplicates ?? []) result.duplicate_exports.add(`${d.name}@${issue.file}`);
+    for (const name of knipMemberNames(issue.enumMembers ?? []))
+      result.unused_enum_members.add(`${issue.file}:${name}`);
+    for (const d of (issue.duplicates ?? []).flat())
+      result.duplicate_exports.add(`${d.name}@${issue.file}`);
   }
   return result;
 }

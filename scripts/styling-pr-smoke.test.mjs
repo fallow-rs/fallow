@@ -125,7 +125,7 @@ test("summarizeAudit accepts an audit report with a failed verdict", () => {
     verdict: "fail",
     changed_files_count: 1,
     health: {
-      summary: { total_findings: 1 },
+      summary: { total_findings: 1, by_rule: { "css-token-drift": 1 } },
       findings: [{ rule: "css-token-drift", details }],
     },
   });

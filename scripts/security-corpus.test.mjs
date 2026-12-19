@@ -19,6 +19,7 @@ import {
   persistingLineHits,
   recallHits,
   scopeForFile,
+  securityReportFindings,
   selectAdvisories,
   sparseCheckoutArgs,
   summarizeRecall,
@@ -432,4 +433,16 @@ test("matchPrecision joins a script element sink to the createElement line befor
     result.extras.map((extra) => extra.line),
     [20],
   );
+});
+
+test("a security report without a findings array is an error, not an empty scan", () => {
+  const v4 = { kind: "security", protocol_version: 1 };
+  const row = { rule: "ssrf", finding_id: "sec1:ssrf:1", details: { path: "a.ts" } };
+
+  assert.deepEqual(securityReportFindings({ ...v4, findings: [row] }), [
+    { path: "a.ts", finding_id: "sec1:ssrf:1" },
+  ]);
+  assert.deepEqual(securityReportFindings({ kind: "security", security_findings: [] }), []);
+  assert.throws(() => securityReportFindings(v4), /no findings array/);
+  assert.throws(() => securityReportFindings({}), /kind undefined, expected security/);
 });

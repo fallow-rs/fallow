@@ -66,7 +66,10 @@ const metadata = (confirmed, promoted) => ({
 const report = (members, typeAware) => ({
   kind: "dead-code",
   protocol_version: 1,
-  summary: { total_findings: members.length },
+  summary: {
+    total_findings: members.length,
+    by_rule: members.length > 0 ? { "unused-class-member": members.length } : {},
+  },
   findings: members.map((member) => ({ rule: "unused-class-member", details: source(member) })),
   ...(typeAware && { _meta: { type_aware: typeAware } }),
 });
@@ -257,7 +260,11 @@ test(
       ["v3", { kind: "dead-code", unused_class_members: [] }, v4, /protocol_version/],
       [
         "rule",
-        { ...v4, summary: { total_findings: 1 }, findings: [{ rule: "unused-file", details: {} }] },
+        {
+          ...v4,
+          summary: { total_findings: 1, by_rule: { "unused-file": 1 } },
+          findings: [{ rule: "unused-file", details: {} }],
+        },
         v4,
         /unused-file finding, expected only unused-class-member/,
       ],

@@ -147,3 +147,9 @@ test("summarizeFallowOutput counts findings from the summary, not from root arra
   assert.equal(summary.total_findings, 1);
   assert.deepEqual(summary.finding_counts, { unused_files: 1 });
 });
+
+test("summarizeFallowOutput rejects a report without a total", () => {
+  const output = JSON.stringify({ kind: "dead-code", summary: { total_issues: 1 } });
+
+  assert.throws(() => summarizeFallowOutput(output), /no summary.total_findings/);
+});

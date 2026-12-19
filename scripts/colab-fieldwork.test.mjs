@@ -289,11 +289,14 @@ if cmd == "dead-code":
     "4.0.0",
     `
 degraded = [{"code": "node-modules-missing", "degrades_analysis": True}]
-def report(rows, diagnostics=()):
+def report(rows, diagnostics=(), kind="dead-code"):
+    by_rule = {}
+    for rule, _ in rows:
+        by_rule[rule] = by_rule.get(rule, 0) + 1
     print(json.dumps({
-        "kind": "dead-code",
+        "kind": kind,
         "protocol_version": 1,
-        "summary": {"total_findings": len(rows)},
+        "summary": {"total_findings": len(rows), "by_rule": by_rule},
         "workspace_diagnostics": list(diagnostics),
         "findings": [{"rule": rule, "details": details} for rule, details in rows],
     }))
@@ -319,8 +322,10 @@ if cmd == "dead-code":
             ("unused-file", {"path": "examples/demo.ts"}),
             ("unused-dev-dependency", {"package": "packages/a/package.json", "package_name": "publint"}),
             ("unused-dev-dependency", {"package": "packages/b/package.json", "package_name": "publint"}),
-            ("re-export-cycle", {"files": ["a.ts", "b.ts"]}),
         ], degraded)
+if cmd == "architecture":
+    cycles = [("re-export-cycle", {"files": ["a.ts", "b.ts"]})] if root.endswith("repo-knip") else []
+    report(cycles, kind="architecture")
 print(json.dumps({"error": True, "message": "unknown command"}))
 raise SystemExit(2)
 `,

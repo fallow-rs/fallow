@@ -469,8 +469,39 @@ def rule_from_v3_key(key: str) -> str:
     return rule.removesuffix("s")
 
 
+def v3_findings(data: dict[str, Any]) -> dict[str, list[Any]]:
+    """Group the per-rule arrays of a v3 report by v4 rule ID."""
+    findings = {
+        rule_from_v3_key(key): value
+        for key, value in data.items()
+        if isinstance(value, list)
+        and value
+        and key not in NON_FINDING_LIST_KEYS
+        and not key.startswith("_")
+    }
+    listed = sum(len(items) for items in findings.values())
+    if listed != data["total_issues"]:
+        raise ValueError(f"the v3 report lists {listed} findings, but its total is {data['total_issues']}")
+    return findings
+
+
+def v4_findings(data: Any, kind: str) -> dict[str, list[Any]]:
+    """Group the rows of a v4 report by rule."""
+    rows = data.get("findings") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or data.get("kind") != kind or data.get("protocol_version") != 1:
+        raise ValueError(f"the {kind} report has an unknown shape")
+    findings: dict[str, list[Any]] = {}
+    for row in rows:
+        findings.setdefault(row["rule"], []).append(row["details"])
+    summary = data.get("summary") or {}
+    counts = {rule: len(items) for rule, items in findings.items()}
+    if summary.get("total_findings") != len(rows) or summary.get("by_rule") != counts:
+        raise ValueError(f"the {kind} report has findings that differ from its summary")
+    return findings
+
+
 def dead_code_findings(data: dict[str, Any] | None) -> dict[str, list[Any]] | None:
-    """Group the findings of a dead-code report by rule.
+    """Group the findings of a `run_dead_code` report by rule.
 
     A baseline binary can be a v3 release, so this reads both report shapes.
     Returns None without a report or for a fallow error. Raises ValueError for
@@ -479,24 +510,30 @@ def dead_code_findings(data: dict[str, Any] | None) -> dict[str, list[Any]] | No
     if not data or data.get("error"):
         return None
     if "protocol_version" not in data and isinstance(data.get("total_issues"), int):
-        return {
-            rule_from_v3_key(key): value
-            for key, value in data.items()
-            if isinstance(value, list)
-            and value
-            and key not in NON_FINDING_LIST_KEYS
-            and not key.startswith("_")
-        }
-    rows = data.get("findings")
-    if data.get("kind") != "dead-code" or data.get("protocol_version") != 1 or not isinstance(rows, list):
-        raise ValueError("the dead-code report has an unknown shape")
-    total = (data.get("summary") or {}).get("total_findings")
-    if total != len(rows):
-        raise ValueError(f"the dead-code report lists {len(rows)} findings, but its total is {total}")
-    findings: dict[str, list[Any]] = {}
-    for row in rows:
-        findings.setdefault(row["rule"], []).append(row["details"])
-    return findings
+        return v3_findings(data)
+    return v4_findings(data, "dead-code") | v4_findings(data.get("architecture"), "architecture")
+
+
+def run_dead_code(
+    binary: Path, repo_dir: Path, threads: int, *extra: str
+) -> tuple[int, dict[str, Any] | None, str, int]:
+    """Run dead-code, and for a v4 binary also architecture.
+
+    A v3 dead-code report includes cycles and boundaries. v4 reports them with
+    `fallow architecture`, so its report goes into `architecture` of the result.
+    """
+
+    def run(command: str) -> tuple[int, dict[str, Any] | None, str, int]:
+        options = ["--format", "json", "--quiet", "--no-cache", "--threads", str(threads)]
+        return run_json_cmd([str(binary), command, "--root", str(repo_dir), *extra, *options], timeout=120)
+
+    rc, data, err, ms = run("dead-code")
+    if not data or data.get("error") or "protocol_version" not in data:
+        return rc, data, err, ms
+    arch_rc, arch_data, arch_err, arch_ms = run("architecture")
+    if not arch_data or arch_data.get("error"):
+        return arch_rc, arch_data, arch_err, ms + arch_ms
+    return max(rc, arch_rc), {**data, "architecture": arch_data}, err or arch_err, ms + arch_ms
 
 
 def item_label(rule: str, item: Any) -> str:
@@ -761,21 +798,7 @@ def scan_repo_fallow(
             record["list_error"] = {"rc": list_rc, "stderr": list_err}
 
         # 2. Primary candidate dead-code run (as-is)
-        rc, data, err, ms = run_json_cmd(
-            [
-                str(candidate_bin),
-                "dead-code",
-                "--root",
-                str(repo_dir),
-                "--format",
-                "json",
-                "--quiet",
-                "--no-cache",
-                "--threads",
-                str(threads),
-            ],
-            timeout=120,
-        )
+        rc, data, err, ms = run_dead_code(candidate_bin, repo_dir, threads)
         record["as_is"] = {
             "rc": rc,
             "wall_ms": ms,
@@ -785,21 +808,7 @@ def scan_repo_fallow(
 
         # 3. Optional baseline A/B comparison
         if baseline_bin is not None:
-            b_rc, b_data, b_err, b_ms = run_json_cmd(
-                [
-                    str(baseline_bin),
-                    "dead-code",
-                    "--root",
-                    str(repo_dir),
-                    "--format",
-                    "json",
-                    "--quiet",
-                    "--no-cache",
-                    "--threads",
-                    str(threads),
-                ],
-                timeout=120,
-            )
+            b_rc, b_data, b_err, b_ms = run_dead_code(baseline_bin, repo_dir, threads)
             record["baseline"] = {
                 "rc": b_rc,
                 "wall_ms": b_ms,
@@ -829,23 +838,7 @@ def scan_repo_fallow(
             if sup_data and sup_data.get("kind") == "suppression-inventory":
                 record["suppressions"] = sup_data.get("summary") or {}
 
-            z_rc, z_data, z_err, z_ms = run_json_cmd(
-                [
-                    str(candidate_bin),
-                    "dead-code",
-                    "--root",
-                    str(repo_dir),
-                    "--config",
-                    str(empty_cfg),
-                    "--format",
-                    "json",
-                    "--quiet",
-                    "--no-cache",
-                    "--threads",
-                    str(threads),
-                ],
-                timeout=120,
-            )
+            z_rc, z_data, z_err, z_ms = run_dead_code(candidate_bin, repo_dir, threads, "--config", str(empty_cfg))
             record["zero_config"] = {
                 "rc": z_rc,
                 "wall_ms": z_ms,

@@ -18,7 +18,7 @@ const REAL_GIT = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8"
 const EMPTY_REPORT = JSON.stringify({
   kind: "dead-code",
   protocol_version: 1,
-  summary: { total_findings: 0 },
+  summary: { total_findings: 0, by_rule: {} },
   findings: [],
 });
 
@@ -197,34 +197,54 @@ test("compare.py matches v4 findings with the Knip categories", () => {
     { rule: "unused-file", details: { path: "src/orphan.ts" } },
     { rule: "unused-dependency", details: { package_name: "lodash", path: "package.json" } },
     { rule: "duplicate-export", details: { export_name: "a", locations: [{ path: "src/a.ts" }] } },
+    {
+      rule: "unused-enum-member",
+      details: { path: "src/a.ts", parent_name: "E", member_name: "B" },
+    },
     { rule: "unused-load-data-key", details: { path: "src/b.ts" } },
   ];
+  const by_rule = Object.fromEntries(findings.map(({ rule }) => [rule, 1]));
   const result = compare(
     makeTempDir("fallow-conformance-compare-"),
     {
       ...JSON.parse(EMPTY_REPORT),
-      summary: { total_findings: findings.length },
+      summary: { total_findings: findings.length, by_rule },
       findings,
     },
     {
-      files: ["src/orphan.ts"],
+      // The row shapes of Knip 6.
       issues: [
-        { file: "package.json", dependencies: [{ name: "lodash" }] },
-        { file: "src/a.ts", duplicates: [{ name: "a" }] },
+        { file: "src/orphan.ts", files: [{ name: "src/orphan.ts" }] },
+        { file: "package.json", files: [], dependencies: [{ name: "lodash" }] },
+        {
+          file: "src/a.ts",
+          files: [],
+          duplicates: [[{ name: "a" }, { name: "default" }]],
+          enumMembers: [{ namespace: "E", name: "B" }],
+        },
       ],
     },
   );
 
   assert.equal(result.status, 0, result.stderr);
   const { summary } = JSON.parse(result.stdout);
-  assert.deepEqual([summary.agreed, summary.fallow_only, summary.knip_only], [3, 0, 0]);
+  assert.deepEqual([summary.agreed, summary.fallow_only, summary.knip_only], [4, 0, 1]);
 });
 
 test("compare.py rejects a fallow report that does not have the v4 shape", () => {
   const dir = makeTempDir("fallow-conformance-compare-");
   const v3 = { kind: "dead-code", total_issues: 1, unused_files: [{ path: "src/orphan.ts" }] };
-  const result = compare(dir, v3, { files: [], issues: [] });
-
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /not a v4 dead-code report/);
+  const valid = JSON.parse(EMPTY_REPORT);
+  for (const [report, message] of [
+    [v3, /not a v4 dead-code report/],
+    [{ ...valid, findings: {} }, /no findings list/],
+    [
+      { ...valid, summary: { total_findings: 0, by_rule: { "unused-file": 1 } } },
+      /differ from summary.by_rule/,
+    ],
+  ]) {
+    const result = compare(dir, report, { issues: [] });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+  }
 });
