@@ -198,7 +198,8 @@ fn duplicate_options_from_jscpd(
 ///
 /// jscpd's `ignoreIdentifiers: true` and `"consistent"` require each name to
 /// stand for one name on the other side, which is fallow's
-/// `consistentIdentifiers`. `"blind"` lets any name match any name.
+/// `consistentIdentifiers`. `"blind"` lets any name match any name, which
+/// needs an explicit `false` because `consistentIdentifiers` is on by default.
 /// `ignoreLiterals` blinds both string and numeric literals. Without it,
 /// `mode: "weak"` keeps string values, which fallow's `weak` mode blinds.
 fn insert_jscpd_normalization(
@@ -248,9 +249,7 @@ fn insert_identifiers(
     consistent: bool,
 ) {
     normalization.insert("ignoreIdentifiers".to_string(), true.into());
-    if consistent {
-        normalization.insert("consistentIdentifiers".to_string(), true.into());
-    }
+    normalization.insert("consistentIdentifiers".to_string(), consistent.into());
 }
 
 fn insert_jscpd_numeric_options(
@@ -450,7 +449,7 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         let normalization = &config["duplication"]["normalization"];
         assert_eq!(normalization["ignoreIdentifiers"], true);
-        assert!(normalization.get("consistentIdentifiers").is_none());
+        assert_eq!(normalization["consistentIdentifiers"], false);
         assert_eq!(normalization["ignoreStringValues"], true);
         assert_eq!(normalization["ignoreNumericValues"], true);
     }
