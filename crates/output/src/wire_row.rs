@@ -26,6 +26,9 @@ pub type ActionPatchFn = fn(&mut Value, Option<&str>, bool, Option<&Map<String, 
 /// Reusable buffers shared across all findings of a streamed report.
 pub struct RowScratch {
     row: JsonOut<'static>,
+    /// The `actions` array of the previous row. Most rows of one rule repeat
+    /// it, and then the scan skips it with one comparison.
+    last_actions: Vec<u8>,
     finding_id: String,
     cached_unused_file_actions: Option<(String, Vec<u8>)>,
     cached_caveats: Option<(
@@ -38,6 +41,7 @@ impl RowScratch {
     pub(crate) fn new() -> Self {
         Self {
             row: JsonOut::memory(1024),
+            last_actions: Vec::new(),
             finding_id: String::with_capacity(64),
             cached_unused_file_actions: None,
             cached_caveats: None,
@@ -49,9 +53,21 @@ impl RowScratch {
 // Scan of one compact JSON row
 // ---------------------------------------------------------------------------
 
+/// Most keys and many values end within this length. A plain loop finds their
+/// end with fewer instructions than a call of `memchr2`.
+const SHORT_STRING_BYTES: usize = 16;
+
 /// The index after the string that starts at `start`.
 fn string_end(json: &[u8], start: usize) -> usize {
     let mut at = start + 1;
+    let short_end = json.len().min(at + SHORT_STRING_BYTES);
+    while at < short_end {
+        match json[at] {
+            b'"' => return at + 1,
+            b'\\' => break,
+            _ => at += 1,
+        }
+    }
     while let Some(next) = memchr2(b'"', b'\\', &json[at..]) {
         at += next + 1;
         if json[at - 1] == b'"' {
@@ -64,21 +80,29 @@ fn string_end(json: &[u8], start: usize) -> usize {
 
 /// The index after the value that starts at `start`.
 fn value_end(json: &[u8], start: usize) -> usize {
+    match json.get(start) {
+        Some(b'"') => string_end(json, start),
+        Some(b'{' | b'[') => container_end(json, start),
+        _ => json[start..]
+            .iter()
+            .position(|byte| matches!(byte, b',' | b'}' | b']'))
+            .map_or(json.len(), |length| start + length),
+    }
+}
+
+/// The index after the object or the array that starts at `start`.
+fn container_end(json: &[u8], start: usize) -> usize {
     let mut depth = 0_usize;
     let mut at = start;
     while let Some(&byte) = json.get(at) {
         match byte {
             b'"' => {
                 at = string_end(json, at);
-                if depth == 0 {
-                    return at;
-                }
                 continue;
             }
             b'{' | b'[' => depth += 1,
-            b'}' | b']' if depth <= 1 => return at + depth,
+            b'}' | b']' if depth == 1 => return at + 1,
             b'}' | b']' => depth -= 1,
-            b',' if depth == 0 => return at,
             _ => {}
         }
         at += 1;
@@ -90,13 +114,24 @@ fn value_end(json: &[u8], start: usize) -> usize {
 /// quotes, and the range of its value.
 struct Member<'a> {
     range: Range<usize>,
-    key: &'a str,
+    key: &'a [u8],
     value: Range<usize>,
 }
 
 /// The members of the object that starts at `start`. No members for another
 /// kind of value.
 fn members(json: &[u8], start: usize) -> impl Iterator<Item = Member<'_>> {
+    members_with_known_array(json, start, &[])
+}
+
+/// The members of the object that starts at `start`. The scan does not read
+/// the content of a value that equals `known`, which is empty or a complete
+/// JSON array.
+fn members_with_known_array<'a>(
+    json: &'a [u8],
+    start: usize,
+    known: &[u8],
+) -> impl Iterator<Item = Member<'a>> {
     let mut at = if json.get(start) == Some(&b'{') {
         start + 1
     } else {
@@ -107,11 +142,19 @@ fn members(json: &[u8], start: usize) -> impl Iterator<Item = Member<'_>> {
             return None;
         }
         let key_end = string_end(json, at);
-        let end = value_end(json, key_end + 1);
+        let value = key_end + 1;
+        let end = if json.get(value) == Some(&b'[')
+            && !known.is_empty()
+            && json[value..].starts_with(known)
+        {
+            value + known.len()
+        } else {
+            value_end(json, value)
+        };
         let member = Member {
             range: at..end,
-            key: std::str::from_utf8(&json[at + 1..key_end - 1]).unwrap_or_default(),
-            value: key_end + 1..end,
+            key: &json[at + 1..key_end - 1],
+            value: value..end,
         };
         at = end + usize::from(json.get(end) == Some(&b','));
         Some(member)
@@ -153,15 +196,15 @@ impl Text {
 
 /// A JSON number without a sign, a fraction or an exponent.
 fn unsigned(json: &[u8], value: &Range<usize>) -> Option<u64> {
-    let digits = &json[value.clone()];
-    if !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    std::str::from_utf8(digits).ok()?.parse().ok()
+    json[value.clone()].iter().try_fold(0_u64, |number, byte| {
+        let digit = byte.is_ascii_digit().then(|| u64::from(byte - b'0'))?;
+        number.checked_mul(10)?.checked_add(digit)
+    })
 }
 
-fn is_member_of(keys: &[&str], key: &str) -> Option<usize> {
-    keys.iter().position(|&candidate| candidate == key)
+fn is_member_of(keys: &[&str], key: &[u8]) -> Option<usize> {
+    keys.iter()
+        .position(|candidate| candidate.as_bytes() == key)
 }
 
 /// The fields that can anchor a finding to a source position.
@@ -192,10 +235,10 @@ impl Site {
 
     fn record(&mut self, json: &[u8], member: &Member<'_>) {
         match member.key {
-            "line" => self.line = unsigned(json, &member.value),
-            "start_line" => self.start_line = unsigned(json, &member.value),
-            "col" => self.col = unsigned(json, &member.value),
-            "start_col" => self.start_col = unsigned(json, &member.value),
+            b"line" => self.line = unsigned(json, &member.value),
+            b"start_line" => self.start_line = unsigned(json, &member.value),
+            b"col" => self.col = unsigned(json, &member.value),
+            b"start_col" => self.start_col = unsigned(json, &member.value),
             key => {
                 if let Some(index) = is_member_of(PATH_KEYS, key) {
                     self.paths[index] = Text::at(json, &member.value);
@@ -243,15 +286,15 @@ const _: () = assert!(NAME_KEYS.len() == 7);
 const CHAIN_RANK: usize = SITE_ARRAY_KEYS.len();
 
 impl RowFields {
-    fn read(json: &[u8]) -> Self {
+    fn read(json: &[u8], last_actions: &[u8]) -> Self {
         let mut fields = Self::default();
         let mut run = 0;
-        for member in members(json, 0) {
+        for member in members_with_known_array(json, 0, last_actions) {
             match member.key {
-                "actions" => {
+                b"actions" => {
                     fields.actions = (json[member.value.start] == b'[').then_some(member.value);
                 }
-                "finding_id" => {
+                b"finding_id" => {
                     fields.finding_id =
                         Text::at(json, &member.value).map_or(OwnId::NotText, OwnId::Text);
                 }
@@ -275,23 +318,23 @@ impl RowFields {
     fn record(&mut self, json: &[u8], member: &Member<'_>) {
         let value = &member.value;
         match member.key {
-            "chain" => {
-                if let Some(hops) = members(json, value.start).find(|hops| hops.key == "hops") {
+            b"chain" => {
+                if let Some(hops) = members(json, value.start).find(|hops| hops.key == b"hops") {
                     self.record_site(json, CHAIN_RANK, &hops.value);
                 }
             }
-            "files" => {
+            b"files" => {
                 self.first_file =
                     first_element(json, value).and_then(|first| Text::at(json, &first));
             }
-            "effective_severity" => self.effective_severity = Text::at(json, value),
-            "severity" => self.severity = Text::at(json, value),
-            "fingerprint" => self.fingerprint = Text::at(json, value),
-            "problem" => self.problem = Text::at(json, value),
-            "token" => self.token = Text::at(json, value),
-            "exceeded" => self.exceeded = Text::at(json, value),
-            "code" => self.code = Text::at(json, value),
-            "missing_reason" => self.missing_reason = json[value.start] == b't',
+            b"effective_severity" => self.effective_severity = Text::at(json, value),
+            b"severity" => self.severity = Text::at(json, value),
+            b"fingerprint" => self.fingerprint = Text::at(json, value),
+            b"problem" => self.problem = Text::at(json, value),
+            b"token" => self.token = Text::at(json, value),
+            b"exceeded" => self.exceeded = Text::at(json, value),
+            b"code" => self.code = Text::at(json, value),
+            b"missing_reason" => self.missing_reason = json[value.start] == b't',
             key => {
                 if let Some(rank) = is_member_of(SITE_ARRAY_KEYS, key) {
                     self.record_site(json, rank, value);
@@ -312,7 +355,7 @@ impl RowFields {
         }
     }
 
-    fn location<'a>(&self, json: &'a [u8]) -> (Cow<'a, str>, Option<u64>, Option<u64>) {
+    fn location(&self) -> (Option<Text>, Option<u64>, Option<u64>) {
         let site = self.site.as_ref().map_or(&self.root, |(_, site)| site);
         let path = site
             .paths
@@ -320,8 +363,7 @@ impl RowFields {
             .zip(&self.root.paths)
             .find_map(|(own, root)| own.or(*root))
             .or(self.first_file)
-            .or(site.text)
-            .map_or(Cow::Borrowed("."), |text| text.read(json));
+            .or(site.text);
         (
             path,
             site.line.or(site.start_line),
@@ -359,7 +401,7 @@ pub fn write_compact_wire_row<T: Serialize>(
     scratch.row.clear();
     write_compact(&mut scratch.row, item)?;
     let json = scratch.row.bytes();
-    let fields = RowFields::read(json);
+    let fields = RowFields::read(json, &scratch.last_actions);
     let rule = row_rule(json, &fields, kind, key, default_rule);
     write_row_head(out, &mut scratch.finding_id, json, &fields, kind, &rule)?;
 
@@ -391,6 +433,14 @@ pub fn write_compact_wire_row<T: Serialize>(
             put(out, b",")?;
         }
         put(out, &json[run.clone()])?;
+    }
+    if let Some(actions) = &fields.actions
+        && json[actions.clone()] != scratch.last_actions
+    {
+        scratch.last_actions.clear();
+        scratch
+            .last_actions
+            .extend_from_slice(&json[actions.clone()]);
     }
     put(out, b"}}")
 }
@@ -430,7 +480,7 @@ fn write_row_head(
     rule: &str,
 ) -> Result<(), serde_json::Error> {
     let read = |text: Option<Text>| text.map(|text| text.read(json));
-    let (path, line, col) = fields.location(json);
+    let (path, line, col) = fields.location();
     let effective_severity = read(fields.effective_severity);
     let own_severity = read(fields.severity);
     let severity = resolve_wire_severity(
@@ -451,7 +501,7 @@ fn write_row_head(
     write_wire_finding_id(
         finding_id,
         rule,
-        &path,
+        &read(path).unwrap_or(Cow::Borrowed(".")),
         &read(fields.names.iter().find_map(|name| *name)).unwrap_or_default(),
         line,
         col,
@@ -462,13 +512,16 @@ fn write_row_head(
     );
 
     put(out, b"{\"rule\":")?;
-    write_compact(out, rule)?;
+    write_json_str(out, rule)?;
     put(out, b",\"finding_id\":")?;
-    write_compact(out, finding_id.as_str())?;
+    write_json_str(out, finding_id)?;
     put(out, b",\"severity\":")?;
-    write_compact(out, severity)?;
+    write_json_str(out, severity)?;
     put(out, b",\"location\":{\"path\":")?;
-    write_compact(out, &*path)?;
+    put(
+        out,
+        path.map_or(&b"\".\""[..], |path| &json[path.start..path.end]),
+    )?;
     if let Some(line) = line {
         put(out, b",\"line\":")?;
         write_compact(out, &line)?;
@@ -531,7 +584,12 @@ fn write_unused_file_actions(
 }
 
 fn write_json_str(writer: &mut JsonOut<'_>, s: &str) -> Result<(), serde_json::Error> {
-    if s.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
+    // `count` reads every byte, so the compiler can use vector instructions.
+    let escapes = s
+        .bytes()
+        .filter(|byte| matches!(byte, 0..=0x1f | b'"' | b'\\'))
+        .count();
+    if escapes > 0 {
         write_compact(writer, s)
     } else {
         put(writer, b"\"")?;
@@ -631,11 +689,11 @@ mod tests {
 
     use super::*;
 
-    fn written(kind: &str, key: &str, row: &Value) -> Value {
+    fn written(scratch: &mut RowScratch, kind: &str, key: &str, row: &Value) -> Value {
         let mut out = JsonOut::memory(0);
         write_compact_wire_row(
             &mut out,
-            &mut RowScratch::new(),
+            scratch,
             kind,
             key,
             "some-rule",
@@ -650,12 +708,15 @@ mod tests {
     }
 
     /// The scan reads the bytes of a row. The projection of the same row as a
-    /// tree is the reference for each position and identity rule.
+    /// tree is the reference for each position and identity rule. All rows share
+    /// one scratch, and each row follows itself, so the scan meets `actions`
+    /// that equal those of the previous row and `actions` that differ.
     #[test]
     fn the_scan_finds_the_same_fields_as_the_tree() {
-        let rows = [
+        let mut rows = vec![
             json!({"path": "a \"b\" \\ c/é.ts", "line": 3, "col": 0, "name": "x\ny"}),
             json!({"actions": [{"comment": "], \"path\": \"no\""}], "path": "a.ts"}),
+            json!({"actions": [{"comment": "], \"path\": \"no\""}, {}], "path": "b.ts", "line": 2}),
             json!({"line": 1, "finding_id": "f1:own", "file": "b.ts", "actions": []}),
             json!({"file": "b.ts", "finding_id": "", "fingerprint": "ignored"}),
             json!({"file": "b.ts", "finding_id": null, "fingerprint": "ignored"}),
@@ -672,14 +733,26 @@ mod tests {
             json!({"code": "css-token-drift", "exceeded": "crap", "path": "a.ts"}),
             json!({}),
         ];
+        // A quote and a backslash at each side of the limit of the plain loop.
+        rows.extend(
+            (SHORT_STRING_BYTES - 3..SHORT_STRING_BYTES + 3).flat_map(|length| {
+                let text = "x".repeat(length);
+                [
+                    json!({"path": text, "line": 1}),
+                    json!({"path": format!("{text}\"\\"), "line": 1}),
+                    json!({&text: text, "path": "a.ts"}),
+                ]
+            }),
+        );
         let families = [
             ("dead-code", "unused_exports"),
             ("dead-code", "stale_suppressions"),
             ("health", "findings"),
             ("health", "styling_findings"),
         ];
+        let mut scratch = RowScratch::new();
         for (kind, key) in families {
-            for row in &rows {
+            for row in rows.iter().flat_map(|row| [row, row]) {
                 let expected = crate::wire::project_finding(
                     kind,
                     key,
@@ -687,7 +760,7 @@ mod tests {
                     row.clone(),
                     &mut crate::wire::Counts::new(),
                 );
-                let actual = written(kind, key, row);
+                let actual = written(&mut scratch, kind, key, row);
                 assert_eq!(
                     actual.to_string(),
                     expected.to_string(),
