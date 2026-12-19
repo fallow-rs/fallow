@@ -1066,7 +1066,7 @@
     "publish:ovsx": "ovsx publish --no-dependencies"
   },
   "dependencies": {
-    "@noble/post-quantum": "0.7.1",
+    "@noble/post-quantum": "0.8.0",
     "vscode-languageclient": "12.0.0",
     "vscode-languageserver-protocol": "3.18.7"
   },
