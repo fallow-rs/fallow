@@ -9,6 +9,10 @@ Use the native `implement` lifecycle for accepted changes, including its ready
 PR requirement. Finish with `review`, `ship` when authorized, and `sweep`.
 Read `docs/development/repo-map.md` to choose concrete ownership boundaries.
 
+For a pass over the rules, skills and maintainer docs only, follow
+[the rule pruning reference](references/rule-pruning.md) instead of the
+sections below.
+
 ## Evidence before cleanup
 
 Maintain a temporary ledger outside tracked files. For a repository-wide pass,
