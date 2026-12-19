@@ -301,6 +301,19 @@ fn remove(path: &Path) {
     }
 }
 
+/// The entry itself is a link, so no directory above it changes.
+const LISTED_LINK_FILES: &[(&str, &str)] = &[
+    MANIFEST,
+    TSCONFIG_FILES[1],
+    (
+        "tsconfig.json",
+        r#"{"files":["./node_modules/demo/listed"]}"#,
+    ),
+    TSCONFIG_FILES[3],
+    ("shared/a.ts", SOURCE),
+    ("node_modules/demo/keep", ""),
+];
+
 /// Runs one case, and returns true when the warm run gives a stale result.
 fn is_stale(
     name: &str,
@@ -339,6 +352,24 @@ fn a_changed_directory_link_gives_the_cache_free_result() {
         .map(|case| case.name)
         .collect();
     assert!(stale.is_empty(), "stale warm results: {stale:#?}");
+}
+
+#[test]
+fn a_repaired_link_at_a_tsconfig_files_entry_gives_the_cache_free_result() {
+    let listed = "node_modules/demo/listed";
+    let repaired = Change::Link("../../src/index.ts");
+    for (name, links) in [
+        ("dangling link", &[(listed, "missing")][..]),
+        (
+            "link loop",
+            &[(listed, "back"), ("node_modules/demo/back", "listed")],
+        ),
+    ] {
+        assert!(
+            !is_stale(name, LISTED_LINK_FILES, links, listed, &repaired),
+            "{name}: stale warm result"
+        );
+    }
 }
 
 /// No lockfile changes when a user repairs a path inside an install.
