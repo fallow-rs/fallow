@@ -876,6 +876,8 @@ mod tests {
         assert!(set.is_match("/repo/src/tests/nested/b.ts"));
     }
 
+    // Each pattern has a wildcard. An entry without one reads the file system,
+    // and the UNC base would then contact a server.
     #[test]
     #[cfg(windows)]
     fn windows_drive_verbatim_and_unc_bases_stay_on_the_direct_path() {
@@ -885,7 +887,6 @@ mod tests {
                 ("src/**/*.ts", r"src\nested\a.ts", r"lib\a.ts"),
                 ("src/*.ts", r"src\a.ts", r"src\nested\a.ts"),
                 ("**/*", r"src\a.ts", r"..\other\a.ts"),
-                ("src/main.ts", r"src\main.ts", r"src\main.tsx"),
             ] {
                 let patterns = vec![TsconfigPattern {
                     base: base.to_path_buf(),
