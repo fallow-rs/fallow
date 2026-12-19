@@ -112,8 +112,8 @@ tests are in `crates/engine/src/changed_files.rs`,
   with the same flags and baselines.
 - **Surfaces**: CLI bare `fallow` against `dead-code`, `architecture`,
   `duplication`, `health` and `fallow_engine::programmatic::run_combined`.
-  Bare `fallow` loads the dead-code baseline with `--baseline`, and the health
-  and duplication baselines with the `baselines` config section.
+  Bare `fallow` loads the three baselines with the `baselines` config section.
+  `architecture` and `dead-code` use the same dead-code baseline.
 - **Comparison**: finding keys for each section. The harness compares each
   project twice: without baselines, and with a partial baseline of each
   analysis (the same partial files as I6).
