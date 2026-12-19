@@ -217,6 +217,7 @@ jobs:
               - 'crates/engine/src/write_guard.rs'
               - 'crates/graph/src/missed_probes.rs'
               - 'crates/graph/src/read_trace.rs'
+              - 'crates/graph/src/resolve/tsconfig_scope.rs'
               - 'crates/mutation-runner/src/mutation/run_dir.rs'
               - 'crates/engine/tests/integration/cache_model/read_set.rs'
               - 'crates/engine/Cargo.toml'
@@ -941,7 +942,7 @@ jobs:
           | (package(fallow-engine) & test(base_worktree_registration::tests))
           | (package(fallow-cli) & kind(lib) & test(the_command_tree_builds_on_a_1_mib_stack))
           | (binary_id(fallow-cli::integration) & test(/^exit_code_tests::.*null_device/))
-          | (binary_id(fallow-cli::integration) & test(regression_flag_scope_tests::file_only_commands_recover_their_own_baseline))
+          | (binary_id(fallow-cli::integration) & (test(regression_flag_scope_tests::file_only_commands_recover_their_own_baseline) | test(regression_flag_scope_tests::schema_two_recovery_from_another_directory)))
           | (package(fallow-core) & test(symlink))
           | (package(fallow-core) & kind(lib))
           | (package(fallow-extract) & test(cache::model::))
@@ -951,6 +952,7 @@ jobs:
           | ((package(fallow-config) | package(fallow-types) | package(fallow-io)) & kind(lib))
           | (package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety)))
           | (package(fallow-graph) & test(missed_probes::tests))
+          | (package(fallow-graph) & test(tsconfig_scope::tests))
           | (package(fallow-type-aware) & test(protocol_path_accepts_windows_verbatim_paths_within_root))
           | (package(fallow-similar) & test(discovery_only_accepts_a_sibling_file))
           | (binary_id(fallow-multicall::integration) & test(/^parity::/))'

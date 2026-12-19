@@ -982,6 +982,8 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     "package(fallow-process) & test(windows_job_object_terminates_descendants_without_taskkill_lookup)",
     "(package(fallow-config) | package(fallow-types) | package(fallow-io)) & kind(lib)",
     "package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety))",
+    "package(fallow-graph) & test(tsconfig_scope::tests)",
+    "test(regression_flag_scope_tests::schema_two_recovery_from_another_directory)",
     "package(fallow-type-aware) & test(protocol_path_accepts_windows_verbatim_paths_within_root)",
     "package(fallow-similar) & test(discovery_only_accepts_a_sibling_file)",
     "(binary_id(fallow-multicall::integration) & test(/^parity::/))",
