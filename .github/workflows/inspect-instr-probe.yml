@@ -1,0 +1,33 @@
+name: Inspect instruction probe
+on:
+  push:
+    branches: [test/inspect-instr-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: inspect
+            run: bash .github/probe/run-inspect.sh 100 3 f49d99f13b6 8b31097356a
+          - name: repeat
+            run: bash .github/probe/run.sh 100 20 3 f49d99f13b6 8b31097356a
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: lscpu | grep -E 'Model name|L[123]|^CPU' && sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
+      - run: ${{ matrix.run }}
+        env:
+          SIM: "1"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: probe-${{ matrix.name }}
+          path: probe-out
