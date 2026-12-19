@@ -212,6 +212,17 @@ pub fn cli_keys(analysis: Analysis, root: &Path, scope: &Scope, baseline: Option
     analysis.keys(&cli_analysis_envelope(analysis, root, scope, baseline))
 }
 
+/// Run `fallow architecture` through the CLI and reduce it to keys. Bare
+/// `fallow` and `audit` include its findings, and `fallow dead-code` does not.
+/// `baseline` is a dead-code baseline, because the two commands share one file.
+pub fn cli_architecture_keys(root: &Path, baseline: Option<&Path>) -> KeySet {
+    let mut args = vec!["architecture".to_string()];
+    if let Some(baseline) = baseline {
+        args.extend(["--baseline".to_string(), baseline.display().to_string()]);
+    }
+    dead_code_keys(&cli_envelope(&run_cli(root, &args)))
+}
+
 /// Run one analysis through the CLI and return its envelope.
 pub fn cli_analysis_envelope(
     analysis: Analysis,
