@@ -442,6 +442,35 @@ mod tests {
         }
     }
 
+    /// The MCP server loads the config before the analysis, for the coverage
+    /// inputs and for the choice of the task. The user creates the checkout
+    /// after a load that refused a path above the package (#6977).
+    #[test]
+    fn a_config_load_before_the_analysis_sees_a_new_checkout() {
+        type Load = fn(&AnalysisOptions) -> bool;
+
+        let config = r#"{"codeowners":"../CODEOWNERS","typeAware":{"enabled":true}}"#;
+        let loads: [(&str, Load); 2] = [
+            ("health config", |options| {
+                matches!(super::super::load_health_config(options), Ok(Some(_)))
+            }),
+            ("type-aware choice", layers_turn_on_type_aware),
+        ];
+        for (name, load) in loads {
+            let checkout = tempfile::tempdir().expect("temp dir");
+            let root = checkout.path().join("app");
+            std::fs::create_dir(&root).expect("app dir");
+            std::fs::write(root.join("package.json"), r#"{"name":"app"}"#).expect("package.json");
+            std::fs::write(root.join(".fallowrc.json"), config).expect("config");
+            std::fs::write(checkout.path().join("CODEOWNERS"), "* @team\n").expect("CODEOWNERS");
+            let options = analysis_at(&root, &[], None);
+
+            assert!(!load(&options), "{name}: the path leaves the project");
+            std::fs::create_dir(checkout.path().join(".git")).expect("git marker");
+            assert!(load(&options), "{name}: the path is inside the checkout");
+        }
+    }
+
     #[test]
     fn layers_turn_on_type_aware_follows_the_runner_precedence() {
         let plain = project();

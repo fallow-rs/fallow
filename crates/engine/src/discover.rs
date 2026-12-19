@@ -290,6 +290,7 @@ impl AnalysisDiscovery {
 /// Run engine-owned workspace and source discovery for a resolved project.
 #[must_use]
 pub(crate) fn prepare_analysis_discovery(config: &ResolvedConfig) -> AnalysisDiscovery {
+    let read_scopes = crate::core_backend::begin_analysis_read_scopes();
     let workspaces_start = Instant::now();
     let workspaces = fallow_config::discover_workspaces_for_patterns_and_ignores(
         &config.root,
@@ -309,7 +310,8 @@ pub(crate) fn prepare_analysis_discovery(config: &ResolvedConfig) -> AnalysisDis
     );
 
     let root_pkg = fallow_config::load_dir_package_json(&config.root);
-    let hidden_dir_scopes = collect_hidden_dir_scopes(config, root_pkg.as_ref(), &workspaces);
+    let hidden_dir_scopes =
+        collect_hidden_dir_scopes(config, root_pkg.as_ref(), &workspaces, &read_scopes);
     let bin_scripts = collect_bin_scripts(config, root_pkg.as_ref(), &workspaces);
 
     let discover_start = Instant::now();
@@ -350,12 +352,14 @@ pub(crate) fn prepare_analysis_discovery_with_workspaces(
     workspaces: &[WorkspaceInfo],
     workspaces_ms: f64,
 ) -> AnalysisDiscovery {
+    let read_scopes = crate::core_backend::begin_analysis_read_scopes();
     if !workspaces.is_empty() {
         tracing::info!(count = workspaces.len(), "workspaces discovered");
     }
 
     let root_pkg = fallow_config::load_dir_package_json(&config.root);
-    let hidden_dir_scopes = collect_hidden_dir_scopes(config, root_pkg.as_ref(), workspaces);
+    let hidden_dir_scopes =
+        collect_hidden_dir_scopes(config, root_pkg.as_ref(), workspaces, &read_scopes);
     let bin_scripts = collect_bin_scripts(config, root_pkg.as_ref(), workspaces);
 
     let discover_start = Instant::now();
@@ -491,14 +495,18 @@ fn push_plugin_hidden_dir_scope(
 }
 
 /// Collect plugin, script and package entry hidden directory scopes.
+///
+/// The caller opens `_read_scopes` before it reads `root_pkg`. A manifest
+/// read that comes before the scopes can use the directory of another
+/// analysis and reject the manifest.
 #[must_use]
 fn collect_hidden_dir_scopes(
     config: &ResolvedConfig,
     root_pkg: Option<&PackageJson>,
     workspaces: &[WorkspaceInfo],
+    _read_scopes: &crate::core_backend::AnalysisReadScopes,
 ) -> Vec<HiddenDirScope> {
     let _span = tracing::info_span!("collect_hidden_dir_scopes").entered();
-    let _read_scopes = crate::core_backend::begin_analysis_read_scopes();
     let registry = PluginRegistry::new(config.external_plugins.clone());
     let mut scopes = Vec::new();
 
@@ -1134,6 +1142,14 @@ mod tests {
         );
     }
 
+    fn hidden_dir_scopes(
+        config: &fallow_config::ResolvedConfig,
+        pkg: &PackageJson,
+    ) -> Vec<super::HiddenDirScope> {
+        let read_scopes = crate::core_backend::begin_analysis_read_scopes();
+        collect_hidden_dir_scopes(config, Some(pkg), &[], &read_scopes)
+    }
+
     #[test]
     fn hidden_dir_allowlist_is_engine_owned() {
         for dir in ALLOWED_HIDDEN_DIRS {
@@ -1160,7 +1176,7 @@ mod tests {
         }))
         .expect("valid package fixture");
 
-        let scopes = collect_hidden_dir_scopes(&config, Some(&pkg), &[]);
+        let scopes = hidden_dir_scopes(&config, &pkg);
 
         assert_eq!(scopes.len(), 1);
         assert_eq!(scopes[0].root(), dir.path());
@@ -1188,7 +1204,7 @@ mod tests {
         }))
         .expect("valid package fixture");
 
-        let scopes = collect_hidden_dir_scopes(&config, Some(&pkg), &[]);
+        let scopes = hidden_dir_scopes(&config, &pkg);
 
         assert_eq!(scopes.len(), 1);
         assert_eq!(scopes[0].root(), dir.path());
@@ -1222,7 +1238,7 @@ mod tests {
         }))
         .expect("valid package fixture");
 
-        let scopes = collect_hidden_dir_scopes(&config, Some(&pkg), &[]);
+        let scopes = hidden_dir_scopes(&config, &pkg);
 
         assert_eq!(scopes.len(), 1);
         assert_eq!(scopes[0].match_mode(), super::HiddenDirMatch::ExactPath);

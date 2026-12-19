@@ -38,7 +38,7 @@ pub enum ProjectEntry {
 #[must_use]
 pub fn project_scope_base(root: &Path) -> PathBuf {
     if !root.is_absolute() {
-        return shared_scope_base(root).0;
+        return shared_scope_base(root, scope_generation()).0;
     }
     // The plugin readers of all workspace packages ask for the base of the
     // same few roots from all worker threads. A copy per thread answers a
@@ -56,7 +56,7 @@ pub fn project_scope_base(root: &Path) -> PathBuf {
     if let Some(base) = known {
         return base;
     }
-    let (base, kept) = shared_scope_base(root);
+    let (base, kept) = shared_scope_base(root, generation);
     if kept {
         let _ = THREAD_GIVEN_BASES.try_with(|cache| {
             let mut cache = cache.borrow_mut();
@@ -80,7 +80,10 @@ std::thread_local! {
 
 /// [`project_scope_base`] through the shared cache, and whether the shared
 /// cache keeps the result. A root that does not resolve is not kept.
-fn shared_scope_base(root: &Path) -> (PathBuf, bool) {
+///
+/// The caller takes `generation` before this call, so before the first read
+/// of the file system. A clear after that point makes the result stale.
+fn shared_scope_base(root: &Path, generation: u64) -> (PathBuf, bool) {
     let cache = SCOPE_BASES.get_or_init(Mutex::default);
     if root.is_absolute()
         && let Ok(bases) = cache.lock()
@@ -91,14 +94,15 @@ fn shared_scope_base(root: &Path) -> (PathBuf, bool) {
     let Ok(resolved) = dunce::canonicalize(root) else {
         return (root.to_path_buf(), false);
     };
-    let (generation, known) = match cache.lock() {
-        Ok(bases) => (bases.generation, bases.bases.get(&resolved).cloned()),
+    #[cfg(test)]
+    tests::run_hook(tests::Pause::RootResolved);
+    let known = match cache.lock() {
+        Ok(bases) => bases.bases.get(&resolved).cloned(),
         Err(_) => return (uncached_scope_base(&resolved), false),
     };
     let base = known.unwrap_or_else(|| uncached_scope_base(&resolved));
-    // A clear during the search makes the result stale, so it is not kept.
     if let Ok(mut bases) = cache.lock()
-        && bases.generation == generation
+        && scope_generation() == generation
     {
         if root.is_absolute() {
             bases.given_bases.insert(root.to_path_buf(), base.clone());
@@ -109,8 +113,9 @@ fn shared_scope_base(root: &Path) -> (PathBuf, bool) {
     (base, false)
 }
 
-/// The scope bases that [`project_scope_base`] found, by resolved root, and
-/// the count of clears so far.
+/// The scope bases that [`project_scope_base`] found, by resolved root. The
+/// entries belong to the current [`scope_generation`], which changes only
+/// under the lock of this value.
 #[derive(Default)]
 struct ScopeBases {
     bases: FxHashMap<PathBuf, PathBuf>,
@@ -122,7 +127,6 @@ struct ScopeBases {
     probes: FxHashMap<PathBuf, Option<ProbeScope>>,
     /// Directories that resolved inside a scope base, by base.
     inside_dirs: FxHashMap<PathBuf, FxHashSet<PathBuf>>,
-    generation: u64,
 }
 
 /// The resolved paths that [`may_probe_project_path`] checks a probe
@@ -151,15 +155,20 @@ pub fn scope_generation() -> u64 {
 /// discovery calls it at the start of each analysis, so a long-lived
 /// process (LSP, watch) sees a new `.git` entry or workspace manifest. A
 /// search that runs during the clear does not keep its result.
+///
+/// The new generation starts after the old entries are gone and before the
+/// lock opens. So no thread can read an old entry in the new generation and
+/// keep it in a cache of its own.
 pub fn clear_project_scope_bases() {
+    let mut bases = SCOPE_BASES
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *bases = ScopeBases::default();
+    #[cfg(test)]
+    tests::run_hook(tests::Pause::Clear);
     SCOPE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    if let Some(Ok(mut bases)) = SCOPE_BASES.get().map(Mutex::lock) {
-        bases.bases.clear();
-        bases.given_bases.clear();
-        bases.probes.clear();
-        bases.inside_dirs.clear();
-        bases.generation = bases.generation.wrapping_add(1);
-    }
+    drop(bases);
 }
 
 fn uncached_scope_base(root: &Path) -> PathBuf {
@@ -400,14 +409,14 @@ pub fn dir_inside_scope_base(base: &Path, dir: &Path, check: impl FnOnce() -> bo
             {
                 return true;
             }
-            bases.generation
+            scope_generation()
         }
         Err(_) => return check(),
     };
     let inside = check();
     if inside
         && let Ok(mut bases) = cache.lock()
-        && bases.generation == generation
+        && scope_generation() == generation
     {
         bases
             .inside_dirs
@@ -456,13 +465,13 @@ fn probe_scope(root: &Path) -> Option<ProbeScope> {
             if let Some(scope) = bases.probes.get(root) {
                 return scope.clone();
             }
-            bases.generation
+            scope_generation()
         }
         Err(_) => return uncached_probe_scope(root),
     };
     let scope = uncached_probe_scope(root);
     if let Ok(mut bases) = cache.lock()
-        && bases.generation == generation
+        && scope_generation() == generation
     {
         bases.probes.insert(root.to_path_buf(), scope.clone());
     }
@@ -558,6 +567,108 @@ fn missing_rest(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A point where a test changes the project in the middle of a call.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Pause {
+        /// A lookup resolved the root and did not store the base.
+        RootResolved,
+        /// A clear did one of its two steps.
+        Clear,
+    }
+
+    /// The action of a test, and the point where it runs.
+    type Hook = (Pause, Box<dyn FnOnce()>);
+
+    std::thread_local! {
+        static HOOK: std::cell::RefCell<Option<Hook>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// The generation counts the clears of the whole process. A clear of one
+    /// race test hides the race of the other one, so they take turns.
+    static RACE_TURN: Mutex<()> = Mutex::new(());
+
+    /// Run the hook of this thread one time when it waits for `point`.
+    pub(super) fn run_hook(point: Pause) {
+        let action = HOOK.with_borrow_mut(|hook| hook.take_if(|(at, _)| *at == point));
+        if let Some((_, action)) = action {
+            action();
+        }
+    }
+
+    /// Another thread asks for the base in the middle of a clear. It must not
+    /// keep the old base for the new generation (#6977).
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn a_lookup_during_a_clear_keeps_no_old_base() {
+        let _turn = RACE_TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = tempfile::tempdir().unwrap();
+        let top = dunce::canonicalize(dir.path()).unwrap();
+        set_test_ceiling(&top);
+        let root = top.join("app");
+        std::fs::create_dir(&root).unwrap();
+        assert_eq!(project_scope_base(&root), root);
+        std::fs::create_dir(top.join(".git")).unwrap();
+
+        let (asked, wait_asked) = std::sync::mpsc::channel();
+        let (cleared, wait_cleared) = std::sync::mpsc::channel();
+        let (ceiling, project) = (top.clone(), root);
+        let (hand_over, worker) = std::sync::mpsc::channel();
+        HOOK.set(Some((
+            Pause::Clear,
+            Box::new(move || {
+                let thread = std::thread::spawn(move || {
+                    set_test_ceiling(&ceiling);
+                    let _ = project_scope_base(&project);
+                    let _ = asked.send(());
+                    wait_cleared.recv().unwrap();
+                    project_scope_base(&project)
+                });
+                hand_over.send(thread).unwrap();
+                // The clear holds the lock here, so the worker waits for it
+                // and this wait ends without an answer.
+                let _ = wait_asked.recv_timeout(std::time::Duration::from_millis(200));
+            }),
+        )));
+        clear_project_scope_bases();
+        cleared.send(()).unwrap();
+        assert_eq!(worker.recv().unwrap().join().unwrap(), top);
+    }
+
+    /// The root link gets another target and a new analysis clears the bases
+    /// while a lookup of the old target still runs (#6977).
+    #[cfg(unix)]
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn a_lookup_that_spans_a_clear_keeps_no_old_base() {
+        let _turn = RACE_TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = tempfile::tempdir().unwrap();
+        let top = dunce::canonicalize(dir.path()).unwrap();
+        set_test_ceiling(&top);
+        for name in ["old", "new"] {
+            std::fs::create_dir_all(top.join(name).join(".git")).unwrap();
+        }
+        let link = top.join("current");
+        std::os::unix::fs::symlink("old", &link).unwrap();
+
+        let changed = link.clone();
+        HOOK.set(Some((
+            Pause::RootResolved,
+            Box::new(move || {
+                std::fs::remove_file(&changed).unwrap();
+                std::os::unix::fs::symlink("new", &changed).unwrap();
+                clear_project_scope_bases();
+            }),
+        )));
+        let _ = project_scope_base(&link);
+
+        assert_eq!(project_scope_base(&link), top.join("new"));
+    }
 
     #[test]
     fn a_directory_inside_the_scope_base_is_checked_once() {
