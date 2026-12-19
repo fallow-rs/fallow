@@ -1,0 +1,68 @@
+name: Pipeline instruction probe
+on:
+  push:
+    branches: [test/pipeline-instr-probe]
+permissions:
+  contents: read
+concurrency:
+  group: pipeline-instr-probe
+  cancel-in-progress: true
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    outputs:
+      changed: ${{ steps.delta.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
+      - run: bash .github/probe/run.sh 100 20 3 f49d99f13b6 8b31097356a
+        env:
+          SIM: "1"
+      - id: delta
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          awk '$3=="round1" && $4=="instr" { if ($1=="f49d99f13b6") a[$2]=$7; else b[$2]=$7 }
+            END { c="false"; for (k in a) { d=b[k]/a[k]-1; printf "%s %+.2f%%\n", k, d*100 > "/dev/stderr"; if (d>0.01) c="true" } print "changed=" c }' probe-out/counts.txt >> "$GITHUB_OUTPUT"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: probe-${{ matrix.runner }}
+          path: probe-out
+  steps:
+    needs: probe
+    if: needs.probe.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - group: 3
+            commits: 4f5f0684d07 195350341a7 c0a749b7195 b8a40453697 eb9611e3773 9b265af929f 286841ab8b0 56bcc64ad2d
+          - group: 4
+            commits: d6862169eec cbf777924f3 6ea01e061e0 dbef41827b9 96c707d084c a9ca63da63d 8bcd5a96e9b 267b069e934
+          - group: 2
+            commits: 6c1facb1b31 26ba008c891 207d2f0daaf 28d78c6c3b2 8b85ace2bf7 9d2550a433d 5f6eb279148 0b39dd504ad
+          - group: 1
+            commits: 84e0dfd4de7 3a6dbfc2cd4 7264245d88f f220d304e2a 9f97aa5cb2b 586aa1f02f1 59d1a95fe76 7bdaee77d19
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
+      - run: bash .github/probe/run.sh 15 15 1 ${{ matrix.commits }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: steps-${{ matrix.group }}
+          path: probe-out
