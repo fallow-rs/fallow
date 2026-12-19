@@ -6,6 +6,8 @@ use toml::{Table, Value};
 mod cache_versions;
 #[path = "architecture_boundaries_sarif.rs"]
 mod sarif;
+#[path = "architecture_boundaries_source_rules.rs"]
+mod source_rules;
 
 #[test]
 fn contributor_project_map_lists_workspace_crates() {
