@@ -84,6 +84,12 @@ GATE_STRICT='@@FALLOW_GATE_STRICT@@'
 # `${var//pattern/text}` on a long text, so the function works on chunks of
 # 128 bytes. A chunk that ends in a backslash takes one more byte, so a
 # pattern of a backslash and the next character stays in one chunk.
+#
+# Call this function, and each function that sets LC_ALL, only in the main
+# shell, not in `$(...)`, `<(...)` or a pipeline. At the return, bash restores
+# the locale. Homebrew bash links GNU libintl, which then calls CoreFoundation
+# when the environment sets no locale. macOS does not support that call in a
+# forked child: the child can crash, and its output is lost (issue #6949).
 gate_replace() {
   local LC_ALL=C s="$1" out="" chunk i=0 n len
   n="${#1}"
@@ -97,6 +103,16 @@ gate_replace() {
     i=$((i + len))
   done
   GATE_OUT="$out"
+}
+
+# Sets GATE_LINES to the lines of $1 that are not empty. The function starts
+# no child process and no here-string, so no failure can hide a line of the
+# command. The caller turns off globbing.
+gate_split_lines() {
+  local IFS="$GATE_NL"
+  # Intentional word splitting at new lines.
+  # shellcheck disable=SC2206
+  GATE_LINES=($1)
 }
 
 # Ends the gate when it cannot run the audit of a git write. $1 names the
@@ -168,7 +184,13 @@ gate_input_can_write() {
   case "$1" in
     *'\u'*) return 0 ;;
   esac
-  gate_replace "$1" "[\\'\"\\\\]" ""
+  GATE_OUT="$1"
+  # The shell joins two lines at a backslash and a new line, so a word can
+  # span both. In JSON, that is two backslashes and `\n`.
+  case "$1" in
+    *'\\\n'*) gate_replace "$1" '\\\\\\n' "" ;;
+  esac
+  gate_replace "$GATE_OUT" "[\\'\"\\\\]" ""
   shopt -s nocasematch
   case "$GATE_OUT" in
     *commit* | *push* | *git*[\$\{\`\?\*\[]*) hit=0 ;;
@@ -207,8 +229,20 @@ case "${OSTYPE:-}" in
     fi
     ;;
 esac
+# A harness always sends a JSON object, so an empty hook input is a failed
+# read. The command can be any command, so strict mode does not block.
+if [ -z "$INPUT" ]; then
+  echo "fallow-gate: cannot read the hook input, skipping audit." >&2
+  exit 0
+fi
 if [ "${#INPUT}" -le "$GATE_SMALL_INPUT_LIMIT" ] && ! gate_input_can_write "$INPUT"; then
-  gate_skip_not_git_write
+  # An input without the end of its object is not complete, so the missing
+  # part can hold a git write.
+  case "${INPUT%"${INPUT##*[![:space:]]}"}" in
+    *\}) gate_skip_not_git_write ;;
+  esac
+  echo "fallow-gate: the hook input is not complete, skipping audit." >&2
+  exit 0
 fi
 
 # PATH rules. The gate looks up every program, also cat, git and jq, only in
@@ -960,12 +994,14 @@ GATE_REST_SEP=$'\n'
 # go. An expansion or a pattern stays as text. A word over
 # GATE_CD_WORD_LIMIT characters, or one past GATE_CD_READ_BUDGET characters of
 # the command (`cd_read` of is_git_write_command), loses only one pair of
-# outer quotes, as before the reader.
+# outer quotes, as before the reader. Sets CD_WORD_COUNT to the number of
+# words that the directory word spans, or to 1 when its end is missing.
 gate_cd_word() {
   local LC_ALL=C
-  local s="$1" out="" quote="" chunk c more
-  CD_WORD="$1"
-  case "$1" in
+  local s="${1:-}" out="" quote="" chunk c more count=1
+  CD_WORD="$s"
+  CD_WORD_COUNT=1
+  case "$s" in
     *[\"\'\\]*) ;;
     *) return 0 ;;
   esac
@@ -1009,12 +1045,31 @@ gate_cd_word() {
       fi
     done
     [ -n "$quote" ] || [ "$more" -eq 1 ] || break
-    [ "$#" -gt 0 ] || break
+    if [ "$#" -eq 0 ]; then
+      count=1
+      break
+    fi
     out+=" "
     s="$1"
+    count=$((count + 1))
     shift
   done
   CD_WORD="$out"
+  CD_WORD_COUNT="$count"
+}
+
+# Sets PATH_WORD to the path that starts at $1 and PATH_WORDS to the number
+# of words that it spans. A path with a quoted or escaped blank spans more than
+# one word. Any other path loses only one pair of outer quotes.
+gate_path_word() {
+  gate_cd_word "$@"
+  PATH_WORDS="$CD_WORD_COUNT"
+  PATH_WORD="$CD_WORD"
+  [ "$PATH_WORDS" -eq 1 ] || return 0
+  PATH_WORD="${1:-}"
+  case "$PATH_WORD" in
+    \'*\' | \"*\") PATH_WORD="${PATH_WORD:1:${#PATH_WORD}-2}" ;;
+  esac
 }
 
 # Adds the `cd`, `pushd` or `popd` command in "$@" to `cd_dir` and
@@ -1130,7 +1185,7 @@ gate_join() {
   esac
 }
 
-# Prints $1 with each `(` and `)` of a subshell or a command substitution on
+# Sets GATE_OUT to $1 with each `(` and `)` of a subshell or a command substitution on
 # its own line as $2 or $3. A parenthesis inside single or double quotes, or
 # after a backslash, stays text. A `$(` inside double quotes starts a command
 # substitution, and its `)` returns to the double quotes.
@@ -1177,7 +1232,7 @@ gate_mark_subshells() {
     i=$((i + 1))
   done
   parts+=("${s:start}")
-  printf '%s' "${parts[@]}"
+  printf -v GATE_OUT '%s' "${parts[@]}"
 }
 
 # Returns 0 when the word $1 runs git: `git` in any letter case, with or
@@ -1220,14 +1275,20 @@ is_git_write_command() {
     *"\$'"* | *'#'* | *case* | *'<<'*) track=0 ;;
   esac
   if [ "$track" -eq 1 ]; then
-    cmd="$(gate_mark_subshells "$cmd" "$open_mark" "$close_mark")"
-    [ -z "$joined" ] || joined="$(gate_mark_subshells "$joined" "$open_mark" "$close_mark")"
+    gate_mark_subshells "$cmd" "$open_mark" "$close_mark"
+    cmd="$GATE_OUT"
+    if [ -n "$joined" ]; then
+      gate_mark_subshells "$joined" "$open_mark" "$close_mark"
+      joined="$GATE_OUT"
+    fi
   else
     separators=';|&()'
   fi
   [ -z "$joined" ] || cmd="$cmd$GATE_NL$reset_mark$GATE_NL$joined"
   # Control operators separate simple commands; each becomes its own line.
-  while IFS= read -r segment; do
+  gate_replace "$cmd" "[$separators]" "$GATE_NL"
+  gate_split_lines "$GATE_OUT"
+  for segment in ${GATE_LINES[@]+"${GATE_LINES[@]}"}; do
     if [ "$segment" = "$reset_mark" ]; then
       cd_dir=""
       cd_steps=0
@@ -1259,11 +1320,12 @@ is_git_write_command() {
         # A git location prefix names a candidate too.
         case "$1" in
           GIT_WORK_TREE=?*)
-            GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_unquote "${1#*=}")")
+            gate_path_word "${1#*=}" "${@:2}"
+            GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$PATH_WORD")
             ;;
           GIT_DIR=?*)
-            value="$(gate_unquote "${1#*=}")"
-            value="${value%/}"
+            gate_path_word "${1#*=}" "${@:2}"
+            value="${PATH_WORD%/}"
             if [ "${value##*/}" = .git ]; then
               GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_parent "$value")")
             fi
@@ -1283,11 +1345,14 @@ is_git_write_command() {
             break
             ;;
           -C | --work-tree | --git-dir)
-            value="$(gate_unquote "$value")"
+            gate_path_word "${@:2}"
+            value="$PATH_WORD"
+            [ "$#" -lt 2 ] || set -- "$1" "$value" "${@:PATH_WORDS+2}"
             ;;
           --work-tree=* | --git-dir=*)
-            value="$(gate_unquote "${1#*=}")"
-            set -- "${1%%=*}" "$value" "${@:2}"
+            gate_path_word "${1#*=}" "${@:2}"
+            value="$PATH_WORD"
+            set -- "${1%%=*}" "$value" "${@:PATH_WORDS+1}"
             ;;
           -c | --namespace | --config-env | --super-prefix | --exec-path | --list-cmds | --attr-source)
             # Global option whose value arrives as the next word.
@@ -1328,7 +1393,7 @@ is_git_write_command() {
       done
       [ "$#" -gt 0 ] && shift
     done
-  done < <(gate_replace "$cmd" "[$separators]" "$GATE_NL" && printf '%s\n' "$GATE_OUT")
+  done
   return "$found"
 }
 
@@ -1349,8 +1414,8 @@ gate_loose_write() {
   gate_replace "$GATE_OUT" "[\\'\"\\\\]" ""
   gate_replace "$GATE_OUT" "[;|&\\\`]" "$GATE_NL"
   gate_replace "$GATE_OUT" "[()]" " "
-  text="$GATE_OUT"
-  while IFS= read -r segment; do
+  gate_split_lines "$GATE_OUT"
+  for segment in ${GATE_LINES[@]+"${GATE_LINES[@]}"}; do
     seen_git=0
     # Intentional word splitting; globbing is disabled below.
     # shellcheck disable=SC2086
@@ -1366,7 +1431,7 @@ gate_loose_write() {
         return 0
       fi
     done
-  done <<<"$text"
+  done
   return 1
 }
 
@@ -2012,7 +2077,9 @@ elif [ "$GATE_INPUT_READER" != "${GATE_JSON_RUNNER[0]:-}" ]; then
   if ! CMD="$("$GATE_INPUT_READER" -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null)"; then
     gate_invalid_input
   fi
-  SESSION_CWD="$("$GATE_INPUT_READER" -r '.cwd // empty' <<<"$INPUT" 2>/dev/null || true)"
+  if ! SESSION_CWD="$("$GATE_INPUT_READER" -r '.cwd // empty' <<<"$INPUT" 2>/dev/null)"; then
+    gate_invalid_input
+  fi
 else
   GATE_RAN_TOOLS+=(mktemp rm)
   if ! GATE_INPUT="$(mktemp)"; then
@@ -2025,10 +2092,15 @@ else
     rm -f "$GATE_INPUT"
     gate_invalid_input
   fi
-  {
-    IFS= read -r -d '' CMD
-    IFS= read -r -d '' SESSION_CWD
-  } <"$GATE_INPUT"
+  # A read without its NUL byte fails, and `set -e` would end the gate with
+  # an exit code that a harness does not treat as a block.
+  if ! {
+    IFS= read -r -d '' CMD &&
+      IFS= read -r -d '' SESSION_CWD
+  } <"$GATE_INPUT"; then
+    rm -f "$GATE_INPUT"
+    gate_invalid_input
+  fi
   rm -f "$GATE_INPUT"
 fi
 # The session tree is known now. A reader of the hook input above that lies
@@ -2802,11 +2874,14 @@ run_audit() {
       rm -f "$GATE_RESULT"
       gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."
     fi
-    {
-      IFS= read -r -d '' VERDICT
-      IFS= read -r -d '' IS_ERROR
-      IFS= read -r -d '' MSG
-    } <"$GATE_RESULT"
+    if ! {
+      IFS= read -r -d '' VERDICT &&
+        IFS= read -r -d '' IS_ERROR &&
+        IFS= read -r -d '' MSG
+    } <"$GATE_RESULT"; then
+      rm -f "$GATE_RESULT"
+      gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."
+    fi
     rm -f "$GATE_RESULT"
   else
     VERDICT="$(jq -r '.verdict // empty' <"$TMP_JSON" 2>/dev/null || true)"
@@ -2838,6 +2913,13 @@ run_audit() {
     fi
     gate_skip_audit "fallow audit exited $STATUS" "run fallow audit to see the error and fix it."
   fi
+
+  # A report has one of three verdicts, and `fail` blocks above. Any other text
+  # is a failed read, or more than one report.
+  case "$VERDICT" in
+    pass | warn) ;;
+    *) gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error." ;;
+  esac
 }
 
 # Each audit runs in a subshell, so its `cd`, `exit` and cleanup trap stay

@@ -1,8 +1,48 @@
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use fallow_config::OutputFormat;
 
 use crate::exit_codes::{ErrorExitCode, INVALID_INPUT};
+
+/// Each error is printed.
+const PRINT_EACH: u8 = 0;
+/// The next error is printed, and the errors after it are not.
+const PRINT_NEXT: u8 = 1;
+/// An error was printed, so no other error is printed.
+const PRINTED: u8 = 2;
+
+static ERROR_OUTPUT: AtomicU8 = AtomicU8::new(PRINT_EACH);
+
+/// While this value lives, the process prints one error.
+///
+/// Use it around two passes that run at the same time: the head and the base of
+/// `fallow audit`, or the dead-code and the duplication pass of a combined run.
+/// One cause can fail both passes, and each pass reports it. Two JSON documents
+/// on stdout are not valid JSON, so only the first error is printed.
+#[must_use = "the limit ends when this value is dropped"]
+pub struct SingleError(());
+
+impl SingleError {
+    pub fn start() -> Self {
+        ERROR_OUTPUT.store(PRINT_NEXT, Ordering::SeqCst);
+        Self(())
+    }
+}
+
+impl Drop for SingleError {
+    fn drop(&mut self) {
+        ERROR_OUTPUT.store(PRINT_EACH, Ordering::SeqCst);
+    }
+}
+
+/// True when an emitter must print nothing: a signal handler ends the process,
+/// or a [`SingleError`] already let its one error through.
+fn silenced() -> bool {
+    crate::signal::exit_pending()
+        || ERROR_OUTPUT.compare_exchange(PRINT_NEXT, PRINTED, Ordering::SeqCst, Ordering::SeqCst)
+            == Err(PRINTED)
+}
 
 /// Emit an error as structured JSON on stdout when `--format json` is active,
 /// then return the given exit code. For non-JSON formats, emit to stderr as usual.
@@ -55,7 +95,7 @@ pub fn emit_programmatic_error(
     output: OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    if crate::signal::exit_pending() {
+    if silenced() {
         return ExitCode::from(error.exit_code);
     }
     if matches!(output, OutputFormat::Json) {
@@ -90,7 +130,7 @@ pub fn emit_error_with_hint(
     exit_code: ErrorExitCode,
     output: OutputFormat,
 ) -> ExitCode {
-    if crate::signal::exit_pending() {
+    if silenced() {
         return ExitCode::from(exit_code);
     }
     if matches!(output, OutputFormat::Json) {
@@ -128,7 +168,7 @@ pub fn emit_coded_error_with_style(
     output: OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    if crate::signal::exit_pending() {
+    if silenced() {
         return ExitCode::from(exit_code);
     }
     if matches!(output, OutputFormat::Json) {

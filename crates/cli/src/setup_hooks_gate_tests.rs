@@ -22,6 +22,7 @@ if [ \"$1\" = \"--version\" ]; then echo 'fallow 9.0.0'; \
 if [ -n \"$FALLOW_STUB_VERSION_TAIL\" ]; then echo \"$FALLOW_STUB_VERSION_TAIL\"; fi; exit 0; fi\n\
 pwd -P >> \"$FALLOW_STUB_LOG\"\n\
 if [ -f .stub-error ]; then echo '{\"error\":true,\"message\":\"stub\"}'; exit 2; fi\n\
+if [ -f .stub-pass-report ]; then cat .stub-pass-report; exit 0; fi\n\
 if [ -f .stub-report ]; then cat .stub-report; exit 1; fi\n\
 if [ -f .stub-fail ]; then echo '{\"verdict\":\"fail\"}'; else echo '{\"verdict\":\"pass\"}'; fi\n";
 
@@ -30,6 +31,9 @@ const STUB_FAIL_MARKER: &str = ".stub-fail";
 
 /// A file that makes the stub report a runtime error in its directory.
 const STUB_ERROR_MARKER: &str = ".stub-error";
+
+/// A file whose content the stub prints as the audit report, with exit 0.
+const STUB_PASS_REPORT_FILE: &str = ".stub-pass-report";
 
 /// A file whose content the stub prints as the audit report, with exit 1.
 const STUB_REPORT_FILE: &str = ".stub-report";
@@ -1202,6 +1206,26 @@ fn gate_audits_the_session_tree_for_other_git_writes() {
         (
             "escaped space",
             format!("git -C {} commit -m x", bq.replace(' ', "\\ ")),
+            vec![a, trees.b.as_path()],
+        ),
+        (
+            "quoted -C before another command",
+            "git -C \"../../wt b\" commit -m x && echo ok".to_owned(),
+            vec![a, trees.b.as_path()],
+        ),
+        (
+            "quoted --git-dir and --work-tree",
+            "git --git-dir='../../wt b/.git' --work-tree \"../../wt b\" commit; true".to_owned(),
+            vec![a, trees.b.as_path()],
+        ),
+        (
+            "quoted GIT_WORK_TREE",
+            "GIT_WORK_TREE=\"../../wt b\" git commit".to_owned(),
+            vec![a, trees.b.as_path()],
+        ),
+        (
+            "line continuation inside commit",
+            "git com\\\nmit -m x".to_owned(),
             vec![a],
         ),
         (
@@ -2140,20 +2164,9 @@ fn gate_keeps_the_session_audit_for_a_linked_push_it_cannot_prove() {
             "{case}: stderr={}",
             String::from_utf8_lossy(&run.output.stderr)
         );
-        // A form outside the strict grammar (`--all`, `--mirror`) goes to the
-        // word scan, which cannot split the quoted path of `wt b`. So `b` can
-        // be missing there; the session audit is what this test proves.
-        let expected: &[&Path] = if command
-            .split(' ')
-            .any(|word| word == "--all" || word == "--mirror")
-        {
-            &[trees.a.as_path()]
-        } else {
-            &[trees.a.as_path(), trees.b.as_path()]
-        };
         assert_eq!(
             run.audit_dirs,
-            expected,
+            [trees.a.as_path(), trees.b.as_path()],
             "{case}: {command:?} must audit the session; stderr={}",
             String::from_utf8_lossy(&run.output.stderr)
         );
@@ -2444,4 +2457,126 @@ fn gate_keeps_the_subshell_directory_rule_for_a_long_command() {
             String::from_utf8_lossy(&run.output.stderr)
         );
     }
+}
+
+/// Homebrew bash crashes at random when it restores the locale in a forked
+/// child, and the gate then skipped the audit without a message (issue #6949).
+/// So no function that sets `LC_ALL` runs in `$(...)`, `<(...)` or a pipeline.
+#[test]
+fn gate_sets_the_locale_only_in_the_main_shell() {
+    let script = rendered_gate_script();
+    let mut current = "";
+    let mut functions = Vec::new();
+    for line in script.lines() {
+        if let Some(name) = line.strip_suffix("() {") {
+            current = name;
+        } else if line.trim_start().starts_with("local LC_ALL=") {
+            functions.push(current);
+        }
+    }
+    assert!(functions.contains(&"gate_replace"), "{functions:?}");
+    for name in functions {
+        for prefix in ["$(", "<(", "| "] {
+            let call = format!("{prefix}{name} ");
+            assert!(!script.contains(&call), "`{call}` runs in a forked child");
+        }
+    }
+}
+
+/// A hook input or an audit report that the gate cannot read names the skipped
+/// audit instead of a silent pass.
+#[test]
+fn gate_names_a_skipped_audit_after_a_failed_read() {
+    if skip_without_tools() {
+        return;
+    }
+    let (_tmp, root) = spaced_root();
+    let repo = root.join("repo");
+    init_repo(&repo);
+    let gate = install_gate(&repo, ".claude");
+
+    let input = root.join("input.json");
+    for (text, notice) in [
+        ("", "cannot read the hook input"),
+        (
+            r#"{"tool_input":{"command":"git com"#,
+            "the hook input is not complete",
+        ),
+    ] {
+        std::fs::write(&input, text).unwrap();
+        let output = Command::new("bash")
+            .arg(&gate)
+            .current_dir(&repo)
+            .stdin(std::fs::File::open(&input).unwrap())
+            .output()
+            .expect("run bash");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{text}: {stderr}");
+        assert!(stderr.contains(notice), "{text}: {stderr}");
+    }
+
+    for report in [
+        "",
+        r#"{"verdict":"other"}"#,
+        "{\"verdict\":\"fail\"}\n{\"verdict\":\"pass\"}",
+    ] {
+        std::fs::write(repo.join(STUB_PASS_REPORT_FILE), report).unwrap();
+        for (strict, code) in [("0", 0), ("1", 2)] {
+            let run = run_gate_with_env(
+                &gate,
+                &repo,
+                &root.join("home"),
+                &commit_payload(&repo),
+                &[("FALLOW_GATE_STRICT", strict)],
+            );
+            let stderr = String::from_utf8_lossy(&run.output.stderr);
+            assert_eq!(run.output.status.code(), Some(code), "{report}: {stderr}");
+            assert!(
+                stderr.contains("cannot read audit report"),
+                "{report}: {stderr}"
+            );
+        }
+    }
+}
+
+/// A `jq` that fails on the session directory must not move the audit to the
+/// directory of the hook process. The long message makes the gate read the
+/// hook input with `jq`.
+#[test]
+#[cfg(unix)]
+fn gate_names_a_skipped_audit_after_a_failed_cwd_read() {
+    if skip_without_tools() {
+        return;
+    }
+    let (_tmp, root) = spaced_root();
+    let repo = root.join("repo");
+    init_repo(&repo);
+    let gate = install_gate(&repo, ".claude");
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    write_stub_executable(
+        &bin.join("jq"),
+        "#!/bin/sh\nif [ \"$2\" = '.cwd // empty' ]; then exit 4; fi\n\
+         echo 'git commit -m test'\n",
+    );
+    let payload = serde_json::json!({
+        "cwd": repo,
+        "tool_input": { "command": format!("git commit -m {}", "x".repeat(9000)) },
+    });
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run = run_gate_with_env(
+        &gate,
+        &repo,
+        &root.join("home"),
+        &payload,
+        &[("PATH", &path), ("FALLOW_GATE_STRICT", "1")],
+    );
+    let stderr = String::from_utf8_lossy(&run.output.stderr);
+    assert_eq!(run.output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("invalid tool input"), "{stderr}");
+    assert!(run.audit_dirs.is_empty(), "{stderr}");
 }

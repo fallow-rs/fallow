@@ -525,6 +525,8 @@ fn run_combined_check_and_dupes(
                 *dupes_result = Some(dupes.finish()?);
             }
             CheckDupesSchedule::Concurrent => {
+                // One cause can fail both passes, and each pass reports it.
+                let _single_error = crate::error::SingleError::start();
                 let (check_res, dupes_res) = rayon::join(
                     || crate::check::execute_check(check_opts),
                     || run_combined_dupes(opts, None),
