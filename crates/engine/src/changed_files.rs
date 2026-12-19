@@ -908,22 +908,6 @@ fn changed_files_error_from_output(output: &Output) -> ChangedFilesError {
     }
 }
 
-/// Get changed files if git can resolve them, otherwise return `None`.
-#[must_use]
-#[expect(
-    clippy::print_stderr,
-    reason = "intentional user-facing warning for the CLI's --changed-since fallback path; typed callers use try_get_changed_files instead"
-)]
-pub fn get_changed_files(root: &Path, git_ref: &str) -> Option<FxHashSet<PathBuf>> {
-    match try_get_changed_files(root, git_ref) {
-        Ok(files) => Some(files),
-        Err(err) => {
-            eprintln!("Warning: {}", err.changed_since_message(git_ref));
-            None
-        }
-    }
-}
-
 fn spawn_output(command: &mut Command) -> std::io::Result<Output> {
     if let Some(hook) = SPAWN_HOOK.get() {
         hook(command)

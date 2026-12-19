@@ -137,11 +137,22 @@ mod tests {
         std::fs::write(&preset, r#"{"a":1}"#).expect("write");
         let recording = InstalledReadRecording::start();
         read_bytes_bounded(&preset, DEFAULT_MAX_READ_BYTES).expect("read");
-        let mut record = installed_context_record().expect("a complete record");
-        record.files.retain(|file| Path::new(&file.path) == preset);
-        record.lookups.clear();
+        // `cargo test` runs the other tests in this process, and their reads are
+        // in the same recording. So the record here has the preset only.
+        let reads = recorded_installed_reads().expect("an open recording");
         drop(recording);
-        assert_eq!(record.files.len(), 1);
+        let read = &reads.files[&preset];
+        let source = SourceFingerprint::from_metadata(&read.metadata);
+        let record = InstalledContextRecord {
+            files: vec![InstalledFileRecord {
+                path: preset.to_str().expect("UTF-8 path").to_owned(),
+                mtime_ns: source.mtime_ns,
+                ctime_ns: source.ctime_ns,
+                file_size: source.file_size,
+                content_hash: read.content_hash,
+            }],
+            lookups: Vec::new(),
+        };
         assert!(installed_context_is_current(&record));
 
         let modified = std::fs::metadata(&preset)
