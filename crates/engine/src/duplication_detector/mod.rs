@@ -630,15 +630,12 @@ pub fn detect_duplication_sharing_parse_with_delta(
     } = input;
     let _span = tracing::info_span!("find_duplication").entered();
 
-    let extra_ignores = build_ignore_set(config);
-    let default_skip_counts = extra_ignores
-        .as_ref()
-        .map(|ignores| {
-            std::iter::repeat_with(|| AtomicUsize::new(0))
-                .take(ignores.defaults.len())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let local = std::sync::OnceLock::new();
+    let extra_ignores = shared_parse::detection_ignores(config, shared_parse, &local);
+    let default_count = extra_ignores.map_or(0, |ignores| ignores.defaults.len());
+    let default_skip_counts = std::iter::repeat_with(|| AtomicUsize::new(0))
+        .take(default_count)
+        .collect::<Vec<_>>();
 
     let symlinks = discovered_symlinks.map_or_else(
         || SymlinkMemo::new(root),
@@ -649,7 +646,7 @@ pub fn detect_duplication_sharing_parse_with_delta(
         root,
         files,
         config,
-        extra_ignores: extra_ignores.as_ref(),
+        extra_ignores,
         default_skip_counts: &default_skip_counts,
         cache_root,
         shared_parse,
@@ -680,8 +677,7 @@ pub fn detect_duplication_sharing_parse_with_delta(
     };
     report.range_marker_problems = problems;
 
-    let default_ignore_skips =
-        build_default_ignore_skips(extra_ignores.as_ref(), &default_skip_counts);
+    let default_ignore_skips = build_default_ignore_skips(extra_ignores, &default_skip_counts);
 
     DuplicationAnalysis {
         report,
@@ -916,6 +912,8 @@ fn apply_line_suppressions(
     reason = "duplicate ignore globs are validated before clone detection"
 )]
 fn build_ignore_set(config: &DuplicationConfig) -> Option<IgnoreSet> {
+    #[cfg(test)]
+    shared_parse::IGNORE_BUILDS.set(shared_parse::IGNORE_BUILDS.get() + 1);
     if !config.ignore_defaults && !config.tests.ignore && config.ignore.is_empty() {
         return None;
     }
