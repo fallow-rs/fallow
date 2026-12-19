@@ -95,7 +95,7 @@ test("workflow run-number namespaces share the whole budget and keep separate wi
   const record = {
     ...allocation,
     priorReservedCredits: 0,
-    budgetCredits: 600,
+    budgetCredits: 720,
     allocations: [
       { workflow: "ci.yml", job: "check", firstRunNumber: 100, slots: 1 },
       { workflow: "release-validation.yml", job: "drift-full", firstRunNumber: 200, slots: 1 },
@@ -123,7 +123,7 @@ test("workflow run-number namespaces share the whole budget and keep separate wi
       admitted ? "blacksmith-4vcpu-ubuntu-2404" : "ubuntu-26.04",
     );
     assert.equal(
-      select({ ...record, budgetCredits: 509 }, environment),
+      select({ ...record, budgetCredits: 719 }, environment),
       "ubuntu-26.04",
       "even an unmatched window consumes its full reservation",
     );
@@ -136,8 +136,8 @@ test("a record sized for 90-credit Check slots needs half the Check slots at 180
     { workflow: "release.yml", job: "drift-full", firstRunNumber: 300, slots: 1 },
   ];
   const check = { workflow: "ci.yml", job: "check", firstRunNumber: 100 };
-  // 2100 prior + 420 drift + 6 x 90 Check credits.
-  const sized = { ...allocation, budgetCredits: 3060 };
+  // 2100 prior + 540 drift + 6 x 90 Check credits.
+  const sized = { ...allocation, budgetCredits: 3180 };
   const old = { ...sized, allocations: [{ ...check, slots: 6 }, ...drift] };
   const migrated = { ...sized, allocations: [...drift, { ...check, slots: 3 }] };
   const releaseDrift = {
@@ -300,7 +300,7 @@ test("untrusted contexts and all reruns fall back even with a reserved window", 
     allocations: [
       { workflow: "release-validation.yml", job: "drift-full", firstRunNumber: 100, slots: 1 },
     ],
-    budgetCredits: 2310,
+    budgetCredits: 2370,
   };
   const direct = {
     GITHUB_EVENT_NAME: "workflow_dispatch",
