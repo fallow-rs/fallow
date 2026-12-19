@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use oxc_resolver::{FileMetadata, FileSystem, FileSystemOs, ResolveError};
 
+use crate::crossed_paths::Found;
 use crate::missed_probes;
 
 /// What a resolution step learned from a path.
@@ -92,7 +93,12 @@ fn checked_metadata(path: &Path) -> io::Result<std::fs::Metadata> {
     };
     missed_probes::note_if_missing(path, &result);
     if let Ok(metadata) = &result {
-        missed_probes::note_found(path, is_link || metadata.is_dir());
+        let found = if is_link {
+            Found::Unknown
+        } else {
+            metadata.into()
+        };
+        missed_probes::note_found(path, found);
     }
     result
 }
@@ -112,8 +118,8 @@ pub(crate) fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     note(path, ReadKind::File);
     let result = realpath(path);
     missed_probes::note_if_missing(path, &result);
-    if let Ok(canonical) = &result {
-        missed_probes::note_found(path, canonical != path);
+    if result.is_ok() {
+        missed_probes::note_found(path, Found::Unknown);
     }
     result
 }
@@ -166,7 +172,7 @@ pub(crate) fn canonicalize_probe_with_cache(
             };
             missed_probes::note_if_missing(path, &result);
             if result.is_ok() {
-                missed_probes::note_found(path, meta.is_dir() || meta.is_symlink());
+                missed_probes::note_found(path, (&meta).into());
             }
             result
         }
@@ -250,12 +256,17 @@ impl FileSystem for ProbeFs {
         self.refuse(path)?;
         let result = self.0.symlink_metadata(path);
         missed_probes::note_if_missing(path, &result);
-        // The resolver reads each directory and link on the way to a result
-        // with this call, and each result has such a path.
-        if let Ok(metadata) = &result
-            && (metadata.is_dir() || metadata.is_symlink())
-        {
-            missed_probes::note_found(path, true);
+        // The resolver reads each path on the way to a result with this call.
+        // It also reads a file here that it needs as a directory.
+        if let Ok(metadata) = &result {
+            let found = if metadata.is_symlink() {
+                Found::Unknown
+            } else if metadata.is_dir() {
+                Found::Dir
+            } else {
+                Found::File
+            };
+            missed_probes::note_found(path, found);
         }
         result
     }

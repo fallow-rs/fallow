@@ -1,7 +1,8 @@
 //! Warm equals cold after a change of a link that import resolution crosses.
 //!
 //! Discovery does not follow a directory link, so a link with another target
-//! changes no discovered file (#6955).
+//! changes no discovered file (#6955). A file or a link loop can become such a
+//! link, and a link inside a package store can change its target.
 
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -52,6 +53,33 @@ const TSCONFIG_FILES: &[(&str, &str)] = &[
     ),
     ("shared/a.ts", SOURCE),
     ("other/keep.txt", ""),
+];
+
+const WORKSPACE: &[(&str, &str)] = &[
+    (
+        "package.json",
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    ),
+    (
+        "packages/app/package.json",
+        r#"{"name":"app","main":"index.ts","dependencies":{"@demo/a":"*"}}"#,
+    ),
+    (
+        "packages/app/index.ts",
+        "import { value } from '@demo/a';\nconsole.log(value);\n",
+    ),
+    (
+        "packages/a/package.json",
+        r#"{"name":"@demo/a","main":"index.ts"}"#,
+    ),
+    ("packages/a/index.ts", SOURCE),
+    (
+        "packages/b/package.json",
+        r#"{"name":"@demo/b","main":"index.ts"}"#,
+    ),
+    ("packages/b/index.ts", SOURCE),
+    ("node_modules/@demo/keep", ""),
+    ("node_modules/.pnpm/a@1/node_modules/@demo/keep", ""),
 ];
 
 const CASES: &[Case] = &[
@@ -126,34 +154,89 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "workspace package link in node_modules",
-        files: &[
-            (
-                "package.json",
-                r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
-            ),
-            (
-                "packages/app/package.json",
-                r#"{"name":"app","main":"index.ts","dependencies":{"@demo/a":"*"}}"#,
-            ),
-            (
-                "packages/app/index.ts",
-                "import { value } from '@demo/a';\nconsole.log(value);\n",
-            ),
-            (
-                "packages/a/package.json",
-                r#"{"name":"@demo/a","main":"index.ts"}"#,
-            ),
-            ("packages/a/index.ts", SOURCE),
-            (
-                "packages/b/package.json",
-                r#"{"name":"@demo/b","main":"index.ts"}"#,
-            ),
-            ("packages/b/index.ts", SOURCE),
-            ("node_modules/@demo/keep", ""),
-        ],
+        files: WORKSPACE,
         links: &[("node_modules/@demo/a", "../../packages/a")],
         path: "node_modules/@demo/a",
         change: Change::Link("../../packages/b"),
+    },
+    Case {
+        name: "package link inside the pnpm store",
+        files: WORKSPACE,
+        links: &[
+            ("node_modules/@demo/a", "../.pnpm/a@1/node_modules/@demo/a"),
+            (
+                "node_modules/.pnpm/a@1/node_modules/@demo/a",
+                "../../../../../packages/a",
+            ),
+        ],
+        path: "node_modules/.pnpm/a@1/node_modules/@demo/a",
+        change: Change::Link("../../../../../packages/b"),
+    },
+    Case {
+        name: "import through a link inside a package",
+        files: &[
+            MANIFEST,
+            IMPORT[1],
+            ("first/a.ts", SOURCE),
+            ("second/a.ts", SOURCE),
+            ("node_modules/demo/keep", ""),
+        ],
+        links: &[
+            ("linked", "node_modules/demo/nested"),
+            ("node_modules/demo/nested", "../../first"),
+        ],
+        path: "node_modules/demo/nested",
+        change: Change::Link("../../second"),
+    },
+    Case {
+        name: "tsconfig files entry through a link below .yarn",
+        files: &[
+            MANIFEST,
+            TSCONFIG_FILES[1],
+            TSCONFIG_FILES[2],
+            TSCONFIG_FILES[3],
+            ("shared/a.ts", SOURCE),
+            ("other/keep.txt", ""),
+            (".yarn/keep", ""),
+        ],
+        links: &[("linked", ".yarn/next"), (".yarn/next", "../src")],
+        path: ".yarn/next",
+        change: Change::Link("../other"),
+    },
+    Case {
+        name: "import through a file that becomes a link",
+        files: &[MANIFEST, IMPORT[1], ("linked", ""), ("first/a.ts", SOURCE)],
+        links: &[],
+        path: "linked",
+        change: Change::Link("first"),
+    },
+    Case {
+        name: "import through a link loop that becomes a link",
+        files: IMPORT,
+        links: &[("linked", "next"), ("next", "linked")],
+        path: "linked",
+        change: Change::Link("first"),
+    },
+    Case {
+        name: "tsconfig files entry through a file that becomes a link",
+        files: &[
+            MANIFEST,
+            TSCONFIG_FILES[1],
+            TSCONFIG_FILES[2],
+            TSCONFIG_FILES[3],
+            ("shared/a.ts", SOURCE),
+            ("linked", ""),
+        ],
+        links: &[],
+        path: "linked",
+        change: Change::Link("src"),
+    },
+    Case {
+        name: "tsconfig files entry through a link loop that becomes a link",
+        files: TSCONFIG_FILES,
+        links: &[("linked", "next"), ("next", "linked")],
+        path: "linked",
+        change: Change::Link("src"),
     },
 ];
 
@@ -171,8 +254,8 @@ fn resolved_specifiers(project: &Project) -> u64 {
 }
 
 fn remove(path: &Path) {
-    if path.is_symlink() {
-        std::fs::remove_file(path).expect("remove link");
+    if path.is_symlink() || path.is_file() {
+        std::fs::remove_file(path).expect("remove link or file");
     } else {
         std::fs::remove_dir_all(path).expect("remove directory");
     }

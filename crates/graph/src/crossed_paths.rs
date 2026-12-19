@@ -7,13 +7,15 @@
 //!
 //! The cache key covers a directory that holds a discovered file: discovery
 //! does not follow directory links, so a link in its place removes the file
-//! from the key. This module records the other directories, and each link
-//! with its target. A warm run compares each of them and refuses the cache
-//! when one differs.
+//! from the key. This module records the other directories and files, and each
+//! link with its target. A warm run compares each of them and refuses the
+//! cache when one differs. A file counts because it can become a directory
+//! link.
 //!
-//! Below `node_modules`, only the package directories count: the lockfiles and
-//! install markers in the key cover the content of a package and of a package
-//! store. A path outside the project root is not recorded.
+//! A link counts in each directory, also in a package store. A plain directory
+//! or file inside an installed package or a package store does not count: the
+//! lockfiles and install markers in the key cover it. A path outside the
+//! project root is not recorded.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,6 +64,27 @@ impl Step {
     }
 }
 
+/// What a step learned about a path that it found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    File,
+    Dir,
+    /// The path can be a link.
+    Unknown,
+}
+
+impl From<&std::fs::Metadata> for Found {
+    fn from(metadata: &std::fs::Metadata) -> Self {
+        if metadata.is_symlink() {
+            Self::Unknown
+        } else if metadata.is_dir() {
+            Self::Dir
+        } else {
+            Self::File
+        }
+    }
+}
+
 /// The crossed paths of one resolution run, root-relative and sorted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CrossedPaths {
@@ -73,8 +96,14 @@ pub struct CrossedPaths {
 impl CrossedPaths {
     /// Add the state of a resolved file that discovery does not list.
     pub(crate) fn add_target(&mut self, root: &Path, relative: &str) {
+        let Err(index) = self
+            .steps
+            .binary_search_by(|(path, _)| path.as_str().cmp(relative))
+        else {
+            return;
+        };
         match Step::read(&root.join(relative)) {
-            Some(step) => self.steps.push((relative.to_owned(), step)),
+            Some(step) => self.steps.insert(index, (relative.to_owned(), step)),
             None => self.uncacheable = true,
         }
     }
@@ -131,18 +160,15 @@ impl CrossedRecorder {
         }
     }
 
-    /// Record the directories above `path`, which a step found. Record
-    /// `path` itself when it is a directory or a link.
-    pub(crate) fn note(&self, scopes: &[PathBuf], path: &Path, is_dir_or_link: bool) {
+    /// Record `path`, which a step found, and the directories above it.
+    pub(crate) fn note(&self, scopes: &[PathBuf], path: &Path, found: Found) {
         if path
             .components()
             .any(|component| component == Component::ParentDir)
         {
             self.note_with_parent_steps(scopes, path);
-        } else if is_dir_or_link {
-            self.cross(scopes, path);
-        } else if let Some(parent) = path.parent() {
-            self.cross(scopes, parent);
+        } else {
+            self.cross(scopes, path, found);
         }
     }
 
@@ -162,22 +188,22 @@ impl CrossedRecorder {
                 Component::CurDir => {}
                 _ => {
                     current.push(component);
-                    self.cross(scopes, &current);
+                    self.cross(scopes, &current, Found::Unknown);
                 }
             }
         }
     }
 
-    fn cross(&self, scopes: &[PathBuf], path: &Path) {
+    fn cross(&self, scopes: &[PathBuf], path: &Path, found: Found) {
         if let Some(relative) = scopes
             .iter()
             .find_map(|scope| path.strip_prefix(scope).ok())
         {
-            self.cross_relative(scopes, relative);
+            self.cross_relative(scopes, relative, found);
         }
     }
 
-    fn cross_relative(&self, scopes: &[PathBuf], relative: &Path) {
+    fn cross_relative(&self, scopes: &[PathBuf], relative: &Path, found: Found) {
         if relative.as_os_str().is_empty()
             || self.covered.contains(relative)
             || self.steps.contains_key(relative)
@@ -185,32 +211,49 @@ impl CrossedRecorder {
             return;
         }
         if let Some(parent) = relative.parent() {
-            self.cross_relative(scopes, parent);
-        }
-        if is_install_content(relative) {
-            return;
+            self.cross_relative(scopes, parent, Found::Unknown);
         }
         let path = scopes[0].join(relative);
-        match Step::read(&path) {
-            Some(Step::File) => {}
-            Some(step) => {
-                let target = match &step {
-                    Step::Link(target) => link_target(&path, Path::new(target)),
-                    Step::Dir | Step::File => None,
-                };
-                self.steps.insert(relative.to_path_buf(), step);
-                if let Some(target) = target {
-                    self.note(scopes, &target, true);
-                }
-            }
-            None => self.uncacheable.store(true, Ordering::Relaxed),
+        let step = match found {
+            Found::File if is_install_content(relative) => return,
+            Found::File => Some(Step::File),
+            Found::Dir => Some(Step::Dir),
+            Found::Unknown => Step::read(&path),
+        };
+        let Some(step) = step else {
+            self.uncacheable.store(true, Ordering::Relaxed);
+            return;
+        };
+        let target = match &step {
+            Step::Link(target) => link_target(&path, Path::new(target)),
+            Step::Dir | Step::File => None,
+        };
+        self.steps.insert(relative.to_path_buf(), step);
+        if let Some(target) = target {
+            self.note(scopes, &target, Found::Unknown);
         }
     }
 
-    pub(crate) fn finish(&self) -> CrossedPaths {
+    /// The recorded paths that the cache key does not cover. `files` are the
+    /// discovered files below `root`.
+    pub(crate) fn finish(&self, root: &Path, files: &[DiscoveredFile]) -> CrossedPaths {
+        let discovered: FxHashSet<&Path> = files
+            .iter()
+            .filter_map(|file| file.path.strip_prefix(root).ok())
+            .collect();
         let mut uncacheable = self.uncacheable.load(Ordering::Relaxed);
-        let mut steps = Vec::with_capacity(self.steps.len());
+        let mut steps = Vec::new();
         for entry in &self.steps {
+            let in_key = match entry.value() {
+                Step::Link(_) => false,
+                Step::Dir => is_install_content(entry.key()),
+                Step::File => {
+                    discovered.contains(entry.key().as_path()) || is_install_content(entry.key())
+                }
+            };
+            if in_key {
+                continue;
+            }
             match portable(entry.key()) {
                 Some(path) => steps.push((path, entry.value().clone())),
                 None => uncacheable = true,
@@ -222,17 +265,20 @@ impl CrossedRecorder {
 }
 
 /// The path that the link at `path` names, which can cross other links.
-/// `None` for a target in a package store. A relative target starts at the
-/// real directory of the link.
+/// A relative target starts at the real directory of the link, so its first
+/// parent steps cross no link.
 fn link_target(path: &Path, target: &Path) -> Option<PathBuf> {
-    if target.components().any(is_package_store) {
-        return None;
-    }
     if target.is_absolute() {
         return Some(target.to_path_buf());
     }
-    let dir = dunce::canonicalize(path.parent()?).ok()?;
-    Some(dir.join(target))
+    let mut dir = dunce::canonicalize(path.parent()?).ok()?;
+    let mut rest = target.components();
+    while let Some(Component::ParentDir | Component::CurDir) = rest.clone().next() {
+        if rest.next() == Some(Component::ParentDir) {
+            dir.pop();
+        }
+    }
+    Some(dir.join(rest.as_path()))
 }
 
 /// The directories where pnpm and Yarn keep the packages of a project.
@@ -306,13 +352,20 @@ mod tests {
         link("src", "second");
         let recorder = CrossedRecorder::default();
         let scopes = [root.clone()];
-        recorder.note(&scopes, &root.join("ignored/first/a.ts"), false);
-        recorder.note(&scopes, &root.join("ignored/deep/x.ts"), false);
-        let crossed = recorder.finish();
+        recorder.note(&scopes, &root.join("ignored/first/a.ts"), Found::File);
+        recorder.note(&scopes, &root.join("ignored/deep"), Found::Dir);
+        let crossed = recorder.finish(&root, &[]);
         let paths: Vec<&str> = crossed.steps.iter().map(|step| step.0.as_str()).collect();
         assert_eq!(
             paths,
-            ["ignored", "ignored/deep", "ignored/first", "second", "src"]
+            [
+                "ignored",
+                "ignored/deep",
+                "ignored/first",
+                "ignored/first/a.ts",
+                "second",
+                "src"
+            ]
         );
         assert!(!crossed.changed(&root));
 
