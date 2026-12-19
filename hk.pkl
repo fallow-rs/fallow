@@ -19,9 +19,15 @@ local cargoFmt = new Step {
   fix = "cargo fmt --all"
 }
 
+local clippyCommand = "cargo clippy --workspace --all-targets -- -D warnings"
+
 local cargoClippy = new Step {
-  check = "cargo clippy --workspace --all-targets -- -D warnings"
+  check = clippyCommand
 }
+
+// A release pushes a tag on a commit of main, which CI already checked. The
+// script skips the slow Rust builds for such a push.
+local unlessTagPush = "sh scripts/hook-unless-tag-push.sh origin/main upstream/main --"
 
 hooks {
   ["pre-commit"] {
@@ -124,11 +130,15 @@ hooks {
   ["pre-push"] {
     steps {
       ["cargo-fmt"] = cargoFmt
-      ["cargo-clippy"] = cargoClippy
+      ["cargo-clippy"] {
+        check = "\(unlessTagPush) \(clippyCommand)"
+        stdin = "{{hook_stdin}}"
+      }
       // Same command as the required "Documentation" CI job. A broken
       // intra-doc link passes fmt and Clippy.
       ["cargo-doc"] {
-        check = "cargo doc --workspace --no-deps --document-private-items"
+        check = "\(unlessTagPush) cargo doc --workspace --no-deps --document-private-items"
+        stdin = "{{hook_stdin}}"
         env { ["RUSTDOCFLAGS"] = "-D warnings" }
       }
       // Same command as the required "Rust Structure" CI job: unused

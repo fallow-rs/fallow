@@ -564,6 +564,12 @@ The `cargo doc` step is the same command as the required `Documentation` CI
 job. A broken intra-doc link passes fmt and clippy, so the hook catches it
 before the push. With no change the step takes under 1 s.
 
+The hook skips Clippy and `cargo doc` when a push holds only tags, and each tag
+is on a commit that `origin/main` or `upstream/main` already has. CI checked
+those commits on their pull request. During a release, the GitHub Release must
+follow the tag without a long local build. Every other push runs both steps.
+`scripts/hook-unless-tag-push.sh` makes this decision.
+
 The `cargo-fallow` step runs the command of the required `Rust Structure` CI
 job. See [Rust structure](#rust-structure). Like the CI job, it passes
 `--base` with the first base ref that exists, so it also enforces the
