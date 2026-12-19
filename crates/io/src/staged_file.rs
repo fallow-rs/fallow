@@ -1,7 +1,7 @@
 //! A report file that gets its content only when the report is complete.
 
 use std::fs::File;
-use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
 /// A longer report moves from memory to a temp file.
@@ -78,7 +78,7 @@ impl StagedFile {
             }) => {
                 let result = match content {
                     Content::Memory { bytes, .. } => {
-                        replace_content(&mut Cursor::new(bytes), &mut destination.file)
+                        replace_content(&mut io::Cursor::new(bytes), &mut destination.file)
                     }
                     Content::Temp(mut temp) => replace_content(&mut temp, &mut destination.file),
                 };
