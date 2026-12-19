@@ -120,6 +120,7 @@ fn restore_cached_resolved_project(
         resolved_project,
     )
     .inspect(|project| {
+        project.log_tsconfig_errors();
         record_unreadable_auto_import_reads(
             project,
             input.files,

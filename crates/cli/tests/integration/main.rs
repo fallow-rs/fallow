@@ -309,6 +309,7 @@ mod trace_path_tests;
 mod trace_plugin_credit_tests;
 mod trace_sfc_default_tests;
 mod trace_tooling_credit_tests;
+mod tsconfig_warning_tests;
 mod type_aware_backend_tests;
 mod type_aware_constant_parameter_tests;
 mod type_aware_coupling_tests;

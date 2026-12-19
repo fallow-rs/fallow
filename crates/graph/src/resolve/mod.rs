@@ -326,7 +326,7 @@ fn resolve_all_imports_inner(
         )
     });
 
-    let tsconfig_warned: Mutex<FxHashSet<String>> = Mutex::new(FxHashSet::default());
+    let tsconfig_errors: Mutex<FxHashSet<String>> = Mutex::new(FxHashSet::default());
     let tsconfig_cache = types::TsconfigCache::default();
     let canonicalize_cache = types::CanonicalizeCache::default();
     let glob_matcher_cache = GlobMatcherCache::with_module_extensions(&session.extensions);
@@ -360,7 +360,7 @@ fn resolve_all_imports_inner(
         framework_static_dir_mappings: input.framework_static_dir_mappings,
         root: input.root,
         canonical_fallback: canonical_fallback.as_ref(),
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -402,9 +402,19 @@ fn resolve_all_imports_inner(
             work,
             missed_probes: probes.missed,
             package_manifests: probes.package_manifests,
+            tsconfig_errors: sorted_messages(tsconfig_errors),
         },
         captured,
     )
+}
+
+fn sorted_messages(seen: Mutex<FxHashSet<String>>) -> Vec<String> {
+    let seen = seen
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut messages: Vec<String> = seen.into_iter().collect();
+    messages.sort_unstable();
+    messages
 }
 
 fn synthesize_project_edges(

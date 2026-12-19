@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 171;
+pub const GRAPH_CACHE_VERSION: u32 = 172;
 
 /// Cached form of a resolved target.
 ///
@@ -451,7 +451,15 @@ pub struct CachedResolvedProject {
     /// payload and writes the cache again reads the installed versions from
     /// this list, as the run that resolved the imports did.
     package_manifests: Vec<String>,
+    /// The errors of the tsconfig files that did not load (see
+    /// [`ResolvedProject::tsconfig_errors`]), with [`ROOT_TOKEN`] for the
+    /// project root.
+    tsconfig_errors: Vec<String>,
 }
+
+/// The project root in a stored message, so a moved project logs its own
+/// path.
+const ROOT_TOKEN: &str = "\0root\0";
 
 impl CachedResolvedProject {
     /// True when each decoded path has the shape that a cold run writes: a
@@ -564,6 +572,11 @@ pub fn cache_resolved_project(
         external_targets,
         installed_versions: crate::installed_versions::InstalledVersions::default(),
         package_manifests: resolved.package_manifests.clone(),
+        tsconfig_errors: replace_in_each(
+            &resolved.tsconfig_errors,
+            &root.to_string_lossy(),
+            ROOT_TOKEN,
+        ),
     };
     if !cached.has_well_formed_paths() {
         tracing::debug!("Skipped graph cache write because a resolver path has no safe cache key");
@@ -632,7 +645,19 @@ pub fn restore_resolved_project(
         work: crate::resolve::ResolveWork::default(),
         missed_probes: cached.missed_probes.clone(),
         package_manifests: cached.package_manifests.clone(),
+        tsconfig_errors: replace_in_each(
+            &cached.tsconfig_errors,
+            ROOT_TOKEN,
+            &root.to_string_lossy(),
+        ),
     })
+}
+
+fn replace_in_each(messages: &[String], from: &str, to: &str) -> Vec<String> {
+    messages
+        .iter()
+        .map(|message| message.replace(from, to))
+        .collect()
 }
 
 struct RestoreResolvedModuleIndexes<'a> {
@@ -1629,6 +1654,24 @@ mod tests {
             )
             .is_err_and(|error| error == CacheRestoreError::PatternArity),
             "version-50 sparse rows must take the safe cache-miss path"
+        );
+    }
+
+    #[test]
+    fn a_restored_project_keeps_the_tsconfig_errors_with_the_current_root() {
+        let resolved = ResolvedProject {
+            tsconfig_errors: vec!["Tsconfig not found /old/place/base.json".to_string()],
+            ..ResolvedProject::default()
+        };
+        let cached = cache_resolved_project(Path::new("/old/place"), &[], &resolved)
+            .expect("a project without modules is cacheable");
+
+        let restored = restore_resolved_project(Path::new("/new"), &[], &[], &cached)
+            .expect("an unchanged project restores");
+
+        assert_eq!(
+            restored.tsconfig_errors,
+            ["Tsconfig not found /new/base.json"]
         );
     }
 

@@ -607,7 +607,7 @@ mod tests {
         let condition_names = crate::resolve::react_native::build_condition_names(&[], &[]);
         let resolver = crate::read_trace::Resolver::new(oxc_resolver::ResolveOptions::default());
         let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
-        let tsconfig_warned = std::sync::Mutex::new(rustc_hash::FxHashSet::default());
+        let tsconfig_errors = std::sync::Mutex::new(rustc_hash::FxHashSet::default());
         let tsconfig_cache = crate::resolve::types::TsconfigCache::default();
         let canonicalize_cache = crate::resolve::types::CanonicalizeCache::default();
         let ctx = super::ResolveContext {
@@ -628,7 +628,7 @@ mod tests {
             framework_static_dir_mappings: &[],
             root: &project_root,
             canonical_fallback: None,
-            tsconfig_warned: &tsconfig_warned,
+            tsconfig_errors: &tsconfig_errors,
             tsconfig_cache: &tsconfig_cache,
             canonicalize_cache: &canonicalize_cache,
         };

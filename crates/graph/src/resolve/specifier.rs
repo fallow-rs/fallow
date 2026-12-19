@@ -1758,7 +1758,7 @@ mod tests {
         let raw_path_to_id = FxHashMap::default();
         let workspace_roots = FxHashMap::default();
         let condition_names = react_native::build_condition_names(&[], &[]);
-        let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+        let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
         let tsconfig_cache = TsconfigCache::default();
         let canonicalize_cache = CanonicalizeCache::default();
         let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -1780,7 +1780,7 @@ mod tests {
             framework_static_dir_mappings: &[],
             root: &project_root,
             canonical_fallback: None,
-            tsconfig_warned: &tsconfig_warned,
+            tsconfig_errors: &tsconfig_errors,
             tsconfig_cache: &tsconfig_cache,
             canonicalize_cache: &canonicalize_cache,
         };
@@ -2245,7 +2245,7 @@ mod tests {
         let raw_path_to_id = path_to_id.clone();
         let workspace_roots = FxHashMap::default();
         let condition_names = react_native::build_condition_names(&[], &[]);
-        let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+        let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
         let tsconfig_cache = TsconfigCache::default();
         let canonicalize_cache = CanonicalizeCache::default();
         let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -2267,7 +2267,7 @@ mod tests {
             framework_static_dir_mappings: &[],
             root,
             canonical_fallback: None,
-            tsconfig_warned: &tsconfig_warned,
+            tsconfig_errors: &tsconfig_errors,
             tsconfig_cache: &tsconfig_cache,
             canonicalize_cache: &canonicalize_cache,
         };

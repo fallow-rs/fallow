@@ -223,7 +223,7 @@ mod tests {
         let script_resolver = specifier::create_script_resolver(&resolver);
         let extensions = react_native::build_extensions(&[]);
         let condition_names = react_native::build_condition_names(&[], &[]);
-        let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+        let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
         let tsconfig_cache = TsconfigCache::default();
         let canonicalize_cache = CanonicalizeCache::default();
 
@@ -257,7 +257,7 @@ mod tests {
             framework_static_dir_mappings: &[],
             root,
             canonical_fallback: None,
-            tsconfig_warned: &tsconfig_warned,
+            tsconfig_errors: &tsconfig_errors,
             tsconfig_cache: &tsconfig_cache,
             canonicalize_cache: &canonicalize_cache,
         };
