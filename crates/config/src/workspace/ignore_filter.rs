@@ -63,6 +63,9 @@ pub fn discover_workspaces_with_config(
     extra_patterns: &[String],
     ignore_workspaces: &crate::IgnoreWorkspacesMatcher,
 ) -> Result<(Vec<WorkspaceInfo>, Vec<WorkspaceDiagnostic>), WorkspaceLoadError> {
+    // A scope base can come from a canonical directory, so the clear follows
+    // the start of the canonical directories.
+    let _canonical_dirs = crate::manifest_pass::begin_analysis_canonical_dirs();
     crate::clear_project_scope_bases();
     let (workspaces, diagnostics) = collect_workspaces_and_diagnostics(
         root,
