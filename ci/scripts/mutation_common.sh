@@ -109,22 +109,16 @@ fallow_mutation_sha256() {
   fi
 }
 
-# Prints a 16-character digest of the lockfiles and the runner config files
-# of a project root. The CI cache key of the mutation result cache uses it, so
-# a dependency or runner config change starts a new cache. The digest leaves
-# out package.json, so a script edit keeps the cache. The entry keys hash the
-# fields of package.json that a test run reads.
+# Prints a 16-character digest of the runner config files of a project root.
+# The CI cache key of the mutation result cache uses it, so a runner config
+# change starts a new cache. The digest leaves out package.json and the
+# lockfiles, so a script edit or a release of a workspace package keeps the
+# cache. The entry keys hash the parts of these files that a test run reads, so
+# a dependency change still makes each entry miss.
 fallow_mutation_cache_digest() {
   local root=${1:-.}
-  local top dir name path
-  top=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$root")
+  local path
   {
-    for dir in "$root" "$top"; do
-      for name in package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml bun.lock bun.lockb; do
-        path="$dir/$name"
-        [ -f "$path" ] && printf 'lock %s %s\n' "$name" "$(fallow_mutation_sha256 < "$path")"
-      done
-    done
     for path in "$root"/vitest.config.* "$root"/vite.config.* "$root"/vitest.workspace.* \
         "$root/bunfig.toml" "$root/tsconfig.json"; do
       [ -f "$path" ] && printf 'config %s %s\n' "${path##*/}" "$(fallow_mutation_sha256 < "$path")"

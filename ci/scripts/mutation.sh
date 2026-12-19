@@ -48,13 +48,13 @@ use_change_scope() {
 }
 
 # The GitLab cache key cannot hash files that the template does not know, so
-# a stamp file holds the digest of the lockfiles and the runner config files.
+# a stamp file holds the digest of the runner config files.
 # A restored result cache with another digest is removed before the run.
 check_cache_stamp() {
   local digest=$1
   [ -f "$RESULTS_FILE" ] || return 0
   if [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STAMP_FILE")" != "$digest" ]; then
-    echo "Mutation result cache: the lockfiles or the runner config changed, so the run starts with an empty cache"
+    echo "Mutation result cache: the runner config changed, so the run starts with an empty cache"
     rm -f "$RESULTS_FILE"
   fi
 }
