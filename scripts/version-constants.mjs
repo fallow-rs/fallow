@@ -57,6 +57,20 @@ export const versionChanges = (cwd, from, to) => {
     );
 };
 
+/** The value of the constant `name` in `file` at the commit `ref`, or null. */
+export const constantValue = (cwd, ref, { file, name }) => {
+  if (git(cwd, ["ls-tree", "--name-only", ref, "--", file]) === "") {
+    return null;
+  }
+  for (const line of git(cwd, ["show", `${ref}:${file}`]).split("\n")) {
+    const match = `+${line}`.match(VERSION_LINE);
+    if (match !== null && match[2] === name) {
+      return match[3];
+    }
+  }
+  return null;
+};
+
 export const formatVersionChange = ({ file, name, from, to }) =>
   `    ${file}: ${name} ${from ?? "(new)"} -> ${to ?? "(removed)"}`;
 

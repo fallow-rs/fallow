@@ -780,6 +780,8 @@ test("the API facade boundary also covers scripts, manifests and documentation",
     ...[moduleName, packageName, sourceRoot].map(
       (name) => `scripts/oracle-proof/legacy-api.mjs:${name}`,
     ),
+    // The version check reads a moved constant at its old place on `main`.
+    `scripts/check-version-bumps.mjs:${sourceRoot}`,
     // Hash method 2 includes the original source root in the protocol pin.
     `scripts/type-aware-protocol-contract.mjs:${sourceRoot}`,
   ];

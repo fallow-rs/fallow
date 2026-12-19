@@ -489,7 +489,18 @@ test("the docs parity steps read main for v4 and for the pull request that merge
     job,
     /if: env\.DOCS_CONTRACT_DIR != '\.'\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+ref: refs\/heads\/main\n\s+path: \.companion\/fallow-main\n/u,
   );
-  assert.equal(job.match(/working-directory: \$\{\{ env\.DOCS_CONTRACT_DIR \}\}/gu).length, 2);
+  for (const [name, script] of [
+    ["Cross-repository telemetry documentation parity", "check_telemetry_doc_sync\\.py"],
+    ["Audit schema documentation parity", "check-audit-schema-doc-sync\\.mjs"],
+  ]) {
+    assert.match(
+      job,
+      new RegExp(
+        `- name: ${name}\\n\\s+working-directory: \\$\\{\\{ env\\.DOCS_CONTRACT_DIR \\}\\}\\n(?:(?!- name: )[\\s\\S])*?run: [^\\n]*${script}\\n`,
+        "u",
+      ),
+    );
+  }
 });
 
 /** The `run: |` script of the step `name` in `job`, without its indent. */
@@ -2354,17 +2365,25 @@ test("coverage workflows pool raw profiles without per-PID files", () => {
   }
 });
 
-test("coverage publication is isolated to trusted events and write permissions", () => {
+test("coverage publication is isolated to trusted events and write permissions", async () => {
+  const { runInNewContext } = await import("node:vm");
   const workflow = readWorkflow(".github/workflows/coverage.yml");
   const publishJob = indentedBlock(workflow, "publish", 2);
 
   assert.match(publishJob, /permissions:\n\s+contents: write/);
   assert.match(publishJob, /needs: coverage/);
-  assert.match(
-    publishJob,
-    /github\.ref == 'refs\/heads\/main' &&\n\s+\(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)\n/,
-    "a manual run on another branch must not write the badge",
-  );
+  const condition = publishJob.match(/^    if: >-\n((?: {6}.+\n)+)/mu)[1];
+  for (const [event_name, ref, result, expected] of [
+    ["push", "refs/heads/main", "success", true],
+    ["workflow_dispatch", "refs/heads/main", "success", true],
+    ["workflow_dispatch", "refs/heads/v4", "success", false],
+    ["push", "refs/heads/v4", "success", false],
+    ["push", "refs/heads/main", "failure", false],
+    ["schedule", "refs/heads/main", "success", false],
+  ]) {
+    const context = { github: { event_name, ref }, needs: { coverage: { result } } };
+    assert.equal(runInNewContext(condition, context), expected, `${event_name} ${ref} ${result}`);
+  }
   assert.match(publishJob, /BADGE_COLOR: \$\{\{ needs\.coverage\.outputs\.badge_color \}\}/);
   assert.doesNotMatch(publishJob, /store-benchmark|gh-pages/);
   assert.match(publishJob, /name: Update coverage badge/);

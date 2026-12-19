@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { MOVED_VERSIONS } from "./check-version-bumps.mjs";
 import { createShipRepo } from "./ship-test-repo.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./check-version-bumps.mjs", import.meta.url));
@@ -125,65 +126,64 @@ test("a sync that leaves the moved security cache at the base version fails", (t
   assert.match(result.output, /runtime\/security\.rs: SECURITY_BASE_SNAPSHOT_CACHE_VERSION/u);
 });
 
-// The branch resets the duplication schema, and a later commit renames the
-// constant together with its file. Git reports the old constant as removed
-// from the new path, so the reset stays recorded under the old path.
-const checkRenamedSchema = (t, { mainVersion, version }) => {
-  const oldFile = "crates/output/src/dupes.rs";
-  const newFile = "crates/output/src/duplication.rs";
-  const body = Array.from({ length: 20 }, (_, line) => `fn part_${line}() {}\n`).join("");
-  const source = (name, value) => `${body}pub const ${name}: u32 = ${value};\n`;
-  const repo = forkRepo(t, {
-    base: { [oldFile]: source("DUPES_SCHEMA_VERSION", 10) },
-    onMain: (r) => {
-      if (mainVersion === null) {
-        r.commit("fix: main change", { "src/other.rs": "fn main() {}\n" });
-        return;
+// The body makes Git report the move of a constant as a rename.
+const MOVED_BODY = Array.from({ length: 20 }, (_, line) => `fn part_${line}() {}\n`).join("");
+
+for (const places of MOVED_VERSIONS.filter(([old, moved]) => old.file !== moved.file)) {
+  const [old, moved] = places;
+  const source = (name, value) => `${MOVED_BODY}pub const ${name}: u32 = ${value};\n`;
+  const atOld = (value) => ({ [old.file]: source(old.name, value) });
+  const atNew = (value) => ({ [moved.file]: source(moved.name, value) });
+  const other = (r) => r.commit("fix: other change", { "src/other.rs": "fn main() {}\n" });
+  // Copy first and remove later, so one commit shows the constant as new.
+  const move = (r, value) => {
+    r.commit("refactor: copy the constant", atNew(value));
+    r.git("rm", "--quiet", old.file);
+    r.git("commit", "--quiet", "-m", "refactor: drop the old file");
+  };
+  const cases = [
+    ["passes after a move without a bump", other, (r) => move(r, 10), 0],
+    [
+      "passes after a reset and a move",
+      other,
+      (r) => {
+        r.commit("feat: reset", atOld(1));
+        move(r, 1);
+      },
+      0,
+    ],
+    [
+      "fails when the base made the same bump before the move",
+      (r) => r.commit("feat: main bump", atOld(11)),
+      (r) => {
+        r.commit("feat: branch bump", atOld(11));
+        move(r, 11);
+      },
+      1,
+    ],
+    [
+      "passes when the base moved it and has another value",
+      (r) => move(r, 1),
+      (r) => r.commit("feat: branch bump", atOld(11)),
+      0,
+    ],
+    [
+      "fails when the base moved it and has the same value",
+      (r) => move(r, 11),
+      (r) => r.commit("feat: branch bump", atOld(11)),
+      1,
+    ],
+  ];
+  for (const [outcome, onMain, onBranch, status] of cases) {
+    test(`${moved.name} ${outcome}`, (t) => {
+      const result = check(forkRepo(t, { base: atOld(10), onMain, onBranch }));
+      assert.equal(result.status, status, result.output);
+      if (status === 1) {
+        assert.match(result.output, new RegExp(`${moved.name} 10 -> 11`, "u"));
       }
-      r.git("mv", oldFile, newFile);
-      r.commit("refactor: rename schema on main", {
-        [newFile]: source("DUPLICATION_SCHEMA_VERSION", mainVersion),
-      });
-    },
-    onBranch: (r) => {
-      r.commit("feat: reset schema", { [oldFile]: source("DUPES_SCHEMA_VERSION", 1) });
-      r.git("mv", oldFile, newFile);
-      r.commit("refactor: rename schema", {
-        [newFile]: source("DUPLICATION_SCHEMA_VERSION", version),
-      });
-    },
-  });
-  return check(repo);
-};
-
-test("a schema reset under a renamed constant passes", (t) => {
-  const result = checkRenamedSchema(t, { mainVersion: null, version: 1 });
-  assert.equal(result.status, 0, result.output);
-});
-
-test("a renamed schema with the value of the base fails", (t) => {
-  const result = checkRenamedSchema(t, { mainVersion: 1, version: 1 });
-  assert.equal(result.status, 1, result.output);
-  assert.match(result.output, /duplication\.rs: DUPLICATION_SCHEMA_VERSION 10 -> 1/u);
-});
-
-// A commit copies the constant to a new file, and a later commit empties the
-// old file. Git then shows the constant as new in the first commit.
-test("a move of an unchanged constant to a new file passes", (t) => {
-  const repo = forkRepo(t, {
-    base: { "crates/cli/src/setup.rs": schemaSource(1) },
-    onMain: (r) => r.commit("fix: main change", { "src/other.rs": "fn main() {}\n" }),
-    onBranch: (r) => {
-      r.commit("refactor: copy setup", { "crates/engine/src/setup.rs": schemaSource(1) });
-      r.git("rm", "--quiet", "crates/cli/src/setup.rs");
-      r.git("commit", "--quiet", "-m", "refactor: drop old setup");
-    },
-  });
-
-  const result = check(repo);
-
-  assert.equal(result.status, 0, result.output);
-});
+    });
+  }
+}
 
 test("a new constant that the base also added fails the check", (t) => {
   const added = { "src/analyze.rs": schemaSource(1) };
