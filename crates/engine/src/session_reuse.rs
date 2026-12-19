@@ -561,32 +561,41 @@ mod tests {
     }
 
     /// The check for a config file reads the directory listing of a run. A
-    /// listing that outlives its run hides the new file and keeps the plugin
-    /// off.
+    /// listing that outlives its run hides the new file or folder, and the
+    /// dependency stays unused.
     #[test]
-    fn a_config_file_created_between_two_runs_activates_its_plugin() {
-        let project = tempfile::tempdir().expect("project");
-        write_project(project.path());
-        std::fs::write(
-            project.path().join("package.json"),
-            r#"{"name":"app","main":"src/index.ts","devDependencies":{"autoprefixer":"1.0.0"}}"#,
-        )
-        .expect("manifest");
-        let mut session = crate::session::AnalysisSession::load_default(project.path());
-        let unused = |session: &crate::session::AnalysisSession| {
-            let output = session.analyze_dead_code().expect("analysis succeeds");
-            output.results.unused_dev_dependencies.len()
-        };
-        assert_eq!(unused(&session), 1);
+    fn a_config_file_created_between_two_runs_uses_its_dependency() {
+        for (dependency, config, text) in [
+            (
+                "autoprefixer",
+                ".postcssrc",
+                "plugins:\n  autoprefixer: {}\n",
+            ),
+            ("husky", ".husky/pre-commit", "npm test\n"),
+        ] {
+            let project = tempfile::tempdir().expect("project");
+            write_project(project.path());
+            let manifest = serde_json::json!({
+                "name": "app",
+                "main": "src/index.ts",
+                "devDependencies": { dependency: "1.0.0" },
+            });
+            std::fs::write(project.path().join("package.json"), manifest.to_string())
+                .expect("manifest");
+            let mut session = crate::session::AnalysisSession::load_default(project.path());
+            let unused = |session: &crate::session::AnalysisSession| {
+                let output = session.analyze_dead_code().expect("analysis succeeds");
+                output.results.unused_dev_dependencies.len()
+            };
+            assert_eq!(unused(&session), 1, "{config} does not exist");
 
-        std::fs::write(
-            project.path().join(".postcssrc"),
-            "plugins:\n  autoprefixer: {}\n",
-        )
-        .expect("config");
-        session.refresh_discovery();
+            let config = project.path().join(config);
+            std::fs::create_dir_all(config.parent().expect("folder")).expect("folder");
+            std::fs::write(&config, text).expect("config");
+            session.refresh_discovery();
 
-        assert_eq!(unused(&session), 0, "the new config uses the dependency");
+            assert_eq!(unused(&session), 0, "{dependency} has a config");
+        }
     }
 
     #[test]

@@ -530,6 +530,10 @@ fn probe_expansions(root: &Path, pattern: &str) -> Option<PathBuf> {
         .find_map(|expanded| first_expanded_file_match(root, &expanded))
 }
 
+/// The widest listing that [`listing_rules_out`] scans. The scan compares each
+/// entry, so in a wider directory the probes cost less.
+const MAX_SCANNED_ENTRIES: usize = 512;
+
 /// Whether the cached listing of `root` shows that no expansion of `pattern`
 /// matches a file. Each expansion starts with the literal text before the
 /// first wildcard, brace or separator, so a match needs an entry with that
@@ -537,6 +541,9 @@ fn probe_expansions(root: &Path, pattern: &str) -> Option<PathBuf> {
 ///
 /// The prefix compares without ASCII case, and a name that is not ASCII gives
 /// no answer, as in [`crate::discover::project_read::is_listed_absent`].
+///
+/// The answer comes from the listing of the current epoch. A file or folder
+/// that appears during a run counts from the next run.
 fn listing_rules_out(root: &Path, pattern: &str) -> bool {
     let end = pattern
         .find(['{', '*', '?', '[', '/', '\\'])
@@ -547,14 +554,15 @@ fn listing_rules_out(root: &Path, pattern: &str) -> bool {
         return false;
     }
     crate::discover::project_read::with_listed_dir_entries(root, |entries| {
-        entries.iter().all(|entry| {
-            entry.name.is_ascii()
-                && !entry
-                    .name
-                    .as_bytes()
-                    .get(..prefix.len())
-                    .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
-        })
+        entries.len() <= MAX_SCANNED_ENTRIES
+            && entries.iter().all(|entry| {
+                entry.name.is_ascii()
+                    && !entry
+                        .name
+                        .as_bytes()
+                        .get(..prefix.len())
+                        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+            })
     })
     .unwrap_or(false)
 }
@@ -667,7 +675,10 @@ mod tests {
         "./tool.config.mts",
         "{other,tool}.config.mts",
         "*.config.mts",
+        "too?.config.mts",
+        "to[o]l.config.mts",
         "config/{tool,x}.json",
+        "config\\tool.json",
         "conf*/tool.json",
         ".hidden/tool.json",
         "dist/tool.json",
@@ -701,9 +712,13 @@ mod tests {
             std::os::unix::fs::symlink(target, root.join(link)).unwrap();
         }
         assert_listing_agrees(&root, PROBE_PATTERNS);
+        // No entry of `config` starts with a dot.
+        assert_listing_agrees(&root.join("config"), &["./tool.json"]);
 
         let _scope = crate::discover::project_read::ListingScope::open();
         let found = |pattern: &str| first_file_match(&root, pattern).is_some();
+        assert!(found("too?.config.mts") && found("to[o]l.config.mts"));
+        assert!(first_file_match(&root.join("config"), "./tool.json").is_some());
         assert!(found(".postcssrc") && found(".hidden/tool.json") && found("dist/tool.json"));
         assert_eq!(found("linked.config.{ts,js}"), cfg!(unix));
         // The file system decides whether `PostCSS.config.js` has this name.
