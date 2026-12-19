@@ -26,8 +26,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use dashmap::DashSet;
+use fallow_types::discover::DiscoveredFile;
 use rustc_hash::FxBuildHasher;
 
+use crate::crossed_paths::{CrossedPaths, CrossedRecorder};
 use crate::installed_versions::PARALLEL_MIN;
 
 thread_local! {
@@ -50,6 +52,7 @@ struct Active {
     /// Read package manifests below `node_modules`, spelled as
     /// [`crate::installed_versions::manifest_key`] gives them.
     package_manifests: DashSet<String, FxBuildHasher>,
+    crossed: CrossedRecorder,
 }
 
 /// Collects the missed paths below one project root until [`Self::finish`].
@@ -57,8 +60,9 @@ struct Active {
 pub(crate) struct MissRecorder(Option<Arc<Active>>);
 
 impl MissRecorder {
-    /// Start to record the missed paths below `root`.
-    pub(crate) fn start(root: &Path) -> Self {
+    /// Start to record the missed paths below `root`, where discovery found
+    /// `files`.
+    pub(crate) fn start(root: &Path, files: &[DiscoveredFile]) -> Self {
         let mut scopes = vec![root.to_path_buf()];
         if let Ok(canonical) = dunce::canonicalize(root)
             && canonical != root
@@ -69,6 +73,7 @@ impl MissRecorder {
             scopes,
             paths: DashSet::with_hasher(FxBuildHasher),
             package_manifests: DashSet::with_hasher(FxBuildHasher),
+            crossed: CrossedRecorder::new(root, files),
         })))
     }
 
@@ -91,6 +96,7 @@ impl MissRecorder {
             .collect();
         let missed = MissedProbes {
             key,
+            crossed: active.crossed.finish(),
             ..MissedProbes::from_paths(paths)
         };
         let mut package_manifests: Vec<String> = active
@@ -125,6 +131,8 @@ pub struct MissedProbes {
     /// Sorted by directory, each with sorted file names.
     dirs: Vec<MissedDir>,
     pub(crate) key: ProbeKey,
+    /// The directories and links on the way to each found path.
+    pub(crate) crossed: CrossedPaths,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -195,6 +203,7 @@ impl MissedProbes {
     /// root (see [`is_plain_relative`]) and each name is one component.
     pub(crate) fn has_plain_paths(&self) -> bool {
         self.key.has_plain_paths()
+            && self.crossed.has_plain_paths()
             && self.dirs.iter().all(|entry| {
                 (entry.dir.is_empty() || is_plain_relative(&entry.dir))
                     && entry.names.iter().all(|name| {
@@ -237,6 +246,18 @@ pub(crate) fn note(path: &Path) {
         };
         if !active.paths.contains(relative) {
             active.paths.insert(relative.to_path_buf());
+        }
+    });
+}
+
+/// Report that a resolution step found `path`. The recorder keeps the
+/// directories above it, and `path` itself when it is a directory or a link.
+pub(crate) fn note_found(path: &Path, is_dir_or_link: bool) {
+    CURRENT.with_borrow(|current| {
+        if let Some(active) = current
+            && path.is_absolute()
+        {
+            active.crossed.note(&active.scopes, path, is_dir_or_link);
         }
     });
 }
@@ -400,7 +421,7 @@ pub(crate) fn project_relative<'a>(root: &Path, path: &'a Path) -> Option<&'a Pa
 
 /// Only Windows uses backslashes as separators. A lossy conversion can
 /// turn a probe into a check of another file.
-fn portable(relative: &Path) -> Option<String> {
+pub(crate) fn portable(relative: &Path) -> Option<String> {
     let text = relative.to_str()?;
     Some(if cfg!(windows) {
         text.replace('\\', "/")
@@ -470,7 +491,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        let recorder = MissRecorder::start(&root);
+        let recorder = MissRecorder::start(&root, &[]);
         recorder.in_scope(|| {
             note(&root.join("src/util"));
             note(&root.join("src/util"));
@@ -487,8 +508,8 @@ mod tests {
     fn concurrent_runs_on_one_root_record_only_their_own_tasks() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let first = MissRecorder::start(root);
-        let second = MissRecorder::start(root);
+        let first = MissRecorder::start(root, &[]);
+        let second = MissRecorder::start(root, &[]);
         let task = |recorder: &MissRecorder, name: &str| {
             recorder.in_scope(|| {
                 note(&root.join(name));
@@ -515,7 +536,7 @@ mod tests {
         let root = temp.path();
         std::fs::write(root.join("file"), "").unwrap();
         for path in ["absent/../missing", "file/../missing", "../outside"] {
-            let recorder = MissRecorder::start(root);
+            let recorder = MissRecorder::start(root, &[]);
             recorder.in_scope(|| note(&root.join(path)));
             let project = crate::resolve::ResolvedProject {
                 missed_probes: recorder.finish().missed,
@@ -537,7 +558,7 @@ mod tests {
         let dir = root.join("pkg");
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let probe = || {
-            let recorder = MissRecorder::start(root);
+            let recorder = MissRecorder::start(root, &[]);
             recorder.in_scope(|| note(&dir.join("bin/../missing")));
             recorder.finish().missed
         };
@@ -618,7 +639,7 @@ mod tests {
         let root = temp.path();
         let file = root.join("file.ts");
         std::fs::write(&file, "").unwrap();
-        let recorder = MissRecorder::start(root);
+        let recorder = MissRecorder::start(root, &[]);
         recorder.in_scope(|| {
             let below_file = file.join("child.ts");
             note_if_missing(&below_file, &std::fs::metadata(&below_file));
@@ -666,7 +687,7 @@ mod tests {
         use oxc_resolver::FileSystem as _;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let recorder = MissRecorder::start(root);
+        let recorder = MissRecorder::start(root, &[]);
         recorder.in_scope(|| {
             let fs = crate::read_trace::ProbeFs::new(false);
             let absent = root.join("absent.ts");
@@ -682,7 +703,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        let recorder = MissRecorder::start(&root);
+        let recorder = MissRecorder::start(&root, &[]);
         recorder.in_scope(|| {
             let found: io::Result<()> = Ok(());
             let lost: io::Result<()> = Err(io::ErrorKind::NotFound.into());
