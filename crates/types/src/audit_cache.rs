@@ -73,6 +73,44 @@ pub struct AuditIgnoredPackageFingerprint {
     pub incomplete: bool,
 }
 
+/// The installed files that a cached base result depends on. The result is
+/// valid only while each record still holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct InstalledContextRecord {
+    /// The files that the run read, sorted by path.
+    pub files: Vec<InstalledFileRecord>,
+    /// The `extends` lookups of installed presets, sorted.
+    pub lookups: Vec<InstalledLookupRecord>,
+}
+
+/// One `extends` lookup of an installed tsconfig preset.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, bitcode::Encode, bitcode::Decode)]
+pub struct InstalledLookupRecord {
+    /// Absolute path of the folder of the config with the specifier.
+    pub config_dir: String,
+    /// The specifier as the config wrote it.
+    pub specifier: String,
+    /// The resolved target, or `None` when the lookup found no file.
+    pub target: Option<String>,
+}
+
+/// One installed file that a cached base result depends on, with the state
+/// that the run saw when it read the file.
+#[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct InstalledFileRecord {
+    /// Absolute path that the reader asked for. It can go through links.
+    pub path: String,
+    /// Modification time (see [`SourceFingerprint::mtime_ns`]).
+    pub mtime_ns: u64,
+    /// Inode change time (see [`SourceFingerprint::ctime_ns`]). `0` when only
+    /// the content hash can prove that the file is the same.
+    pub ctime_ns: u64,
+    /// File size in bytes.
+    pub file_size: u64,
+    /// xxh3 hash of the content.
+    pub content_hash: u64,
+}
+
 /// Bounded host context shared with an audit base worktree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AuditMaterializedContextFingerprint {

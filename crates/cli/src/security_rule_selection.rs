@@ -2,6 +2,7 @@
 //! `fallow security`.
 
 use fallow_config::{ResolvedConfig, Severity};
+use fallow_types::audit_cache::AuditMaterializedContextFingerprint;
 use fallow_types::security_rules::{
     SECURITY_SINK_CODES, SECURITY_SINKS_GROUP, SERVER_LEAK_CODES, SERVER_LEAKS_GROUP,
     all_v4_security_rule_names, canonical_security_rule_code, is_security_opt_in_code,
@@ -259,11 +260,13 @@ pub fn base_snapshot_cache_payload(
     opts: &SecurityOptions<'_>,
     config: &ResolvedConfig,
     base_sha: &str,
+    materialized_context: &AuditMaterializedContextFingerprint,
 ) -> serde_json::Value {
     serde_json::json!({
         "cache_version": cache_version,
         "cli_version": env!("CARGO_PKG_VERSION"),
         "base_sha": base_sha,
+        "materialized_context": materialized_context,
         "config_hash": format!("{:016x}", config.cache_config_hash),
         "security_client_server_leak": format!("{:?}", config.rules.security_client_server_leak),
         "security_sink": format!("{:?}", config.rules.security_sink),

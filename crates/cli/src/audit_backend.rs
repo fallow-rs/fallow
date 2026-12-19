@@ -105,9 +105,13 @@ impl AuditBackend for CliAuditBackend<'_> {
     }
 
     fn save_cached_base(&self, key: &AuditBaseSnapshotCacheKey, snapshot: &AuditKeySnapshot) {
-        if !self.type_aware.cli_enabled() {
-            save_cached_base_snapshot(self.opts, self.host_root, key, snapshot);
+        if self.type_aware.cli_enabled() {
+            return;
         }
+        let Some(installed) = fallow_engine::installed_reads::installed_context_record() else {
+            return;
+        };
+        save_cached_base_snapshot(self.opts, self.host_root, key, snapshot, installed);
     }
 
     fn workspace_patterns(&self) -> Vec<String> {

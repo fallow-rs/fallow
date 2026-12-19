@@ -910,6 +910,9 @@ fn execute_audit_for_host(
     head: &ResolvedRun,
 ) -> Result<AuditResult, ExitCode> {
     let _single_error = crate::error::SingleError::start();
+    // The base cache stores the installed files that the run reads.
+    let _installed_reads =
+        (!opts.no_cache).then(fallow_engine::installed_reads::InstalledReadRecording::start);
     let start = Instant::now();
 
     let base = resolve_base_ref(opts)?;
