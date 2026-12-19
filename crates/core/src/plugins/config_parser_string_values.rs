@@ -1,6 +1,8 @@
 //! The string values of a config expression that holds one path or a list
 //! of paths.
 
+use std::path::PathBuf;
+
 use fallow_extract::JsText;
 use oxc_ast::ast::{Expression, ObjectPropertyKind};
 
@@ -132,4 +134,33 @@ fn static_string_array(expr: &Expression) -> Option<Vec<String>> {
         Expression::TSSatisfiesExpression(ts_sat) => static_string_array(&ts_sat.expression),
         _ => None,
     }
+}
+
+/// The argument `segment` of a `path.join` or `path.resolve` call, as a segment
+/// for [`join_path_segments`]. `anchored` is true after a directory anchor such
+/// as `__dirname`, and `earlier` holds the arguments between the two.
+///
+/// `join` keeps the earlier arguments before a segment with a leading slash,
+/// but it ignores an empty argument. `resolve` starts again at that segment.
+/// The result starts with `./`, so it stays a file path: `join(__dirname,
+/// "/lodash")` does not name the package `lodash`.
+pub(super) fn path_argument(
+    callee: &str,
+    anchored: bool,
+    earlier: &[String],
+    segment: String,
+) -> String {
+    let first = !anchored && earlier.iter().all(String::is_empty);
+    if callee != "join" || first || !segment.starts_with(['/', '\\']) {
+        return segment;
+    }
+    format!("./{}", segment.trim_start_matches(['/', '\\']))
+}
+
+pub(super) fn join_path_segments(segments: &[String]) -> String {
+    let mut joined = PathBuf::new();
+    for segment in segments {
+        joined.push(segment);
+    }
+    joined.to_string_lossy().replace('\\', "/")
 }
