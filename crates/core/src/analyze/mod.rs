@@ -639,6 +639,7 @@ pub(crate) fn find_dead_code_full(
     modules: &[ModuleInfo],
     collect_usages: bool,
     excluded: &FxHashSet<FileId>,
+    source_diagnostics: &[fallow_config::WorkspaceDiagnostic],
 ) -> AnalysisResults {
     let _span = tracing::info_span!("find_dead_code").entered();
     // The detectors read each workspace manifest many times. The guard keeps
@@ -710,10 +711,13 @@ pub(crate) fn find_dead_code_full(
     build_output_entries::record_diagnostics(graph, config, workspaces, &results);
 
     // Run last so reclassified findings also receive caveats. Read diagnostics
-    // from the registry because skipped files have no `ModuleInfo`. Skip on
-    // `Base` snapshots, which compare finding keys only.
+    // because skipped files have no `ModuleInfo`. The skips come from the walk
+    // of this analysis: the registry holds those of the walk that ended last,
+    // and a combined run can walk two file sets at the same time (issue
+    // #7022). Skip on `Base` snapshots, which compare finding keys only.
     if config.analysis_snapshot != fallow_config::AnalysisSnapshot::Base {
-        let diagnostics = fallow_config::workspace_diagnostics_for(config);
+        let mut diagnostics = fallow_config::registry_diagnostics_to_fold(config);
+        diagnostics.extend_from_slice(source_diagnostics);
         graph_confidence::GraphConfidenceContext::for_run(graph, modules, &diagnostics, config)
             .annotate(&mut results);
     }
