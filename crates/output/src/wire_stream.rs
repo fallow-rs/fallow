@@ -749,7 +749,8 @@ fn write_check_findings<W: Write>(
     Ok(())
 }
 
-fn type_aware_status(meta: Option<&fallow_types::envelope::TypeAwareMeta>) -> Value {
+/// The root `type_aware` status of a report.
+pub(crate) fn type_aware_status(meta: Option<&fallow_types::envelope::TypeAwareMeta>) -> Value {
     let version = meta
         .and_then(|m| {
             serde_json::to_value(m).ok().and_then(|v| {
