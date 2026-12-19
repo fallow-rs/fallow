@@ -161,10 +161,22 @@ A report of 1.8 MB added about two seconds to a run of 0.3 seconds.
 The walltime commands therefore start through `sh -c` with `exec` and send
 stdout to a file. `exec` replaces the shell, so the measured process is fallow.
 The exec harness stops the job when a run does not exit 0. After the
-measurement, `benchmarks/cli-instructions.sh check-reports --walltime` parses
-the report of the last run of each benchmark. It also prints the size and the
-`elapsed_ms` of each report. The walltime must be near `elapsed_ms` plus the
-process start and exit.
+measurement, the job checks the report of the last round of each benchmark and
+prints its size and `elapsed_ms`:
+
+```bash
+benchmarks/cli-instructions.sh check-reports --walltime --fallow-bin target/release/fallow
+```
+
+Compare `elapsed_ms` with the walltime to find large delays only, such as a
+wait for a slow reader. The two values differ in a normal run:
+
+- `elapsed_ms` of the bare command stops before fallow serializes and writes
+  the report. These costs grow with the report size.
+- The walltime also holds the start of `sh`, the open of the report file, and
+  the start and exit of fallow.
+- The report comes from the last round, and CodSpeed takes its value from all
+  rounds.
 
 The `cli ... (cold)` and `cli ... (warm)` walltime values dropped once when
 the reports moved to files, because the values no longer hold the wait for the

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -69,36 +69,78 @@ test("the benchmark runs turn off the git-backed next steps", () => {
   assert.match(readFileSync(SCRIPT, "utf8"), /^export FALLOW_SUGGESTIONS=off$/m);
 });
 
+const writeExecutable = (path, body) => {
+  writeFileSync(path, `#!/bin/sh\n${body}\n`);
+  chmodSync(path, 0o755);
+};
+
+// A stand-in for fallow: it prints a small report with the kind of its command.
+const REPORT_STUB = `case "$1" in
+  config-schema) echo '{"properties":{"rules":{"default":{}}}}' ;;
+  dead-code) echo '{"kind":"dead-code","elapsed_ms":7}' ;;
+  *) echo '{"kind":"combined","elapsed_ms":7}' ;;
+esac`;
+
+test("prepare keeps the unrelated files of the reports folder", () => {
+  const work = makeTempDir("fallow-cli-prepare-");
+  const unrelated = join(work, "reports", "keep.json");
+  mkdirSync(join(work, "reports"));
+  mkdirSync(join(work, "bin"));
+  writeFileSync(unrelated, "{}");
+  writeExecutable(join(work, "fallow"), REPORT_STUB);
+  // The stand-in for git makes each clone a no-op.
+  writeExecutable(join(work, "bin", "git"), "exit 0");
+
+  for (const mode of [[], ["--walltime"]]) {
+    const result = spawnSync(
+      "bash",
+      [SCRIPT, "prepare", ...mode, "--fallow-bin", join(work, "fallow"), "--work-dir", work],
+      {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${join(work, "bin")}:${process.env.PATH}` },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readdirSync(join(work, "reports")), ["keep.json"], mode.join(" "));
+  }
+});
+
 // The CodSpeed runner reads the stdout of a benchmark slowly. A walltime
 // command that writes its report there measures the runner and not fallow.
 test("the walltime benchmarks write reports to files that check-reports verifies", () => {
   const work = makeTempDir("fallow-cli-walltime-");
   mkdirSync(join(work, "reports"));
   const fallow = join(work, "fallow");
-  const stub = (body) => {
-    writeFileSync(fallow, `#!/bin/sh\n${body}\n`);
-    chmodSync(fallow, 0o755);
-  };
+  const stub = (body) => writeExecutable(fallow, body);
   const options = ["--walltime", "--fallow-bin", fallow, "--work-dir", work];
   const entries = parseConfig(run(["config", ...options]).stdout);
   assert.equal(entries.length, 12);
   const measure = () =>
     entries.map(({ exec }) => spawnSync("sh", ["-c", exec], { encoding: "utf8" }));
 
-  stub(`echo '{"elapsed_ms":7}'`);
+  stub(REPORT_STUB);
   for (const result of measure()) {
     assert.deepEqual([result.status, result.stdout], [0, ""]);
   }
   const valid = run(["check-reports", ...options]);
   assert.equal(valid.status, 0, valid.stderr);
-  assert.match(valid.stderr, /ok: cli vue-core bare \(warm\), 17 bytes, elapsed_ms 7/u);
+  assert.match(valid.stderr, /ok: cli vue-core bare \(warm\), 35 bytes, elapsed_ms 7/u);
 
-  for (const body of ["exit 0", `printf '{"elapsed_ms":7'`]) {
-    stub(body);
-    measure();
+  // Only the last benchmark gets an invalid report, so the check must read
+  // each row.
+  const last = join(work, "reports", "vue-core-bare-warm.json");
+  for (const content of [
+    "",
+    '{"kind":"combined","elapsed_ms":7',
+    '{"kind":"dead-code","elapsed_ms":7}',
+    ...["NaN", "null", "false", "-1", "1.5"].map(
+      (value) => `{"kind":"combined","elapsed_ms":${value}}`,
+    ),
+  ]) {
+    writeFileSync(last, content);
     const invalid = run(["check-reports", ...options]);
-    assert.equal(invalid.status, 1, body);
-    assert.match(invalid.stderr, /wrote no valid report/u);
+    assert.equal(invalid.status, 1, content);
+    assert.match(invalid.stderr, /'cli vue-core bare \(warm\)' wrote no valid report/u);
   }
 
   stub("exit 3");

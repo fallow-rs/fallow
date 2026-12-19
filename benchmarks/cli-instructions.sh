@@ -186,23 +186,38 @@ run_checked() {
     fi
     if [[ "${MEASURE}" == "walltime" ]]; then
         check_report "$@"
+        # `check-reports` must see only the reports of the measured runs.
+        rm -f "$(report_file "${project_dir}" "${command}" "${state}")"
     else
         echo "  ok: ${name}" >&2
     fi
 }
 
-# Fail when the report file of one benchmark is not a fallow JSON report.
-# The output gives the time that fallow measured itself, to compare it with
-# the walltime of the same benchmark.
+# Fail when the report file of one benchmark is not a fallow JSON report of
+# its command. The output gives the time that fallow measured itself. A
+# walltime that is much longer shows a delay outside the analysis.
 check_report() {
-    local name="$1" project_dir="$2" command="$3" state="$4"
-    python3 - "${name}" "$(report_file "${project_dir}" "${command}" "${state}")" >&2 <<'PYTHON'
+    local name="$1" project_dir="$2" command="$3" state="$4" kind
+    kind="${command}"
+    if [[ "${command}" == "bare" ]]; then
+        kind="combined"
+    fi
+    python3 - "${name}" "$(report_file "${project_dir}" "${command}" "${state}")" "${kind}" >&2 <<'PYTHON'
 import json, sys
-name, path = sys.argv[1:]
+name, path, kind = sys.argv[1:]
+
+def reject_constant(constant):
+    raise ValueError(f"{constant} is not valid JSON")
+
 try:
     with open(path, "rb") as file:
         content = file.read()
-    elapsed = json.loads(content)["elapsed_ms"]
+    report = json.loads(content, parse_constant=reject_constant)
+    elapsed = report["elapsed_ms"]
+    if report["kind"] != kind:
+        raise ValueError(f"kind is {report['kind']!r}, expected {kind!r}")
+    if type(elapsed) is not int or elapsed < 0:
+        raise ValueError(f"elapsed_ms is {elapsed!r}, expected a whole number")
 except (OSError, ValueError, KeyError, TypeError) as error:
     sys.exit(f"Error: '{name}' wrote no valid report to {path}: {error!r}")
 print(f"  ok: {name}, {len(content)} bytes, elapsed_ms {elapsed}")
@@ -211,7 +226,10 @@ PYTHON
 
 cmd_prepare() {
     local entry name repo sha
-    mkdir -p "${WORK_DIR}" "${REPORT_DIR}"
+    mkdir -p "${WORK_DIR}"
+    if [[ "${MEASURE}" == "walltime" ]]; then
+        mkdir -p "${REPORT_DIR}"
+    fi
     write_bench_config
     for entry in "${PROJECTS[@]}"; do
         read -r name repo sha <<< "${entry}"
@@ -221,8 +239,6 @@ cmd_prepare() {
     # The warm benchmarks run after this, so this run fills their caches. Each
     # cold run uses --no-cache and does not read or change them.
     for_each_benchmark run_checked
-    # `check-reports` must see only the reports of the measured runs.
-    rm -f "${REPORT_DIR}"/*.json
 }
 
 cmd_check_reports() {
