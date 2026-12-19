@@ -13,9 +13,12 @@ use std::path::{Path, PathBuf};
 use crate::common::{CommandOutput, parse_json, run_fallow_raw_in_dir};
 
 /// A small project with one source file.
+///
+/// The returned root has no links. The macOS temp directory is behind one, and
+/// the recovery message prints an absolute path below a linked root.
 fn write_project() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("create temp dir");
-    let root = dir.path().join("project");
+    let root = dunce::canonicalize(dir.path()).unwrap().join("project");
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("package.json"), r#"{"name": "regression-scope"}"#).unwrap();
     std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").unwrap();

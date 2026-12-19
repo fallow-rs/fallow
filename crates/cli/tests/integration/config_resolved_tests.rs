@@ -8,7 +8,7 @@
 )]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use tempfile::TempDir;
@@ -46,9 +46,15 @@ fn project(files: &[(&str, &str)]) -> TempDir {
     tmp
 }
 
+/// The project root without links. The macOS temp directory is behind one, and
+/// the resolved view prints an absolute path below a linked root.
+fn resolved_root(tmp: &TempDir) -> PathBuf {
+    dunce::canonicalize(tmp.path()).unwrap()
+}
+
 fn config(tmp: &TempDir, args: &[&str], env: &[(&str, &str)]) -> CommandOutput {
-    let root = tmp.path().to_str().unwrap().to_owned();
-    let mut all = vec!["config", "show", "--root", root.as_str()];
+    let root = resolved_root(tmp);
+    let mut all = vec!["config", "show", "--root", root.to_str().unwrap()];
     all.extend_from_slice(args);
     run_fallow_raw_with_env(&all, env)
 }
@@ -467,7 +473,7 @@ fn resolved_view_shows_the_winning_project_list_relative_to_the_root() {
         ),
         ("tsconfig.json", "{}"),
     ]);
-    let path = tmp.path().join("tsconfig.json");
+    let path = resolved_root(&tmp).join("tsconfig.json");
     let output = config(
         &tmp,
         &["--resolved", "--type-aware-project", path.to_str().unwrap()],
