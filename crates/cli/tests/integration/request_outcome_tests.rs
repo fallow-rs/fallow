@@ -1345,3 +1345,72 @@ fn an_unwritable_sarif_target_reports_not_applied_without_moving_the_exit_code()
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))
         .expect("restore permission");
 }
+
+/// A pipe or a device gets the document while it is written. A reader that
+/// closes the pipe is a write failure, not a failure of the serializer.
+#[cfg(unix)]
+#[test]
+fn a_sarif_pipe_that_closes_early_reports_a_write_failure() {
+    use std::io::Read;
+
+    let project = project();
+    let canonical = project.path().canonicalize().expect("canonical root");
+    let exports: Vec<String> = (0..400)
+        .map(|index| format!("export const unused{index} = {index};"))
+        .collect();
+    std::fs::write(canonical.join("src/orphan.ts"), exports.join("\n")).expect("orphan");
+    std::fs::write(
+        canonical.join("src/index.ts"),
+        "import './orphan';\nexport const main = (): number => 1;\n",
+    )
+    .expect("entry");
+    let root = canonical.to_str().expect("utf8");
+    let run_with_sarif = |target: &Path| {
+        run(&[
+            "dead-code",
+            "--root",
+            root,
+            "--sarif-file",
+            target.to_str().expect("utf8"),
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ])
+    };
+
+    let file = canonical.join("results.sarif");
+    let complete = run_with_sarif(&file);
+    let size = std::fs::metadata(&file).expect("the document").len();
+    assert!(
+        size > 3 * 64 * 1024,
+        "the document must not fit in the pipe, so that the close stops a write: {size}"
+    );
+
+    let pipe = canonical.join("pipe.sarif");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo: {made}");
+    let reader = pipe.clone();
+    std::thread::spawn(move || {
+        let mut start = [0; 4096];
+        std::fs::File::open(reader)
+            .and_then(|mut pipe| pipe.read_exact(&mut start))
+            .expect("read the start of the document");
+    });
+
+    let out = run_with_sarif(&pipe);
+    assert_eq!(out.code, complete.code, "{}", out.stderr);
+    let envelope = parse_json(&out);
+    let entry = request(&envelope, "sarif-file");
+    assert_eq!(entry["status"], "not-applied", "{entry}");
+    assert_eq!(entry["reason"], "write-failed", "{entry}");
+    let message = entry["message"].as_str().expect("a remedy sentence");
+    assert!(
+        message.starts_with("failed to write SARIF file"),
+        "{message}"
+    );
+    assert!(out.stderr.contains(message), "{}", out.stderr);
+}
