@@ -249,7 +249,28 @@ cat > "$INSTALL_TMP/unsafe/package.json" <<'JSON'
 {"devDependencies":{"fallow":"workspace:*"}}
 JSON
 
-OUT=$(INPUT_ROOT="$INSTALL_TMP/pinned" FALLOW_VERSION="" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
+# Print PATH without any fallow command. A folder that holds one is replaced by
+# a folder of links to its other commands, because node and npm can be there too.
+path_without_fallow() {
+  local links="$1" entry result="" index=0
+  local -a entries
+  IFS=: read -ra entries <<< "$PATH"
+  for entry in "${entries[@]}"; do
+    if [ -e "$entry/fallow" ]; then
+      index=$((index + 1))
+      mkdir -p "$links/$index"
+      ln -s "$(cd "$entry" && pwd)"/* "$links/$index/"
+      rm "$links/$index/fallow"
+      entry="$links/$index"
+    fi
+    result="${result:+$result:}$entry"
+  done
+  printf '%s' "$result"
+}
+
+# The dry run asks a fallow on PATH for the project config. An installed
+# version without `config show` stops the dry run.
+OUT=$(PATH="$(path_without_fallow "$INSTALL_TMP/path")" INPUT_ROOT="$INSTALL_TMP/pinned" FALLOW_VERSION="" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
 assert_contains "$OUT" "fallow@^4" "install: default ignores the project version"
 mkdir -p "$INSTALL_TMP/ta-jsonc"
 echo '{"typeAware":{"enabled":true}}' > "$INSTALL_TMP/ta-jsonc/.fallowrc.json"
