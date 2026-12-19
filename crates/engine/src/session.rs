@@ -743,7 +743,9 @@ impl AnalysisSession {
         &self,
         modules: Arc<[ModuleInfo]>,
     ) -> EngineResult<DeadCodeAnalysisArtifacts> {
+        let read_scopes = core_backend::begin_analysis_read_scopes();
         run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
+            read_scopes: &read_scopes,
             config: &self.config,
             discovery: &self.discovery,
             prelude: None,
@@ -775,6 +777,7 @@ impl AnalysisSession {
         // the graph as if it were the whole project.
         self.ensure_not_cancelled("the dead-code pipeline")?;
         run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
+            read_scopes: &read_scopes,
             config: &self.config,
             discovery: &self.discovery,
             prelude: Some(prelude),
@@ -1152,8 +1155,8 @@ mod duplication;
 #[path = "session_parse.rs"]
 mod parsing;
 use parsing::{
-    ParseCacheWrite, parse_files_with_config, parse_needs, source_fingerprints_for_files,
-    write_parse_cache,
+    ParseCacheWrite, parse_files_with_config, parse_needs, reused_parse_metrics,
+    source_fingerprints_for_files, write_parse_cache,
 };
 fn token_is_set(cancellation: Option<&AtomicBool>) -> bool {
     cancellation.is_some_and(|cancelled| cancelled.load(Ordering::SeqCst))
@@ -1174,23 +1177,10 @@ fn record_source_diagnostics(
     diagnostics
 }
 
-fn reused_parse_metrics() -> core_backend::ParseMetrics {
-    core_backend::ParseMetrics {
-        parse_ms: 0.0,
-        cache_ms: 0.0,
-        cache_hits: 0,
-        cache_misses: 0,
-        parse_cpu_ms: 0.0,
-        cache_rejection: None,
-        files_read: 0,
-        source_bytes_read: 0,
-        parse_cache_bytes_read: 0,
-        css_masked_bytes: 0,
-        parse_cache_load_ms: 0.0,
-    }
-}
-
 struct EngineDeadCodePipelineInput<'a> {
+    /// The read scopes of the run. The caller opens them once, because a
+    /// second open clears the path data that the prelude already found.
+    read_scopes: &'a core_backend::AnalysisReadScopes,
     config: &'a ResolvedConfig,
     discovery: &'a crate::discover::AnalysisDiscovery,
     /// The prelude when the caller built it beside the parse, else `None`.
@@ -1208,6 +1198,7 @@ fn run_engine_owned_dead_code_pipeline(
     input: EngineDeadCodePipelineInput<'_>,
 ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
     let EngineDeadCodePipelineInput {
+        read_scopes,
         config,
         discovery,
         prelude,
@@ -1219,7 +1210,6 @@ fn run_engine_owned_dead_code_pipeline(
         retain_files,
         cancellation,
     } = input;
-    let read_scopes = core_backend::begin_analysis_read_scopes();
     let stopped = |stage: &str| -> EngineResult<()> {
         if token_is_set(cancellation) {
             return Err(crate::EngineError::cancelled(stage));
@@ -1229,7 +1219,7 @@ fn run_engine_owned_dead_code_pipeline(
     stopped("the dead-code prelude")?;
     let prelude = match prelude {
         Some(prelude) => prelude?,
-        None => core_backend::prepare_dead_code_backend_prelude(&read_scopes, config, discovery)?,
+        None => core_backend::prepare_dead_code_backend_prelude(read_scopes, config, discovery)?,
     };
     let prelude_timings = prelude.timings();
     stopped("dead-code entry-point discovery")?;
@@ -1317,7 +1307,9 @@ pub(crate) fn analyze_dead_code_with_parse_result_from_config(
         &workspaces,
         workspaces_ms,
     );
+    let read_scopes = core_backend::begin_analysis_read_scopes();
     run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
+        read_scopes: &read_scopes,
         config,
         discovery: &discovery,
         prelude: None,
