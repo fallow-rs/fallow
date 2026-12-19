@@ -115,7 +115,8 @@ pub(crate) fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     note(path, ReadKind::File);
     let result = realpath(path);
     missed_probes::note_if_missing(path, &result);
-    if result.is_ok() {
+    // A link that leads to nothing is still a link that the lookup crossed.
+    if result.is_ok() || path.is_symlink() {
         missed_probes::note_found(path, Found::Unknown);
     }
     result
@@ -139,24 +140,18 @@ fn realpath(path: &Path) -> io::Result<PathBuf> {
 /// before it reaches a missing leaf. One `lstat` finds the miss in a single
 /// system call.
 pub(crate) fn canonicalize_probe(path: &Path) -> io::Result<PathBuf> {
-    match std::fs::symlink_metadata(path) {
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            note(path, ReadKind::File);
-            let result = Err(error);
-            missed_probes::note_if_missing(path, &result);
-            result
-        }
-        Ok(metadata) if metadata.is_symlink() => {
-            missed_probes::note_found(path, Found::Unknown);
-            canonicalize(path)
-        }
-        _ => canonicalize(path),
+    if let Err(error) = std::fs::symlink_metadata(path)
+        && matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        )
+    {
+        note(path, ReadKind::File);
+        let result = Err(error);
+        missed_probes::note_if_missing(path, &result);
+        return result;
     }
+    canonicalize(path)
 }
 
 /// Record that a step learned that `path` exists, as a [`ReadKind::File`]
