@@ -129,7 +129,7 @@ pub(super) fn finalize_health_result<R>(
     captured.retain(|diagnostic| !diagnostic.kind.is_health_stage());
     let workspace_diagnostics = fallow_types::workspace::merge_workspace_diagnostics(
         captured,
-        fallow_config::health_stage_workspace_diagnostics(&config.root),
+        fallow_config::health_stage_workspace_diagnostics(&config),
     );
 
     finalize_health_report_side_effects(&mut HealthReportSideEffectsInput {

@@ -1945,6 +1945,19 @@ Preserve these properties:
   `is_type_only` qualify as type declarations. Both reported and suppressed
   candidates use the declaration namespace for type-aware queries.
 
+## The lifetime of workspace diagnostics
+
+The stages record their entries in `ResolvedConfig::diagnostics`, a
+`RunDiagnostics` registry. Each config resolution makes a new registry, and
+clones of the config share it. The two production modes of one run and the
+duplication scope of a session also share the registry of the run. Do not keep
+workspace diagnostics in a static or a map keyed by the project root. The MCP
+server and the Node.js binding run many analyses of one root in one process,
+also at the same time, and each report must hold only its own entries.
+
+A session that an editor or watch mode keeps has one registry for all its
+passes. The clear and replace steps of each stage keep that registry current.
+
 ## The plugin stage as a diagnostic stage
 
 Framework plugins are the fifth stage that writes `workspace_diagnostics[]`,

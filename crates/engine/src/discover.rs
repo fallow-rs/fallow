@@ -301,13 +301,7 @@ pub(crate) fn prepare_analysis_discovery(config: &ResolvedConfig) -> AnalysisDis
     if !workspaces.is_empty() {
         tracing::info!(count = workspaces.len(), "workspaces discovered");
     }
-    warn_undeclared_workspaces(
-        &config.root,
-        &workspaces,
-        &config.ignore_patterns,
-        &config.ignore_workspaces,
-        config.quiet(),
-    );
+    warn_undeclared_workspaces(config, &workspaces);
 
     let root_pkg = fallow_config::load_dir_package_json(&config.root);
     let hidden_dir_scopes =
@@ -431,24 +425,19 @@ fn format_undeclared_workspace_warning(
     ))
 }
 
-fn warn_undeclared_workspaces(
-    root: &Path,
-    workspaces: &[WorkspaceInfo],
-    ignore_patterns: &fallow_config::IgnorePatternSet,
-    ignore_workspaces: &IgnoreWorkspacesMatcher,
-    quiet: bool,
-) {
+fn warn_undeclared_workspaces(config: &ResolvedConfig, workspaces: &[WorkspaceInfo]) {
+    let root = config.root.as_path();
     let undeclared = find_undeclared_workspaces_with_workspace_ignores(
         root,
         workspaces,
-        ignore_patterns,
-        ignore_workspaces,
+        &config.ignore_patterns,
+        &config.ignore_workspaces,
     );
     if undeclared.is_empty() {
         return;
     }
 
-    let existing = fallow_config::workspace_diagnostics_for(root);
+    let existing = fallow_config::workspace_diagnostics_for(config);
     let already_flagged: FxHashSet<PathBuf> = existing
         .iter()
         .map(|diagnostic| {
@@ -467,9 +456,11 @@ fn warn_undeclared_workspaces(
         return;
     }
 
-    fallow_config::append_workspace_diagnostics(root, undeclared.clone());
+    fallow_config::append_workspace_diagnostics(config, undeclared.clone());
 
-    if !quiet && let Some(message) = format_undeclared_workspace_warning(root, &undeclared) {
+    if !config.quiet()
+        && let Some(message) = format_undeclared_workspace_warning(root, &undeclared)
+    {
         tracing::warn!("{message}");
     }
 }
@@ -1376,17 +1367,19 @@ mod workspace_warning_tests {
         )
         .expect("root package.json is valid");
         assert_eq!(workspaces.len(), 1, "only the valid workspace discovers");
-        fallow_config::stash_workspace_diagnostics(dir.path(), diagnostics);
-
-        warn_undeclared_workspaces(
-            dir.path(),
-            &workspaces,
-            &fallow_config::IgnorePatternSet::empty(),
-            &fallow_config::IgnoreWorkspacesMatcher::empty(),
+        let config = fallow_config::FallowConfig::default().resolve(
+            dir.path().to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            1,
+            true,
             false,
+            None,
         );
+        fallow_config::stash_workspace_diagnostics(&config, diagnostics);
 
-        let diagnostics = fallow_config::workspace_diagnostics_for(dir.path());
+        warn_undeclared_workspaces(&config, &workspaces);
+
+        let diagnostics = fallow_config::workspace_diagnostics_for(&config);
         let mut malformed = 0;
         let mut undeclared_for_bad = 0;
         for diag in &diagnostics {

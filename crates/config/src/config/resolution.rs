@@ -323,6 +323,9 @@ pub struct ResolvedConfig {
     /// Which `circularDependencies.allow` entries matched a cycle in the
     /// latest cycle detection (issue #4623).
     pub circular_dependencies_allow_effect: EntryEffectRecord,
+    /// The workspace diagnostics that the stages of this run recorded.
+    /// Clones of the config share them, and a new resolution starts empty.
+    pub diagnostics: crate::RunDiagnostics,
     /// Which `ignoreExports`, `duplication.ignore` and `health.ignore`
     /// entries matched a file or an export in the latest dead-code pass
     /// (issue #5167).
@@ -1210,6 +1213,7 @@ impl FallowConfig {
             user_ignore_pattern_count: compiled_ignores.user_pattern_count,
             entry_pattern_effect: EntryEffectRecord::default(),
             circular_dependencies_allow_effect: EntryEffectRecord::default(),
+            diagnostics: crate::RunDiagnostics::default(),
             ignore_list_effect: super::IgnoreListEffect::default(),
             ignore_findings: compiled_ignores.findings,
             output,

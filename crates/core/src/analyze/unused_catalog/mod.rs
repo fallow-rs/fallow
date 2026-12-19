@@ -165,7 +165,7 @@ pub fn gather_pnpm_catalog_states(
     for (project, members) in nested_members {
         let can_prove_unused = root_can_prove_unused && !nested_member_dirs_missing(&project);
         states.extend(gather_nested_pnpm_catalog_state(
-            &config.root,
+            config,
             &project,
             &members,
             can_prove_unused,
@@ -226,19 +226,20 @@ impl<'a> ProjectOwners<'a> {
 
 /// The catalog state of the independent pnpm project at `project`: its
 /// `pnpm-workspace.yaml` catalog, its overrides, and the `package.json` of
-/// each member. The findings name the files relative to `root`.
+/// each member. The findings name the files relative to the project root.
 fn gather_nested_pnpm_catalog_state(
-    root: &Path,
+    config: &ResolvedConfig,
     project: &Path,
     members: &[&WorkspaceInfo],
     can_prove_unused: bool,
 ) -> Option<PnpmCatalogState> {
+    let root = config.root.as_path();
     let yaml_path = project.join(PNPM_WORKSPACE_FILE);
     let yaml_source = read_project_file(root, &yaml_path)?;
     let data = match parse_pnpm_catalog_data(&yaml_source) {
         Ok(data) => data,
         Err(error) => {
-            report_malformed_pnpm_workspace_yaml(root, &yaml_path, error);
+            report_malformed_pnpm_workspace_yaml(config, &yaml_path, error);
             return None;
         }
     };
@@ -285,7 +286,7 @@ fn gather_pnpm_catalog_state(
             let data = match parse_pnpm_catalog_data(&yaml_source) {
                 Ok(data) => data,
                 Err(error) => {
-                    report_malformed_pnpm_workspace_yaml(&config.root, &yaml_path, error);
+                    report_malformed_pnpm_workspace_yaml(config, &yaml_path, error);
                     return None;
                 }
             };
@@ -323,11 +324,15 @@ fn gather_pnpm_catalog_state(
 /// exists but fails to parse: catalog and override analysis proceeds with no
 /// entries, and the cause surfaces in `workspace_diagnostics[]` JSON and as
 /// one deduplicated stderr warning instead of being silently discarded.
-pub fn report_malformed_pnpm_workspace_yaml(root: &Path, yaml_path: &Path, error: String) {
+pub fn report_malformed_pnpm_workspace_yaml(
+    config: &ResolvedConfig,
+    yaml_path: &Path,
+    error: String,
+) {
     record_workspace_diagnostics(
-        root,
+        config,
         vec![WorkspaceDiagnostic::new(
-            root,
+            &config.root,
             yaml_path.to_path_buf(),
             WorkspaceDiagnosticKind::MalformedPnpmWorkspaceYaml { error },
         )],
@@ -1029,7 +1034,7 @@ mod tests {
             gather_pnpm_catalog_state(&config, &[], true).is_none(),
             "an unparsed catalog must not report every `catalog:` reference as unresolved"
         );
-        let diagnostics = fallow_config::workspace_diagnostics_for(dir.path());
+        let diagnostics = fallow_config::workspace_diagnostics_for(&config);
         assert!(
             diagnostics.iter().any(|d| matches!(
                 d.kind,

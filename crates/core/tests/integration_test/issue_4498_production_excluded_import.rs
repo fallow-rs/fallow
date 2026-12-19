@@ -24,7 +24,7 @@ fn write_file(root: &Path, relative: &str, contents: &str) {
 
 /// The serialized entries of this kind that the registry holds for the root.
 fn reported(config: &ResolvedConfig) -> Vec<serde_json::Value> {
-    fallow_config::workspace_diagnostics_for(&config.root)
+    fallow_config::workspace_diagnostics_for(config)
         .into_iter()
         .filter(|diagnostic| diagnostic.kind.id() == KIND)
         .map(|diagnostic| {

@@ -197,7 +197,7 @@ pub fn on_run_resolved(
         if discovered > 0 && matches!(output, OutputFormat::Human) && !quiet {
             eprintln!("{}", workspace_diagnostics_notice(discovered));
         }
-        fallow_config::stash_workspace_diagnostics(root, diagnostics);
+        fallow_config::stash_workspace_diagnostics(runnable.config(), diagnostics);
         crate::output_runtime::set_workspace_patterns(&runnable.config().workspace_patterns);
         crate::output_runtime::set_has_workspaces(root, !runnable.workspaces().is_empty());
     }

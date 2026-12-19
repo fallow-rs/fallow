@@ -82,7 +82,7 @@ fn analyze(files: &[(&str, &str)]) -> Outcome {
         .iter()
         .map(|finding| relative(&root, &finding.file.path))
         .collect();
-    let unreadable = fallow_config::workspace_diagnostics_for(&config.root)
+    let unreadable = fallow_config::workspace_diagnostics_for(&config)
         .into_iter()
         .filter_map(|diagnostic| match diagnostic.kind {
             WorkspaceDiagnosticKind::PluginConfigUnreadable { key, reason, .. } => Some((

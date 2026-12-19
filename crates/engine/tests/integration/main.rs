@@ -29,6 +29,7 @@ mod config_baselines;
 mod dead_code_baseline;
 mod health_rerun_diagnostics;
 mod programmatic_run;
+mod run_diagnostics_isolation;
 mod schema_conformance;
 mod scope_parity;
 mod trace_class_member;

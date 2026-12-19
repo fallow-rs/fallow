@@ -353,6 +353,17 @@ impl ResolvedRun {
         plugins
     }
 
+    /// The resolved config of a production mode that the run uses. Every mode
+    /// shares the [`ResolvedConfig::diagnostics`] of the run, so a host can
+    /// record a notice of the whole run in any of them. `None` when no
+    /// analysis runs.
+    pub fn mode_config(&self) -> Option<&ResolvedConfig> {
+        self.off
+            .as_ref()
+            .or(self.on.as_ref())
+            .map(|entry| &entry.config)
+    }
+
     /// The mode entry of a production mode.
     fn entry(&self, production: bool) -> Option<&ModeEntry> {
         if production {

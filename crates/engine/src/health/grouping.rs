@@ -622,7 +622,7 @@ pub(super) fn snapshot_grouping(built: &BuiltHealthGrouping) -> fallow_output::S
 pub(super) fn apply_group_trends(
     built: &mut BuiltHealthGrouping,
     baseline: &vital_signs::TrendBaseline,
-    root: &Path,
+    config: &fallow_config::ResolvedConfig,
     quiet: bool,
 ) {
     let mode = built.grouping.mode;
@@ -641,10 +641,11 @@ pub(super) fn apply_group_trends(
             cause: cause.to_owned(),
         };
         if !quiet {
-            let diagnostic = WorkspaceDiagnostic::new(root, baseline.path.clone(), kind.clone());
+            let diagnostic =
+                WorkspaceDiagnostic::new(&config.root, baseline.path.clone(), kind.clone());
             eprintln!("note: {}", diagnostic.message);
         }
-        super::diagnostics::record_health_diagnostic(root, Some(&baseline.path), kind);
+        super::diagnostics::record_health_diagnostic(config, Some(&baseline.path), kind);
         for group in &mut built.grouping.groups {
             group.trend_status = Some(GroupTrendStatus::NoGroupBaseline);
         }

@@ -494,7 +494,7 @@ fn malformed_bun_lock_skips_removal_advice_with_a_diagnostic() {
         "an unreadable lockfile must not produce removal advice: {flagged:?}"
     );
     assert!(
-        fallow_config::workspace_diagnostics_for(root)
+        fallow_config::workspace_diagnostics_for(&config)
             .iter()
             .any(|diagnostic| {
                 matches!(
@@ -825,18 +825,17 @@ const NPM_THEIRS: &str = r#"    "node_modules/express": {
 "#;
 
 fn skip_diagnostics(
-    root: &std::path::Path,
+    config: &fallow_config::ResolvedConfig,
     kind: &fallow_config::WorkspaceDiagnosticKind,
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
-    fallow_config::workspace_diagnostics_for(root)
+    fallow_config::workspace_diagnostics_for(config)
         .into_iter()
         .filter(|diagnostic| &diagnostic.kind == kind)
         .collect()
 }
 
-fn flagged_override_targets(root: &std::path::Path) -> Vec<String> {
-    let config = config_for_fixture(root.to_path_buf(), vec![]);
-    let results = crate::run(&config).expect("analysis should succeed");
+fn flagged_override_targets(config: &fallow_config::ResolvedConfig) -> Vec<String> {
+    let results = crate::run(config).expect("analysis should succeed");
     results
         .unused_dependency_overrides
         .iter()
@@ -852,10 +851,11 @@ fn valid_lockfiles_resolve_the_transitive_override() {
         (NPM_CONFLICT_FIXTURE, "package-lock.json", NPM_OURS),
     ] {
         let project = lock_conflict_project(fixture, lock_file, ours, None);
-        let flagged = flagged_override_targets(project.path());
+        let config = config_for_fixture(project.path().to_path_buf(), vec![]);
+        let flagged = flagged_override_targets(&config);
         assert!(flagged.is_empty(), "{fixture}: got {flagged:?}");
         assert!(
-            fallow_config::workspace_diagnostics_for(project.path())
+            fallow_config::workspace_diagnostics_for(&config)
                 .iter()
                 .all(|diagnostic| !diagnostic
                     .kind
@@ -877,14 +877,15 @@ fn pnpm_lock_with_merge_conflict_markers_skips_removal_advice_with_a_diagnostic(
         PNPM_OURS,
         Some(PNPM_THEIRS),
     );
-    let flagged = flagged_override_targets(project.path());
+    let config = config_for_fixture(project.path().to_path_buf(), vec![]);
+    let flagged = flagged_override_targets(&config);
     assert!(
         flagged.is_empty(),
         "a transitive-only override must not be reported while pnpm-lock.yaml does not parse: \
          {flagged:?}"
     );
     let diagnostics = skip_diagnostics(
-        project.path(),
+        &config,
         &fallow_config::WorkspaceDiagnosticKind::PnpmLockOverrideResolutionSkipped,
     );
     assert_eq!(diagnostics.len(), 1, "got {diagnostics:?}");
@@ -902,14 +903,15 @@ fn npm_lock_with_merge_conflict_markers_skips_removal_advice_with_a_diagnostic()
         NPM_OURS,
         Some(NPM_THEIRS),
     );
-    let flagged = flagged_override_targets(project.path());
+    let config = config_for_fixture(project.path().to_path_buf(), vec![]);
+    let flagged = flagged_override_targets(&config);
     assert!(
         flagged.is_empty(),
         "a transitive-only override must not be reported while package-lock.json does not parse: \
          {flagged:?}"
     );
     let diagnostics = skip_diagnostics(
-        project.path(),
+        &config,
         &fallow_config::WorkspaceDiagnosticKind::NpmLockOverrideResolutionSkipped,
     );
     assert_eq!(diagnostics.len(), 1, "got {diagnostics:?}");

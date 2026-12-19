@@ -492,14 +492,7 @@ fn resolve_with(
         audit_base_given: inputs.audit_base.is_some(),
     });
     notices.extend(file.plugin_notice(root.value()));
-    // Each session of the run carries the notices with the diagnostics of
-    // workspace discovery, so every output of the run holds them.
-    for entry in [off.as_mut(), on.as_mut()].into_iter().flatten() {
-        entry.workspace_diagnostics = fallow_types::workspace::merge_workspace_diagnostics(
-            std::mem::take(&mut entry.workspace_diagnostics),
-            notices.clone(),
-        );
-    }
+    share_diagnostics(off.as_mut(), on.as_mut(), &notices);
     Ok(ResolvedRun {
         walk_origin: std::sync::Arc::new(()),
         snapshot,
@@ -524,6 +517,29 @@ fn resolve_with(
         notices,
         inputs: Box::new(inputs.clone()),
     })
+}
+
+/// Give the mode entries of one run the same diagnostics.
+///
+/// The analyses of a run report one set of diagnostics, also when they run in
+/// different production modes, so both configs get one registry. Each session
+/// of the run carries the notices with the diagnostics of workspace discovery,
+/// so every output of the run holds them.
+fn share_diagnostics(
+    off: Option<&mut ModeEntry>,
+    on: Option<&mut ModeEntry>,
+    notices: &[fallow_config::WorkspaceDiagnostic],
+) {
+    let mut entries: Vec<&mut ModeEntry> = [off, on].into_iter().flatten().collect();
+    if let [off, on] = entries.as_mut_slice() {
+        on.config.diagnostics = off.config.diagnostics.clone();
+    }
+    for entry in entries {
+        entry.workspace_diagnostics = fallow_types::workspace::merge_workspace_diagnostics(
+            std::mem::take(&mut entry.workspace_diagnostics),
+            notices.to_vec(),
+        );
+    }
 }
 
 fn resolve_root(inputs: &RunInputs) -> Result<Sourced<PathBuf>, ResolveError> {

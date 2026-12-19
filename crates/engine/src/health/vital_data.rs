@@ -3,8 +3,10 @@
     reason = "human stderr notes for snapshots and trends are preserved from the health pipeline"
 )]
 
+use std::path::Path;
+
 use crate::health::HealthExecutionFlags;
-use fallow_config::ResolvedConfig;
+use fallow_config::{ResolvedConfig, WorkspaceDiagnosticKind};
 use fallow_output::{FileHealthScore, HealthScore, HotspotEntry, HotspotSummary};
 
 use crate::vital_signs;
@@ -228,7 +230,7 @@ pub fn prepare_health_vital_data(
         diff_index: input.diff_index,
         threshold_resolver: input.threshold_resolver,
     });
-    let trend_baseline = load_health_trend_baseline(input.opts)?;
+    let trend_baseline = load_health_trend_baseline(input.opts, input.config)?;
     let health_trend = trend_baseline.as_ref().map(|baseline| {
         vital_signs::compute_trend_against(
             &baseline.snapshot,
@@ -344,6 +346,7 @@ fn save_snapshot(input: SnapshotInput<'_>) -> Result<(), HealthError> {
 /// The project trend and the group trend both compare against the result.
 fn load_health_trend_baseline(
     opts: &HealthExecutionOptions<'_>,
+    config: &ResolvedConfig,
 ) -> Result<Option<vital_signs::TrendBaseline>, HealthError> {
     if !trend_requested(opts) {
         return Ok(None);
@@ -354,7 +357,18 @@ fn load_health_trend_baseline(
              snapshots are typically from full-project runs"
         );
     }
-    let baseline = vital_signs::load_trend_baseline(opts.root, opts.trend_from)
+    // The diagnostic shows a thinner trend to a consumer that never sees the
+    // stderr warning (issue #2689).
+    let record_unreadable = |path: &Path, error: &str| {
+        super::diagnostics::record_health_diagnostic(
+            config,
+            Some(path),
+            WorkspaceDiagnosticKind::TrendSnapshotUnreadable {
+                error: error.to_owned(),
+            },
+        );
+    };
+    let baseline = vital_signs::load_trend_baseline(opts.root, opts.trend_from, &record_unreadable)
         .map_err(|message| HealthError::message(message, 2))?;
     let Some(baseline) = baseline else {
         if !opts.flags.contains(HealthExecutionFlags::QUIET) {

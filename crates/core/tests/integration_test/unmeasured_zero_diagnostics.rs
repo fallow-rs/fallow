@@ -13,8 +13,8 @@ use fallow_config::{Severity, WorkspaceDiagnostic};
 
 use super::common::create_config_with_cache;
 
-fn diagnostic_ids(root: &Path) -> Vec<String> {
-    fallow_config::workspace_diagnostics_for(root)
+fn diagnostic_ids(config: &fallow_config::ResolvedConfig) -> Vec<String> {
+    fallow_config::workspace_diagnostics_for(config)
         .iter()
         .map(|diagnostic: &WorkspaceDiagnostic| diagnostic.kind.id().to_string())
         .collect()
@@ -44,7 +44,7 @@ fn a_project_without_node_modules_is_reported() {
     let _ = crate::run(&config).expect("analysis succeeds without node_modules");
 
     assert!(
-        diagnostic_ids(&config.root)
+        diagnostic_ids(&config)
             .iter()
             .any(|id| id == "node-modules-missing"),
         "an uninstalled tree must say so, not silently degrade resolution"
@@ -62,7 +62,7 @@ fn an_installed_project_reports_no_missing_node_modules() {
     let _ = crate::run(&config).expect("analysis succeeds");
 
     assert!(
-        !diagnostic_ids(&config.root)
+        !diagnostic_ids(&config)
             .iter()
             .any(|id| id == "node-modules-missing"),
         "an installed tree must not be reported"
@@ -78,7 +78,7 @@ fn unconfigured_boundaries_and_rule_packs_are_reported() {
 
     let _ = crate::run(&config).expect("analysis succeeds");
 
-    let ids = diagnostic_ids(&config.root);
+    let ids = diagnostic_ids(&config);
     assert!(
         ids.iter().any(|id| id == "boundaries-not-configured"),
         "zero boundary violations from zero boundaries is not a measurement, got {ids:?}"
@@ -100,7 +100,7 @@ fn a_disabled_check_is_the_users_own_zero_and_is_not_reported() {
 
     let _ = crate::run(&config).expect("analysis succeeds");
 
-    let ids = diagnostic_ids(&config.root);
+    let ids = diagnostic_ids(&config);
     assert!(
         !ids.iter().any(|id| id == "boundaries-not-configured"),
         "a check the user switched off is already visible in the config, got {ids:?}"
@@ -148,7 +148,7 @@ fn an_active_client_server_leak_rule_without_client_roots_is_reported() {
     let results = crate::run(&config).expect("analysis succeeds");
 
     assert!(results.security_findings.is_empty());
-    let ids = diagnostic_ids(&config.root);
+    let ids = diagnostic_ids(&config);
     assert!(
         ids.iter()
             .any(|id| id == "client-server-leak-no-client-roots"),
@@ -172,7 +172,7 @@ fn a_client_root_suppresses_the_no_client_roots_diagnostic() {
     let results = crate::run(&config).expect("analysis succeeds");
 
     assert_eq!(results.security_findings.len(), 1);
-    let ids = diagnostic_ids(&config.root);
+    let ids = diagnostic_ids(&config);
     assert!(
         !ids.iter()
             .any(|id| id == "client-server-leak-no-client-roots"),
@@ -190,7 +190,7 @@ fn a_disabled_client_server_leak_rule_is_not_reported() {
 
     let _ = crate::run(&config).expect("analysis succeeds");
 
-    let ids = diagnostic_ids(&config.root);
+    let ids = diagnostic_ids(&config);
     assert!(
         !ids.iter()
             .any(|id| id == "client-server-leak-no-client-roots"),

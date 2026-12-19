@@ -122,7 +122,7 @@ fn display_relative(root: &Path, path: &Path) -> String {
 /// Print the note on stderr when the run asked for it and the output format is
 /// one a human reads.
 ///
-/// Takes the stage's OWN diagnostics list. Re-reading the process-global
+/// Takes the stage's OWN diagnostics list. Re-reading the run
 /// registry here would report whichever walk wrote last, which varies between
 /// runs of the same combined command.
 pub fn print_default_ignore_exclusion_note(

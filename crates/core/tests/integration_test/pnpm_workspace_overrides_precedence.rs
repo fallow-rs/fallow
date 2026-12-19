@@ -90,7 +90,7 @@ fn analyze(manifest: &Manifest<'_>) -> Outcome {
             .to_string_lossy()
             .replace('\\', "/")
     };
-    let ignored_diagnostics: Vec<_> = fallow_config::workspace_diagnostics_for(&config.root)
+    let ignored_diagnostics: Vec<_> = fallow_config::workspace_diagnostics_for(&config)
         .into_iter()
         .filter(|diagnostic| diagnostic.kind.id() == IGNORED_DIAGNOSTIC)
         .collect();

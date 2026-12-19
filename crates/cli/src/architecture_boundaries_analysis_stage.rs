@@ -47,7 +47,7 @@ fn analysis_stage_diagnostics_are_recorded_only_from_the_dead_code_analyze_pass(
     let analyze = read_source_without_line_comments("crates/core/src/analyze/mod.rs")
         .expect("read core analyze module");
     assert!(
-        analyze.contains("clear_analysis_stage_diagnostics(&config.root)"),
+        analyze.contains("clear_analysis_stage_diagnostics(config)"),
         "find_dead_code_full must clear the previous pass's analysis-stage diagnostics before \
          the detectors re-record this pass's"
     );

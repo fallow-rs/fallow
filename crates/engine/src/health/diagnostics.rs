@@ -28,17 +28,23 @@
 
 use std::path::Path;
 
+use fallow_config::ResolvedConfig;
 use fallow_types::workspace::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 
-/// Record one health-pipeline diagnostic for `root`.
+/// Record one health-pipeline diagnostic in the run of `config`.
 ///
 /// `path` names the file that triggered it. `None` anchors the diagnostic at
 /// the project root, which renders as `.` rather than the empty string an
 /// unanchored path would produce.
-pub fn record_health_diagnostic(root: &Path, path: Option<&Path>, kind: WorkspaceDiagnosticKind) {
+pub fn record_health_diagnostic(
+    config: &ResolvedConfig,
+    path: Option<&Path>,
+    kind: WorkspaceDiagnosticKind,
+) {
+    let root = config.root.as_path();
     let diagnostic = match path {
         Some(path) => WorkspaceDiagnostic::new(root, path.to_path_buf(), kind),
         None => WorkspaceDiagnostic::new(root, root.to_path_buf(), kind).into_root_relative(root),
     };
-    fallow_config::append_workspace_diagnostics(root, vec![diagnostic]);
+    fallow_config::append_workspace_diagnostics(config, vec![diagnostic]);
 }

@@ -210,7 +210,7 @@ pub(super) fn record_candidate_diagnostics(
     diagnostics: Vec<WorkspaceDiagnostic>,
 ) {
     if !diagnostics.is_empty() {
-        fallow_config::record_workspace_diagnostics(&config.root, diagnostics);
+        fallow_config::record_workspace_diagnostics(config, diagnostics);
     }
 }
 

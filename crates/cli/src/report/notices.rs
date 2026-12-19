@@ -2,7 +2,6 @@
 //! the human output format and without `--quiet`. The machine formats carry
 //! the notices in `workspace_diagnostics` and print no note.
 
-use std::path::Path;
 use std::sync::Mutex;
 
 use fallow_config::{OutputFormat, PlannedAnalysis, WorkspaceDiagnostic, WorkspaceDiagnosticKind};
@@ -49,20 +48,21 @@ const fn note_kind(kind: &WorkspaceDiagnosticKind) -> bool {
         )
 }
 
-/// Record that `flag` had no effect on `analysis` of the run at `root`: the
-/// notice goes into the workspace diagnostics of the root, which every
+/// Record that `flag` had no effect on `analysis` of `run`: the
+/// notice goes into the workspace diagnostics of the run, which every
 /// analysis of the run folds into its output, and prints as a note.
 pub fn record_inert_flag(
-    root: &Path,
+    run: &fallow_engine::resolved_run::ResolvedRun,
     flag: &str,
     analysis: PlannedAnalysis,
     config_key: &str,
     output: OutputFormat,
     quiet: bool,
 ) {
+    let root = run.root().value();
     let notice = WorkspaceDiagnostic::new(
         root,
-        root.to_path_buf(),
+        root.clone(),
         WorkspaceDiagnosticKind::InertFlag {
             flag: flag.to_owned(),
             analysis: analysis.wire_name().to_owned(),
@@ -72,7 +72,9 @@ pub fn record_inert_flag(
     )
     .into_root_relative(root);
     print_run_notices(std::slice::from_ref(&notice), output, quiet);
-    fallow_config::append_workspace_diagnostics(root, vec![notice]);
+    if let Some(config) = run.mode_config() {
+        fallow_config::append_workspace_diagnostics(config, vec![notice]);
+    }
 }
 
 /// The run notices of an audit, for the root `workspace_diagnostics` of its

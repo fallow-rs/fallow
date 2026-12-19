@@ -65,8 +65,8 @@ pub fn compute_file_scores_and_churn<T>(
     let needs_churn = input.opts.flags.contains(HealthExecutionFlags::HOTSPOTS)
         || input.opts.flags.contains(HealthExecutionFlags::TARGETS);
     std::thread::scope(|s| {
-        let churn_handle = needs_churn
-            .then(|| s.spawn(|| hotspots::fetch_churn_data(input.opts, &input.config.cache_dir)));
+        let churn_handle =
+            needs_churn.then(|| s.spawn(|| hotspots::fetch_churn_data(input.opts, input.config)));
         let (before, precomputed_for_scores) = before_scores()?;
         let t = Instant::now();
         let score_result = if input
@@ -253,7 +253,7 @@ fn compute_filtered_file_scores(input: FileScoreInput<'_>) -> Result<FileScoreRe
         Err(e) => {
             eprintln!("Warning: failed to compute file scores: {e}");
             super::diagnostics::record_health_diagnostic(
-                &input.config.root,
+                input.config,
                 None,
                 fallow_types::workspace::WorkspaceDiagnosticKind::FileScoresUnavailable {
                     error: e,

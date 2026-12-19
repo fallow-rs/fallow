@@ -679,7 +679,7 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
                 .collect::<Vec<_>>(),
             vec![FileId(0), FileId(2)]
         );
-        let diagnostics = fallow_config::workspace_diagnostics_for(root);
+        let diagnostics = fallow_config::workspace_diagnostics_for(&config);
         let diagnostic = diagnostics
             .iter()
             .find(|diagnostic| diagnostic.kind.id() == "source-read-failure")

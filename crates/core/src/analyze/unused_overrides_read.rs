@@ -47,9 +47,7 @@ impl OverrideStateRead {
             match diagnostic {
                 OverrideReadDiagnostic::MalformedWorkspaceYaml { yaml_path, error } => {
                     crate::analyze::unused_catalog::report_malformed_pnpm_workspace_yaml(
-                        &config.root,
-                        &yaml_path,
-                        error,
+                        config, &yaml_path, error,
                     );
                 }
                 OverrideReadDiagnostic::Override(diagnostic) => {
@@ -235,7 +233,7 @@ mod tests {
             None,
         );
         let kinds = || -> Vec<&'static str> {
-            fallow_config::workspace_diagnostics_for(root)
+            fallow_config::workspace_diagnostics_for(&config)
                 .iter()
                 .map(|diagnostic| diagnostic.kind.id())
                 .collect()

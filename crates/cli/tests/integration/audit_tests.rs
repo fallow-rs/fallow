@@ -6384,7 +6384,7 @@ fn audit_warns_once_for_a_head_and_base_override_skip() {
 
 /// Issue #2366: under a per-analysis `production` split the audit family's
 /// walks disagree about which files exist, and the last walk to run replaces
-/// the process registry's source-discovery set. The dead-code section must
+/// the run registry's source-discovery set. The dead-code section must
 /// still report what the DEAD-CODE walk skipped, from that analysis's own
 /// captured list, otherwise `fallow audit --format json` is narrower than the
 /// run and narrower than the MCP `audit` tool, which serializes the typed list.
