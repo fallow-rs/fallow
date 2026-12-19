@@ -75,6 +75,15 @@ jobs:
       - name: Verify locked fuzz dependencies
         run: cargo +nightly-2026-07-20 metadata --locked --no-deps --manifest-path fuzz/Cargo.toml --format-version 1 > /dev/null
 
+      # The sanitizer build of the fallow crates needs more memory than the
+      # runner has. The kernel then stops the build with exit code 143.
+      - name: Add swap for the sanitizer build
+        run: |
+          sudo fallocate -l 16G /swap-fuzz
+          sudo chmod 600 /swap-fuzz
+          sudo mkswap /swap-fuzz
+          sudo swapon /swap-fuzz
+
       - name: Run bounded fuzz smoke
         shell: bash
         run: |

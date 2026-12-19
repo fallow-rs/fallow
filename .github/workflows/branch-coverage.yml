@@ -65,6 +65,11 @@ jobs:
       - name: Build CLI binary for e2e tests
         run: cargo +"$NIGHTLY_TOOLCHAIN" build -p fallow-cli
 
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo +"$NIGHTLY_TOOLCHAIN" build --locked --workspace --bin fallow-connect --bin fallow-coverage
+
       - name: Run tests with branch coverage
         env:
           FALLOW_BIN: ${{ github.workspace }}/target/debug/fallow
