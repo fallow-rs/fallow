@@ -393,7 +393,7 @@ fn resolve_all_imports_inner(
     missed_probes.in_scope(|| synthesize_project_edges(&mut resolved, input, &ctx));
 
     let replaced_module_targets = final_replaced_module_targets(vitest_mock_operations);
-    let probes = missed_probes.finish();
+    let probes = missed_probes.finish(input.files);
 
     (
         ResolvedProject {

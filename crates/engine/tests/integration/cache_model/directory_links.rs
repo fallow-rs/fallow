@@ -1,7 +1,8 @@
 //! Warm equals cold after a change of a link that import resolution crosses.
 //!
 //! Discovery does not follow a directory link, so a link with another target
-//! changes no discovered file (#6955).
+//! changes no discovered file (#6955). A file or a link loop can become such a
+//! link, and a link inside a package store can change its target.
 
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -11,9 +12,9 @@ use fallow_engine::session::AnalysisSession;
 use super::project::Project;
 
 /// What replaces the link at [`Case::path`].
-enum Change {
+enum Change<'a> {
     Remove,
-    Link(&'static str),
+    Link(&'a str),
 }
 
 struct Case {
@@ -22,7 +23,7 @@ struct Case {
     /// The links as path and target.
     links: &'static [(&'static str, &'static str)],
     path: &'static str,
-    change: Change,
+    change: Change<'static>,
 }
 
 const MANIFEST: (&str, &str) = ("package.json", r#"{"name":"app","main":"src/index.ts"}"#);
@@ -52,6 +53,33 @@ const TSCONFIG_FILES: &[(&str, &str)] = &[
     ),
     ("shared/a.ts", SOURCE),
     ("other/keep.txt", ""),
+];
+
+const WORKSPACE: &[(&str, &str)] = &[
+    (
+        "package.json",
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    ),
+    (
+        "packages/app/package.json",
+        r#"{"name":"app","main":"index.ts","dependencies":{"@demo/a":"*"}}"#,
+    ),
+    (
+        "packages/app/index.ts",
+        "import { value } from '@demo/a';\nconsole.log(value);\n",
+    ),
+    (
+        "packages/a/package.json",
+        r#"{"name":"@demo/a","main":"index.ts"}"#,
+    ),
+    ("packages/a/index.ts", SOURCE),
+    (
+        "packages/b/package.json",
+        r#"{"name":"@demo/b","main":"index.ts"}"#,
+    ),
+    ("packages/b/index.ts", SOURCE),
+    ("node_modules/@demo/keep", ""),
+    ("node_modules/.pnpm/a@1/node_modules/@demo/keep", ""),
 ];
 
 const CASES: &[Case] = &[
@@ -126,34 +154,129 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "workspace package link in node_modules",
-        files: &[
-            (
-                "package.json",
-                r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
-            ),
-            (
-                "packages/app/package.json",
-                r#"{"name":"app","main":"index.ts","dependencies":{"@demo/a":"*"}}"#,
-            ),
-            (
-                "packages/app/index.ts",
-                "import { value } from '@demo/a';\nconsole.log(value);\n",
-            ),
-            (
-                "packages/a/package.json",
-                r#"{"name":"@demo/a","main":"index.ts"}"#,
-            ),
-            ("packages/a/index.ts", SOURCE),
-            (
-                "packages/b/package.json",
-                r#"{"name":"@demo/b","main":"index.ts"}"#,
-            ),
-            ("packages/b/index.ts", SOURCE),
-            ("node_modules/@demo/keep", ""),
-        ],
+        files: WORKSPACE,
         links: &[("node_modules/@demo/a", "../../packages/a")],
         path: "node_modules/@demo/a",
         change: Change::Link("../../packages/b"),
+    },
+    Case {
+        name: "package link inside the pnpm store",
+        files: WORKSPACE,
+        links: &[
+            ("node_modules/@demo/a", "../.pnpm/a@1/node_modules/@demo/a"),
+            (
+                "node_modules/.pnpm/a@1/node_modules/@demo/a",
+                "../../../../../packages/a",
+            ),
+        ],
+        path: "node_modules/.pnpm/a@1/node_modules/@demo/a",
+        change: Change::Link("../../../../../packages/b"),
+    },
+    Case {
+        name: "file at the end of a package link in the pnpm store",
+        files: &[
+            WORKSPACE[0],
+            WORKSPACE[1],
+            WORKSPACE[2],
+            WORKSPACE[3],
+            WORKSPACE[4],
+            WORKSPACE[5],
+            WORKSPACE[6],
+            WORKSPACE[7],
+            ("node_modules/.pnpm/a@1/node_modules/@demo/a", ""),
+        ],
+        links: &[("node_modules/@demo/a", "../.pnpm/a@1/node_modules/@demo/a")],
+        path: "node_modules/.pnpm/a@1/node_modules/@demo/a",
+        change: Change::Link("../../../../../packages/b"),
+    },
+    Case {
+        name: "file in the place of a package subpath",
+        files: &[
+            WORKSPACE[0],
+            WORKSPACE[1],
+            (
+                "packages/app/index.ts",
+                "import { value } from '@demo/a/sub';\nconsole.log(value);\n",
+            ),
+            WORKSPACE[3],
+            WORKSPACE[4],
+            WORKSPACE[5],
+            WORKSPACE[6],
+            (
+                "node_modules/@demo/a/package.json",
+                r#"{"name":"@demo/a","version":"1.0.0"}"#,
+            ),
+            ("node_modules/@demo/a/sub", ""),
+        ],
+        links: &[],
+        path: "node_modules/@demo/a/sub",
+        change: Change::Link("../../../packages/b"),
+    },
+    Case {
+        name: "import through a link inside a package",
+        files: &[
+            MANIFEST,
+            IMPORT[1],
+            ("first/a.ts", SOURCE),
+            ("second/a.ts", SOURCE),
+            ("node_modules/demo/keep", ""),
+        ],
+        links: &[
+            ("linked", "node_modules/demo/nested"),
+            ("node_modules/demo/nested", "../../first"),
+        ],
+        path: "node_modules/demo/nested",
+        change: Change::Link("../../second"),
+    },
+    Case {
+        name: "tsconfig files entry through a link below .yarn",
+        files: &[
+            MANIFEST,
+            TSCONFIG_FILES[1],
+            TSCONFIG_FILES[2],
+            TSCONFIG_FILES[3],
+            ("shared/a.ts", SOURCE),
+            ("other/keep.txt", ""),
+            (".yarn/keep", ""),
+        ],
+        links: &[("linked", ".yarn/next"), (".yarn/next", "../src")],
+        path: ".yarn/next",
+        change: Change::Link("../other"),
+    },
+    Case {
+        name: "import through a file that becomes a link",
+        files: &[MANIFEST, IMPORT[1], ("linked", ""), ("first/a.ts", SOURCE)],
+        links: &[],
+        path: "linked",
+        change: Change::Link("first"),
+    },
+    Case {
+        name: "import through a link loop that becomes a link",
+        files: IMPORT,
+        links: &[("linked", "next"), ("next", "linked")],
+        path: "linked",
+        change: Change::Link("first"),
+    },
+    Case {
+        name: "tsconfig files entry through a file that becomes a link",
+        files: &[
+            MANIFEST,
+            TSCONFIG_FILES[1],
+            TSCONFIG_FILES[2],
+            TSCONFIG_FILES[3],
+            ("shared/a.ts", SOURCE),
+            ("linked", ""),
+        ],
+        links: &[],
+        path: "linked",
+        change: Change::Link("src"),
+    },
+    Case {
+        name: "tsconfig files entry through a link loop that becomes a link",
+        files: TSCONFIG_FILES,
+        links: &[("linked", "next"), ("next", "linked")],
+        path: "linked",
+        change: Change::Link("src"),
     },
 ];
 
@@ -171,43 +294,94 @@ fn resolved_specifiers(project: &Project) -> u64 {
 }
 
 fn remove(path: &Path) {
-    if path.is_symlink() {
-        std::fs::remove_file(path).expect("remove link");
+    if path.is_symlink() || path.is_file() {
+        std::fs::remove_file(path).expect("remove link or file");
     } else {
         std::fs::remove_dir_all(path).expect("remove directory");
     }
 }
 
+/// Runs one case, and returns true when the warm run gives a stale result.
+fn is_stale(
+    name: &str,
+    files: &[(&str, &str)],
+    links: &[(&str, &str)],
+    changed: &str,
+    change: &Change<'_>,
+) -> bool {
+    let project = Project::new(files);
+    for (path, target) in links {
+        symlink(target, project.path(path)).expect("link");
+    }
+    let before = project.observe_warm();
+    assert_eq!(before, project.observe_cold(), "{name}");
+    assert_eq!(
+        resolved_specifiers(&project),
+        0,
+        "{name}: an unchanged project keeps the graph cache"
+    );
+
+    let path = project.path(changed);
+    remove(&path);
+    if let Change::Link(target) = change {
+        symlink(target, &path).expect("link");
+    }
+    let cold = project.observe_cold();
+    assert_ne!(before, cold, "{name}: the change must change the result");
+    project.observe_warm() != cold
+}
+
 #[test]
 fn a_changed_directory_link_gives_the_cache_free_result() {
-    let mut stale = Vec::new();
-    for case in CASES {
-        let project = Project::new(case.files);
-        for (path, target) in case.links {
-            symlink(target, project.path(path)).expect("link");
-        }
-        let before = project.observe_warm();
-        assert_eq!(before, project.observe_cold(), "{}", case.name);
-        assert_eq!(
-            resolved_specifiers(&project),
-            0,
-            "{}: an unchanged project keeps the graph cache",
-            case.name
-        );
+    let stale: Vec<&str> = CASES
+        .iter()
+        .filter(|case| is_stale(case.name, case.files, case.links, case.path, &case.change))
+        .map(|case| case.name)
+        .collect();
+    assert!(stale.is_empty(), "stale warm results: {stale:#?}");
+}
 
-        let path = project.path(case.path);
-        remove(&path);
-        if let Change::Link(target) = case.change {
-            symlink(target, &path).expect("link");
-        }
-        let cold = project.observe_cold();
-        assert_ne!(
-            before, cold,
-            "{}: the change must change the result",
-            case.name
-        );
-        if project.observe_warm() != cold {
-            stale.push(case.name);
+/// No lockfile changes when a user repairs a path inside an install.
+#[test]
+fn a_repaired_path_in_an_install_gives_the_cache_free_result() {
+    let mut stale = Vec::new();
+    for dir in [
+        "node_modules",
+        "node_modules/demo",
+        "node_modules/.pnpm/p/node_modules/demo",
+        ".pnpm/p/node_modules/demo",
+    ] {
+        let broken = format!("{dir}/broken");
+        let back = format!("{dir}/back");
+        let keep = format!("{dir}/keep");
+        let up = "../".repeat(dir.split('/').count());
+        let import = format!("import {{ value }} from '../{broken}/a';\nconsole.log(value);\n");
+        let tsconfig = format!(r#"{{"files":["./{broken}/index.ts"]}}"#);
+        let by_import = [MANIFEST, ("src/index.ts", &*import), ("first/a.ts", SOURCE)];
+        let by_tsconfig = [
+            MANIFEST,
+            TSCONFIG_FILES[1],
+            ("tsconfig.json", &*tsconfig),
+            TSCONFIG_FILES[3],
+            ("shared/a.ts", SOURCE),
+        ];
+        for (entry, files, target) in [
+            ("import", &by_import[..], format!("{up}first")),
+            ("tsconfig", &by_tsconfig[..], format!("{up}src")),
+        ] {
+            let loop_links = [(&*broken, "back"), (&*back, "broken")];
+            let dangling = [(&*broken, "missing")];
+            for (kind, file, links) in [
+                ("file", &*broken, &[][..]),
+                ("loop", &*keep, &loop_links[..]),
+                ("dangling link", &*keep, &dangling[..]),
+            ] {
+                let name = format!("{entry}: {kind} at {broken}");
+                let files = [files, &[(file, "")]].concat();
+                if is_stale(&name, &files, links, &broken, &Change::Link(&target)) {
+                    stale.push(name);
+                }
+            }
         }
     }
     assert!(stale.is_empty(), "stale warm results: {stale:#?}");
