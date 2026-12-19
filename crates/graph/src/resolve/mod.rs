@@ -295,7 +295,7 @@ fn resolve_all_imports_inner(
     // `ResolverSession::new` reads only the root, the workspace roots and
     // their manifests, which the graph cache key covers by name.
     let missed_probes = if input.record_cache_probes {
-        MissRecorder::start(input.root)
+        MissRecorder::start(input.root, input.files)
     } else {
         MissRecorder::default()
     };

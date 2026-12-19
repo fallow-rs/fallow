@@ -80,10 +80,20 @@ impl TracedPath for Path {
     }
 }
 
-/// [`std::fs::metadata`], with a missing path reported as a missed probe.
+/// [`std::fs::metadata`], with a missing path reported as a missed probe and
+/// a found path as a crossed path.
 fn checked_metadata(path: &Path) -> io::Result<std::fs::Metadata> {
-    let result = std::fs::metadata(path);
+    let own = std::fs::symlink_metadata(path);
+    let is_link = own.as_ref().is_ok_and(std::fs::Metadata::is_symlink);
+    let result = if is_link {
+        std::fs::metadata(path)
+    } else {
+        own
+    };
     missed_probes::note_if_missing(path, &result);
+    if let Ok(metadata) = &result {
+        missed_probes::note_found(path, is_link || metadata.is_dir());
+    }
     result
 }
 
@@ -102,6 +112,9 @@ pub(crate) fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     note(path, ReadKind::File);
     let result = realpath(path);
     missed_probes::note_if_missing(path, &result);
+    if let Ok(canonical) = &result {
+        missed_probes::note_found(path, canonical != path);
+    }
     result
 }
 
@@ -152,6 +165,9 @@ pub(crate) fn canonicalize_probe_with_cache(
                 realpath(path)
             };
             missed_probes::note_if_missing(path, &result);
+            if result.is_ok() {
+                missed_probes::note_found(path, meta.is_dir() || meta.is_symlink());
+            }
             result
         }
         Err(_) => canonicalize(path),
@@ -234,6 +250,13 @@ impl FileSystem for ProbeFs {
         self.refuse(path)?;
         let result = self.0.symlink_metadata(path);
         missed_probes::note_if_missing(path, &result);
+        // The resolver reads each directory and link on the way to a result
+        // with this call, and each result has such a path.
+        if let Ok(metadata) = &result
+            && (metadata.is_dir() || metadata.is_symlink())
+        {
+            missed_probes::note_found(path, true);
+        }
         result
     }
 
