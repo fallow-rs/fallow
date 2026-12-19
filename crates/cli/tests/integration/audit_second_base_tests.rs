@@ -16,7 +16,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_json, run_fallow_raw_with_env};
 
 const INDEX: &str = "import { make } from './lib';\nconsole.log(make());\n";
 const LIB: &str =
@@ -90,7 +90,7 @@ fn assert_introduced(dir: &Path, rule: &str) {
         let mut args = vec!["audit", "--root", dir.to_str().unwrap()];
         args.extend(["--format", "json", "--quiet"]);
         args.extend(extra);
-        let output = run_fallow_raw(&args);
+        let output = run_fallow_raw_with_env(&args, &[("FALLOW_AUDIT_BASE", "")]);
         let json = parse_json(&output);
         let introduced: Vec<_> = json["dead_code"]["findings"]
             .as_array()

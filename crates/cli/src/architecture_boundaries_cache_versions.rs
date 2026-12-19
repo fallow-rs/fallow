@@ -27,6 +27,10 @@ fn disk_cache_versions_stay_out_of_the_v3_range() {
             "AUDIT_BASE_SNAPSHOT_CACHE_VERSION",
         ),
         (
+            "crates/cli/src/base_worktree_sha_sidecar.rs",
+            "REUSABLE_SNAPSHOT_CACHE_VERSION",
+        ),
+        (
             "crates/engine/src/programmatic/runtime/security.rs",
             "SECURITY_BASE_SNAPSHOT_CACHE_VERSION",
         ),
