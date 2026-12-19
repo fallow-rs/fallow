@@ -307,7 +307,10 @@ incomparable scopes. A valid empty diff passes.
   `to_value` only when a caller must change a finished result. To add run
   members, change `envelope_mut()`. The results read source lines during the
   write, so write a report file through `write_guard::stage_file`: the
-  destination can be one of those sources. `sarif_parity_tests.rs` compares the
+  destination can be one of those sources. The report stays in memory or in a
+  temp file until `StagedFile::commit` (`crates/io/src/staged_file.rs`) writes
+  it into the open destination. Do not rename a temp file over a report file:
+  a rename loses its access control list and its hard links. `sarif_parity_tests.rs` compares the
   bytes with a tree that a separate test builder makes, and the results and
   rules with the analysis results.
 - The canonical key of a dead-code finding (`IdentifiedFinding::canonical_key`

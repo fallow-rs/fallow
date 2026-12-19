@@ -32,11 +32,8 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
+use fallow_io::staged_file::StagedFile;
 use fallow_types::display_text::display_path;
-
-#[path = "write_guard_staged.rs"]
-mod staged;
-pub use staged::{StagedFile, stage_file};
 
 /// The directories a run may write into.
 #[derive(Debug, Clone)]
@@ -639,6 +636,28 @@ pub fn replace_file(path: &Path, contents: &[u8], target: WriteTarget) -> Result
     fallow_io::atomic_file::replace_user_file(&resolved, contents).map_err(WriteFailure::File)
 }
 
+/// Start a report for `path` after the checks of [`create_file`]. The file
+/// keeps its content until [`StagedFile::commit`], which writes in place.
+///
+/// # Errors
+///
+/// Returns the errors of [`create_file`].
+pub fn stage_file(path: &Path, target: WriteTarget) -> Result<StagedFile, WriteFailure> {
+    let (absolute, scope) = absolute_and_scope(path, target);
+    match check_target(path, &absolute, scope)? {
+        CheckedTarget::NullDevice => open_null_device().map(StagedFile::direct),
+        CheckedTarget::Stream(resolved) => open_stream(&resolved).map(StagedFile::direct),
+        CheckedTarget::File(resolved) => {
+            let is_new = resolved
+                .symlink_metadata()
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+            open_file_no_follow(&resolved, false)
+                .map(|file| StagedFile::replacing(file, is_new.then_some(resolved)))
+        }
+    }
+    .map_err(WriteFailure::File)
+}
+
 fn write_contents(file: io::Result<File>, contents: &[u8]) -> Result<(), WriteFailure> {
     let mut file = file.map_err(WriteFailure::File)?;
     file.write_all(contents).map_err(WriteFailure::File)?;
@@ -704,11 +723,6 @@ fn open_no_follow(path: &Path) -> io::Result<File> {
     open_file_no_follow(path, true)
 }
 
-/// [`open_no_follow`] for a file that keeps its content.
-fn open_no_follow_keeping_content(path: &Path) -> io::Result<File> {
-    open_file_no_follow(path, false)
-}
-
 fn open_file_no_follow(path: &Path, truncate: bool) -> io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(truncate);
@@ -733,20 +747,6 @@ fn open_file_no_follow(path: &Path, truncate: bool) -> io::Result<File> {
         ));
     }
     options.open(path)
-}
-
-/// Whether a rename of the file of `new` over the file of `old` keeps the
-/// owner, and drops no other hard link of `old`.
-#[cfg(unix)]
-fn same_owner_and_one_link(old: &std::fs::Metadata, new: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    old.nlink() == 1 && (old.uid(), old.gid()) == (new.uid(), new.gid())
-}
-
-/// The standard library reads no owner and no link count on this platform.
-#[cfg(not(unix))]
-const fn same_owner_and_one_link(_old: &std::fs::Metadata, _new: &std::fs::Metadata) -> bool {
-    true
 }
 
 /// How many symlinks [`resolve`] follows before it gives up.
@@ -888,74 +888,42 @@ fn append_missing(mut resolved: PathBuf, missing: &[Component<'_>]) -> PathBuf {
 mod tests {
     use std::path::Path;
 
-    use std::io::Write as _;
+    use super::{WriteScope, create_checked, names_windows_null_device, resolve};
 
-    use super::{
-        WriteScope, WriteTarget, create_checked, names_windows_null_device, resolve, stage_file,
-    };
-
-    fn names(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        names
-    }
-
-    fn read(path: &Path) -> String {
-        std::fs::read_to_string(path).unwrap()
-    }
-
-    #[test]
-    fn the_destination_keeps_its_content_until_the_commit() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("report.sarif");
-        std::fs::write(&path, "old").unwrap();
-
-        let mut staged = stage_file(&path, WriteTarget::Path).unwrap();
-        staged.write_all(b"new").unwrap();
-        assert_eq!(read(&path), "old");
-        staged.commit().unwrap();
-        assert_eq!(read(&path), "new");
-        assert_eq!(names(dir.path()), ["report.sarif"]);
-    }
-
-    #[test]
-    fn a_report_without_a_commit_leaves_an_empty_destination() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("report.sarif");
-        std::fs::write(&path, "old").unwrap();
-
-        let mut staged = stage_file(&path, WriteTarget::Path).unwrap();
-        staged.write_all(b"cut").unwrap();
-        drop(staged);
-        assert_eq!(read(&path), "");
-        assert_eq!(names(dir.path()), ["report.sarif"]);
-    }
-
+    /// A report must not change who can read or write its file, also when the
+    /// file refuses a read.
     #[cfg(unix)]
     #[test]
-    fn a_commit_keeps_the_mode_and_the_hard_links() {
-        use std::os::unix::fs::PermissionsExt as _;
+    fn a_staged_report_keeps_the_mode_and_the_hard_links() {
+        use std::io::Write as _;
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("report.sarif");
-        std::fs::write(&path, "old").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
-        let commit = |content: &[u8]| {
+        use super::{WriteTarget, stage_file};
+
+        for mode in [0o640, 0o200] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("report.sarif");
+            let link = dir.path().join("link.sarif");
+            std::fs::write(&path, "old").unwrap();
+            std::fs::hard_link(&path, &link).unwrap();
+            let set_mode =
+                |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
+            set_mode(mode).unwrap();
+            let before = std::fs::metadata(&path).unwrap();
+
             let mut staged = stage_file(&path, WriteTarget::Path).unwrap();
-            staged.write_all(content).unwrap();
+            staged.write_all(b"new").unwrap();
             staged.commit().unwrap();
-        };
-        commit(b"first");
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o640);
 
-        let link = dir.path().join("link.sarif");
-        std::fs::hard_link(&path, &link).unwrap();
-        commit(b"second");
-        assert_eq!(read(&link), "second");
+            let after = std::fs::metadata(&path).unwrap();
+            assert_eq!(
+                (before.ino(), before.mode()),
+                (after.ino(), after.mode()),
+                "{mode:o}"
+            );
+            set_mode(0o600).unwrap();
+            assert_eq!(std::fs::read_to_string(&link).unwrap(), "new", "{mode:o}");
+        }
     }
 
     #[cfg(unix)]
@@ -963,7 +931,7 @@ mod tests {
     fn replace_file_keeps_the_mode_and_writes_through_a_resolved_symlink() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        use super::replace_file;
+        use super::{WriteTarget, replace_file};
 
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("baseline.json");

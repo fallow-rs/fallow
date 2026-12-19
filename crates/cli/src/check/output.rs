@@ -434,14 +434,14 @@ impl SarifWriteFailure {
                  directory exists and is writable."
             ),
             Self::Serialize { error } => format!(
-                "failed to serialize SARIF output for '{path}': {error}. The file is incomplete \
-                 or absent, so anything reading that path receives no findings from this run. \
-                 Rerun, and report this if it persists."
+                "failed to serialize SARIF output for '{path}': {error}. The report \
+                 is not in that file, so anything reading that path receives no findings from \
+                 this run. Rerun, and report this if it persists."
             ),
             Self::Flush { error } => format!(
-                "failed to write SARIF file '{path}': {error}. The file is incomplete, so \
-                 anything reading that path, including code scanning, receives no findings from \
-                 this run. Check the available disk space and the directory permissions."
+                "failed to write SARIF file '{path}': {error}. The report is not in that \
+                 file, so anything reading that path, including code scanning, receives no \
+                 findings from this run. Check the available disk space and the directory permissions."
             ),
         }
     }
@@ -465,7 +465,7 @@ fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFail
     })?;
     let mut writer = BufWriter::new(file);
     // The document reads source lines while it is written, and the file can
-    // be one of those sources. The staged file replaces it only at the commit.
+    // be one of those sources. The file gets its new content at the commit.
     fallow_output::write_json(&mut writer, &sarif, true).map_err(|e| {
         SarifWriteFailure::Serialize {
             error: e.to_string(),
@@ -474,7 +474,7 @@ fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFail
     writer
         .into_inner()
         .map_err(std::io::IntoInnerError::into_error)
-        .and_then(fallow_engine::write_guard::StagedFile::commit)
+        .and_then(|mut file| file.commit())
         .map_err(|e| SarifWriteFailure::Flush {
             error: e.to_string(),
         })

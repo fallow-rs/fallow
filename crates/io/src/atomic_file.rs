@@ -102,7 +102,7 @@ fn write_through_temp(
         // Best effort: a filesystem without fsync support still gets the rename.
         let _ = tmp.as_file().sync_all();
     }
-    persist(tmp, path).map_err(|error| error.error)
+    persist(tmp, path)
 }
 
 /// How often a rename over `path` is tried when another writer holds it.
@@ -113,14 +113,10 @@ const PERSIST_ATTEMPTS: u32 = 20;
 #[cfg(windows)]
 const PERSIST_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(5);
 
-/// Rename `tmp` over `path`.
-///
-/// # Errors
-///
-/// Returns the IO error of the rename, with the temp file.
 #[cfg(not(windows))]
-pub fn persist(tmp: tempfile::NamedTempFile, path: &Path) -> Result<(), tempfile::PersistError> {
-    tmp.persist(path).map(drop)
+fn persist(tmp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
+    tmp.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 /// `ERROR_ACCESS_DENIED`: another writer replaces the target at this moment.
@@ -142,21 +138,12 @@ fn is_transient_rename_error(error: &std::io::Error) -> bool {
     )
 }
 
-/// Rename `tmp` over `path`.
-///
 /// Windows refuses a rename over a file that another writer is replacing at
 /// the same moment (`ERROR_ACCESS_DENIED`), or that a reader or a scanner
 /// holds open. Those conflicts end within milliseconds, so a short bounded
 /// retry lets each writer move its payload into place.
-///
-/// # Errors
-///
-/// Returns the IO error of the last rename, with the temp file.
 #[cfg(windows)]
-pub fn persist(
-    mut tmp: tempfile::NamedTempFile,
-    path: &Path,
-) -> Result<(), tempfile::PersistError> {
+fn persist(mut tmp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
     let mut attempt = 1;
     loop {
         match tmp.persist(path) {
@@ -166,7 +153,7 @@ pub fn persist(
                 attempt += 1;
                 std::thread::sleep(PERSIST_RETRY_DELAY);
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(error.error),
         }
     }
 }

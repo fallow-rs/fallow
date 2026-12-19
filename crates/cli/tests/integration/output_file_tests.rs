@@ -195,11 +195,12 @@ fn a_sarif_file_that_replaces_a_source_reads_the_original_source() {
     assert_eq!(report("lib.ts"), separate);
 }
 
-/// A write error must not leave a cut report behind. The shell limits the
-/// size of each file that the run writes.
+/// A report that cannot be written must not destroy the file at its path: an
+/// earlier report, or a source of the analysis. The shell limits the size of
+/// each file that the run writes.
 #[cfg(unix)]
 #[test]
-fn a_failed_write_leaves_an_empty_report_file() {
+fn a_failed_write_keeps_the_file_at_the_path() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     std::fs::write(
@@ -212,28 +213,71 @@ fn a_failed_write_leaves_an_empty_report_file() {
         .map(|index| format!("export const unused{index} = {index};"))
         .collect();
     std::fs::write(root.join("lib.ts"), exports.join("\n")).expect("write lib.ts");
+    std::fs::write(root.join("report.out"), "the report of an earlier run").expect("write report");
 
     for format in ["sarif", "codeclimate", "json"] {
         for (option, code) in [("--output-file", 2), ("--sarif-file", 1)] {
-            let out = root.join("report.out");
-            std::fs::write(&out, "the report of an earlier run").expect("write report");
-            let result = Command::new("sh")
-                .args(["-c", "trap '' XFSZ; ulimit -f 64; exec \"$@\"", "sh"])
-                .arg(fallow_bin())
-                .args(["dead-code", "--quiet", "--no-cache", "--format", format])
-                .arg(option)
-                .arg(&out)
-                .current_dir(root)
-                .output()
-                .expect("run fallow");
-            assert_eq!(
-                result.status.code(),
-                Some(code),
-                "{option} {format}: {}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-            assert_eq!(read(&out), "", "{option} {format}");
+            for name in ["report.out", "lib.ts", "missing.out"] {
+                let out = root.join(name);
+                let before = std::fs::read(&out).ok();
+                let result = Command::new("sh")
+                    .args(["-c", "trap '' XFSZ; ulimit -f 64; exec \"$@\"", "sh"])
+                    .arg(fallow_bin())
+                    .args(["dead-code", "--quiet", "--no-cache", "--format", format])
+                    .arg(option)
+                    .arg(&out)
+                    .current_dir(root)
+                    .output()
+                    .expect("run fallow");
+                // With `--format json`, the error is a JSON document on stdout.
+                let messages =
+                    String::from_utf8_lossy(&[result.stdout, result.stderr].concat()).into_owned();
+                let case = format!("{option} {name} {format}: {messages}");
+                assert_eq!(result.status.code(), Some(code), "{case}");
+                assert!(messages.contains(name), "the error names the file: {case}");
+                assert!(std::fs::read(&out).ok() == before, "{case}");
+            }
         }
+    }
+}
+
+/// A report must not change who can read its file.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_report_keeps_the_access_control_list_of_its_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let out = dir.path().join("report.out");
+    let run = |program: &str, args: &[&str]| {
+        let output = Command::new(program)
+            .args(args)
+            .arg(&out)
+            .output()
+            .expect("run command");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    for option in ["--output-file", "--sarif-file"] {
+        std::fs::write(&out, "the report of an earlier run").expect("write report");
+        run("chmod", &["+a", "everyone deny read"]);
+        let result = run_fallow(
+            "dead-code",
+            FIXTURE,
+            &[
+                "--quiet",
+                "--format",
+                "sarif",
+                option,
+                out.to_str().unwrap(),
+            ],
+        );
+        let access = run("ls", &["-le"]);
+        run("chmod", &["-N"]);
+        assert!(
+            access.contains("everyone deny read"),
+            "{option}: {access}, stderr: {}",
+            result.stderr
+        );
+        assert!(read(&out).contains("\"version\""), "{option}");
+        std::fs::remove_file(&out).expect("remove report");
     }
 }
 

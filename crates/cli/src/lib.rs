@@ -339,15 +339,16 @@ fn install_signal_handlers() {
     }
 }
 
-/// Open `path` (creating parent dirs, truncating) and redirect report output
-/// there via the ambient sink, forcing color off so the file carries no ANSI
-/// codes even when attached to a TTY. Returns the error exit code if the file
-/// cannot be created. Backs `--output-file`.
+/// Open `path` (creating parent dirs) and redirect report output there via the
+/// ambient sink, forcing color off so the file carries no ANSI codes even when
+/// attached to a TTY. The file keeps its content until
+/// [`finalize_report_file`]. Returns the error exit code if the file cannot be
+/// created. Backs `--output-file`.
 fn redirect_report_to_file(
     path: &std::path::Path,
     output: fallow_config::OutputFormat,
 ) -> Result<(), ExitCode> {
-    match fallow_engine::write_guard::create_file(
+    match fallow_engine::write_guard::stage_file(
         path,
         fallow_engine::write_guard::WriteTarget::Path,
     ) {
@@ -370,7 +371,7 @@ fn redirect_report_to_file(
     }
 }
 
-/// Flush the report file after rendering and print the stderr confirmation
+/// Commit the report file after rendering and print the stderr confirmation
 /// (suppressed by `--quiet`). Returns the error exit code on a write failure.
 fn finalize_report_file(
     path: &std::path::Path,

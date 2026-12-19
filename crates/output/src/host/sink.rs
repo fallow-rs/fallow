@@ -13,6 +13,7 @@
 //! write error, and [`finish_stdout`] returns exit code 2 at the end of the run.
 
 use crate::exit_code::exit_invalid_input;
+use fallow_io::staged_file::StagedFile;
 use std::fmt;
 use std::io::{self, BufWriter, Write};
 #[cfg(not(any(test, feature = "testing")))]
@@ -20,7 +21,7 @@ use std::sync::Mutex;
 
 struct SinkInner {
     /// `Some` once `--output-file` redirected output. `None` means stdout.
-    file: Option<BufWriter<std::fs::File>>,
+    file: Option<BufWriter<StagedFile>>,
     /// First write error seen against the file sink, surfaced by [`flush`] so a
     /// truncated / failed write does not masquerade as a successful report.
     error: Option<io::Error>,
@@ -72,9 +73,9 @@ fn with_sink<R>(f: impl FnOnce(&mut SinkInner) -> R) -> R {
     SINK.with_borrow_mut(f)
 }
 
-/// Redirect all subsequent report content to `file` (truncating it). Call once,
-/// before any rendering. Also resets any prior sticky write error.
-pub fn set_file_sink(file: std::fs::File) {
+/// Redirect all subsequent report content to `file`. Call once, before any
+/// rendering. Also resets any prior sticky write error.
+pub fn set_file_sink(file: StagedFile) {
     with_sink(|inner| {
         inner.file = Some(BufWriter::new(file));
         inner.error = None;
@@ -94,32 +95,24 @@ pub fn wrote() -> bool {
     with_sink(|inner| inner.wrote)
 }
 
-/// Flush the file sink and surface the first write error, if any. No-op (Ok)
+/// Commit the file sink and surface the first write error, if any. No-op (Ok)
 /// when writing to stdout. Call after rendering, before the confirmation.
 ///
-/// A failed write leaves an empty file, so a consumer that checks only for
-/// content never reads a cut report.
+/// After a write error, the file stays as it was before the report.
 pub fn flush() -> io::Result<()> {
     with_sink(|inner| {
-        let result = match (inner.error.take(), inner.file.as_mut()) {
-            (Some(error), _) => Err(error),
-            (None, Some(writer)) => writer.flush(),
-            (None, None) => Ok(()),
+        let error = inner.error.take();
+        let Some(writer) = inner.file.as_mut() else {
+            return error.map_or(Ok(()), Err);
         };
+        let result = error
+            .map_or_else(|| writer.flush(), Err)
+            .and_then(|()| writer.get_mut().commit());
         if result.is_err() {
-            inner.file = inner.file.take().map(emptied);
+            writer.get_mut().discard();
         }
         result
     })
-}
-
-/// Drop the buffered bytes of `writer` and the content of its file. A device
-/// or a named pipe has no content to drop, so an error here says nothing.
-fn emptied(writer: BufWriter<std::fs::File>) -> BufWriter<std::fs::File> {
-    let (mut file, _) = writer.into_parts();
-    let _ = file.set_len(0);
-    let _ = io::Seek::rewind(&mut file);
-    BufWriter::new(file)
 }
 
 /// Stream a line of report content directly to the active sink (capture
@@ -545,6 +538,10 @@ mod tests {
         });
     }
 
+    fn new_report(path: &std::path::Path) -> StagedFile {
+        StagedFile::replacing(std::fs::File::create(path).expect("create"), None)
+    }
+
     /// A writer that accepts at most `chunk` bytes per call and returns
     /// `error_kind` before each accepted chunk.
     struct ChokedWriter {
@@ -629,8 +626,7 @@ mod tests {
 
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("out.txt");
-        let file = std::fs::File::create(&path).expect("create");
-        set_file_sink(file);
+        set_file_sink(new_report(&path));
         assert!(is_redirected());
 
         outln!("line one");
@@ -654,7 +650,7 @@ mod tests {
         reset();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("out.txt");
-        set_file_sink(std::fs::File::create(&path).expect("create"));
+        set_file_sink(new_report(&path));
 
         let (text, value) = capture(|| {
             outln!("{{\"a\":1}}");
@@ -674,7 +670,7 @@ mod tests {
         reset();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("streamed.json");
-        set_file_sink(std::fs::File::create(&path).expect("create"));
+        set_file_sink(new_report(&path));
 
         let (captured, res) =
             capture(|| write_streamed_line(|writer| writer.write_all(br#"{"ok":true}"#)));
@@ -696,7 +692,7 @@ mod tests {
         reset();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("failed.json");
-        set_file_sink(std::fs::File::create(&path).expect("create"));
+        set_file_sink(new_report(&path));
 
         let res: Result<(), &'static str> = write_streamed_line(|writer| {
             let _ = writer.write_all(b"{");
