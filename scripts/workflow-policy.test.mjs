@@ -163,7 +163,10 @@ test("branch coverage reports weekly on the Fuzz Smoke nightly without gating re
   assert.match(job, /permissions:\n      contents: read/);
   assert.match(job, /persist-credentials: false/);
   assert.match(job, /toolchain: \$\{\{ env\.NIGHTLY_TOOLCHAIN \}\}/);
-  assert.match(job, /cargo \+"\$NIGHTLY_TOOLCHAIN" llvm-cov --workspace --branch --lcov/);
+  assert.match(
+    job,
+    /cargo \+"\$NIGHTLY_TOOLCHAIN" llvm-cov --no-clean --workspace --branch --lcov/,
+  );
   assert.match(job, /\/\^BRF:\/[\s\S]*\/\^BRH:\/[\s\S]*GITHUB_STEP_SUMMARY/);
   assert.doesNotMatch(job, /exit 1|FLOOR=/, "branch coverage only reports and has no floor");
 });

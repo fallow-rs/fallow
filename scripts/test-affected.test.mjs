@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { nextestArgs, parseArgs, selectTests, workspacePackages } from "./test-affected.mjs";
+import {
+  mcpBinaryArgs,
+  nextestArgs,
+  parseArgs,
+  selectTests,
+  workspacePackages,
+} from "./test-affected.mjs";
 
 const root = "/repo";
 const manifest = (dir) => `${root}/${dir}/Cargo.toml`;
@@ -136,4 +142,12 @@ test("arguments after -- go to nextest", () => {
   });
   assert.throws(() => parseArgs(["--base"]), /--base needs a ref/);
   assert.throws(() => parseArgs(["--fast"]), /Unknown argument: --fast/);
+});
+
+test("a selection with the MCP tests first builds the executables that they start", () => {
+  const build =
+    "build --locked --workspace --bin fallow --bin fallow-connect --bin fallow-coverage";
+  assert.equal(mcpBinaryArgs({ scope: "workspace" }).join(" "), build);
+  assert.equal(mcpBinaryArgs({ scope: "packages", packages: ["fallow-mcp"] }).join(" "), build);
+  assert.equal(mcpBinaryArgs({ scope: "packages", packages: ["fallow-types"] }), null);
 });
