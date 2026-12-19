@@ -35,6 +35,8 @@ use scan::{
     scan_all_reusable_cache_paths, scan_cache_paths_with_hex_suffix,
 };
 
+#[path = "base_worktree_claim.rs"]
+mod claim;
 #[path = "base_worktree_limits.rs"]
 mod limits;
 #[cfg(test)]
@@ -77,6 +79,10 @@ pub struct BaseWorktree {
 impl BaseWorktree {
     /// `workspace_patterns` are the `workspaces.patterns` of the resolved
     /// config, so the base view links the context of those packages too.
+    ///
+    /// The first snapshot of a process can use the reusable directory. Each
+    /// later snapshot gets a directory of its own (see
+    /// `claim_reusable_path`).
     pub fn create(
         repo_root: &Path,
         base_ref: &str,
@@ -85,7 +91,10 @@ impl BaseWorktree {
     ) -> Option<Self> {
         sweep_orphan_audit_worktrees(repo_root);
         if let Some(base_sha) = base_sha
-            && let Some(worktree) = Self::reuse_or_create(repo_root, base_sha, workspace_patterns)
+            && let path = reusable_audit_worktree_path(repo_root)
+            && claim::claim_reusable_path(&path)
+            && let Some(worktree) =
+                Self::reuse_or_create_at(path, repo_root, base_sha, workspace_patterns)
         {
             return Some(worktree);
         }
@@ -128,13 +137,26 @@ impl BaseWorktree {
         Some(worktree)
     }
 
+    /// The reusable snapshot of `repo_root` without the claim of
+    /// [`Self::create`]. A test that calls it two times stands for two
+    /// processes.
+    #[cfg(test)]
     pub fn reuse_or_create(
         repo_root: &Path,
         base_sha: &str,
         workspace_patterns: &[String],
     ) -> Option<Self> {
-        ensure_snapshot_dir()?;
         let path = reusable_audit_worktree_path(repo_root);
+        Self::reuse_or_create_at(path, repo_root, base_sha, workspace_patterns)
+    }
+
+    fn reuse_or_create_at(
+        path: PathBuf,
+        repo_root: &Path,
+        base_sha: &str,
+        workspace_patterns: &[String],
+    ) -> Option<Self> {
+        ensure_snapshot_dir()?;
         let reusable_lock =
             ReusableWorktreeLock::try_acquire(&path, "falling back to non-reusable worktree")?;
 

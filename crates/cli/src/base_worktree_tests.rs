@@ -567,3 +567,43 @@ fn concurrent_base_worktree_creates_on_same_commit_all_succeed() {
 
     let _ = remove_reusable_audit_caches(&main_repo, false);
 }
+
+/// One command keeps its file reads by path for the full run. So a path that
+/// held one base commit must not hold another one in the same process, also
+/// after the first snapshot is dropped (issue #7015).
+#[test]
+fn one_process_does_not_put_two_base_snapshots_at_one_path() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path().join("repo");
+    init_fixture_repo(&repo);
+    let first_sha = git_rev_parse(&repo, "HEAD").expect("first sha");
+    std::fs::write(repo.join("later.ts"), "export const later = 1;\n").expect("write");
+    fallow_engine::git_fixture::fixture_git(&repo, &["add", "."]);
+    fallow_engine::git_fixture::fixture_git(
+        &repo,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "later"],
+    );
+    let second_sha = git_rev_parse(&repo, "HEAD").expect("second sha");
+
+    let mut paths = Vec::new();
+    for sha in [&first_sha, &second_sha, &first_sha] {
+        let snapshot = BaseWorktree::create(&repo, sha, Some(sha), &[]).expect("snapshot");
+        assert_eq!(
+            snapshot.path().join("later.ts").exists(),
+            sha == &second_sha
+        );
+        paths.push(snapshot.path().to_path_buf());
+    }
+
+    assert!(is_reusable_audit_worktree_path(&paths[0]));
+    assert!(
+        paths[0].is_dir(),
+        "the next process reuses the first snapshot"
+    );
+    assert!(!is_reusable_audit_worktree_path(&paths[1]));
+    assert!(!is_reusable_audit_worktree_path(&paths[2]));
+    assert_ne!(paths[1], paths[2]);
+    assert!(!paths[1].exists() && !paths[2].exists(), "removed on drop");
+
+    let _ = remove_reusable_audit_caches(&repo, false);
+}

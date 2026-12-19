@@ -116,7 +116,9 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 39 stores measured coverage for the CRAP comparison.
 /// Version 40 stores invalid range marker and threshold override keys.
 /// Version 4001 retains missing base projects for the type-aware warning.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4001;
+/// Version 4003 drops the snapshots of a second base commit that an audit
+/// built from the directory listings and manifests of the first one (#7015).
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4003;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
