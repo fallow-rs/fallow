@@ -364,3 +364,26 @@ fn newly_reachable_gate_drops_a_cached_base_when_an_installed_preset_changes() {
 
     assert_eq!(code, 0, "reachable on both sides; stdout: {stdout}");
 }
+
+/// An override can turn on a rule that is off for the project. The base of a
+/// run that skips this rule has no finding for it, so a later run that selects
+/// the rule must not use that base.
+#[test]
+fn newly_reachable_gate_does_not_share_a_cached_base_between_rule_selections() {
+    let repo = newly_reachable_repo(true, true);
+    let root = repo.path();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules": {"dangerous-html": "off"}, "overrides": [{"files": ["src/component.tsx"], "rules": {"dangerous-html": "warn"}}]}"#,
+    )
+    .expect("head config");
+    let gate = |args: &[&str]| {
+        let args = [&["--candidates", "--changed-since", "HEAD~1"], args].concat();
+        run_security_gate(root, "newly-reachable", &args, None)
+    };
+
+    gate(&["--skip-rules", "dangerous-html"]);
+    let (code, stdout) = gate(&[]);
+
+    assert_eq!(code, 0, "reachable on both sides; stdout: {stdout}");
+}
