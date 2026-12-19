@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use dashmap::DashSet;
 use fallow_types::discover::DiscoveredFile;
-use rustc_hash::FxBuildHasher;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use crate::crossed_paths::{CrossedPaths, CrossedRecorder, Found};
 use crate::installed_versions::PARALLEL_MIN;
@@ -89,17 +89,26 @@ impl MissRecorder {
         let Some(active) = self.0 else {
             return RecordedProbes::default();
         };
+        let discovered: FxHashSet<&Path> = files
+            .iter()
+            .filter_map(|file| file.path.strip_prefix(&active.scopes[0]).ok())
+            .collect();
         let mut key = ProbeKey::default();
         let paths = active
             .paths
             .iter()
             .filter_map(|path| key.record(&active.scopes[0], &path))
             .collect();
-        let missed = MissedProbes {
+        let mut missed = MissedProbes {
             key,
-            crossed: active.crossed.finish(&active.scopes[0], files),
+            crossed: active.crossed.finish(&discovered),
             ..MissedProbes::from_paths(paths)
         };
+        // The cache key lists each discovered file. Nothing can exist below
+        // one until it leaves that list.
+        missed
+            .dirs
+            .retain(|entry| !discovered.contains(Path::new(&entry.dir)));
         let mut package_manifests: Vec<String> = active
             .package_manifests
             .iter()
@@ -186,8 +195,8 @@ impl MissedProbes {
             let dir = root.join(&entry.dir);
             // A missing directory holds none of the names, and the creation
             // of the directory itself is a separate missed path when a
-            // resolution step checked it.
-            dir.metadata().is_ok()
+            // resolution step checked it. A file in its place holds no names.
+            dir.metadata().is_ok_and(|metadata| metadata.is_dir())
                 && entry
                     .names
                     .iter()
@@ -231,7 +240,8 @@ impl MissedProbes {
 ///
 /// A path below `node_modules` is not recorded: the graph cache key reads
 /// the lockfiles and install markers that a package manager writes on each
-/// install, and these cover the content of `node_modules`.
+/// install, and these cover the content of `node_modules`. A link or a file
+/// above such a path is recorded, because a repair of it is not an install.
 pub(crate) fn note(path: &Path) {
     CURRENT.with_borrow(|current| {
         let Some(active) = current else { return };
@@ -241,10 +251,17 @@ pub(crate) fn note(path: &Path) {
         let Some(relative) = active
             .scopes
             .iter()
-            .find_map(|scope| project_relative(scope, path))
+            .find_map(|scope| path.strip_prefix(scope).ok())
+            .filter(|relative| !relative.as_os_str().is_empty())
         else {
             return;
         };
+        if is_below_node_modules(relative) {
+            active.crossed.note_lost(&active.scopes, path);
+        }
+        if covered_by_install(relative) {
+            return;
+        }
         if !active.paths.contains(relative) {
             active.paths.insert(relative.to_path_buf());
         }

@@ -92,13 +92,10 @@ fn checked_metadata(path: &Path) -> io::Result<std::fs::Metadata> {
         own
     };
     missed_probes::note_if_missing(path, &result);
-    if let Ok(metadata) = &result {
-        let found = if is_link {
-            Found::Unknown
-        } else {
-            metadata.into()
-        };
-        missed_probes::note_found(path, found);
+    if is_link {
+        missed_probes::note_found(path, Found::Unknown);
+    } else if let Ok(metadata) = &result {
+        missed_probes::note_found(path, metadata.into());
     }
     result
 }
@@ -171,9 +168,7 @@ pub(crate) fn canonicalize_probe_with_cache(
                 realpath(path)
             };
             missed_probes::note_if_missing(path, &result);
-            if result.is_ok() {
-                missed_probes::note_found(path, (&meta).into());
-            }
+            missed_probes::note_found(path, (&meta).into());
             result
         }
         Err(_) => canonicalize(path),

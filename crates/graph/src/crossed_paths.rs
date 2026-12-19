@@ -14,13 +14,15 @@
 //!
 //! A link counts in each directory, also in a package store. A plain directory
 //! or file inside an installed package or a package store does not count: the
-//! lockfiles and install markers in the key cover it. A path outside the
-//! project root is not recorded.
+//! lockfiles and install markers in the key cover it. The exceptions are a
+//! file in the place of a directory, and the end of a link, because only a
+//! damaged or edited install has them and a repair can keep the lockfile. A
+//! path outside the project root is not recorded.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use dashmap::DashMap;
+use dashmap::{DashMap, DashSet};
 use fallow_types::discover::DiscoveredFile;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
@@ -34,13 +36,16 @@ enum Step {
     File,
     /// The text of the link.
     Link(String),
+    /// Nothing, for a path that a link names.
+    Missing,
 }
 
 impl Step {
-    /// The state of `path` now. `None` when the path does not exist or when
-    /// the text of the link is not UTF-8.
+    /// The state of `path` now. `None` when the text of the link is not UTF-8.
     fn read(path: &Path) -> Option<Self> {
-        let metadata = path.symlink_metadata().ok()?;
+        let Ok(metadata) = path.symlink_metadata() else {
+            return Some(Self::Missing);
+        };
         if metadata.is_symlink() {
             let target = std::fs::read_link(path).ok()?;
             return Some(Self::Link(target.to_str()?.to_owned()));
@@ -59,7 +64,27 @@ impl Step {
             Self::Link(target) => {
                 std::fs::read_link(path).is_ok_and(|now| now.to_str() == Some(target))
             }
-            Self::Dir | Self::File => Self::read(path).as_ref() == Some(self),
+            Self::Dir | Self::File | Self::Missing => Self::read(path).as_ref() == Some(self),
+        }
+    }
+}
+
+/// A [`Step`] without the text of a link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Dir,
+    File,
+    Link,
+    Missing,
+}
+
+impl From<&Step> for Kind {
+    fn from(step: &Step) -> Self {
+        match step {
+            Step::Dir => Self::Dir,
+            Step::File => Self::File,
+            Step::Link(_) => Self::Link,
+            Step::Missing => Self::Missing,
         }
     }
 }
@@ -103,8 +128,8 @@ impl CrossedPaths {
             return;
         };
         match Step::read(&root.join(relative)) {
+            None | Some(Step::Missing) => self.uncacheable = true,
             Some(step) => self.steps.insert(index, (relative.to_owned(), step)),
-            None => self.uncacheable = true,
         }
     }
 
@@ -131,6 +156,9 @@ pub struct CrossedRecorder {
     covered: FxHashSet<PathBuf>,
     /// A path enters this map after each of its parent directories.
     steps: DashMap<PathBuf, Step, FxBuildHasher>,
+    /// The files and missing paths that end a link, and the files that a
+    /// lookup needed as a directory.
+    blockers: DashSet<PathBuf, FxBuildHasher>,
     uncacheable: AtomicBool,
 }
 
@@ -162,85 +190,130 @@ impl CrossedRecorder {
 
     /// Record `path`, which a step found, and the directories above it.
     pub(crate) fn note(&self, scopes: &[PathBuf], path: &Path, found: Found) {
+        // Another process removed the path after the step found it.
+        if self.walk(scopes, path, found) == Kind::Missing {
+            self.uncacheable.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Record why nothing is at `path`: a link or a file above it. The missed
+    /// probes do not hold a path below `node_modules`.
+    pub(crate) fn note_lost(&self, scopes: &[PathBuf], path: &Path) {
+        if let Some(parent) = path.parent()
+            && self.walk(scopes, parent, Found::Unknown) == Kind::File
+        {
+            self.block(scopes, parent);
+        }
+    }
+
+    fn walk(&self, scopes: &[PathBuf], path: &Path, found: Found) -> Kind {
         if path
             .components()
             .any(|component| component == Component::ParentDir)
         {
-            self.note_with_parent_steps(scopes, path);
+            self.walk_with_parent_steps(scopes, path)
         } else {
-            self.cross(scopes, path, found);
+            self.cross(scopes, path, found)
         }
     }
 
     /// A parent step after a link leads to the parent of the link target. No
     /// recorded path describes that directory, so the run stays uncached.
-    fn note_with_parent_steps(&self, scopes: &[PathBuf], path: &Path) {
+    fn walk_with_parent_steps(&self, scopes: &[PathBuf], path: &Path) -> Kind {
         let mut current = PathBuf::new();
+        let mut last = Kind::Dir;
         for component in path.components() {
             match component {
                 Component::ParentDir => {
                     if current.is_symlink() {
                         self.uncacheable.store(true, Ordering::Relaxed);
-                        return;
+                        return Kind::Link;
                     }
                     current.pop();
+                    last = Kind::Dir;
                 }
                 Component::CurDir => {}
                 _ => {
                     current.push(component);
-                    self.cross(scopes, &current, Found::Unknown);
+                    last = self.cross(scopes, &current, Found::Unknown);
                 }
             }
         }
+        last
     }
 
-    fn cross(&self, scopes: &[PathBuf], path: &Path, found: Found) {
-        if let Some(relative) = scopes
+    /// A path outside the project root counts as a directory.
+    fn cross(&self, scopes: &[PathBuf], path: &Path, found: Found) -> Kind {
+        scopes
             .iter()
             .find_map(|scope| path.strip_prefix(scope).ok())
+            .map_or(Kind::Dir, |relative| {
+                self.cross_relative(scopes, relative, found)
+            })
+    }
+
+    /// Keep the state of `path`, also inside a package. A parent step in
+    /// `path` follows no link, because [`Self::walk`] refuses such a path.
+    fn block(&self, scopes: &[PathBuf], path: &Path) {
+        let mut plain = PathBuf::new();
+        for component in path.components() {
+            if component == Component::ParentDir {
+                plain.pop();
+            } else {
+                plain.push(component);
+            }
+        }
+        if let Some(relative) = scopes
+            .iter()
+            .find_map(|scope| plain.strip_prefix(scope).ok())
         {
-            self.cross_relative(scopes, relative, found);
+            self.blockers.insert(relative.to_path_buf());
         }
     }
 
-    fn cross_relative(&self, scopes: &[PathBuf], relative: &Path, found: Found) {
-        if relative.as_os_str().is_empty()
-            || self.covered.contains(relative)
-            || self.steps.contains_key(relative)
-        {
-            return;
+    fn cross_relative(&self, scopes: &[PathBuf], relative: &Path, found: Found) -> Kind {
+        if relative.as_os_str().is_empty() || self.covered.contains(relative) {
+            return Kind::Dir;
         }
-        if let Some(parent) = relative.parent() {
-            self.cross_relative(scopes, parent, Found::Unknown);
+        if let Some(step) = self.steps.get(relative) {
+            return step.value().into();
+        }
+        if let Some(parent) = relative.parent()
+            && self.cross_relative(scopes, parent, Found::Unknown) == Kind::File
+        {
+            self.blockers.insert(parent.to_path_buf());
         }
         let path = scopes[0].join(relative);
         let step = match found {
-            Found::File if is_install_content(relative) => return,
+            Found::File if is_package_file(relative) => return Kind::File,
             Found::File => Some(Step::File),
             Found::Dir => Some(Step::Dir),
             Found::Unknown => Step::read(&path),
         };
         let Some(step) = step else {
             self.uncacheable.store(true, Ordering::Relaxed);
-            return;
+            return Kind::Link;
         };
+        let kind = Kind::from(&step);
         let target = match &step {
             Step::Link(target) => link_target(&path, Path::new(target)),
-            Step::Dir | Step::File => None,
+            Step::Dir | Step::File | Step::Missing => None,
         };
         self.steps.insert(relative.to_path_buf(), step);
-        if let Some(target) = target {
-            self.note(scopes, &target, Found::Unknown);
+        if let Some(target) = target
+            && matches!(
+                self.walk(scopes, &target, Found::Unknown),
+                Kind::File | Kind::Missing
+            )
+        {
+            self.block(scopes, &target);
         }
+        kind
     }
 
-    /// The recorded paths that the cache key does not cover. `files` are the
-    /// discovered files below `root`.
-    pub(crate) fn finish(&self, root: &Path, files: &[DiscoveredFile]) -> CrossedPaths {
-        let discovered: FxHashSet<&Path> = files
-            .iter()
-            .filter_map(|file| file.path.strip_prefix(root).ok())
-            .collect();
+    /// The recorded paths that the cache key does not cover. `discovered` are
+    /// the root-relative discovered files.
+    pub(crate) fn finish(&self, discovered: &FxHashSet<&Path>) -> CrossedPaths {
         let mut uncacheable = self.uncacheable.load(Ordering::Relaxed);
         let mut steps = Vec::new();
         for entry in &self.steps {
@@ -248,8 +321,10 @@ impl CrossedRecorder {
                 Step::Link(_) => false,
                 Step::Dir => is_install_content(entry.key()),
                 Step::File => {
-                    discovered.contains(entry.key().as_path()) || is_install_content(entry.key())
+                    discovered.contains(entry.key().as_path())
+                        || (is_package_file(entry.key()) && !self.blockers.contains(entry.key()))
                 }
+                Step::Missing => !self.blockers.contains(entry.key()),
             };
             if in_key {
                 continue;
@@ -307,6 +382,12 @@ fn is_install_content(relative: &Path) -> bool {
     false
 }
 
+/// True for a file that a package installs. A file without an extension is
+/// not one, because it can be in the place of a directory.
+fn is_package_file(relative: &Path) -> bool {
+    relative.extension().is_some() && is_install_content(relative)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,7 +435,7 @@ mod tests {
         let scopes = [root.clone()];
         recorder.note(&scopes, &root.join("ignored/first/a.ts"), Found::File);
         recorder.note(&scopes, &root.join("ignored/deep"), Found::Dir);
-        let crossed = recorder.finish(&root, &[]);
+        let crossed = recorder.finish(&FxHashSet::default());
         let paths: Vec<&str> = crossed.steps.iter().map(|step| step.0.as_str()).collect();
         assert_eq!(
             paths,
