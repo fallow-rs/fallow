@@ -824,6 +824,9 @@ pull request make to each constant. It fails when the pull request head has
 the same value as the current base branch for such a constant. A merge of
 the base into the branch moves the merge base, so the step does not use the
 merge base. A removal and a bump that the branch reverts again do not count.
+When a branch moves a constant to another file or name, add the old and the
+new place to `MOVED_VERSIONS` in `scripts/check-version-bumps.mjs`. The step
+then compares the constant at both places.
 
 This case occurs when two pull requests make the same bump, for example
 `CACHE_VERSION` from 372 to 373. Git merges two equal edits with no conflict,

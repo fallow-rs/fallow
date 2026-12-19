@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { MOVED_VERSIONS } from "./check-version-bumps.mjs";
 import { createShipRepo } from "./ship-test-repo.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./check-version-bumps.mjs", import.meta.url));
@@ -123,6 +124,110 @@ test("a sync that leaves the moved security cache at the base version fails", (t
   const result = checkSecurityCacheSync(t, 4001);
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, /runtime\/security\.rs: SECURITY_BASE_SNAPSHOT_CACHE_VERSION/u);
+});
+
+// The body makes Git report the move of a constant as a rename.
+const MOVED_BODY = Array.from({ length: 20 }, (_, line) => `fn part_${line}() {}\n`).join("");
+
+// One renamed constant and one with the same name. Every entry uses the same code.
+const MOVED_CASES = MOVED_VERSIONS.filter(([old, moved]) => old.file !== moved.file).slice(0, 2);
+
+for (const places of MOVED_CASES) {
+  const [old, moved] = places;
+  const source = (name, value) => `${MOVED_BODY}pub const ${name}: u32 = ${value};\n`;
+  const atOld = (value) => ({ [old.file]: source(old.name, value) });
+  const atNew = (value) => ({ [moved.file]: source(moved.name, value) });
+  const other = (r) => r.commit("fix: other change", { "src/other.rs": "fn main() {}\n" });
+  // Copy first and remove later, so one commit shows the constant as new.
+  const move = (r, value) => {
+    r.commit("refactor: copy the constant", atNew(value));
+    r.git("rm", "--quiet", old.file);
+    r.git("commit", "--quiet", "-m", "refactor: drop the old file");
+  };
+  const cases = [
+    ["passes after a move without a bump", other, (r) => move(r, 10), 0],
+    [
+      "passes after a reset and a move",
+      other,
+      (r) => {
+        r.commit("feat: reset", atOld(1));
+        move(r, 1);
+      },
+      0,
+    ],
+    [
+      "fails when the base made the same bump before the move",
+      (r) => r.commit("feat: main bump", atOld(11)),
+      (r) => {
+        r.commit("feat: branch bump", atOld(11));
+        move(r, 11);
+      },
+      1,
+    ],
+    [
+      "passes when the base moved it and has another value",
+      (r) => move(r, 1),
+      (r) => r.commit("feat: branch bump", atOld(11)),
+      0,
+    ],
+    [
+      "fails when the base moved it and has the same value",
+      (r) => move(r, 11),
+      (r) => r.commit("feat: branch bump", atOld(11)),
+      1,
+    ],
+  ];
+  test(`${moved.name} fails when both branches add it and one moves it`, (t) => {
+    const result = check(
+      forkRepo(t, {
+        base: { "src/other.rs": "fn main() {}\n" },
+        onMain: (r) => r.commit("feat: main constant", atOld(1)),
+        onBranch: (r) => {
+          r.commit("feat: branch constant", atOld(1));
+          move(r, 1);
+        },
+      }),
+    );
+    assert.equal(result.status, 1, result.output);
+  });
+  test(`${moved.name} passes when the branch returns to the value of the base`, (t) => {
+    const repo = forkRepo(t, {
+      base: atOld(2),
+      onMain: (r) => r.commit("feat: main bump", atOld(3)),
+      onBranch: (r) => move(r, 2),
+    });
+    repo.git("switch", "--quiet", "feat");
+    repo.git("merge", "--quiet", "--no-commit", "-Xours", "-s", "ours", "main");
+    repo.commit("chore: merge main", atNew(3));
+    repo.commit("feat: bump", atNew(4));
+    repo.commit("revert: bump", atNew(3));
+    repo.git("switch", "--quiet", "main");
+    const result = check(repo);
+    assert.equal(result.status, 0, result.output);
+  });
+  for (const [outcome, onMain, onBranch, status] of cases) {
+    test(`${moved.name} ${outcome}`, (t) => {
+      const result = check(forkRepo(t, { base: atOld(10), onMain, onBranch }));
+      assert.equal(result.status, status, result.output);
+      if (status === 1) {
+        assert.match(result.output, new RegExp(`${moved.name} 10 -> 11`, "u"));
+      }
+    });
+  }
+}
+
+test("a new constant that the base also added fails the check", (t) => {
+  const added = { "src/analyze.rs": schemaSource(1) };
+  const repo = forkRepo(t, {
+    base: { "src/other.rs": "fn main() {}\n" },
+    onMain: (r) => r.commit("feat: main schema", added),
+    onBranch: (r) => r.commit("feat: branch schema", added),
+  });
+
+  const result = check(repo);
+
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /RUNTIME_COVERAGE_SCHEMA_VERSION \(new\) -> "1"/u);
 });
 
 test("the same removal on both sides passes the check", (t) => {
