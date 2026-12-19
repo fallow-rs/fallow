@@ -22,6 +22,7 @@ testing = []
 dunce = { workspace = true }
 rustc-hash = { workspace = true }
 tempfile = { workspace = true }
+xxhash-rust = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true }

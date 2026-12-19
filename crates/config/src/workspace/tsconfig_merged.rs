@@ -222,6 +222,15 @@ impl MergedTsconfig {
         self.compiler_option(name)?.value().as_bool()
     }
 
+    /// The merged value of one `compilerOptions` key, when no config that did
+    /// not load can change it. An example is a value that the config itself
+    /// sets: it overrides each parent, also a parent that is missing.
+    #[must_use]
+    pub fn settled_option(&self, name: &str) -> Option<&TsconfigValue> {
+        self.compiler_option(name)
+            .filter(|_| !self.merged.open_options.contains(name))
+    }
+
     /// The resolved paths of all configs that this config extends, directly or
     /// transitively, in apply order.
     #[must_use]
@@ -352,6 +361,9 @@ impl MergedTsconfig {
 #[derive(Debug, Clone, Default)]
 struct Merged {
     compiler_options: FxHashMap<String, TsconfigValue>,
+    /// The keys of `compiler_options` that a config that did not load can
+    /// override.
+    open_options: FxHashSet<String>,
     file_sets: FxHashMap<&'static str, TsconfigValue>,
     extended_configs: Vec<PathBuf>,
     issues: Vec<TsconfigExtendsIssue>,
@@ -367,8 +379,14 @@ impl Merged {
 
     /// Apply the settings of `parent` over the current settings.
     fn inherit(&mut self, parent: &Self) {
+        if !parent.issues.is_empty() {
+            self.open_all_options();
+        }
         for (name, value) in &parent.compiler_options {
-            self.compiler_options.insert(name.clone(), value.clone());
+            self.set_option(name, value.clone());
+            if parent.open_options.contains(name) {
+                self.open_options.insert(name.clone());
+            }
         }
         for (name, value) in &parent.file_sets {
             self.file_sets.insert(name, value.clone());
@@ -381,6 +399,19 @@ impl Merged {
         for issue in &parent.issues {
             self.push_issue(issue.clone());
         }
+    }
+
+    /// Set a value that overrides each config that the walk applied before.
+    fn set_option(&mut self, name: &str, value: TsconfigValue) {
+        self.open_options.remove(name);
+        self.compiler_options.insert(name.to_owned(), value);
+    }
+
+    /// A config that did not load comes after the current settings, so it can
+    /// override each of them.
+    fn open_all_options(&mut self) {
+        self.open_options
+            .extend(self.compiler_options.keys().cloned());
     }
 
     /// Add an issue once. Two parents can share an ancestor with a problem,
@@ -579,10 +610,12 @@ impl ExtendsWalk<'_> {
             );
         };
         let mut merged = Merged::default();
+        let mut invalid_entry = false;
         let specifiers = match value.get("extends") {
             Some(serde_json::Value::String(extends)) => vec![extends.as_str()],
             Some(serde_json::Value::Array(items)) => {
                 if items.iter().any(|item| !item.is_string()) {
+                    invalid_entry = true;
                     merged.push_issue(TsconfigExtendsIssue::InvalidExtends(
                         config_path.to_path_buf(),
                     ));
@@ -600,6 +633,10 @@ impl ExtendsWalk<'_> {
         let parents = self.resolve_parents(config_path, &specifiers, &mut merged);
         let mut parent_height = 0;
         for parent in parents {
+            let Some(parent) = parent else {
+                merged.open_all_options();
+                continue;
+            };
             let (parent_merged, height) = self.merge(&parent, depth + 1);
             parent_height = parent_height.max(height);
             merged.inherit(&parent_merged);
@@ -607,14 +644,17 @@ impl ExtendsWalk<'_> {
                 merged.extended_configs.push(parent);
             }
         }
+        if invalid_entry {
+            merged.open_all_options();
+        }
         let Some(config_dir) = config_path.parent() else {
             return (merged, parent_height + 1);
         };
         match value.get("compilerOptions") {
             Some(serde_json::Value::Object(options)) => {
                 for (name, option) in options {
-                    merged.compiler_options.insert(
-                        name.clone(),
+                    merged.set_option(
+                        name,
                         TsconfigValue {
                             value: option.clone(),
                             origin: config_dir.to_path_buf(),
@@ -622,9 +662,12 @@ impl ExtendsWalk<'_> {
                     );
                 }
             }
-            Some(_) => merged.push_issue(TsconfigExtendsIssue::InvalidCompilerOptions(
-                config_path.to_path_buf(),
-            )),
+            Some(_) => {
+                merged.open_all_options();
+                merged.push_issue(TsconfigExtendsIssue::InvalidCompilerOptions(
+                    config_path.to_path_buf(),
+                ));
+            }
             None => {}
         }
         for field in [
@@ -645,15 +688,15 @@ impl ExtendsWalk<'_> {
         (merged, parent_height + 1)
     }
 
-    /// The parent configs of one `extends` value, in apply order. A repeated
-    /// parent keeps only its last place, because the last place decides
-    /// which settings it overrides.
+    /// The parent configs of one `extends` value, in apply order, with `None`
+    /// for a specifier that does not resolve. A repeated parent keeps only its
+    /// last place, because the last place decides which settings it overrides.
     fn resolve_parents(
         &mut self,
         config_path: &Path,
         specifiers: &[&str],
         merged: &mut Merged,
-    ) -> Vec<PathBuf> {
+    ) -> Vec<Option<PathBuf>> {
         let Some(config_dir) = config_path.parent() else {
             return Vec::new();
         };
@@ -676,13 +719,16 @@ impl ExtendsWalk<'_> {
             match self.resolve_target(config_path, config_dir, specifier) {
                 Some(parent) => {
                     if seen_parents.insert(parent.clone()) {
-                        parents.push(parent);
+                        parents.push(Some(parent));
                     }
                 }
-                None => merged.push_issue(TsconfigExtendsIssue::Missing {
-                    config: config_path.to_path_buf(),
-                    specifier: specifier.to_owned(),
-                }),
+                None => {
+                    parents.push(None);
+                    merged.push_issue(TsconfigExtendsIssue::Missing {
+                        config: config_path.to_path_buf(),
+                        specifier: specifier.to_owned(),
+                    });
+                }
             }
         }
         parents.reverse();
