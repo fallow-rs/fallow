@@ -772,17 +772,32 @@ message = "{path} uses is_typescript_syntax, which treats TS namespaces and enum
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "no-compile-time-manifest-dir"
 paths = ["crates"]
-deny = ["env!(\"CARGO_MANIFEST_DIR\")"]
+deny = ["env!(\"CARGO_MANIFEST_DIR\")", "option_env!(\"CARGO_MANIFEST_DIR\")"]
+message = "{path} embeds CARGO_MANIFEST_DIR at compile time. Read it at run time with std::env::var_os"
+
+# A macro that wraps `env!` can have any name that ends in `env!`.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "no-manifest-dir-in-an-env-macro"
+paths = ["crates"]
+match = "text"
+deny = ['env!("CARGO_MANIFEST_DIR"']
 message = "{path} embeds CARGO_MANIFEST_DIR at compile time. Read it at run time with std::env::var_os"
 
 # Process-global environment mutation races under parallel Cargo tests.
-# The rule also finds a call through an import, such as
-# `use std::env::{self, set_var}`. To test a production read, read the variable
-# in a thin outer function and pass the value to an inner function.
+# To test a production read, read the variable in a thin outer function and pass
+# the value to an inner function.
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "no-process-env-mutation"
 paths = ["crates"]
-deny = ["set_var", "remove_var"]
+deny = ["env::set_var", "env::remove_var"]
+message = "{path} mutates the process environment. Pass values as arguments or use Command::env for child processes"
+
+# The call form finds a call through `use std::env::{self, set_var}`.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "no-process-env-mutation-call"
+paths = ["crates"]
+match = "text"
+deny = ["env::set_var", "env::remove_var", "set_var(", "remove_var("]
 message = "{path} mutates the process environment. Pass values as arguments or use Command::env for child processes"
 
 [[workspace.metadata.fallow.boundaries.sources]]
@@ -810,9 +825,12 @@ deny = ["RUST_MIN_STACK"]
 allow = [{ path = "crates/cli/src/rayon_pool.rs", max = 1 }]
 message = "{path} overrides the default test stack. Set the stack size on the thread that needs it"
 
-# The rules below keep one owner for each piece of shared behavior. An entry
-# with `max = 0` and `require` names a file that must reach the owner and must
-# not hold its own copy.
+# The rules below keep one owner for each piece of shared behavior. They come
+# in two forms:
+# - A `deny` rule with `match = "text"` also finds each longer name that
+#   contains the pattern, such as a new variant of a denied function.
+# - A rule with `deny = []` lists the code that a file must contain. It has
+#   `scope = "production"`, so a comment or a test cannot satisfy it.
 
 # Only the adapter module reads the backend crate.
 [[workspace.metadata.fallow.boundaries.sources]]
@@ -872,14 +890,30 @@ paths = [
     "crates/engine/src/trace_chain.rs",
     "crates/engine/src/trace_chain_impl.rs",
 ]
+match = "text"
 deny = ["core_backend", "crate::spawn::git"]
 message = "{path} owns its behavior. Do not route it through {pattern}"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "engine-owners-hold-their-behavior"
+paths = [
+    "crates/engine/src/churn_prefetch.rs",
+    "crates/engine/src/churn_shallow.rs",
+    "crates/engine/src/churn_walk.rs",
+    "crates/engine/src/clock.rs",
+    "crates/engine/src/duplication_detector/mod.rs",
+    "crates/engine/src/project_config/mod.rs",
+]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/engine/src/churn_prefetch.rs", max = 0, require = ["crate::git_env::git_command("] },
     { path = "crates/engine/src/churn_shallow.rs", max = 0, require = ["crate::git_env::git_command("] },
     { path = "crates/engine/src/churn_walk.rs", max = 0, require = ["crate::git_env::git_command("] },
     { path = "crates/engine/src/clock.rs", max = 0, require = ["crate::git_env::git_command("] },
-    { path = "crates/engine/src/duplication_detector/mod.rs", max = 0, require = ["fn tokenize_corpus_for_duplication", "fn detect_and_postprocess", "pub fn find_duplication"] },
+    { path = "crates/engine/src/duplication_detector/mod.rs", max = 0, require = [
+        "fn tokenize_corpus_for_duplication", "fn detect_and_postprocess", "pub fn find_duplication",
+    ] },
     { path = "crates/engine/src/project_config/mod.rs", max = 0, require = ["fallow_extract::cache::DEFAULT_CACHE_MAX_SIZE"] },
 ]
 
@@ -939,6 +973,12 @@ deny = [
     "pub use source::CacheStore", "pub use trace::", "pub use trace_chain::",
 ]
 message = "{path} must not publish {pattern} at the crate root. Use the typed module path"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "engine-root-modules"
+paths = ["crates/engine/src/lib.rs"]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/engine/src/lib.rs", max = 0, require = [
         "pub mod changed_files;", "pub mod churn;", "pub mod cross_reference;", "pub mod dead_code;",
@@ -951,8 +991,10 @@ allow = [
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "core-root-surface"
 paths = ["crates/core/src/lib.rs"]
+match = "text"
 deny = [
-    "pub mod changed_files", "pub mod churn", "pub mod cross_reference", "pub mod trace", "pub mod trace_chain",
+    "pub mod changed_files", "pub mod churn", "pub mod cross_reference", "pub mod trace;", "pub mod trace {",
+    "pub mod trace_chain",
     "pub struct AnalysisOutput", "pub struct AnalysisParseMetrics", "pub fn config_for_project(",
     "pub fn analyze_project(", "pub fn analyze(", "pub fn analyze_with_usages(",
     "pub fn analyze_with_usages_and_complexity(", "pub fn analyze_with_file_hashes(",
@@ -960,14 +1002,17 @@ deny = [
     "pub fn public_api_package_entry_points(", "pub use entry_points::resolve_entry_path",
 ]
 message = "{path} must not publish {pattern}. fallow-engine owns it"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "core-items-stay-hidden"
+paths = ["crates/core/src/lib.rs"]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/core/src/lib.rs", max = 0, require = [
-        "#[doc(hidden)] pub struct AnalysisDiscovery",
-        "#[doc(hidden)] pub struct DeadCodePreludeTimings",
-        "#[doc(hidden)] pub struct DeadCodeBackendPrelude",
-        "#[doc(hidden)] pub struct DeadCodeEntryPoints",
-        "#[doc(hidden)] pub struct DeadCodeResolvedModules",
-        "#[doc(hidden)] pub struct DeadCodeGraphRun",
+        "#[doc(hidden)] pub struct AnalysisDiscovery", "#[doc(hidden)] pub struct DeadCodePreludeTimings",
+        "#[doc(hidden)] pub struct DeadCodeBackendPrelude", "#[doc(hidden)] pub struct DeadCodeEntryPoints",
+        "#[doc(hidden)] pub struct DeadCodeResolvedModules", "#[doc(hidden)] pub struct DeadCodeGraphRun",
         "#[doc(hidden)] pub struct DeadCodeDetectorRun",
     ] },
 ]
@@ -1033,6 +1078,7 @@ message = "{path} discovers workspaces directly. Use fallow_engine::discover or 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "lsp-editor-contracts-from-types"
 paths = ["crates/lsp/src/editor/mod.rs"]
+match = "text"
 deny = [
     "pub use fallow_engine::",
     "pub type EditorCloneFamily = fallow_engine::",
@@ -1073,6 +1119,7 @@ message = "{path} names {pattern}. Only the health runner derives the execution 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "engine-wraps-extract-and-graph-types"
 paths = ["crates/engine/src/module_graph.rs", "crates/engine/src/source.rs"]
+match = "text"
 deny = [
     "pub use fallow_graph::",
     "pub use fallow_extract::cache::CacheStore",
@@ -1099,8 +1146,15 @@ message = "{path} reads the module graph directly. Ask fallow-engine for the pat
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "audit-styling-from-output"
 paths = ["crates/cli/src/audit_output.rs"]
+match = "text"
 deny = ["fn styling_candidate_count", "let severity_label"]
 message = "{path} has its own copy of {pattern}. Use the styling helpers of fallow_output"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "audit-uses-the-styling-helpers"
+paths = ["crates/cli/src/audit_output.rs"]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/cli/src/audit_output.rs", max = 0, require = ["fallow_output::styling_candidate_count", "fallow_output::styling_audit_context_label"] },
 ]
@@ -1126,19 +1180,37 @@ paths = [
     "crates/engine/src/programmatic/runtime/fix.rs",
     "crates/engine/src/programmatic/runtime/security.rs",
 ]
+match = "text"
 deny = [
     "dead_code::analyze(", "dead_code::analyze_with_trace", "dead_code::analyze_retaining_files",
     "dead_code::analyze_retaining_modules", "discover_files_with_plugin_scopes", "parse_files_for_config",
     "analyze_with_parse_result", "default_workspace_ref(root)",
 ]
 message = "{path} uses {pattern} outside the session of the run. Use AnalysisSession"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "surfaces-open-a-session"
+paths = [
+    "crates/cli/src/check/mod.rs",
+    "crates/cli/src/fix/mod.rs",
+    "crates/cli/src/list.rs",
+    "crates/cli/src/security.rs",
+    "crates/cli/src/watch.rs",
+    "crates/coverage-runner/src/coverage/upload_inventory/mod.rs",
+    "crates/coverage-runner/src/coverage/upload_static_findings.rs",
+    "crates/engine/src/flags.rs",
+    "crates/engine/src/programmatic/list_runtime.rs",
+    "crates/engine/src/programmatic/runtime/dead_code.rs",
+    "crates/engine/src/programmatic/runtime/dead_code_pipeline.rs",
+    "crates/engine/src/programmatic/runtime/fix.rs",
+    "crates/engine/src/programmatic/runtime/security.rs",
+]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/cli/src/check/mod.rs", max = 0, require = [
-        "opts.flags.contains(CheckFlags::INCLUDE_DUPLICATION)",
-        "cli_production::open_session(opts.run",
-        "DeadCodeRetention::Files",
-        "programmatic::DeadCodePipeline {",
-        "programmatic::SessionDeadCode {",
+        "opts.flags.contains(CheckFlags::INCLUDE_DUPLICATION)", "cli_production::open_session(opts.run",
+        "DeadCodeRetention::Files", "programmatic::DeadCodePipeline {", "programmatic::SessionDeadCode {",
         "result.retained_files.as_deref()",
     ] },
     { path = "crates/cli/src/fix/mod.rs", max = 0, require = ["programmatic::fix::run("] },
@@ -1146,8 +1218,7 @@ allow = [
     { path = "crates/cli/src/security.rs", max = 0, require = ["run_security("] },
     { path = "crates/cli/src/watch.rs", max = 0, require = ["cli_production::open_session("] },
     { path = "crates/coverage-runner/src/coverage/upload_inventory/mod.rs", max = 0, require = [
-        ".open_session()",
-        "fn collect_inventory(session: &AnalysisSession",
+        ".open_session()", "fn collect_inventory(session: &AnalysisSession",
         "fn collect_graph_context(session: &AnalysisSession",
     ] },
     { path = "crates/coverage-runner/src/coverage/upload_static_findings.rs", max = 0, require = [".open_session()"] },
@@ -1162,11 +1233,18 @@ allow = [
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "list-inventory-owned-by-engine"
 paths = ["crates/cli/src/list.rs", "crates/engine/src/programmatic/list_runtime.rs"]
+match = "text"
 deny = [
     "discover_entry_points(", "discover_workspace_entry_points(", "discover_plugin_entry_points(",
     "PluginRegistry::new", "PackageJson::load", "merge_active_plugins_from",
 ]
 message = "{path} composes the list inventory itself with {pattern}. Use fallow_engine::list_inventory"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "list-uses-the-engine-inventory"
+paths = ["crates/cli/src/list.rs", "crates/engine/src/programmatic/list_runtime.rs"]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/cli/src/list.rs", max = 0, require = ["fallow_engine::list_inventory"] },
     { path = "crates/engine/src/programmatic/list_runtime.rs", max = 0, require = ["crate::list_inventory"] },
@@ -1188,11 +1266,28 @@ paths = [
     "crates/engine/src/programmatic/runtime/feature_flags.rs",
     "crates/engine/src/programmatic/runtime/mod.rs",
 ]
+match = "text"
 deny = [
     "discover_workspaces(", "discover_workspaces_with_diagnostics(", "discover_workspace_packages",
     "resolved.workspace_roots.as_ref()",
 ]
 message = "{path} uses {pattern} and not the workspaces of the session. Use session.workspaces()"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "workspaces-read-from-the-session"
+paths = [
+    "crates/engine/src/health/execute.rs",
+    "crates/engine/src/programmatic/analysis_context.rs",
+    "crates/engine/src/programmatic/list_runtime.rs",
+    "crates/engine/src/programmatic/runtime/combined.rs",
+    "crates/engine/src/programmatic/runtime/dead_code.rs",
+    "crates/engine/src/programmatic/runtime/decision_surface.rs",
+    "crates/engine/src/programmatic/runtime/duplication.rs",
+    "crates/engine/src/programmatic/runtime/feature_flags.rs",
+    "crates/engine/src/programmatic/runtime/mod.rs",
+]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/engine/src/health/execute.rs", max = 0, require = ["workspaces,", "workspaces: &workspaces"] },
     { path = "crates/engine/src/programmatic/analysis_context.rs", max = 0, require = ["fn workspace_roots_for_session("] },
@@ -1203,14 +1298,11 @@ allow = [
         "default_workspace_ref_for_workspaces(root, workspaces)",
     ] },
     { path = "crates/engine/src/programmatic/runtime/dead_code.rs", max = 0, require = [
-        "resolve_programmatic_analysis_context",
-        "workspace_roots_for_session(",
+        "resolve_programmatic_analysis_context", "workspace_roots_for_session(",
         "default_workspace_ref_for_workspaces(root, session.workspaces())",
     ] },
     { path = "crates/engine/src/programmatic/runtime/decision_surface.rs", max = 0, require = [
-        "resolve_programmatic_analysis_context",
-        "workspace_roots_for_session(",
-        "session.workspaces()",
+        "resolve_programmatic_analysis_context", "workspace_roots_for_session(", "session.workspaces()",
     ] },
     { path = "crates/engine/src/programmatic/runtime/duplication.rs", max = 0, require = ["resolve_programmatic_analysis_context", "workspace_roots_for_session("] },
     { path = "crates/engine/src/programmatic/runtime/feature_flags.rs", max = 0, require = ["resolve_programmatic_analysis_context", "workspace_roots_for_session("] },
@@ -1225,8 +1317,17 @@ paths = [
     "crates/engine/src/programmatic/review_deltas.rs",
     "crates/engine/src/programmatic/runtime/decision_surface.rs",
 ]
+match = "text"
 deny = ["PackageJson::load", "fallow_config::PackageJson"]
 message = "{path} reads package metadata itself. Use the public API facts of fallow_engine::project_analysis"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "deltas-use-the-engine-keys"
+paths = [
+    "crates/cli/src/audit_review_deltas.rs", "crates/engine/src/programmatic/review_deltas.rs",
+]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/cli/src/audit_review_deltas.rs", max = 0, require = ["public_export_keys_for(graph, &check.config, &check.workspaces, root)"] },
     { path = "crates/engine/src/programmatic/review_deltas.rs", max = 0, require = ["crate::project_analysis::public_export_keys_for_graph"] },
@@ -1242,22 +1343,32 @@ paths = [
     "crates/engine/src/programmatic/runtime/audit.rs",
     "crates/engine/src/programmatic/runtime/combined.rs",
 ]
-deny = [
-    "find_duplication", "find_duplication_cached", "find_duplication_sharing_parse",
-    "find_duplication_sharing_parse_with_delta", "find_duplication_touching_files_with_defaults",
-    "find_duplication_with_defaults", "find_duplication_with_defaults_and_symlinks",
-]
+match = "text"
+deny = ["find_duplication"]
 message = "{path} runs a second duplication analysis. Use the report of the project run"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "project-duplication-is-reused"
+paths = [
+    "crates/engine/src/health/grouping.rs",
+    "crates/engine/src/health/output_build.rs",
+    "crates/engine/src/programmatic/runtime/audit.rs",
+    "crates/engine/src/programmatic/runtime/combined.rs",
+]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/engine/src/health/grouping.rs", max = 0, require = ["duplication_report: Option<&'a DuplicationReport>"] },
     { path = "crates/engine/src/health/output_build.rs", max = 0, require = ["derived_sections.duplication_report.as_deref()"] },
     { path = "crates/engine/src/programmatic/runtime/audit.rs", max = 0, require = [
-        "analyze_project_with_artifacts", "run_dead_code_from_artifacts", "run_duplication_report_with_session",
-        "health_may_consume_duplication_report", "project.duplication.clone()", "duplication_artifacts",
+        "analyze_project_with_artifacts", "run_dead_code_from_artifacts",
+        "run_duplication_report_with_session", "health_may_consume_duplication_report",
+        "project.duplication.clone()", "duplication_artifacts",
     ] },
     { path = "crates/engine/src/programmatic/runtime/combined.rs", max = 0, require = [
-        "analyze_project_with_artifacts", "run_dead_code_from_artifacts", "run_duplication_report_with_session",
-        "health_may_consume_duplication_report", "project.duplication.clone()", "pre_computed_duplication",
+        "analyze_project_with_artifacts", "run_dead_code_from_artifacts",
+        "run_duplication_report_with_session", "health_may_consume_duplication_report",
+        "project.duplication.clone()", "pre_computed_duplication",
     ] },
 ]
 
@@ -1265,8 +1376,19 @@ allow = [
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "standalone-health-parses-uncached"
 paths = ["crates/cli/src/health/mod.rs", "crates/engine/src/health/runner.rs", "crates/engine/src/programmatic/health_pipeline.rs"]
+match = "text"
 deny = ["session.parsed_parts(true)"]
 message = "{path} fills the parse cache of the session. Use parsed_parts_uncached"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "standalone-health-uses-the-uncached-parse"
+paths = [
+    "crates/cli/src/health/mod.rs",
+    "crates/engine/src/health/runner.rs",
+    "crates/engine/src/programmatic/health_pipeline.rs",
+]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/cli/src/health/mod.rs", max = 0, require = ["programmatic::prepare_health_pipeline("] },
     { path = "crates/engine/src/health/runner.rs", max = 0, require = ["prepare_uncached_health(options, session)", "session.parsed_parts_uncached(true)"] },
@@ -1276,15 +1398,21 @@ allow = [
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "rule-text-from-registry"
 paths = ["crates/output/src/explain/mod.rs", "crates/types/src/finding_meta.rs"]
+match = "text"
 deny = [
     "dead_code_alias_id(", "catalog_alias_id(",
     '"unused-file" => Some(', '"unused-export" => Some(', '"unresolved-import" => Some(',
 ]
 message = "{path} has its own rule table. Read the rule text from the rule registry"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "rule-text-reads-the-registry"
+paths = ["crates/output/src/explain/mod.rs", "crates/types/src/finding_meta.rs"]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/output/src/explain/mod.rs", max = 0, require = [
-        "finding_meta_by_code",
-        "rule_result_meta(rule).map_or(rule.name, |meta| meta.meta_name)",
+        "finding_meta_by_code", "rule_result_meta(rule).map_or(rule.name, |meta| meta.meta_name)",
         "rule_result_meta(rule).map_or(rule.short, |meta| meta.sarif_description)",
         "rule_result_meta(rule).map_or(rule.docs_path, |meta| meta.meta_docs_path)",
     ] },
@@ -1304,12 +1432,21 @@ message = "{path} adds {pattern}. Each root envelope keeps its `kind` discrimina
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "workspace-scope-owned-by-engine"
 paths = ["crates/cli/src/check/filtering.rs", "crates/engine/src/programmatic/analysis_context.rs"]
+match = "text"
 deny = [
-    "globset::Glob", "fn split_workspace_patterns", "fn split_patterns", "fn find_workspace_matches",
+    "globset::", "fn split_workspace_patterns", "fn split_patterns", "fn find_workspace_matches",
     "fn find_matches", "fn match_positive_workspace_patterns", "fn match_positive_patterns",
     "fn relative_workspace_path", "fn format_available_workspaces", "fn workspaces_containing_any",
 ]
 message = "{path} has its own workspace scope helper {pattern}. Use fallow_engine::workspace_scope"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "workspace-scope-used-from-engine"
+paths = [
+    "crates/cli/src/check/filtering.rs", "crates/engine/src/programmatic/analysis_context.rs",
+]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/cli/src/check/filtering.rs", max = 0, require = ["fallow_engine::workspace_scope"] },
     { path = "crates/engine/src/programmatic/analysis_context.rs", max = 0, require = ["crate::workspace_scope"] },
@@ -1324,9 +1461,15 @@ deny = [
     '"rev-parse", "--short", "HEAD"',
     '"rev-parse", "HEAD"',
     '"refs/remotes/origin/HEAD"',
-    "fn remap_cache_dir_for_base_worktree",
 ]
 message = "{path} reads a git ref with {pattern}. Use fallow_engine::repo_refs"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "base-worktree-cache-from-repo-refs"
+paths = ["crates/cli/src", "crates/coverage-runner/src"]
+match = "text"
+deny = ["fn remap_cache_dir_for_base_worktree"]
+message = "{path} has its own {pattern}. Use fallow_engine::repo_refs"
 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "git-facts-owned-by-repo-refs"
@@ -1338,10 +1481,10 @@ paths = [
     "crates/engine/src/programmatic/audit_base.rs",
     "crates/engine/src/programmatic/next_steps.rs",
     "crates/engine/src/programmatic/routing.rs",
-    "crates/engine/src/programmatic/runtime/audit.rs",
     "crates/engine/src/programmatic/runtime/audit_base_ref.rs",
     "crates/engine/src/programmatic/runtime/decision_surface.rs",
 ]
+match = "text"
 deny = [
     'Command::new("git")', "clear_ambient_git_env", "fn git_stdout", "fn git_ref_exists", "fn git_upstream_ref",
     "fn git_merge_base", "fn detect_remote_default_ref", "fn get_head_sha", "fn run_git",
@@ -1349,9 +1492,38 @@ deny = [
     "super::audit::base_analysis_root", "pub use fallow_engine::programmatic::audit_base::",
 ]
 message = "{path} has its own git helper {pattern}. Use repo_refs, or the shared audit base resolver"
+
+# The tests of the audit runtime build their repositories with git.
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "audit-runtime-git-facts-from-repo-refs"
+paths = ["crates/engine/src/programmatic/runtime/audit.rs"]
+scope = "production"
+match = "text"
+deny = [
+    'Command::new("git")', "clear_ambient_git_env", "fn git_stdout", "fn git_ref_exists", "fn git_upstream_ref",
+    "fn git_merge_base", "fn detect_remote_default_ref", "fn get_head_sha", "fn run_git",
+    "fn current_user_identities", "struct BaseWorktree", "super::audit::BaseWorktree",
+    "super::audit::base_analysis_root", "pub use fallow_engine::programmatic::audit_base::",
+]
+message = "{path} has its own git helper {pattern}. Use repo_refs, or the shared audit base resolver"
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "git-facts-read-from-repo-refs"
+paths = [
+    "crates/cli/src/audit_base_ref.rs",
+    "crates/cli/src/combined/report_probes.rs",
+    "crates/engine/src/programmatic/audit_base.rs",
+    "crates/engine/src/programmatic/next_steps.rs",
+    "crates/engine/src/programmatic/routing.rs",
+    "crates/engine/src/programmatic/runtime/audit.rs",
+    "crates/engine/src/programmatic/runtime/audit_base_ref.rs",
+    "crates/engine/src/programmatic/runtime/decision_surface.rs",
+]
+scope = "production"
+deny = []
 allow = [
     { path = "crates/cli/src/audit_base_ref.rs", max = 0, require = ["fallow_engine::programmatic::audit_base::resolve_audit_base"] },
-    { path = "crates/cli/src/combined/report_probes.rs", max = 0, require = ["fallow_engine::repo_refs::default_workspace_ref"] },
+    { path = "crates/cli/src/combined/report_probes.rs", max = 0, require = ["fallow_engine::repo_refs::default_workspace_ref_with_common_dir"] },
     { path = "crates/engine/src/programmatic/audit_base.rs", max = 0, require = ["repo_refs::auto_detect_audit_base_ref"] },
     { path = "crates/engine/src/programmatic/next_steps.rs", max = 0, require = ["crate::repo_refs::default_workspace_ref"] },
     { path = "crates/engine/src/programmatic/routing.rs", max = 0, require = ["crate::repo_refs::current_user_identities"] },
@@ -1375,11 +1547,37 @@ message = "{path} probes git for {pattern}. Use repo_refs"
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "mcp-tools-read-the-ambient-scope"
 paths = ["crates/mcp/src/tools"]
+match = "text"
 deny = ["EnvScope::Own"]
 message = "{path} skips FALLOW_CHANGED_SINCE. Build the call with typed_call"
 allow = [
+    { path = "crates/mcp/src/tools/api_runtime.rs", max = 1 },
+    # An embedded run takes the scope of the run that holds it.
+    { path = "crates/mcp/src/tools/embedded.rs", max = 1 },
+    { path = "crates/mcp/src/tools/run_inputs.rs", max = 1 },
+]
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "mcp-tools-use-typed-call"
+paths = [
+    "crates/mcp/src/tools/analyze.rs",
+    "crates/mcp/src/tools/api_runtime.rs",
+    "crates/mcp/src/tools/audit.rs",
+    "crates/mcp/src/tools/code_mode_tools.rs",
+    "crates/mcp/src/tools/decision_surface.rs",
+    "crates/mcp/src/tools/duplication.rs",
+    "crates/mcp/src/tools/flags.rs",
+    "crates/mcp/src/tools/health.rs",
+    "crates/mcp/src/tools/list_boundaries.rs",
+    "crates/mcp/src/tools/project_info.rs",
+    "crates/mcp/src/tools/run_inputs.rs",
+    "crates/mcp/src/tools/trace.rs",
+]
+scope = "production"
+deny = []
+allow = [
     { path = "crates/mcp/src/tools/analyze.rs", max = 0, require = ["typed_call("] },
-    { path = "crates/mcp/src/tools/api_runtime.rs", max = 1, require = [
+    { path = "crates/mcp/src/tools/api_runtime.rs", max = 0, require = [
         "Ambient => (None, env_changed_since(env), env_diff_file(env))",
         "HardRef => (env_changed_since(env), None, env_diff_file(env))",
     ] },
@@ -1387,13 +1585,11 @@ allow = [
     { path = "crates/mcp/src/tools/code_mode_tools.rs", max = 0, require = ["typed_call("] },
     { path = "crates/mcp/src/tools/decision_surface.rs", max = 0, require = ["typed_call("] },
     { path = "crates/mcp/src/tools/duplication.rs", max = 0, require = ["typed_call("] },
-    # An embedded run takes the scope of the run that holds it.
-    { path = "crates/mcp/src/tools/embedded.rs", max = 1 },
     { path = "crates/mcp/src/tools/flags.rs", max = 0, require = ["typed_call("] },
     { path = "crates/mcp/src/tools/health.rs", max = 0, require = ["typed_call("] },
     { path = "crates/mcp/src/tools/list_boundaries.rs", max = 0, require = ["typed_call("] },
     { path = "crates/mcp/src/tools/project_info.rs", max = 0, require = ["typed_call("] },
-    { path = "crates/mcp/src/tools/run_inputs.rs", max = 1, require = ["shared_analysis_options(shared, tool.env_scope(), &env, cancellation)"] },
+    { path = "crates/mcp/src/tools/run_inputs.rs", max = 0, require = ["shared_analysis_options(shared, tool.env_scope(), &env, cancellation)", "EnvScope::Own"] },
     { path = "crates/mcp/src/tools/trace.rs", max = 0, require = ["typed_call("] },
 ]
 
@@ -1405,7 +1601,8 @@ allow = [
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "one-plugin-diagnostics-writer"
 paths = ["crates"]
-exclude = ["crates/config/src/workspace/diagnostics.rs"]
+exclude = ["crates/cli/src/architecture_boundaries.rs", "crates/config/src/workspace/diagnostics.rs"]
+match = "text"
 deny = ["record_plugin_config_diagnostics("]
 message = "{path} writes plugin diagnostics. Only the end of run_plugins in crates/core/src/lib.rs writes them"
 allow = [
@@ -1418,10 +1615,21 @@ allow = [
 rule = "one-source-discovery-diagnostics-writer"
 paths = ["crates"]
 exclude = ["crates/config/src/workspace/diagnostics.rs"]
+match = "text"
 deny = ["replace_source_discovery_diagnostics("]
 message = "{path} writes source-discovery diagnostics. Only the source walk writes them"
 allow = [
     { path = "crates/core/src/discover/walk.rs", max = 1 },
+]
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "stage-diagnostics-are-written"
+paths = ["crates/core/src/lib.rs", "crates/core/src/discover/walk.rs"]
+scope = "production"
+deny = []
+allow = [
+    { path = "crates/core/src/lib.rs", max = 0, require = ["record_plugin_config_diagnostics("] },
+    { path = "crates/core/src/discover/walk.rs", max = 0, require = ["replace_source_discovery_diagnostics("] },
 ]
 
 # The dead-code analyze pass clears the analysis-stage diagnostics of the
@@ -1431,19 +1639,43 @@ allow = [
 rule = "analysis-diagnostics-from-the-dead-code-pass"
 paths = ["crates"]
 exclude = ["crates/config/src/workspace/diagnostics.rs"]
+match = "text"
 deny = ["record_workspace_diagnostics("]
 message = "{path} records analysis-stage diagnostics. Only a detector of the dead-code analyze pass records them"
 allow = [
     { path = "crates/core/src/analyze/build_output_entries.rs", max = 1 },
-    { path = "crates/core/src/analyze/mod.rs", max = 1, require = [
-        "clear_analysis_stage_diagnostics(config)",
-        "public_packages", "setup_detect", "unconfigured_check", "unused_catalog", "unused_overrides",
-    ] },
+    { path = "crates/core/src/analyze/mod.rs", max = 1 },
     { path = "crates/core/src/analyze/public_packages.rs", max = 1 },
     { path = "crates/core/src/analyze/setup_detect.rs", max = 1 },
     { path = "crates/core/src/analyze/unconfigured_check.rs", max = 1 },
     { path = "crates/core/src/analyze/unused_catalog/mod.rs", max = 1 },
     { path = "crates/core/src/analyze/unused_overrides.rs", max = 1 },
+]
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "dead-code-pass-runs-the-recorders"
+paths = [
+    "crates/core/src/analyze/mod.rs",
+    "crates/core/src/analyze/build_output_entries.rs",
+    "crates/core/src/analyze/public_packages.rs",
+    "crates/core/src/analyze/setup_detect.rs",
+    "crates/core/src/analyze/unconfigured_check.rs",
+    "crates/core/src/analyze/unused_catalog/mod.rs",
+    "crates/core/src/analyze/unused_overrides.rs",
+]
+scope = "production"
+deny = []
+allow = [
+    { path = "crates/core/src/analyze/mod.rs", max = 0, require = [
+        "clear_analysis_stage_diagnostics(config)", "record_workspace_diagnostics(", "public_packages",
+        "setup_detect", "unconfigured_check", "unused_catalog", "unused_overrides",
+    ] },
+    { path = "crates/core/src/analyze/build_output_entries.rs", max = 0, require = ["record_workspace_diagnostics("] },
+    { path = "crates/core/src/analyze/public_packages.rs", max = 0, require = ["record_workspace_diagnostics("] },
+    { path = "crates/core/src/analyze/setup_detect.rs", max = 0, require = ["record_workspace_diagnostics("] },
+    { path = "crates/core/src/analyze/unconfigured_check.rs", max = 0, require = ["record_workspace_diagnostics("] },
+    { path = "crates/core/src/analyze/unused_catalog/mod.rs", max = 0, require = ["record_workspace_diagnostics("] },
+    { path = "crates/core/src/analyze/unused_overrides.rs", max = 0, require = ["record_workspace_diagnostics("] },
 ]
 
 # Only the session folds the registry into a list. An output route uses the
@@ -1458,14 +1690,31 @@ paths = [
     "crates/engine/src/programmatic/runtime_json.rs",
     "crates/engine/src/session.rs",
 ]
+match = "text"
 deny = ["registry_diagnostics_to_fold("]
 message = "{path} reads the diagnostics registry again. Use the list of the stage"
 allow = [
+    { path = "crates/config/src/workspace/diagnostics.rs", max = 1 },
+    { path = "crates/engine/src/session.rs", max = 1 },
+]
+
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "diagnostics-read-from-the-stage"
+paths = [
+    "crates/cli/src/combined/output.rs",
+    "crates/cli/src/report/json.rs",
+    "crates/config/src/workspace/diagnostics.rs",
+    "crates/engine/src/programmatic/runtime_json.rs",
+    "crates/engine/src/session.rs",
+]
+scope = "production"
+deny = []
+allow = [
     { path = "crates/cli/src/combined/output.rs", max = 0, require = ["result.workspace_diagnostics.as_slice()"] },
     { path = "crates/cli/src/report/json.rs", max = 0, require = ["analysis_diagnostics.to_vec()"] },
-    { path = "crates/config/src/workspace/diagnostics.rs", max = 1, require = ["pub fn registry_diagnostics_to_fold(", "!diagnostic.kind.is_source_walk_recorded()"] },
+    { path = "crates/config/src/workspace/diagnostics.rs", max = 0, require = ["pub fn registry_diagnostics_to_fold(", "!diagnostic.kind.is_source_walk_recorded()"] },
     { path = "crates/engine/src/programmatic/runtime_json.rs", max = 0, require = ["dead_code.output.workspace_diagnostics.clone()"] },
-    { path = "crates/engine/src/session.rs", max = 1, require = ["discovery.source_diagnostics()", "!diagnostic.kind.is_source_discovery()"] },
+    { path = "crates/engine/src/session.rs", max = 0, require = ["discovery.source_diagnostics()", "!diagnostic.kind.is_source_discovery()", "registry_diagnostics_to_fold("] },
 ]
 
 # Cargo resolves features for each build. When another member turns on a

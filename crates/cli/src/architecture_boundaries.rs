@@ -404,6 +404,33 @@ fn combined_diagnostics_fold_merges_stage_owned_lists() {
     }
 }
 
+/// The source rules in the root `Cargo.toml` do not follow links, so a linked
+/// Rust file or folder would escape each rule that names a folder.
+#[test]
+fn rust_sources_under_crates_are_not_links() {
+    let mut links = Vec::new();
+    collect_source_links(&workspace_root().join("crates"), &mut links);
+    assert!(
+        links.is_empty(),
+        "cargo-fallow does not read linked sources. Move the code into the crate: {links:?}"
+    );
+}
+
+fn collect_source_links(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("read a folder under crates") {
+        let entry = entry.expect("read a folder entry");
+        let path = entry.path();
+        let is_source = path.extension().is_some_and(|extension| extension == "rs");
+        if entry.file_type().expect("read a file type").is_symlink() {
+            if is_source || path.is_dir() {
+                out.push(path);
+            }
+        } else if path.is_dir() && !path.ends_with("node_modules") {
+            collect_source_links(&path, out);
+        }
+    }
+}
+
 /// Text of a top-level function, from its signature to its closing brace.
 fn top_level_fn_body<'a>(source: &'a str, signature: &str) -> Option<&'a str> {
     let start = source.find(signature)?;
