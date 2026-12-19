@@ -111,6 +111,7 @@ mod codeowners_tests;
 mod combined_coverage_tests;
 mod combined_health_duplication_tests;
 mod combined_pass_order_tests;
+mod combined_source_diagnostics_tests;
 mod command_production_rule_tests;
 mod complexity_gate_tests;
 mod config_baselines_tests;
