@@ -654,6 +654,13 @@ kind: "env-value-ignored"
  * The name of the variable, such as `FALLOW_PRODUCTION`.
  */
 name: string
+} | {
+kind: "audit-base-tsconfig-unresolved"
+/**
+ * The number of `unused-type` findings that the audit counts as
+ * inherited for this reason.
+ */
+finding_count: number
 })
 /**
  * Why the declared pnpm version ignores the `overrides` section of
@@ -1370,6 +1377,13 @@ kind: "env-value-ignored"
  * The name of the variable, such as `FALLOW_PRODUCTION`.
  */
 name: string
+} | {
+kind: "audit-base-tsconfig-unresolved"
+/**
+ * The number of `unused-type` findings that the audit counts as
+ * inherited for this reason.
+ */
+finding_count: number
 })
 export type CheckFinding = ({
 rule: "unused-file"

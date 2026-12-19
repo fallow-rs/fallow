@@ -24,15 +24,6 @@ use crate::base_worktree_registration::{
     register_no_checkout_worktree, remove_registered_worktree,
 };
 
-const AUDIT_LOCKFILES: &[&str] = &[
-    "package-lock.json",
-    "npm-shrinkwrap.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "bun.lock",
-    "bun.lockb",
-];
-
 const CONTEXT_SYMLINK_STATE: &str = "symlink";
 const CONTEXT_SPECIAL_FILE_STATE: &str = "not_regular_file";
 const CONTEXT_OVERSIZED_FILE_STATE: &str = "file_too_large";
@@ -118,12 +109,17 @@ pub fn audit_materialized_context_fingerprint(
     root: &Path,
     workspace_patterns: &[String],
 ) -> AuditMaterializedContextFingerprint {
-    let lockfiles = AUDIT_LOCKFILES
-        .iter()
-        .map(|name| fingerprint_context_file(root, &root.join(name)))
-        .collect();
     let slots = overlays::audit_materialized_context_slots(root, workspace_patterns);
-    let directories = slots.iter().map(fingerprint_context_directory).collect();
+    let ancestors = overlays::ancestor_dependency_slots(root);
+    let lockfiles = overlays::lockfile_paths(root, &ancestors)
+        .iter()
+        .map(|path| fingerprint_context_file(root, path))
+        .collect();
+    let directories = slots
+        .iter()
+        .chain(&ancestors)
+        .map(fingerprint_context_directory)
+        .collect();
     let (workspace_links, ignored_outputs) =
         overlays::fingerprint_ignored_workspace_outputs(root, &slots);
     AuditMaterializedContextFingerprint {

@@ -1,5 +1,6 @@
-//! The message text of the run notices: the decisions of the resolver and
-//! the flags of the request that a surface shows as one note each.
+//! The message text of the run notices: the decisions of the resolver, the
+//! flags of the request and the gaps of the audit base that a surface shows
+//! as one note each.
 
 use super::WorkspaceDiagnosticKind;
 
@@ -48,6 +49,19 @@ pub(super) fn run_notice_message(display: &str, kind: &WorkspaceDiagnosticKind) 
             "The value of {name} is not a bool, so the run ignores the variable. Set it to \
              true or false."
         ),
+        WorkspaceDiagnosticKind::AuditBaseTsconfigUnresolved { finding_count } => {
+            let (findings, them) = if *finding_count == 1 {
+                ("unused type finding", "it")
+            } else {
+                ("unused type findings", "them")
+            };
+            format!(
+                "At the audit base, '{display}' or a config that it extends did not load, so the \
+                 audit cannot tell whether {finding_count} {findings} below it existed there. It \
+                 counts {them} as inherited. Examine {them}, or install the packages that the \
+                 base extends and run the audit again."
+            )
+        }
         _ => String::new(),
     }
 }
@@ -126,11 +140,12 @@ mod tests {
             WorkspaceDiagnosticKind::EnvValueIgnored {
                 name: "FALLOW_PRODUCTION".to_owned(),
             },
+            WorkspaceDiagnosticKind::AuditBaseTsconfigUnresolved { finding_count: 1 },
         ];
         let degrading: Vec<bool> = notices.iter().map(|kind| kind.warns_on_stderr()).collect();
         // The run ignores an unknown category id, and each analysis runs on
         // its full input, so the kind is not a reason to distrust findings.
-        assert_eq!(degrading, [false, true, true, true, false, true]);
+        assert_eq!(degrading, [false, true, true, true, false, true, true]);
         assert!(notices.iter().all(WorkspaceDiagnosticKind::is_run_notice));
         assert!(
             notices

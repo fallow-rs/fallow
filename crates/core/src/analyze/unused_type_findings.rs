@@ -37,6 +37,12 @@ pub(super) fn populate_unused_type_findings(
         modules,
         &mut keep_reason,
     );
+    for kept in &mut results.signature_backed_types {
+        kept.assumed = matches!(
+            &kept.backing.reason,
+            SignatureBackingReason::DeclarationEmit { config } if declaration_emit.is_assumed(config)
+        );
+    }
     results.unused_types = typed
         .into_iter()
         .map(UnusedTypeFinding::with_actions)
