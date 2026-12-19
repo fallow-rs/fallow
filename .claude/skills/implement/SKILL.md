@@ -28,6 +28,10 @@ Deliver the requested change through the native Fallow lifecycle.
    `docs/development/quality-gates.md`). Do not fix a wrong result with
    constructed reach that no exemption covers. Close its issue as
    `triage-issue` does.
+   For a new command, flag, config key, environment variable, finding rule
+   or MCP tool, check its demand first (see "Demand evidence for a new
+   surface" in the same file). Also check each surface that you think of
+   during the work. Do not add one with assumed demand.
    Otherwise set the issue to `In progress` before you start, and record its
    number in the plan of step 3, or in the session report for a small change
    (see `docs/development/issue-status.md`).
