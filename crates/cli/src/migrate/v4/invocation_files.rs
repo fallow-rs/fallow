@@ -1014,6 +1014,10 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
     };
     mode.notices
         .extend(command_notes::workflow_notes(source, document.root()));
+    mode.notices.extend(super::action_outputs::version_notes(
+        source,
+        document.root(),
+    ));
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
     let shared = anchored_lines(&lines, notes);
     let (mut groups, after) = action_inputs(source, document.root(), &shared, notes);

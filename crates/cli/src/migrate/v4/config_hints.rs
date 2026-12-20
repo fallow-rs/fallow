@@ -1,0 +1,240 @@
+//! Discover unmigrated secondary configs and child directory configs
+//! so `migrate v4` can give actionable follow-up commands.
+
+use std::path::{Path, PathBuf};
+
+use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_inside};
+use rustc_hash::FxHashSet;
+
+use super::files::Plan;
+use super::{config, config_format, parse, support};
+
+const CHILD_CONFIG_NAMES: &[&str] = &["fallow.toml", ".fallowrc.json", ".fallowrc.jsonc"];
+const SKIPPED_CHILD_DIRS: &[&str] = &[
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "coverage",
+    "vendor",
+    "out",
+];
+const MAX_CHILD_DEPTH: usize = 4;
+const MAX_INLINE_CHILD_CONFIGS: usize = 10;
+
+/// Append notes for unmigrated secondary configs and child-directory configs
+/// inside `plan.root`.
+pub(super) fn add(plan: &mut Plan, handled: &FxHashSet<PathBuf>) {
+    let mut all_handled = handled.clone();
+    add_secondary_config_notes(plan, &mut all_handled);
+    add_child_config_notes(plan, &all_handled);
+}
+
+fn add_secondary_config_notes(plan: &mut Plan, handled: &mut FxHashSet<PathBuf>) {
+    let mut candidates = plan.shared.referenced_configs().to_vec();
+    candidates.extend(sibling_root_configs(&plan.root));
+
+    let mut seen = FxHashSet::default();
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    for candidate in candidates {
+        let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let Ok(canonical) = dunce::canonicalize(&candidate) else {
+            continue;
+        };
+        if !canonical.starts_with(&plan.root)
+            || handled.contains(&canonical)
+            || !seen.insert(canonical.clone())
+        {
+            continue;
+        }
+        if !config_file_needs_migration(&plan.root, &canonical) {
+            continue;
+        }
+        let display = display_path(&plan.root, &canonical);
+        found.push((display, canonical));
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+
+    for (display, canonical) in found {
+        handled.insert(canonical);
+        let note = match support::shell_path_arg(&display) {
+            Some(arg) => format!(
+                "Secondary config {display} uses v3 settings. From the project root, run `fallow migrate v4 --write --config {arg}`."
+            ),
+            None => format!(
+                "Secondary config {display} uses v3 settings. From the project root, run `fallow migrate v4 --write --config` on it."
+            ),
+        };
+        plan.notes.push(note);
+    }
+}
+
+fn sibling_root_configs(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_type()
+                .is_ok_and(|ft| !ft.is_dir() && !ft.is_symlink())
+        })
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(is_sibling_config_name)
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+fn is_sibling_config_name(name: &str) -> bool {
+    let has_middle = |prefix: &str, suffix: &str| {
+        name.strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .is_some_and(|mid| !mid.is_empty())
+    };
+    has_middle(".fallowrc.", ".json")
+        || has_middle(".fallowrc.", ".jsonc")
+        || has_middle("fallow.", ".toml")
+}
+
+fn config_file_needs_migration(root: &Path, path: &Path) -> bool {
+    let Ok(source) = read_to_string_inside(root, path, DEFAULT_MAX_READ_BYTES) else {
+        return false;
+    };
+    let Ok(before) = parse(&source, config_format(path)) else {
+        return false;
+    };
+    if support::config_needs_v4_upgrade(&before) {
+        return true;
+    }
+    let mut after = before.clone();
+    config::upgrade(&mut after, &before, false, &mut Vec::new()).is_ok() && after != before
+}
+
+fn add_child_config_notes(plan: &mut Plan, handled: &FxHashSet<PathBuf>) {
+    let mut found: Vec<(String, String)> = Vec::new();
+    collect_child_configs(&plan.root, &plan.root, 0, handled, &mut found);
+    if found.is_empty() {
+        return;
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+
+    if found.len() == 1 {
+        let (dir, file) = &found[0];
+        let note = match support::shell_path_arg(dir) {
+            Some(arg) => format!(
+                "Found child config {file}. From the project root, run `fallow migrate v4 --write --root {arg}`."
+            ),
+            None => format!(
+                "Found child config {file}. Migrate it separately with `fallow migrate v4 --write --root`."
+            ),
+        };
+        plan.notes.push(note);
+        return;
+    }
+
+    let shown = &found[..found.len().min(MAX_INLINE_CHILD_CONFIGS)];
+    let remaining = found.len().saturating_sub(shown.len());
+    let files: Vec<&str> = shown.iter().map(|(_, file)| file.as_str()).collect();
+    let commands: Vec<String> = shown
+        .iter()
+        .filter_map(|(dir, _)| {
+            support::shell_path_arg(dir)
+                .map(|arg| format!("`fallow migrate v4 --write --root {arg}`"))
+        })
+        .collect();
+
+    let suffix = if remaining > 0 {
+        format!(", and {remaining} more")
+    } else {
+        String::new()
+    };
+    let file_list = files.join(", ");
+    if commands.is_empty() {
+        plan.notes.push(format!(
+            "Found child configs: {file_list}{suffix}. Migrate each directory separately with `fallow migrate v4 --write --root`."
+        ));
+    } else {
+        let command_list = commands.join(", ");
+        plan.notes.push(format!(
+            "Found child configs: {file_list}{suffix}. From the project root, run: {command_list}{suffix}."
+        ));
+    }
+}
+
+fn collect_child_configs(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    handled: &FxHashSet<PathBuf>,
+    found: &mut Vec<(String, String)>,
+) {
+    if depth >= MAX_CHILD_DEPTH {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut subdirs = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() || !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if name_str.starts_with('.') || SKIPPED_CHILD_DIRS.contains(&name_str) {
+            continue;
+        }
+        subdirs.push(entry.path());
+    }
+    subdirs.sort();
+
+    for subdir in subdirs {
+        if let Some(config_path) = first_child_config(&subdir, root, handled) {
+            let dir_display = display_path(root, &subdir);
+            let file_display = display_path(root, &config_path);
+            found.push((dir_display, file_display));
+        }
+        collect_child_configs(root, &subdir, depth + 1, handled, found);
+    }
+}
+
+fn first_child_config(subdir: &Path, root: &Path, handled: &FxHashSet<PathBuf>) -> Option<PathBuf> {
+    for name in CHILD_CONFIG_NAMES {
+        let path = subdir.join(name);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let Ok(canonical) = dunce::canonicalize(&path) else {
+            continue;
+        };
+        if canonical.starts_with(root) && !handled.contains(&canonical) {
+            return Some(canonical);
+        }
+    }
+    None
+}
+
+fn display_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}

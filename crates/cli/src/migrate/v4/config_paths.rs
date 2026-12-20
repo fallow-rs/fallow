@@ -154,13 +154,36 @@ pub(super) fn owner_note(root: &Path, file: &Path, settings: &PathSettings) -> S
     message
 }
 
-/// Cache the list of affected keys once for each shared config.
+/// Cache the list of affected keys once for each shared config, and record
+/// explicit `--config` paths referenced in scanned project files.
 #[derive(Default)]
-pub(super) struct SharedConfigs(FxHashMap<PathBuf, PathSettings>);
+pub(super) struct SharedConfigs {
+    affected: FxHashMap<PathBuf, PathSettings>,
+    referenced_configs: Vec<PathBuf>,
+}
 
 impl SharedConfigs {
     pub(super) fn remember(&mut self, path: PathBuf, settings: PathSettings) {
-        self.0.insert(path, settings);
+        self.affected.insert(path, settings);
+    }
+
+    pub(super) fn referenced_configs(&self) -> &[PathBuf] {
+        &self.referenced_configs
+    }
+
+    fn record_config(&mut self, project: &Path, cwd: &Path, config: &str) {
+        if config.is_empty()
+            || config.contains(['$', '`'])
+            || cwd.to_string_lossy().contains(['$', '`'])
+        {
+            return;
+        }
+        let path = fallow_io::path_guard::lexically_normalized(&cwd.join(config));
+        if path.starts_with(project)
+            && fallow_io::path_guard::outside_link(project, &path).is_none()
+        {
+            self.referenced_configs.push(path);
+        }
     }
 
     fn affected(
@@ -190,9 +213,9 @@ impl SharedConfigs {
         // Reuse the ancestor already read for the migration itself. A
         // command in a project file cannot authorize more reads outside it.
         if !base.starts_with(project) {
-            return note(project, &root, &path, self.0.get(&path)?);
+            return note(project, &root, &path, self.affected.get(&path)?);
         }
-        let affected = self.0.entry(path.clone()).or_insert_with(|| {
+        let affected = self.affected.entry(path.clone()).or_insert_with(|| {
             Edit::read(project, &path)
                 .ok()
                 .and_then(|file| merged(project, &path, &file.before).ok())
@@ -211,7 +234,7 @@ impl SharedConfigs {
         for (index, line) in source
             .lines()
             .enumerate()
-            .filter(|(_, s)| s.contains("--root"))
+            .filter(|(_, s)| s.contains("--root") || s.contains("--config") || s.contains(" -c "))
         {
             for note in self.script_notes(project, project, line) {
                 notes.push((index + 1, note));
@@ -221,10 +244,16 @@ impl SharedConfigs {
     }
 
     fn script_notes(&mut self, project: &Path, cwd: &Path, script: &str) -> Vec<String> {
-        super::invocations::project_paths(script)
-            .into_iter()
-            .filter_map(|(root, config)| self.affected(project, cwd, &root, config.as_deref()))
-            .collect()
+        let mut notes = Vec::new();
+        for (root, config) in super::invocations::project_paths(script) {
+            if let Some(file) = config.as_deref() {
+                self.record_config(project, cwd, file);
+            }
+            if let Some(note) = self.affected(project, cwd, &root, config.as_deref()) {
+                notes.push(note);
+            }
+        }
+        notes
     }
 
     pub(super) fn collect(
@@ -299,10 +328,13 @@ impl SharedConfigs {
         keys: (&str, &str),
         notes: &mut Vec<Note>,
     ) {
+        let config = node.get(keys.1).and_then(|n| n.as_str());
+        if let Some(file) = config {
+            self.record_config(project, project, file);
+        }
         let Some(value) = node.get(keys.0) else {
             return;
         };
-        let config = node.get(keys.1).and_then(|n| n.as_str());
         if let Some(note) = value
             .as_str()
             .and_then(|v| self.affected(project, project, v, config))

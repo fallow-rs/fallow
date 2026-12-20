@@ -1768,7 +1768,7 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
         output.stdout
     );
 
-    // The migration of a child does not edit its base config.
+    // Local in-repo extended configs migrate in topological order in one shot.
     for base in [
         r#"{"workspaces":{"packages":["packages/*"]}}"#,
         r#"{"baselines":{"deadCode":"dead.json"}}"#,
@@ -1779,8 +1779,23 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
         fs::write(root.join("base.json"), base).unwrap();
         fs::write(root.join(".fallowrc.json"), r#"{"extends":"./base.json"}"#).unwrap();
         let output = run(root, &[]);
-        assert_eq!(output.code, 2, "{base}: {}", output.stdout);
-        assert!(output.stdout.contains("base.json"), "{}", output.stdout);
+        assert_eq!(output.code, 0, "{base}: {}", output.stdout);
+        let first = parse_json(&output);
+        let changed: Vec<&str> = first["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c["path"].as_str())
+            .collect();
+        assert_eq!(changed, vec!["base.json"], "{base}: {}", output.stdout);
+        let second = run(root, &[]);
+        assert_eq!(second.code, 0, "{base}: {}", second.stdout);
+        assert_eq!(
+            parse_json(&second)["changes"],
+            serde_json::json!([]),
+            "{base}: {}",
+            second.stdout
+        );
     }
 }
 
@@ -2267,4 +2282,231 @@ fn migrate_v4_inherited_exact_mode_keeps_child_tests_ignore_false_in_converted_b
         "--quiet",
     ]);
     assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+}
+
+#[test]
+fn migrate_v4_upgrades_chained_local_toml_extends_and_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".config")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    fs::write(
+        root.join(".config/grandparent.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".config/fallow.toml"),
+        "extends = [\"./grandparent.toml\"]\n\n[duplicates]\nminTokens = 60\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("fallow.toml"),
+        "extends = [\"./.config/fallow.toml\"]\n\n[rules]\nunused-files = \"off\"\n",
+    )
+    .unwrap();
+
+    let first = run_migrate_v4_write(root);
+    assert_eq!(first.code, 0, "{} {}", first.stdout, first.stderr);
+    let first_json = parse_json(&first);
+    let changed: Vec<&str> = first_json["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["path"].as_str())
+        .collect();
+    assert_eq!(
+        changed,
+        vec![
+            ".config/grandparent.toml",
+            ".config/fallow.toml",
+            "fallow.toml"
+        ]
+    );
+
+    let second = run_migrate_v4_write(root);
+    assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+    assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+
+    let check = run_fallow_raw(&[
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert!(
+        check.code == 0 || check.code == 1,
+        "code {}: {} {}",
+        check.code,
+        check.stdout,
+        check.stderr
+    );
+}
+
+#[test]
+fn migrate_v4_reports_secondary_and_child_config_hints() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("packages/app")).unwrap();
+    fs::create_dir_all(root.join("packages/lib")).unwrap();
+    fs::create_dir_all(root.join("node_modules/ignored-pkg")).unwrap();
+
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-exports":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.pr.json"),
+        r#"{"duplicates":{"minTokens":40}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("fallow-prod.json"),
+        r#"{"rules":{"unused-files":"error"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.clean.json"),
+        r#"{"rules":{"unused-file":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","scripts":{"check:prod":"fallow --config fallow-prod.json"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/app/fallow.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/lib/.fallowrc.json"),
+        r#"{"rules":{"unused-file":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("node_modules/ignored-pkg/fallow.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+
+    let preview = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(preview.code, 0, "{} {}", preview.stdout, preview.stderr);
+    let json = parse_json(&preview);
+    let notes: Vec<&str> = json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("Secondary config .fallowrc.pr.json")
+                && n.contains("fallow migrate v4 --write --config .fallowrc.pr.json")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("Secondary config fallow-prod.json")
+                && n.contains("fallow migrate v4 --write --config fallow-prod.json")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains(".fallowrc.clean.json")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains("packages/app/fallow.toml")
+            && n.contains("packages/lib/.fallowrc.json")
+            && n.contains("fallow migrate v4 --write --root packages/app")
+            && n.contains("fallow migrate v4 --write --root packages/lib")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("ignored-pkg")),
+        "{notes:#?}"
+    );
+}
+
+#[test]
+fn migrate_v4_reports_task_runner_and_github_action_version_hints() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    fs::write(
+        root.join("mise.toml"),
+        "[tasks.dupes]\nrun = \"fallow dupes\"\n",
+    )
+    .unwrap();
+    fs::write(root.join("justfile"), "check:\n  @fallow dupes\n").unwrap();
+    fs::write(
+        root.join(".github/workflows/ci.yml"),
+        "jobs:\n  check:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          version: 3.20.0\n      - uses: fallow-rs/fallow@v3.59.0\n",
+    )
+    .unwrap();
+
+    let preview = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(preview.code, 0, "{} {}", preview.stdout, preview.stderr);
+    let json = parse_json(&preview);
+    let notes: Vec<&str> = json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("mise.toml:2:") && n.contains("fallow duplication")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("justfile:2:") && n.contains("fallow duplication")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains(".github/workflows/ci.yml:4:")
+            && n.contains("fallow-rs/fallow@v4")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains(".github/workflows/ci.yml:6:") && n.contains("version: 3.20.0")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains(".github/workflows/ci.yml:7:")
+                && n.contains("fallow-rs/fallow@v3.59.0")
+                && n.contains("fallow-rs/fallow@v4")),
+        "{notes:#?}"
+    );
 }

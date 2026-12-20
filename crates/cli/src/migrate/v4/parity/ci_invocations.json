@@ -31,6 +31,8 @@
         "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.",
         "V4 lowers the default severity for boundary-call-violation, boundary-coverage, boundary-violation, duplicate-export, dynamic-segment-name-conflict, high-cognitive-complexity, high-crap-score, high-cyclomatic-complexity, long-file, misconfigured-dependency-override, route-collision, unresolved-catalog-reference, unresolved-import, unused-class-member, unused-enum-member. These findings no longer fail gates by default. Set the severity to error or use --preserve-v3-defaults.",
         ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
+        ".github/workflows/check.yml:4: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
+        ".github/workflows/check.yml:9: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
         "scripts/lint.sh:1: left unchanged. Use `fallow dead-code --only-rules unused-file`.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
       ],
@@ -71,6 +73,8 @@
         "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
         "Set duplication.tests.ignore to false and added **/*.test.*, **/*.spec.*, **/__tests__/**, **/__mocks__/** to duplication.ignore to keep the v3 duplication file set. V4 excludes all detected test files by default; remove these settings to use the v4 default.",
         ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
+        ".github/workflows/check.yml:4: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
+        ".github/workflows/check.yml:9: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
         "scripts/lint.sh:1: left unchanged. Use `fallow dead-code --only-rules unused-file`.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
       ],

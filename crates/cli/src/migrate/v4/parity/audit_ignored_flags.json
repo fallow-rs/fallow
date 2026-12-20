@@ -36,6 +36,7 @@
         ".gitlab-ci.yml:6: The v3 audit ignored warning promotion from `--fail-on-issues`. The migrated command fails on counted warnings. Use --preserve-v3-defaults to keep the v3 verdict.",
         ".gitlab-ci.yml:3: The v3 audit ignored warning promotion from `--ci`. The migrated command fails on counted warnings. Use --preserve-v3-defaults to keep the v3 verdict.",
         ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
+        ".github/workflows/check.yml:5: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
         ".github/workflows/check.yml:4: The v3 audit ignored warning promotion from `--ci`. The migrated command fails on counted warnings. Use --preserve-v3-defaults to keep the v3 verdict.",
         ".github/workflows/check.yml:8: The v3 audit ignored warning promotion from `--ci`. The migrated command fails on counted warnings. Use --preserve-v3-defaults to keep the v3 verdict.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
@@ -77,6 +78,7 @@
         "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
         "Set duplication.tests.ignore to false and added **/*.test.*, **/*.spec.*, **/__tests__/**, **/__mocks__/** to duplication.ignore to keep the v3 duplication file set. V4 excludes all detected test files by default; remove these settings to use the v4 default.",
         ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
+        ".github/workflows/check.yml:5: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
       ],
       "exit_code": 0,

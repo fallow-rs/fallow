@@ -89,6 +89,33 @@ pub(super) fn effective_migration_input(
     FallowConfig::migration_input(root, path, check_inherited).map_err(|e| e.to_string())
 }
 
+pub(super) fn effective_migration_input_with_overrides(
+    root: &Path,
+    path: &Path,
+    overrides: &rustc_hash::FxHashMap<PathBuf, Value>,
+    check_inherited: impl FnMut(&Value, &Value, &Path) -> Result<(), String>,
+) -> Result<(Value, Vec<PathBuf>), String> {
+    FallowConfig::migration_input_with_overrides(root, path, overrides, check_inherited)
+        .map_err(|e| e.to_string())
+}
+
+pub(super) fn migration_extends_order(root: &Path, path: &Path) -> Result<Vec<PathBuf>, String> {
+    FallowConfig::migration_extends_order(root, path).map_err(|e| e.to_string())
+}
+
+pub(super) fn config_needs_v4_upgrade(value: &Value) -> bool {
+    FallowConfig::value_needs_v4_upgrade(value)
+}
+
+pub(super) fn shell_path_arg(display_path: &str) -> Option<String> {
+    let guarded = if display_path.starts_with('-') {
+        format!("./{display_path}")
+    } else {
+        display_path.to_owned()
+    };
+    fallow_types::display_text::shell_word(&guarded).map(std::borrow::Cow::into_owned)
+}
+
 pub(super) fn load_upgraded_settings(merged: Value) -> Result<FallowConfig, String> {
     serde_json::from_value(merged).map_err(|e| format!("Invalid Fallow config: {e}"))
 }
