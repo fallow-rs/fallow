@@ -47,10 +47,7 @@ fn load_member_manifest(scope: Option<&Path>, dir: &Path) -> ManifestOutcome {
 #[derive(Debug, Default)]
 pub(super) struct ManifestCache {
     scope: Option<PathBuf>,
-    /// The position in `outcomes` of each loaded directory. A position is a
-    /// copy, so a lookup of a loaded directory needs one hash and no owned key.
-    positions: FxHashMap<PathBuf, usize>,
-    outcomes: Vec<ManifestOutcome>,
+    outcomes: FxHashMap<PathBuf, ManifestOutcome>,
 }
 
 impl ManifestCache {
@@ -58,7 +55,7 @@ impl ManifestCache {
     pub(super) fn new(root: &Path) -> Self {
         Self {
             scope: Some(crate::project_scope_base(root)),
-            ..Self::default()
+            outcomes: FxHashMap::default(),
         }
     }
 
@@ -81,7 +78,7 @@ impl ManifestCache {
         let mut seen: FxHashSet<&Path> = FxHashSet::default();
         let missing: Vec<&Path> = dirs
             .into_iter()
-            .filter(|dir| !self.positions.contains_key(*dir) && seen.insert(*dir))
+            .filter(|dir| !self.outcomes.contains_key(*dir) && seen.insert(*dir))
             .collect();
         let scope = self.scope.as_deref();
         let loaded: Vec<(PathBuf, ManifestOutcome)> = missing
@@ -89,18 +86,7 @@ impl ManifestCache {
             .filter(|dir| !has_linked_manifest(dir))
             .map(|dir| (dir.to_path_buf(), load_member_manifest(scope, dir)))
             .collect();
-        for (dir, outcome) in loaded {
-            self.insert(dir, outcome);
-        }
-    }
-
-    /// Store the outcome of a directory that the memo does not hold yet, and
-    /// return its position.
-    fn insert(&mut self, dir: PathBuf, outcome: ManifestOutcome) -> usize {
-        let position = self.outcomes.len();
-        self.outcomes.push(outcome);
-        self.positions.insert(dir, position);
-        position
+        self.outcomes.extend(loaded);
     }
 }
 
@@ -122,14 +108,10 @@ pub(super) fn load_member_package_manifest_cached<'c>(
     dir: &Path,
     cache: &'c mut ManifestCache,
 ) -> &'c ManifestOutcome {
-    let position = match cache.positions.get(dir) {
-        Some(&position) => position,
-        None => {
-            let outcome = load_member_manifest(cache.scope.as_deref(), dir);
-            cache.insert(dir.to_path_buf(), outcome)
-        }
-    };
-    &cache.outcomes[position]
+    let ManifestCache { scope, outcomes } = cache;
+    outcomes
+        .entry(dir.to_path_buf())
+        .or_insert_with(|| load_member_manifest(scope.as_deref(), dir))
 }
 
 #[cfg(test)]
