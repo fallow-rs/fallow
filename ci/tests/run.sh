@@ -480,6 +480,7 @@ cat > "$AUDIT_WORK/bin/fallow" <<'SH'
 [ "$1" != report ] || { echo '[]'; exit 0; }
 git status --porcelain > "$AUDIT_SEEN"
 printf '%s\n' "$AUDIT_REPORT"
+[ -z "${AUDIT_CRASH:-}" ] || kill -KILL $$
 exit "$(jq -r .exit_code <<< "$AUDIT_REPORT")"
 SH
 chmod +x "$AUDIT_WORK/bin/fallow"
@@ -491,7 +492,7 @@ audit_report() {
 run_audit_event() {
   rm -f "$AUDIT_WORK/checkout"/fallow-* "$AUDIT_WORK/checkout"/gl-*
   run_generated_gitlab_fixture "$AUDIT_WORK/checkout" PATH="$AUDIT_WORK/bin:$PATH" FALLOW_ROOT=. \
-    FALLOW_COMMAND=audit AUDIT_SEEN="$AUDIT_WORK/seen" AUDIT_REPORT="$AUDIT_REPORT" "$@"
+    CI_COMMIT_BRANCH=main CI_DEFAULT_BRANCH=main FALLOW_COMMAND=audit AUDIT_SEEN="$AUDIT_WORK/seen" AUDIT_REPORT="$AUDIT_REPORT" "$@"
 }
 SKIPPED_VERDICT='{"audit-verdict":{"status":"skipped","enforced":true}}'
 AUDIT_REPORT=$(audit_report "$SKIPPED_VERDICT")
@@ -504,7 +505,8 @@ if [ ! -s "$AUDIT_WORK/seen" ] && [ -s "$AUDIT_WORK/checkout/fallow-results.json
 else
   fail "audit does not see the output files of the job, and the job publishes them" "seen: $(cat "$AUDIT_WORK/seen")"
 fi
-for setting in CI_MERGE_REQUEST_IID=1 FALLOW_CHANGED_SINCE=HEAD; do
+# An empty CI_COMMIT_BRANCH is a tag pipeline.
+for setting in CI_MERGE_REQUEST_IID=1 FALLOW_CHANGED_SINCE=HEAD CI_COMMIT_BRANCH=feature CI_COMMIT_BRANCH= AUDIT_CRASH=1; do
   out=$(run_audit_event "$setting"); status=$?
   assert_contains "exit $status, $out" "exit 2, " "audit with $setting keeps exit code 2"
 done

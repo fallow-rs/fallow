@@ -605,14 +605,17 @@ variables:
       # `fallow audit` counts an untracked file in the checkout as a changed
       # file. So the output of this job stays in a staging directory outside
       # the checkout while fallow runs. The exit trap publishes it also when
-      # the job fails.
-      STAGING_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fallow-output.XXXXXX") || exit 2
+      # the job fails. TMPDIR can be a directory in the checkout.
+      STAGING_DIR=$(mktemp -d "/tmp/fallow-output.XXXXXX") || exit 2
       publish_staged_output() {
         local file failed=0
         [ -n "$STAGING_DIR" ] || return 0
         for file in "$STAGING_DIR"/*; do
           [ -f "$file" ] || continue
-          mv -f -- "$file" "./${file##*/}" || failed=1
+          # mv would put the file into a directory with this name.
+          if [ -d "./${file##*/}" ] || ! mv -f -- "$file" "./${file##*/}"; then
+            failed=1
+          fi
         done
         rm -rf -- "$STAGING_DIR"
         STAGING_DIR=""
@@ -771,17 +774,17 @@ variables:
         fi
       fi
       RESULTS_FILE=fallow-results.json
-      ANALYSIS_FAILED=false
+      ANALYSIS_STATUS=0
       FALLOW_CI_FINDINGS="${FALLOW_FINDINGS_GATE:-true}" \
         FALLOW_CI_BASELINE="$CI_BASELINE" \
         FALLOW_CI_EMPTY_ANALYSIS="${FALLOW_FAIL_ON_EMPTY_ANALYSIS:-false}" \
         fallow "${RUN_ARGS[@]}" \
-        > "$STAGING_DIR/fallow-results.json" 2> "$STAGING_DIR/fallow-stderr.log" || ANALYSIS_FAILED=true
+        > "$STAGING_DIR/fallow-results.json" 2> "$STAGING_DIR/fallow-stderr.log" || ANALYSIS_STATUS=$?
       if ! publish_staged_output; then
         echo "ERROR: Fallow could not write its output files to the project directory."
         exit 2
       fi
-      if [ "$ANALYSIS_FAILED" = true ] && [ ! -s "$RESULTS_FILE" ]; then
+      if [ "$ANALYSIS_STATUS" != 0 ] && [ ! -s "$RESULTS_FILE" ]; then
         cat fallow-stderr.log
         exit 2
       fi
@@ -905,10 +908,13 @@ variables:
           fi
           echo "WARNING: Fallow audit ${AUDIT_CHECKED}. This pipeline has no merge request base and FALLOW_CHANGED_SINCE is not set, so the audit compared HEAD with itself. Run the audit in merge request pipelines, or set FALLOW_CHANGED_SINCE. For a push, you can use \$CI_COMMIT_BEFORE_SHA with the full clone of this template (GIT_DEPTH 0). That value is all zeros on the first push of a branch and in a scheduled or manual pipeline, and the audit then exits with code 2."
           # In a shallow clone, the CLI skips the verdict gate and exits with
-          # code 2. This pipeline cannot supply the base that the gate needs,
-          # so the skipped gate alone does not fail the job. A second skipped
-          # gate does.
-          if [ "$REPORT_EXIT" = 2 ] && [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ]; then
+          # code 2. A pipeline of the default branch cannot supply the base that
+          # the gate needs, so the skipped gate alone does not fail the job. A
+          # second skipped gate does. So does a process that crashed after it
+          # wrote the report, and a tag or another branch.
+          if [ "$ANALYSIS_STATUS" = 2 ] && [ "$REPORT_EXIT" = 2 ] \
+            && [ -n "${CI_COMMIT_BRANCH:-}" ] && [ "$CI_COMMIT_BRANCH" = "${CI_DEFAULT_BRANCH:-}" ] \
+            && [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ]; then
             REPORT_EXIT=0
           fi
         elif [ "$AUDIT_CHANGED" = 0 ]; then

@@ -95,13 +95,6 @@ rm -f "$CHANGED_FILES_FILE" "$PR_DIFF_ARTIFACT" "$SARIF_FILE"
 # the output of this job stays in a staging directory outside the checkout
 # while fallow runs. The exit trap publishes it also when the step fails.
 STAGING_DIR=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fallow-output.XXXXXX") || exit 2
-if [ -n "$INPUT_CHANGED_SINCE" ] && [ -n "${FALLOW_CHANGED_FILES_FILE:-}" ] && \
-   [ -s "$FALLOW_CHANGED_FILES_FILE" ]; then
-  cp "$FALLOW_CHANGED_FILES_FILE" "$STAGING_DIR/fallow-changed-files.json"
-fi
-if [ "${FALLOW_DIFF_FILE:-}" = "$SCOPE_DIFF_FILE" ]; then
-  cp "$SCOPE_DIFF_FILE" "$STAGING_DIR/fallow-pr.diff"
-fi
 publish_staged_output() {
   local file failed=0
   [ -n "$STAGING_DIR" ] || return 0
@@ -114,6 +107,13 @@ publish_staged_output() {
   return "$failed"
 }
 trap 'publish_staged_output || true' EXIT
+if [ -n "$INPUT_CHANGED_SINCE" ] && [ -n "${FALLOW_CHANGED_FILES_FILE:-}" ] && \
+   [ -s "$FALLOW_CHANGED_FILES_FILE" ]; then
+  cp "$FALLOW_CHANGED_FILES_FILE" "$STAGING_DIR/fallow-changed-files.json"
+fi
+if [ "${FALLOW_DIFF_FILE:-}" = "$SCOPE_DIFF_FILE" ]; then
+  cp "$SCOPE_DIFF_FILE" "$STAGING_DIR/fallow-pr.diff"
+fi
 # The mutation step set this variable after it wrote its files for this job.
 if [ -n "${FALLOW_MUTATION_STATUS_FILE:-}" ]; then
   for name in "${FALLOW_MUTATION_ARTIFACTS[@]}"; do
@@ -309,17 +309,17 @@ if [ -n "${GITHUB_ENV:-}" ]; then
     "FALLOW_RENDER_PATH_PREFIX_SET=$FALLOW_RENDER_PATH_PREFIX_SET" \
     "FALLOW_RENDER_PATH_PREFIX=$FALLOW_RENDER_PATH_PREFIX" >> "$GITHUB_ENV"
 fi
-ANALYSIS_FAILED=false
+ANALYSIS_STATUS=0
 FALLOW_CI_FINDINGS="${INPUT_FINDINGS_GATE:-true}" \
   FALLOW_CI_BASELINE="$CI_BASELINE" \
   FALLOW_CI_EMPTY_ANALYSIS="${INPUT_FAIL_ON_EMPTY_ANALYSIS:-false}" \
   fallow "${ARGS[@]}" "${EXTRA_ARGS[@]}" \
-  > "$STAGING_DIR/fallow-results.json" 2> "$STAGING_DIR/fallow-stderr.log" || ANALYSIS_FAILED=true
+  > "$STAGING_DIR/fallow-results.json" 2> "$STAGING_DIR/fallow-stderr.log" || ANALYSIS_STATUS=$?
 if ! publish_staged_output; then
   echo "::error::Fallow could not write its output files to the artifacts directory."
   exit 2
 fi
-if [ "$ANALYSIS_FAILED" = true ] && [ ! -s "$RESULTS_FILE" ]; then
+if [ "$ANALYSIS_STATUS" != 0 ] && [ ! -s "$RESULTS_FILE" ]; then
   replay_without_commands "$STDERR_FILE"
   exit 2
 fi
@@ -469,8 +469,10 @@ if [ "$INPUT_COMMAND" = "audit" ]; then
     echo "::warning::Fallow audit ${AUDIT_CHECKED}. The $(escape_command_data "$EVENT_NAME") event has no base commit and changed-since is not set, so the audit compared HEAD with itself. Run the audit on pull_request events, or set changed-since. For a push, you can use \${{ github.event.before }}. On the first push of a branch that value is all zeros, and the audit exits with code 2."
     # In a shallow clone, the CLI skips the verdict gate and exits with code 2.
     # This event cannot supply the base that the gate needs, so the skipped
-    # gate alone does not fail the step. A second skipped gate does.
-    if [ "$REPORT_EXIT" = 2 ] && [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ]; then
+    # gate alone does not fail the step. A second skipped gate does. So does a
+    # process that crashed after it wrote the report, and a shallow tag.
+    if [ "$ANALYSIS_STATUS" = 2 ] && [ "$REPORT_EXIT" = 2 ] && [ "${GITHUB_REF_TYPE:-}" != tag ] && \
+       [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ]; then
       REPORT_EXIT=0
     fi
   elif [ "$AUDIT_CHANGED" = 0 ]; then

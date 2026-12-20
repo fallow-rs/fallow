@@ -303,8 +303,9 @@ exit with code 0 and warn that the audit checked nothing. In a shallow clone,
 or set `changed-since` (`FALLOW_CHANGED_SINCE`). For a push,
 `${{ github.event.before }}` or `$CI_COMMIT_BEFORE_SHA` is the previous commit.
 That value is all zeros on the first push of a branch, and the audit then exits
-with code 2. A pull request, merge group or merge request without its base also
-exits with code 2.
+with code 2. In a shallow clone, these also exit with code 2: a pull request,
+merge group or merge request without its base, a tag, and a GitLab branch that
+is not the default branch. In a full clone, `fallow audit` can detect a base.
 
 Both integrations write their output files after the analysis. The audit no
 longer counts `fallow-results.json` and `fallow-stderr.log` as changed files.

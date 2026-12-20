@@ -140,7 +140,7 @@ audit_event() {
   [ -z "${EVENT_FILE:-}" ] || echo "${EVENT_TEXT:-}" > "$work/checkout/$EVENT_FILE"
   (
     cd "$work/checkout"
-    EVENT_NAME="$event" INPUT_COMMAND=audit INPUT_ROOT=. INPUT_CHANGED_SINCE="" \
+    GITHUB_REF_TYPE="${REF_TYPE:-branch}" EVENT_NAME="$event" INPUT_COMMAND=audit INPUT_ROOT=. INPUT_CHANGED_SINCE="" \
       INPUT_AUTO_CHANGED_SINCE=true INPUT_ARTIFACTS_DIR=. bash "$analyze"
   ) > "$work/event.log" 2>&1 || status=$?
   if [ "$status" != "$expected" ]; then
@@ -161,6 +161,7 @@ for event in push schedule workflow_dispatch; do
   done
 done
 INPUT_REPORT_ONLY=true audit_event 1 push 0 0
+REF_TYPE=tag audit_event 1 push 2 0
 # These events have a base, so a missing base still fails the step.
 audit_event 1 pull_request 2 0
 audit_event 1 merge_group 2 0
