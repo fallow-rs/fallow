@@ -1318,5 +1318,24 @@ mod tests {
             report["workspace_diagnostics"],
             json!([entry("a"), entry("c"), entry("b")])
         );
+        for section in ["dead_code", "health"] {
+            assert_eq!(report[section].get("workspace_diagnostics"), None);
+        }
+    }
+
+    /// `0` and `0.0` have the same hash and are not equal. `0.0` and `-0.0`
+    /// are equal.
+    #[test]
+    fn section_diagnostics_with_the_same_hash_stay_separate() {
+        let report = super::into_report(json!({
+            "kind": "combined",
+            "workspace_diagnostics": [{ "n": 0 }],
+            "dead_code": { "workspace_diagnostics": [{ "n": 0.0 }, { "n": -0.0 }] },
+        }));
+
+        assert_eq!(
+            report["workspace_diagnostics"],
+            json!([{ "n": 0 }, { "n": 0.0 }])
+        );
     }
 }
