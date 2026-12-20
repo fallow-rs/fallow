@@ -659,7 +659,7 @@ pub(super) fn duplication_threshold(script: &str) -> Option<Threshold> {
 /// Valid v3 bare duplication override flags removed in v4 and their config keys.
 const BARE_DUPLICATION_OVERRIDES: &[(&str, &str)] = &[
     ("--dupes-mode", "duplication.mode"),
-    ("--dupes-near", "duplication.mode: \"structural\""),
+    ("--dupes-near", "duplication.near: true"),
     ("--dupes-min-tokens", "duplication.minTokens"),
     ("--dupes-min-lines", "duplication.minLines"),
     ("--dupes-min-occurrences", "duplication.minOccurrences"),

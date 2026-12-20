@@ -14,7 +14,7 @@ fn migrate_v4_rewrites_include_dupes_and_notes_bare_duplication_overrides() {
   "scripts": {
     "dead-check": "fallow check --include-dupes",
     "dead-code": "fallow dead-code --include-dupes",
-    "combined": "fallow --dupes-mode weak --dupes-min-tokens 20 --dupes-min-lines 4 --dupes-no-ignore-symlinks --dupes-ignore-imports"
+    "combined": "fallow --dupes-mode weak --dupes-near --dupes-min-tokens 20 --dupes-min-lines 4 --dupes-no-ignore-symlinks --dupes-ignore-imports"
   }
 }
 "#,
@@ -81,6 +81,7 @@ jobs:
     for expected in [
         "package.json:",
         "duplication.mode",
+        "duplication.near: true",
         "duplication.minTokens",
         "duplication.minLines",
         "duplication.ignoreSymlinks: false",
