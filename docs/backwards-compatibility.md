@@ -793,6 +793,12 @@ rule counts and total. Audit and health still use the full analysis.
 For the GitHub Action, set `command: architecture` and `only-rules: cycles`.
 For GitLab, set `FALLOW_COMMAND: architecture` and `FALLOW_ONLY_RULES: cycles`.
 
+`fallow migrate v4` prints a note for each `dead-code` call that reported all
+issue types. The note has the file, the line and the `fallow architecture`
+command with the options that both commands have. There is no note when the
+same script or CI job also runs `fallow architecture` or a bare `fallow`
+command. The migration does not add the command.
+
 The two commands share the `dead_code` findings baseline and the `dc1`
 keys. A full baseline still covers both commands. Regression counts follow
 the selected report. A dead-code run subtracts the architecture counts from

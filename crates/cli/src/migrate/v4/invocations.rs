@@ -1417,6 +1417,9 @@ fn check_invocation(
 #[path = "unread_args.rs"]
 pub mod unread_args;
 
+#[path = "command_notes.rs"]
+pub(super) mod command_notes;
+
 fn invocation_launcher(
     line: &str,
     tokens: &[Token<'_>],
