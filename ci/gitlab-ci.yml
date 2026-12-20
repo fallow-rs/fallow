@@ -320,16 +320,48 @@ variables:
         exit 2
       fi
 
+      SEMVER_RE='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?'
+
+      parse_fallow_version() {
+        local raw="${1%.}" line
+        local -a lines=()
+        raw="${raw%$'\n'}"
+        [ -n "$raw" ] || return 1
+        while IFS= read -r line; do
+          line="${line%$'\r'}"
+          [[ "$line" == *[[:cntrl:]]* ]] && return 1
+          lines+=("$line")
+        done <<< "$raw"
+        if [ "${#lines[@]}" -lt 1 ] || [ "${#lines[@]}" -gt 2 ]; then
+          return 1
+        fi
+        local version_re="^fallow[[:space:]]+(${SEMVER_RE})$"
+        if [[ ! "${lines[0]}" =~ $version_re ]]; then
+          return 1
+        fi
+        installed_version="${lines[0]}"
+        installed_semver="${BASH_REMATCH[1]}"
+        installed_major="${BASH_REMATCH[2]}"
+        installed_verified=""
+        if [ "${#lines[@]}" -eq 2 ]; then
+          local verified_re="^verified: (yes|skipped) \(.+\)(; fallow ${SEMVER_RE} (signed|unsigned \(predates 2\.77\.0\)))?$"
+          if [[ ! "${lines[1]}" =~ $verified_re ]]; then
+            return 1
+          fi
+          installed_verified="${lines[1]}"
+        fi
+      }
+
       check_version() {
-        if ! installed_version=$(fallow --version) || ! [[ "$installed_version" =~ ^fallow[[:space:]]+([0-9]+)\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.+-]+)?$ ]]; then
+        local version_output
+        if ! version_output="$(fallow --version; rc=$?; printf .; exit "$rc")" || ! parse_fallow_version "$version_output"; then
           echo "ERROR: Cannot read the installed Fallow version. Install Fallow 4."
           exit 2
         fi
-        if [ "${BASH_REMATCH[1]}" != 4 ]; then
+        if [ "$installed_major" != 4 ]; then
           echo "ERROR: This GitLab template needs Fallow 4. Found $installed_version. Set FALLOW_VERSION to ^4 or use the template for the installed major."
           exit 2
         fi
-        installed_semver=${installed_version#fallow }
         printf '%s\n' "$installed_semver" > /tmp/fallow-version-spec
       }
 
@@ -341,6 +373,9 @@ variables:
         fi
         check_version
         echo "Skipping install. Using pre-installed $installed_version."
+        if [ -n "$installed_verified" ]; then
+          echo "$installed_verified"
+        fi
         printf 'PATH (FALLOW_SKIP_INSTALL)\n' > /tmp/fallow-version-source
         exit 0
       fi
@@ -397,6 +432,9 @@ variables:
 
       check_version
       echo "Installed $installed_version"
+      if [ -n "$installed_verified" ]; then
+        echo "$installed_verified"
+      fi
       # `fallow` does not depend on `fallow-type-aware`, so the template
       # installs the exact-version companion next to the global `fallow`,
       # where the launcher finds it. FALLOW_TYPE_AWARE=false skips it.
@@ -430,7 +468,7 @@ variables:
           done
         else
           FALLOW_RESOLVED_VERSION="$(cat /tmp/fallow-version-spec || printf '%s' "${FALLOW_VERSION:-}")"
-          if [ -z "$FALLOW_SCRIPTS_REF" ] && echo "$FALLOW_RESOLVED_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?$'; then
+          if [ -z "$FALLOW_SCRIPTS_REF" ] && echo "$FALLOW_RESOLVED_VERSION" | grep -qE '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
             FALLOW_SCRIPTS_REF="v${FALLOW_RESOLVED_VERSION}"
           fi
 
@@ -442,7 +480,7 @@ variables:
             exit 2
           fi
 
-          if ! echo "$FALLOW_SCRIPTS_REF" | grep -qE '^[a-zA-Z0-9._/-]+$'; then
+          if ! echo "$FALLOW_SCRIPTS_REF" | grep -qE '^[a-zA-Z0-9._/+-]+$'; then
             echo "ERROR: Invalid FALLOW_SCRIPTS_REF: ${FALLOW_SCRIPTS_REF}"; exit 2
           fi
 
