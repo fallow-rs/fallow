@@ -47,6 +47,14 @@ pub fn generate(template: Template, seed: u64) -> Project {
         ),
     );
 
+    // No pattern declares these packages, so each one gives a diagnostic.
+    for tool in ["lint", "build-info", "release"] {
+        project.file(
+            format!("tools/{tool}/package.json"),
+            format!(r#"{{"name":"{tool}","private":true}}"#),
+        );
+    }
+
     for lib in 0..libs {
         library(&mut project, &mut rng, lib, libs);
     }

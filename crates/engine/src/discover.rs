@@ -444,7 +444,7 @@ fn warn_undeclared_workspaces(config: &ResolvedConfig, workspaces: &[WorkspaceIn
             dunce::canonicalize(&diagnostic.path).unwrap_or_else(|_| diagnostic.path.clone())
         })
         .collect();
-    let undeclared: Vec<_> = undeclared
+    let mut undeclared: Vec<_> = undeclared
         .into_iter()
         .filter(|diagnostic| {
             let canonical =
@@ -455,6 +455,7 @@ fn warn_undeclared_workspaces(config: &ResolvedConfig, workspaces: &[WorkspaceIn
     if undeclared.is_empty() {
         return;
     }
+    fallow_config::sort_undeclared_workspaces(&mut undeclared);
 
     fallow_config::append_workspace_diagnostics(config, undeclared.clone());
 

@@ -439,7 +439,7 @@ fn append_undeclared_workspace_diagnostics(
     workspaces: &[fallow_config::WorkspaceInfo],
     diagnostics: &mut Vec<fallow_config::WorkspaceDiagnostic>,
 ) {
-    let undeclared = fallow_config::find_undeclared_workspaces_with_workspace_ignores(
+    let mut undeclared = fallow_config::find_undeclared_workspaces_with_workspace_ignores(
         root,
         workspaces,
         &config.ignore_patterns,
@@ -449,12 +449,12 @@ fn append_undeclared_workspace_diagnostics(
         .iter()
         .map(|d| dunce::canonicalize(&d.path).unwrap_or_else(|_| d.path.clone()))
         .collect();
-    for diag in undeclared {
+    undeclared.retain(|diag| {
         let canonical = dunce::canonicalize(&diag.path).unwrap_or_else(|_| diag.path.clone());
-        if !already_flagged.contains(&canonical) {
-            diagnostics.push(diag);
-        }
-    }
+        !already_flagged.contains(&canonical)
+    });
+    fallow_config::sort_undeclared_workspaces(&mut undeclared);
+    diagnostics.extend(undeclared);
 }
 
 /// Determine whether all listing modes should be shown.
