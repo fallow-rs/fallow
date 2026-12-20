@@ -69,8 +69,7 @@ pub(super) fn upgrade(
         .as_object_mut()
         .ok_or("Expected a config object")?
         .remove("regression");
-    upgrade_duplication(config, effective)?;
-    Ok(())
+    upgrade_duplication(config, effective)
 }
 
 pub(super) fn section<'a>(config: &'a mut Value, key: &str) -> Result<&'a mut Object, String> {
@@ -126,10 +125,15 @@ pub(super) fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<
     Ok(())
 }
 
+/// Pin the v3 duplication settings that a gate or a saved result depends on.
+/// `effective` also has the inherited settings.
 fn upgrade_duplication(config: &mut Value, effective: &Value) -> Result<(), String> {
-    let mode = config["duplication"]["mode"].as_str();
-    let implicit = mode.is_none();
-    if matches!(mode, Some("exact" | "structural" | "loose")) {
+    const V4_MODES: [&str; 3] = ["exact", "structural", "loose"];
+    let v4_mode = |section: &Value| {
+        let mode = section["mode"].as_str()?;
+        V4_MODES.into_iter().find(|name| *name == mode)
+    };
+    if v4_mode(&config["duplication"]).is_some() {
         return Ok(());
     }
     if let Some(section) = config.get_mut("duplication").and_then(Value::as_object_mut)
@@ -137,30 +141,50 @@ fn upgrade_duplication(config: &mut Value, effective: &Value) -> Result<(), Stri
     {
         section.remove("threshold");
     }
-    let duplication = support::duplication_settings(config.get("duplication"))?;
-    let pin = effective
-        .get("duplication")
-        .unwrap_or_else(|| &effective["duplicates"])["threshold"]
-        .as_f64()
-        .is_some_and(|v| v > 0.0)
-        || config.pointer("/baselines/duplication").is_some()
-        || config["duplication"].get("ignoredClones").is_some()
-        || duplication.pin;
-    if implicit && !pin && !duplication.identifiers {
+    let mut inherited = effective.clone();
+    super::config_names::to_v4(&mut inherited)?;
+    let baseline = [&*config, &inherited]
+        .iter()
+        .any(|value| value.pointer("/baselines/duplication").is_some());
+    let mut current = inherited["duplication"].take();
+    let ignored = current.get("ignoredClones").is_some();
+    // Strict v4 deserialization accepts only full keys. The caller has already
+    // taken the short keys out of `config`, but not out of `effective`.
+    if let Some(section) = current.as_object_mut().filter(|_| ignored) {
+        let own = config.pointer("/duplication/ignoredClones").cloned();
+        section.insert("ignoredClones".into(), own.unwrap_or_else(|| json!([])));
+    }
+    let settings = support::duplication_settings((!current.is_null()).then_some(&current))?;
+    let unset = config.pointer("/duplication/mode").is_none()
+        && config.pointer("/duplication/normalization/ignoreIdentifiers") != Some(&true.into());
+    let pin = baseline || ignored || current["threshold"].as_f64().is_some_and(|v| v > 0.0);
+    if !pin && unset {
         return Ok(());
     }
+    let section = section(config, "duplication")?;
+    if let Some(mode) = v4_mode(&current) {
+        section.insert("mode".into(), mode.into());
+    } else {
+        pin_mode(section, &settings)?;
+    }
+    if pin && current["ignoreSymlinks"].is_null() {
+        section.insert("ignoreSymlinks".into(), false.into());
+    }
+    Ok(())
+}
+
+fn pin_mode(
+    section: &mut Object,
+    duplication: &support::DuplicationSettings,
+) -> Result<(), String> {
     let new = if duplication.mode == "loose" {
         "loose"
     } else {
         "exact"
     };
     let pin_strings = matches!(duplication.mode, "weak" | "loose");
-    let section = section(config, "duplication")?;
     section.insert("mode".into(), new.into());
-    if pin {
-        section.entry("ignoreSymlinks").or_insert(false.into());
-    }
-    let resolved = duplication.resolved;
+    let resolved = &duplication.resolved;
     if pin_strings || resolved.ignore_identifiers {
         let flags = section
             .entry("normalization")
@@ -246,6 +270,30 @@ mod tests {
                 .get("mode")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_child_config_keeps_the_inherited_duplication_settings() {
+        let upgrade = |mut child: Value, effective: Value| {
+            upgrade_duplication(&mut child, &effective).unwrap();
+            child["duplication"].take()
+        };
+        let child = json!({"duplication":{"threshold":5}});
+        let merged = json!({"duplicates":{
+            "threshold":5,"mode":"semantic","ignoreSymlinks":true
+        }});
+        let result = upgrade(child.clone(), merged);
+        assert_eq!(result["mode"], "loose");
+        assert!(result.get("ignoreSymlinks").is_none());
+        let merged = json!({"duplication":{"threshold":5,"mode":"structural"}});
+        assert_eq!(upgrade(child, merged)["mode"], "structural");
+        // A gate in the parent config pins the settings of the child.
+        for merged in [
+            json!({"baselines":{"duplication":"clones.json"}}),
+            json!({"duplication":{"ignoredClones":["dup:0123abcd0123abcd:2"]}}),
+        ] {
+            assert_eq!(upgrade(json!({}), merged)["ignoreSymlinks"], false);
+        }
     }
 
     #[test]

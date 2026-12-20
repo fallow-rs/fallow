@@ -106,8 +106,6 @@ pub(super) fn load_package_settings(
 
 pub(super) struct DuplicationSettings {
     pub mode: &'static str,
-    pub pin: bool,
-    pub identifiers: bool,
     pub consistent_identifiers: bool,
     pub resolved: ResolvedNormalization,
 }
@@ -125,8 +123,6 @@ pub(super) fn duplication_settings(value: Option<&Value>) -> Result<DuplicationS
             DetectionMode::Weak => "weak",
             _ => "exact",
         },
-        pin: !config.ignored_clones.is_empty() || config.threshold.is_some(),
-        identifiers: config.normalization.ignore_identifiers.unwrap_or(false),
         consistent_identifiers: config.normalization.consistent_identifiers.unwrap_or(false),
         resolved: ResolvedNormalization::resolve(config.mode, &config.normalization),
     })
