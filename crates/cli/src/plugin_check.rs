@@ -51,7 +51,7 @@ pub fn run_plugin_check(dispatch: &crate::DispatchContext<'_>) -> ExitCode {
         print_human(&doc);
         return ExitCode::SUCCESS;
     }
-    match render_plugin_check_json(&doc, json_style) {
+    match render_plugin_check_json(doc, json_style) {
         Ok(json) => {
             println!("{json}");
             ExitCode::SUCCESS
@@ -65,10 +65,10 @@ pub fn run_plugin_check(dispatch: &crate::DispatchContext<'_>) -> ExitCode {
 }
 
 fn render_plugin_check_json(
-    doc: &Value,
+    doc: Value,
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, serde_json::Error> {
-    json_style.serialize(doc)
+    json_style.serialize_report(doc)
 }
 
 /// Build the `plugin-check` JSON document (pure, no output side effects).
@@ -735,9 +735,9 @@ mod tests {
     #[test]
     fn plugin_check_json_respects_explicit_style() {
         let doc = json!({"kind": "plugin-check", "plugins": []});
-        let compact = render_plugin_check_json(&doc, crate::json_style::JsonStyle::Compact)
+        let compact = render_plugin_check_json(doc.clone(), crate::json_style::JsonStyle::Compact)
             .expect("compact plugin-check should serialize");
-        let pretty = render_plugin_check_json(&doc, crate::json_style::JsonStyle::Pretty)
+        let pretty = render_plugin_check_json(doc, crate::json_style::JsonStyle::Pretty)
             .expect("pretty plugin-check should serialize");
 
         assert!(

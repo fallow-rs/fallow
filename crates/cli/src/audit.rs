@@ -1422,7 +1422,7 @@ fn benchmark_audit_review_brief_started_at(
         return Err(exit_invalid_input());
     }
     let rendered = crate::json_style::JsonStyle::Compact
-        .serialize(&value)
+        .serialize_report(value)
         .map_err(|_| exit_invalid_input())?;
     let benchmark_result = AuditReviewBenchmarkResult {
         introduced_count: result.attribution.dead_code_introduced,

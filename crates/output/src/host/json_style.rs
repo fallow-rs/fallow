@@ -44,7 +44,8 @@ impl JsonStyle {
             JsonStyle::Pretty => (true, false),
             JsonStyle::Lean(style) => (style.pretty, true),
             Self::Summary { .. } => {
-                let text = self.serialize(&crate::json_output::check_render_model(document)?)?;
+                let text =
+                    self.serialize_report(crate::json_output::check_render_model(document)?)?;
                 return writer
                     .write_all(text.as_bytes())
                     .map_err(serde_json::Error::io);

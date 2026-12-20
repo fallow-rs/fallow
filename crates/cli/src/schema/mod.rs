@@ -36,10 +36,12 @@ pub fn run_schema(args: SchemaArgs, json_style: crate::json_style::JsonStyle) ->
         Some(SchemaTarget::Plugin) => return crate::init::run_plugin_schema(json_style),
         Some(SchemaTarget::RulePack) => return crate::init::run_rule_pack_schema(json_style),
         Some(SchemaTarget::Rules) => json_style.serialize_document(&rule_registry()),
-        None if args.cli_reference => json_style.serialize(&cli_reference::build_cli_reference(
-            &crate::ext_dispatch::reference_command(),
-        )),
-        None => json_style.serialize(&build_cli_schema(&crate::ext_dispatch::reference_command())),
+        None if args.cli_reference => json_style.serialize_report(
+            cli_reference::build_cli_reference(&crate::ext_dispatch::reference_command()),
+        ),
+        None => {
+            json_style.serialize_report(build_cli_schema(&crate::ext_dispatch::reference_command()))
+        }
     };
     match rendered {
         Ok(json) => {

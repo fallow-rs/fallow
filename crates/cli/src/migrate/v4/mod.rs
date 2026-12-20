@@ -91,7 +91,7 @@ fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<()
             "{}",
             dispatch
                 .json_style
-                .serialize(&output)
+                .serialize_report(output)
                 .map_err(|e| e.to_string())?
         );
     } else {
