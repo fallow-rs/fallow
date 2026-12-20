@@ -14,12 +14,13 @@ pub(super) fn embedded_baseline(mut value: Value) -> Result<support::RegressionB
     serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
+/// Returns the test patterns that the upgrade added to `duplication.ignore`.
 pub(super) fn upgrade(
     config: &mut Value,
     effective: &Value,
     preserve: bool,
     notes: &mut Vec<String>,
-) -> Result<(), String> {
+) -> Result<Vec<&'static str>, String> {
     if let Some(rules) = config.get_mut("rules") {
         super::security::remove_top_level_security_off(rules, notes);
     }
@@ -69,8 +70,8 @@ pub(super) fn upgrade(
         .as_object_mut()
         .ok_or("Expected a config object")?
         .remove("regression");
-    upgrade_duplication(config, effective)?;
-    Ok(())
+    notes.extend(inherited_patterns_note(config, effective));
+    upgrade_duplication(config, effective, preserve)
 }
 
 pub(super) fn section<'a>(config: &'a mut Value, key: &str) -> Result<&'a mut Object, String> {
@@ -126,41 +127,216 @@ pub(super) fn move_paths(config: &mut Value, notes: &mut Vec<String>) -> Result<
     Ok(())
 }
 
-fn upgrade_duplication(config: &mut Value, effective: &Value) -> Result<(), String> {
-    let mode = config["duplication"]["mode"].as_str();
-    let implicit = mode.is_none();
-    if matches!(mode, Some("exact" | "structural" | "loose")) {
-        return Ok(());
+/// The built-in duplication ignores of v3 that v4 does not have.
+const V3_TEST_PATTERNS: [&str; 4] = [
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/__tests__/**",
+    "**/__mocks__/**",
+];
+
+pub(super) fn test_patterns_note(added: &[&str]) -> Option<String> {
+    (!added.is_empty()).then(|| {
+        format!(
+            "Added {} to duplication.ignore. V3 skipped these test files, and v4 analyzes them by default. Remove the patterns to include tests.",
+            added.join(", ")
+        )
+    })
+}
+
+/// What the config says about the files that v3 did not analyze.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct DuplicationFiles {
+    /// The config excludes the v3 test patterns, or the project turned the
+    /// built-in ignores off.
+    pub settled: bool,
+    pub sets_symlinks: bool,
+}
+
+impl DuplicationFiles {
+    pub(super) fn from_config(config: &Value) -> Self {
+        let section = config
+            .get("duplication")
+            .unwrap_or_else(|| &config["duplicates"]);
+        Self {
+            settled: section["ignoreDefaults"] == false
+                || section.pointer("/tests/ignore") == Some(&true.into())
+                || has_test_patterns(&section["ignore"]),
+            sets_symlinks: !section["ignoreSymlinks"].is_null(),
+        }
     }
-    if let Some(section) = config.get_mut("duplication").and_then(Value::as_object_mut)
+
+    /// The manual step for a threshold outside the config. The scan finds it
+    /// after the upgrade wrote the config, so the user adds the settings.
+    pub(super) fn advice(self) -> String {
+        let symlinks = if self.sets_symlinks {
+            ""
+        } else {
+            "set `duplication.ignoreSymlinks` to `false` and "
+        };
+        format!(
+            "This duplication threshold can fail in v4. V3 skipped test files, and v4 analyzes them by default. To keep the v3 result, {symlinks}add {} to `duplication.ignore` in the config.",
+            V3_TEST_PATTERNS
+                .map(|pattern| format!("`{pattern}`"))
+                .join(", ")
+        )
+    }
+}
+
+fn has_test_patterns(ignore: &Value) -> bool {
+    let list = ignore.as_array().map_or(&[][..], Vec::as_slice);
+    V3_TEST_PATTERNS
+        .iter()
+        .all(|pattern| list.iter().any(|known| known == pattern))
+}
+
+/// V3 analyzed the test files of a config with `ignoreDefaults: false`. The
+/// migration of its parent can add the test patterns, and the config inherits
+/// them.
+fn inherited_patterns_note(config: &Value, effective: &Value) -> Option<String> {
+    let get = |value: &Value, key: &str| {
+        let section = ["duplication", "duplicates"];
+        section
+            .iter()
+            .find_map(|name| value.get(name)?.get(key))
+            .cloned()
+    };
+    let inherited = get(effective, "ignore")?;
+    if get(config, "ignoreDefaults") != Some(false.into())
+        || get(config, "ignore").is_some()
+        || !has_test_patterns(&inherited)
+    {
+        return None;
+    }
+    let mut rest = inherited;
+    if let Some(list) = rest.as_array_mut() {
+        list.retain(|known| V3_TEST_PATTERNS.iter().all(|pattern| known != pattern));
+    }
+    Some(format!(
+        "The config sets duplication.ignoreDefaults to false and inherits a duplication.ignore list with test patterns. If the migration added these patterns to the extended config, set duplication.ignore to {rest} in this config. Without this change, v4 skips test files that v3 analyzed."
+    ))
+}
+
+/// A v4 container records the file set. Keep it when the config leaves the
+/// file set implicit and the upgrade would pin the v3 default.
+pub(super) fn keep_recorded_files(
+    before: &Value,
+    after: &mut Value,
+    saved: &support::SavedDuplication,
+    added: &mut Vec<&'static str>,
+) {
+    let own = |key: &str| {
+        let section = ["duplicates", "duplication"];
+        section.iter().find_map(|name| before.get(name)?.get(key))
+    };
+    let Some(section) = after.get_mut("duplication").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if let Some(recorded) = &saved.ignore
+        && !added
+            .iter()
+            .all(|pattern| recorded.iter().any(|known| known == pattern))
+    {
+        match own("ignore") {
+            Some(list) => section.insert("ignore".into(), list.clone()),
+            None => section.remove("ignore"),
+        };
+        added.clear();
+    }
+    if let Some(ignore) = saved.ignore_symlinks
+        && own("ignoreSymlinks").is_none()
+        && let Some(setting) = section.get_mut("ignoreSymlinks")
+    {
+        *setting = ignore.into();
+    }
+}
+
+/// Pin the v3 duplication settings that a gate or a saved result depends on.
+/// `effective` also has the inherited settings. Returns the test patterns that
+/// the upgrade added to `duplication.ignore`.
+pub(super) fn upgrade_duplication(
+    config: &mut Value,
+    effective: &Value,
+    preserve: bool,
+) -> Result<Vec<&'static str>, String> {
+    const V4_MODES: [&str; 3] = ["exact", "structural", "loose"];
+    let v4_mode = |section: &Value| {
+        let mode = section["mode"].as_str()?;
+        V4_MODES.into_iter().find(|name| *name == mode)
+    };
+    // 3.59 also reads the v4 modes. A section with the v3 name is not upgraded.
+    let upgraded =
+        v4_mode(&config["duplication"]).is_some() && effective.get("duplicates").is_none();
+    if upgraded && !preserve {
+        return Ok(Vec::new());
+    }
+    if !upgraded
+        && let Some(section) = config.get_mut("duplication").and_then(Value::as_object_mut)
         && section.get("threshold").and_then(Value::as_f64) == Some(0.0)
     {
         section.remove("threshold");
     }
-    let duplication = support::duplication_settings(config.get("duplication"))?;
-    let pin = effective
-        .get("duplication")
-        .unwrap_or_else(|| &effective["duplicates"])["threshold"]
-        .as_f64()
-        .is_some_and(|v| v > 0.0)
-        || config.pointer("/baselines/duplication").is_some()
-        || config["duplication"].get("ignoredClones").is_some()
-        || duplication.pin;
-    if implicit && !pin && !duplication.identifiers {
-        return Ok(());
+    let mut inherited = effective.clone();
+    super::config_names::to_v4(&mut inherited)?;
+    let baseline = [&*config, &inherited]
+        .iter()
+        .any(|value| value.pointer("/baselines/duplication").is_some());
+    let mut current = inherited["duplication"].take();
+    let ignored = current.get("ignoredClones").is_some();
+    // Strict v4 deserialization accepts only full keys. The caller has already
+    // taken the short keys out of `config`, but not out of `effective`.
+    if let Some(section) = current.as_object_mut().filter(|_| ignored) {
+        let own = config.pointer("/duplication/ignoredClones").cloned();
+        section.insert("ignoredClones".into(), own.unwrap_or_else(|| json!([])));
     }
+    let settings = support::duplication_settings((!current.is_null()).then_some(&current))?;
+    let unset = config.pointer("/duplication/mode").is_none()
+        && config.pointer("/duplication/normalization/ignoreIdentifiers") != Some(&true.into());
+    let pin =
+        preserve || baseline || ignored || current["threshold"].as_f64().is_some_and(|v| v > 0.0);
+    if !pin && unset {
+        return Ok(Vec::new());
+    }
+    let section = section(config, "duplication")?;
+    if !upgraded {
+        if let Some(mode) = v4_mode(&current) {
+            section.insert("mode".into(), mode.into());
+        } else {
+            pin_mode(section, &settings)?;
+        }
+    }
+    if !pin {
+        return Ok(Vec::new());
+    }
+    if current["ignoreSymlinks"].is_null() {
+        section.insert("ignoreSymlinks".into(), false.into());
+    }
+    if current["ignoreDefaults"] == false {
+        return Ok(Vec::new());
+    }
+    // A local list replaces an inherited list, so it starts with that list.
+    let mut ignore = current["ignore"].as_array().cloned().unwrap_or_default();
+    let mut added = V3_TEST_PATTERNS.to_vec();
+    added.retain(|pattern| !ignore.iter().any(|known| known == pattern));
+    if !added.is_empty() {
+        ignore.extend(added.iter().map(|pattern| json!(pattern)));
+        section.insert("ignore".into(), ignore.into());
+    }
+    Ok(added)
+}
+
+fn pin_mode(
+    section: &mut Object,
+    duplication: &support::DuplicationSettings,
+) -> Result<(), String> {
     let new = if duplication.mode == "loose" {
         "loose"
     } else {
         "exact"
     };
     let pin_strings = matches!(duplication.mode, "weak" | "loose");
-    let section = section(config, "duplication")?;
     section.insert("mode".into(), new.into());
-    if pin {
-        section.entry("ignoreSymlinks").or_insert(false.into());
-    }
-    let resolved = duplication.resolved;
+    let resolved = &duplication.resolved;
     if pin_strings || resolved.ignore_identifiers {
         let flags = section
             .entry("normalization")
@@ -246,6 +422,88 @@ mod tests {
                 .get("mode")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_pinned_file_set_keeps_the_v3_test_patterns() {
+        let v3 = json!(V3_TEST_PATTERNS);
+        for (value, preserve) in [
+            (json!({"duplication":{"threshold":5}}), false),
+            (json!({"duplication":{"ignoredClones":[]}}), false),
+            (json!({"baselines":{"duplication":"clones.json"}}), false),
+            (json!({}), true),
+            (json!({"duplication":{"mode":"exact"}}), true),
+        ] {
+            let upgraded = migrate(value, preserve).unwrap();
+            assert_eq!(upgraded["duplication"]["ignore"], v3, "{upgraded}");
+            assert_eq!(upgraded["duplication"]["ignoreSymlinks"], false);
+            assert_eq!(migrate(upgraded.clone(), preserve).unwrap(), upgraded);
+        }
+        // The order of the user stays, and no pattern occurs twice.
+        let value = json!({"duplication":{"threshold":5,"ignore":["**/*.spec.*","gen/**"]}});
+        assert_eq!(
+            migrate(value, false).unwrap()["duplication"]["ignore"],
+            json!([
+                "**/*.spec.*",
+                "gen/**",
+                "**/*.test.*",
+                "**/__tests__/**",
+                "**/__mocks__/**"
+            ])
+        );
+        // 3.59 reads the v4 mode names too.
+        let mut value = json!({"duplication":{"mode":"exact","threshold":5}});
+        let v3 = json!({"duplicates":{"mode":"exact","threshold":5}});
+        let added = upgrade_duplication(&mut value, &v3, false).unwrap();
+        assert_eq!(added, V3_TEST_PATTERNS);
+        for value in [
+            json!({"duplication":{"threshold":5,"ignoreDefaults":false}}),
+            json!({"duplication":{"mode":"mild"}}),
+        ] {
+            let upgraded = migrate(value, false).unwrap();
+            assert!(upgraded["duplication"].get("ignore").is_none());
+        }
+    }
+
+    #[test]
+    fn a_child_config_keeps_the_inherited_duplication_settings() {
+        let upgrade = |mut child: Value, effective: Value| {
+            upgrade_duplication(&mut child, &effective, false).unwrap();
+            child["duplication"].take()
+        };
+        let child = json!({"duplication":{"threshold":5}});
+        let merged = json!({"duplicates":{
+            "threshold":5,"mode":"semantic","ignore":["gen/**"],"ignoreSymlinks":true
+        }});
+        let result = upgrade(child.clone(), merged);
+        assert_eq!(result["mode"], "loose");
+        assert_eq!(result["ignore"][0], "gen/**");
+        assert_eq!(result["ignore"].as_array().unwrap().len(), 5);
+        assert!(result.get("ignoreSymlinks").is_none());
+        let merged = json!({"duplication":{"threshold":5,"mode":"structural"}});
+        assert_eq!(upgrade(child, merged)["mode"], "structural");
+        // A gate in the parent config pins the settings of the child.
+        for merged in [
+            json!({"baselines":{"duplication":"clones.json"}}),
+            json!({"duplication":{"ignoredClones":["dup:0123abcd0123abcd:2"]}}),
+        ] {
+            assert_eq!(upgrade(json!({}), merged)["ignoreSymlinks"], false);
+        }
+    }
+
+    #[test]
+    fn a_child_without_default_ignores_hears_about_the_added_patterns() {
+        let child = json!({"duplication":{"ignoreDefaults":false}});
+        let mut patterns = vec!["gen/**"];
+        patterns.extend(V3_TEST_PATTERNS);
+        let merged = json!({"duplication":{"ignoreDefaults":false,"ignore":patterns}});
+        let note = inherited_patterns_note(&child, &merged).unwrap();
+        assert!(
+            note.contains(r#"duplication.ignore to ["gen/**"]"#),
+            "{note}"
+        );
+        assert!(inherited_patterns_note(&merged, &merged).is_none());
+        assert!(inherited_patterns_note(&json!({}), &merged).is_none());
     }
 
     #[test]

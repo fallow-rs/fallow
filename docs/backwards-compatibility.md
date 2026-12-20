@@ -1537,10 +1537,32 @@ Rust integrations that construct analysis options must use the
 The CLI, JSON reports, configuration files and cache payloads keep their
 separate fields.
 
-Run `fallow migrate v4` to preview the edits. Review the diff and the notes,
-then run `fallow migrate v4 --write`. To keep v3 rule defaults, add
+Use the Fallow 4 binary for the migration. Run `npx fallow@4 migrate v4` to
+preview the edits. Review the diff and the notes, then run
+`npx fallow@4 migrate v4 --write`. To keep v3 defaults, add
 `--preserve-v3-defaults` to both commands. On 3.59,
 `fallow migrate v4 --format json` uses the v3 report envelope.
+
+In v3, duplication analysis skipped `**/*.test.*`, `**/*.spec.*`,
+`**/__tests__/**` and `**/__mocks__/**`. In v4 it includes test files. The
+migration adds these patterns to `duplication.ignore` when the config has a
+`threshold`, a duplication baseline or `ignoredClones`. With
+`--preserve-v3-defaults`, it always adds them. It adds nothing when the config
+has `ignoreDefaults: false`. Remove the patterns to include tests.
+
+When only a script or a CI file sets a duplication threshold, the migration
+does not change the config. It prints the patterns as a manual step with the
+file and line.
+V3 ignored `--threshold 0`, and v4 fails on any duplication above 0%. The
+migration tells you to remove the option. It also names `--dupes-threshold`,
+which v4 does not have.
+
+If a config sets `ignoreDefaults: false` and extends a config that now has the
+patterns, the migration prints the `duplication.ignore` value that keeps the
+test files.
+
+The migration of Fallow 3.59 does not add the patterns. If you already ran it,
+run `npx fallow@4 migrate v4 --preserve-v3-defaults`, or add the patterns.
 
 In v4 a written `off` wins even when `--only-rules` names the rule. The
 report lists a disabled rule in `workspace_diagnostics` when you name its

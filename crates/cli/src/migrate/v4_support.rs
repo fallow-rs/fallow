@@ -106,8 +106,6 @@ pub(super) fn load_package_settings(
 
 pub(super) struct DuplicationSettings {
     pub mode: &'static str,
-    pub pin: bool,
-    pub identifiers: bool,
     pub consistent_identifiers: bool,
     pub resolved: ResolvedNormalization,
 }
@@ -125,8 +123,6 @@ pub(super) fn duplication_settings(value: Option<&Value>) -> Result<DuplicationS
             DetectionMode::Weak => "weak",
             _ => "exact",
         },
-        pin: !config.ignored_clones.is_empty() || config.threshold.is_some(),
-        identifiers: config.normalization.ignore_identifiers.unwrap_or(false),
         consistent_identifiers: config.normalization.consistent_identifiers.unwrap_or(false),
         resolved: ResolvedNormalization::resolve(config.mode, &config.normalization),
     })
@@ -142,12 +138,19 @@ pub(super) fn recover_ignored(
     Ok(full)
 }
 
+/// The file set that a v4 duplication baseline records.
+#[derive(Default)]
+pub(super) struct SavedDuplication {
+    pub ignore_symlinks: Option<bool>,
+    pub ignore: Option<Vec<String>>,
+}
+
 pub(super) fn add_baselines(
     plan: &mut Plan,
     config: &FallowConfig,
     clones: &mut CloneKeys<'_>,
-) -> Result<Option<bool>, String> {
-    let mut saved_symlinks = None;
+) -> Result<SavedDuplication, String> {
+    let mut saved = SavedDuplication::default();
     let keys = BaselineConfigKeys {
         baselines: &config.baselines,
     };
@@ -166,10 +169,12 @@ pub(super) fn add_baselines(
                 let section = source
                     .get("duplication")
                     .unwrap_or_else(|| &source["dupes"]);
-                saved_symlinks = section
-                    .pointer("/settings/thresholds/ignore_symlinks")
-                    .or_else(|| section.pointer("/settings/thresholds/ignoreSymlinks"))
+                let thresholds = &section["settings"]["thresholds"];
+                saved.ignore_symlinks = thresholds
+                    .get("ignore_symlinks")
+                    .or_else(|| thresholds.get("ignoreSymlinks"))
                     .and_then(Value::as_bool);
+                saved.ignore = serde_json::from_value(thresholds["ignore"].clone()).ok();
             }
             BaselineFile::migrate_keys(source)?
         } else {
@@ -199,5 +204,5 @@ pub(super) fn add_baselines(
             plan.add(edit)?;
         }
     }
-    Ok(saved_symlinks)
+    Ok(saved)
 }

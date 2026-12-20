@@ -9,7 +9,13 @@ use super::support;
 #[path = "clone_gates.rs"]
 mod clone_gates;
 use clone_gates::CloneStep;
+
+#[path = "script_files.rs"]
+mod script_files;
+#[path = "threshold_notes.rs"]
+mod threshold_notes;
 use rustc_hash::FxHashSet;
+use script_files::{command_files, other_files};
 
 use super::files::{Edit, Plan};
 use super::health_gates::{
@@ -247,7 +253,7 @@ pub(super) fn add(
         candidates,
         &handled,
         disabled,
-        health_gates.preserve,
+        health_gates,
         &mut plan.shared,
     )? {
         plan.notes.push(format!(
@@ -489,6 +495,7 @@ impl CommandMode {
 
     fn rewrite(&mut self, command: &str, line: usize) -> super::invocations::Rewrite {
         let mut result = rewrite_command_for_migration(command, self.health_gates.preserve);
+        self.note_threshold(command, line);
         if self.format_from_env
             && command.contains("--summary")
             && !command.contains("--format")
@@ -698,6 +705,7 @@ fn command_lines(
                         resume += 1;
                     }
                     let segment = lines[line..resume].concat();
+                    mode.note_threshold(&segment, line + 1);
                     if segment.contains("fallow") {
                         notes.push((
                             line + 1,
@@ -1010,6 +1018,7 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
     groups.exclude_anchors(&shared, &lines, notes);
     command_lines(&mut lines, &["run"], &groups.headers, notes, mode);
     for step in groups.inputs {
+        mode.note_wrapper_threshold(&lines, &step, ["command", "args", "threshold"]);
         mode.wrapper_args(&mut lines, &step, ["command", "args"], false, notes);
         mode.audit_args(&mut lines, &step, ["command", "args"], None, notes);
         rewrite_step(&mut lines, &step, notes, mode);
@@ -1226,6 +1235,11 @@ fn gitlab_document(
                 .iter()
                 .find_map(|i| args.get(i).map(|usage| (*i, usage)))
         });
+        mode.note_wrapper_threshold(
+            &lines,
+            &indices,
+            ["FALLOW_COMMAND", "FALLOW_ARGS", "FALLOW_THRESHOLD"],
+        );
         mode.wrapper_args(
             &mut lines,
             &indices,
@@ -1423,113 +1437,11 @@ fn gitlab_rules(command_name: Option<&str>, value: &str) -> Result<String, Strin
     Ok(list.names)
 }
 
-/// Folders that hold no hand-written command of the project.
-const SKIPPED_DIRS: &[&str] = &[
-    "node_modules",
-    ".git",
-    "target",
-    "dist",
-    "build",
-    "coverage",
-    "vendor",
-    ".fallow",
-    ".next",
-    ".turbo",
-];
-
-/// The lines of other project files that run Fallow with a v3 selection
-/// flag. The migration lists them and changes none.
-fn other_files(
-    root: &std::path::Path,
-    candidates: Vec<std::path::PathBuf>,
-    handled: &rustc_hash::FxHashSet<std::path::PathBuf>,
-    disabled: &Disabled,
-    preserve: bool,
-    shared: &mut super::config_paths::SharedConfigs,
-) -> Result<Vec<(std::path::PathBuf, usize, String)>, String> {
-    let mut found = Vec::new();
-    for path in candidates {
-        if !handled.contains(&path) {
-            let Ok(source) = fallow_io::read_guard::read_to_string_inside(root, &path, 1024 * 1024)
-            else {
-                continue;
-            };
-            if !source.contains("fallow") || source.contains('\0') {
-                continue;
-            }
-            if disabled.needs_check() {
-                let mut requests = Requests::default();
-                requests.script(&source);
-                disabled.check(path.strip_prefix(root).unwrap_or(&path), requests)?;
-            }
-            for (line, note) in shared.source_notes(root, &path, &source) {
-                found.push((path.clone(), line, note));
-            }
-            for (line, suggestion) in old_selection_lines(&source, preserve) {
-                found.push((path.clone(), line, suggestion));
-            }
-        }
-    }
-    found.sort();
-    Ok(found)
-}
-
-/// Project files can run Fallow from scripts with any name or extension.
-fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
-    ignore::WalkBuilder::new(root)
-        .hidden(false)
-        .parents(false)
-        .git_global(false)
-        .require_git(false)
-        .filter_entry(|entry| {
-            entry.depth() == 0 || !SKIPPED_DIRS.iter().any(|name| entry.file_name() == *name)
-        })
-        .build()
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            !entry.path_is_symlink() && entry.metadata().is_ok_and(|meta| meta.is_file())
-        })
-        .map(ignore::DirEntry::into_path)
-        .collect()
-}
-
-/// The 1-based lines of a file that run Fallow with a v3 selection flag or an
-/// affected v3 advisory health invocation.
-fn old_selection_lines(source: &str, preserve: bool) -> Vec<(usize, String)> {
-    source
-        .lines()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            if !line.contains("fallow") {
-                return None;
-            }
-            let rewrite = rewrite_command_for_migration(line, preserve);
-            let suggestion = rewrite
-                .text
-                .map(|text| format!("Use `{}`.", text.trim()))
-                .or_else(|| {
-                    (!rewrite.skipped.is_empty())
-                        .then(|| manual_note(&rewrite.skipped.join(". "), line))
-                })
-                .or_else(|| {
-                    if !line.contains("--") {
-                        return None;
-                    }
-                    let hints = manual_replacements(line);
-                    (!hints.is_empty()).then_some(hints)
-                });
-            let mut notices = rewrite.notices;
-            notices.extend(suggestion);
-            (!notices.is_empty()).then(|| (index + 1, notices.join(" ")))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn gitlab(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String {
+    pub(super) fn gitlab(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String {
         let Some(document) = yaml_document(source, notes) else {
             return source.to_owned();
         };
@@ -1925,7 +1837,10 @@ variables:
             command_files(root),
             &handled,
             &Disabled::default(),
-            false,
+            HealthGateOptions::from_config(
+                false,
+                &serde_json::json!({"duplication": {"ignoreDefaults": false}}),
+            ),
             &mut super::super::config_paths::SharedConfigs::default(),
         )
         .unwrap();
