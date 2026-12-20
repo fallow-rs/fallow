@@ -4,12 +4,34 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::PackageJson;
 use super::deno_json::{DENO_JSON_NAMES, load_member_package_manifest_in};
 
-/// The outcome of one member manifest load: the name, the manifest and the
-/// dependency names, `None` for a directory with no manifest, or the error.
-type ManifestOutcome = Result<Option<(String, PackageJson, Vec<String>)>, String>;
+/// The parts of a member manifest that workspace discovery uses. The parsed
+/// [`PackageJson`](super::PackageJson) is large, so the memo does not keep it.
+#[derive(Debug)]
+pub(super) struct MemberManifest {
+    pub(super) name: String,
+    pub(super) dep_names: Vec<String>,
+    /// The targets of the `link:` and `file:` dependencies, as written.
+    pub(super) link_targets: Vec<String>,
+}
+
+/// The outcome of one member manifest load: the manifest, `None` for a
+/// directory with no manifest, or the error.
+type ManifestOutcome = Result<Option<MemberManifest>, String>;
+
+fn load_member_manifest(scope: Option<&Path>, dir: &Path) -> ManifestOutcome {
+    let loaded = load_member_package_manifest_in(scope, dir)?;
+    Ok(loaded.map(|(name, pkg, dep_names)| MemberManifest {
+        name,
+        dep_names,
+        link_targets: pkg
+            .local_link_dependencies()
+            .into_iter()
+            .map(|(_name, target)| target)
+            .collect(),
+    }))
+}
 
 /// Memoized member manifest outcomes for one discovery run.
 ///
@@ -62,12 +84,7 @@ impl ManifestCache {
         let loaded: Vec<(PathBuf, ManifestOutcome)> = missing
             .par_iter()
             .filter(|dir| !has_linked_manifest(dir))
-            .map(|dir| {
-                (
-                    dir.to_path_buf(),
-                    load_member_package_manifest_in(scope, dir),
-                )
-            })
+            .map(|dir| (dir.to_path_buf(), load_member_manifest(scope, dir)))
             .collect();
         self.outcomes.extend(loaded);
     }
@@ -85,18 +102,16 @@ fn has_linked_manifest(dir: &Path) -> bool {
         })
 }
 
-/// Load a member manifest through the per-discovery memo, preserving the
-/// exact per-call outcome (including errors) on repeat visits.
-pub(super) fn load_member_package_manifest_cached(
+/// Load a member manifest through the per-discovery memo. A repeat visit gets
+/// the outcome of the first load, also when it is an error.
+pub(super) fn load_member_package_manifest_cached<'c>(
     dir: &Path,
-    cache: &mut ManifestCache,
-) -> ManifestOutcome {
-    if let Some(cached) = cache.outcomes.get(dir) {
-        return cached.clone();
-    }
-    let outcome = load_member_package_manifest_in(cache.scope.as_deref(), dir);
-    cache.outcomes.insert(dir.to_path_buf(), outcome.clone());
-    outcome
+    cache: &'c mut ManifestCache,
+) -> &'c ManifestOutcome {
+    let ManifestCache { scope, outcomes } = cache;
+    outcomes
+        .entry(dir.to_path_buf())
+        .or_insert_with(|| load_member_manifest(scope.as_deref(), dir))
 }
 
 #[cfg(test)]
@@ -122,14 +137,17 @@ mod tests {
 
         let mut cache = ManifestCache::default();
         let first = load_member_package_manifest_cached(&member, &mut cache)
-            .expect_err("a malformed member manifest is an Err");
+            .as_ref()
+            .expect_err("a malformed member manifest is an Err")
+            .clone();
         assert_eq!(cache.len(), 1, "the outcome is memoized: {cache:?}");
 
         std::fs::remove_file(member.join("package.json")).unwrap();
         let replayed = load_member_package_manifest_cached(&member, &mut cache)
+            .as_ref()
             .expect_err("the memoized Err replays instead of re-reading the directory");
         assert_eq!(
-            replayed, first,
+            *replayed, first,
             "the replayed outcome is byte-identical to the first, so both \
              workspace sources diagnose the same member the same way"
         );
@@ -161,7 +179,7 @@ mod tests {
         );
         let mut single = ManifestCache::new(dir.path());
         for member in [&good, &bad, &empty] {
-            // `PackageJson` has no `PartialEq`, so the debug forms compare.
+            // `MemberManifest` has no `PartialEq`, so the debug forms compare.
             assert_eq!(
                 format!(
                     "{:?}",
