@@ -9,7 +9,6 @@ use rustc_hash::FxHashSet;
 use super::files::Plan;
 use super::{config, config_format, parse, support};
 
-const CHILD_CONFIG_NAMES: &[&str] = &["fallow.toml", ".fallowrc.json", ".fallowrc.jsonc"];
 const SKIPPED_CHILD_DIRS: &[&str] = &[
     "node_modules",
     "target",
@@ -52,7 +51,7 @@ fn add_secondary_config_notes(plan: &mut Plan, handled: &mut FxHashSet<PathBuf>)
         {
             continue;
         }
-        if !config_file_needs_migration(&plan.root, &canonical) {
+        if !config_file_needs_migration(&plan.root, &canonical, handled) {
             continue;
         }
         let display = display_path(&plan.root, &canonical);
@@ -106,14 +105,36 @@ fn is_sibling_config_name(name: &str) -> bool {
         || has_middle("fallow.", ".toml")
 }
 
-fn config_file_needs_migration(root: &Path, path: &Path) -> bool {
+fn config_file_needs_migration(root: &Path, path: &Path, handled: &FxHashSet<PathBuf>) -> bool {
     let Ok(source) = read_to_string_inside(root, path, DEFAULT_MAX_READ_BYTES) else {
         return false;
     };
     let Ok(before) = parse(&source, config_format(path)) else {
         return false;
     };
-    if support::config_needs_v4_upgrade(&before) {
+    if support::config_has_known_v3_signal(&before) {
+        return true;
+    }
+    if before.get("extends").is_some()
+        && let Ok((ancestors, _)) = support::migration_extends_order(root, path)
+        && ancestors
+            .iter()
+            .any(|ancestor| !handled.contains(ancestor) && ancestor_needs_migration(root, ancestor))
+    {
+        return true;
+    }
+    let mut after = before.clone();
+    config::upgrade(&mut after, &before, false, &mut Vec::new()).is_ok() && after != before
+}
+
+fn ancestor_needs_migration(root: &Path, path: &Path) -> bool {
+    let Ok(source) = read_to_string_inside(root, path, DEFAULT_MAX_READ_BYTES) else {
+        return false;
+    };
+    let Ok(before) = parse(&source, config_format(path)) else {
+        return false;
+    };
+    if support::config_has_known_v3_signal(&before) {
         return true;
     }
     let mut after = before.clone();
@@ -214,7 +235,7 @@ fn collect_child_configs(
 }
 
 fn first_child_config(subdir: &Path, root: &Path, handled: &FxHashSet<PathBuf>) -> Option<PathBuf> {
-    for name in CHILD_CONFIG_NAMES {
+    for name in support::CONFIG_FILE_NAMES {
         let path = subdir.join(name);
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
@@ -222,12 +243,18 @@ fn first_child_config(subdir: &Path, root: &Path, handled: &FxHashSet<PathBuf>) 
         if meta.file_type().is_symlink() || !meta.is_file() {
             continue;
         }
+        // Only inspect the winning config file for this directory so a
+        // lower-precedence shadowed file never generates a false hint.
         let Ok(canonical) = dunce::canonicalize(&path) else {
-            continue;
+            return None;
         };
-        if canonical.starts_with(root) && !handled.contains(&canonical) {
-            return Some(canonical);
+        if !canonical.starts_with(root)
+            || handled.contains(&canonical)
+            || !config_file_needs_migration(root, &canonical, handled)
+        {
+            return None;
         }
+        return Some(canonical);
     }
     None
 }

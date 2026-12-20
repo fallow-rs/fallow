@@ -124,10 +124,306 @@ fn strip_just_prefix(line: &str) -> &str {
     line.trim_start().trim_start_matches(['@', '-'])
 }
 
-/// Extract quoted TOML string literals on a single line that mention `fallow`.
-fn toml_quoted_commands(line: &str) -> Vec<String> {
+/// Extract `(1-based line, command)` pairs from task-runner files (`mise.toml`
+/// and `justfile`) so both flag-rewrite notices and `--config`/`--root`
+/// discovery share the same comment-aware parser.
+pub(in super::super) fn task_runner_commands(
+    path: &std::path::Path,
+    source: &str,
+) -> Option<Vec<(usize, String)>> {
+    if is_justfile(path) {
+        Some(justfile_commands(source))
+    } else if is_mise_toml(path) {
+        Some(mise_toml_commands(source))
+    } else {
+        None
+    }
+}
+
+fn justfile_commands(source: &str) -> Vec<(usize, String)> {
+    let lines: Vec<&str> = source.lines().collect();
     let mut commands = Vec::new();
-    let bytes = line.as_bytes();
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let end = lines[index..]
+            .iter()
+            .position(|entry| !entry.trim_end().ends_with('\\'))
+            .map_or(lines.len(), |count| index + count + 1);
+        let command = if end == index + 1 {
+            strip_just_prefix(line).to_owned()
+        } else {
+            let mut joined = strip_just_prefix(line).to_owned();
+            for cont in &lines[index + 1..end] {
+                joined.push('\n');
+                joined.push_str(cont);
+            }
+            joined
+        };
+        commands.push((index + 1, command));
+    }
+    commands
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MiseSection {
+    Other,
+    TasksRoot,
+    TaskSubtable,
+}
+
+#[derive(Clone, Copy)]
+struct TomlMultiline {
+    delimiter: &'static str,
+    is_run: bool,
+}
+
+#[derive(Default)]
+struct MiseParser {
+    section: Option<MiseSection>,
+    multiline: Option<TomlMultiline>,
+    in_run_array: bool,
+    out: Vec<(usize, String)>,
+}
+
+impl MiseParser {
+    fn parse(source: &str) -> Vec<(usize, String)> {
+        let mut parser = Self::default();
+        for (index, raw_line) in source.lines().enumerate() {
+            parser.process_line(index + 1, raw_line);
+        }
+        parser.out
+    }
+
+    fn process_line(&mut self, line_no: usize, raw_line: &str) {
+        if let Some(state) = self.multiline {
+            self.consume_multiline(line_no, raw_line, state);
+            return;
+        }
+        let trimmed = raw_line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return;
+        }
+        if self.in_run_array {
+            self.consume_run_array_line(line_no, trimmed);
+            return;
+        }
+        if let Some(next_section) = parse_mise_section(trimmed) {
+            self.section = Some(next_section);
+            return;
+        }
+        if let Some((key, rhs)) = split_toml_assignment(trimmed) {
+            self.handle_assignment(line_no, key.trim(), rhs.trim_start());
+        }
+    }
+
+    fn consume_multiline(&mut self, line_no: usize, raw_line: &str, state: TomlMultiline) {
+        let body = if let Some((before, _)) = raw_line.split_once(state.delimiter) {
+            self.multiline = None;
+            before
+        } else {
+            raw_line
+        };
+        if state.is_run {
+            self.push_non_comment(line_no, body);
+        }
+    }
+
+    fn consume_run_array_line(&mut self, line_no: usize, trimmed: &str) {
+        let code = strip_toml_comment(trimmed);
+        for cmd in extract_toml_strings(code) {
+            self.out.push((line_no, cmd));
+        }
+        if find_unquoted_byte(code, b']').is_some() {
+            self.in_run_array = false;
+        }
+    }
+
+    fn handle_assignment(&mut self, line_no: usize, key: &str, rhs: &str) {
+        match self.section {
+            Some(MiseSection::TaskSubtable) if key == "run" => {
+                self.collect_run_value(rhs, line_no);
+            }
+            Some(MiseSection::TasksRoot) => {
+                let target = if rhs.starts_with('{') {
+                    inline_table_run_rhs(rhs)
+                } else {
+                    Some(rhs)
+                };
+                if let Some(run_rhs) = target {
+                    self.collect_run_value(run_rhs, line_no);
+                }
+            }
+            _ => track_non_run_multiline(rhs, &mut self.multiline),
+        }
+    }
+
+    fn collect_run_value(&mut self, rhs: &str, line_no: usize) {
+        let rhs = rhs.trim_start();
+        if self.try_start_multiline_run(rhs, line_no) {
+            return;
+        }
+        let code = strip_toml_comment(rhs);
+        for cmd in extract_toml_strings(code) {
+            self.out.push((line_no, cmd));
+        }
+        if code.starts_with('[') && find_unquoted_byte(code, b']').is_none() {
+            self.in_run_array = true;
+        }
+    }
+
+    fn try_start_multiline_run(&mut self, rhs: &str, line_no: usize) -> bool {
+        for delimiter in ["\"\"\"", "'''"] {
+            let Some(rest) = rhs.strip_prefix(delimiter) else {
+                continue;
+            };
+            if let Some((inline, _)) = rest.split_once(delimiter) {
+                self.push_non_comment(line_no, inline);
+            } else {
+                self.push_non_comment(line_no, rest);
+                self.multiline = Some(TomlMultiline {
+                    delimiter,
+                    is_run: true,
+                });
+            }
+            return true;
+        }
+        false
+    }
+
+    fn push_non_comment(&mut self, line_no: usize, text: &str) {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('#') {
+            self.out.push((line_no, trimmed.to_owned()));
+        }
+    }
+}
+
+fn mise_toml_commands(source: &str) -> Vec<(usize, String)> {
+    MiseParser::parse(source)
+}
+
+fn parse_mise_section(trimmed: &str) -> Option<MiseSection> {
+    if !trimmed.starts_with('[') {
+        return None;
+    }
+    let header = strip_toml_comment(trimmed).trim();
+    let inner = header
+        .strip_prefix("[[")
+        .and_then(|rest| rest.strip_suffix("]]"))
+        .or_else(|| {
+            header
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+        })?
+        .trim();
+    if inner == "tasks" {
+        Some(MiseSection::TasksRoot)
+    } else if inner.starts_with("tasks.") {
+        Some(MiseSection::TaskSubtable)
+    } else {
+        Some(MiseSection::Other)
+    }
+}
+
+fn track_non_run_multiline(rhs: &str, multiline: &mut Option<TomlMultiline>) {
+    for delimiter in ["\"\"\"", "'''"] {
+        if let Some(rest) = rhs.strip_prefix(delimiter)
+            && !rest.contains(delimiter)
+        {
+            *multiline = Some(TomlMultiline {
+                delimiter,
+                is_run: false,
+            });
+            return;
+        }
+    }
+}
+
+/// Step past one byte in a TOML line, tracking open quotes and escapes.
+/// Returns `(next_index, is_unquoted)`.
+fn step_toml_quote(bytes: &[u8], i: usize, quote: &mut Option<u8>) -> (usize, bool) {
+    let b = bytes[i];
+    if let Some(q) = *quote {
+        if q == b'"' && b == b'\\' && i + 1 < bytes.len() {
+            return (i + 2, false);
+        }
+        if b == q {
+            *quote = None;
+        }
+        return (i + 1, false);
+    }
+    if b == b'"' || b == b'\'' {
+        *quote = Some(b);
+        return (i + 1, false);
+    }
+    (i + 1, true)
+}
+
+fn find_unquoted_byte(slice: &str, target: u8) -> Option<usize> {
+    let bytes = slice.as_bytes();
+    let mut quote = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let (next, unquoted) = step_toml_quote(bytes, i, &mut quote);
+        if unquoted && bytes[i] == target {
+            return Some(i);
+        }
+        i = next;
+    }
+    None
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    find_unquoted_byte(line, b'#').map_or(line, |idx| &line[..idx])
+}
+
+fn split_toml_assignment(line: &str) -> Option<(&str, &str)> {
+    let idx = find_unquoted_byte(line, b'=')?;
+    Some((&line[..idx], &line[idx + 1..]))
+}
+
+fn inline_table_entries(inner: &str) -> Vec<&str> {
+    let bytes = inner.as_bytes();
+    let mut entries = Vec::new();
+    let mut start = 0;
+    let mut quote = None;
+    let mut depth: usize = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let (next, unquoted) = step_toml_quote(bytes, i, &mut quote);
+        if unquoted {
+            match bytes[i] {
+                b'[' => depth += 1,
+                b']' => depth = depth.saturating_sub(1),
+                b',' if depth == 0 => {
+                    entries.push(&inner[start..i]);
+                    start = next;
+                }
+                _ => {}
+            }
+        }
+        i = next;
+    }
+    entries.push(&inner[start..]);
+    entries
+}
+
+fn inline_table_run_rhs(rhs: &str) -> Option<&str> {
+    let code = strip_toml_comment(rhs).trim();
+    let inner = code.strip_prefix('{')?.strip_suffix('}').unwrap_or(code);
+    inline_table_entries(inner).into_iter().find_map(|entry| {
+        let (key, value) = split_toml_assignment(entry)?;
+        (key.trim() == "run").then(|| value.trim())
+    })
+}
+
+/// Extract quoted TOML string literals from a comment-stripped slice.
+fn extract_toml_strings(slice: &str) -> Vec<String> {
+    let mut strings = Vec::new();
+    let bytes = slice.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         let quote = bytes[i];
@@ -153,15 +449,15 @@ fn toml_quoted_commands(line: &str) -> Vec<String> {
                 i += 1;
                 break;
             }
-            let ch = line[i..].chars().next().unwrap_or_default();
+            let ch = slice[i..].chars().next().unwrap_or_default();
             content.push(ch);
             i += ch.len_utf8();
         }
-        if content.contains("fallow") {
-            commands.push(content);
+        if !content.is_empty() {
+            strings.push(content);
         }
     }
-    commands
+    strings
 }
 
 fn line_notices(candidate: &str, continuation: &str, gates: HealthGateOptions) -> Vec<String> {
@@ -191,8 +487,25 @@ fn old_selection_lines_for_path(
     source: &str,
     gates: HealthGateOptions,
 ) -> Vec<(usize, String)> {
-    let mise = is_mise_toml(path);
-    let just = is_justfile(path);
+    if let Some(commands) = task_runner_commands(path, source) {
+        let mut results: Vec<(usize, String)> = Vec::new();
+        for (line_no, command) in commands {
+            if !command.contains("fallow") {
+                continue;
+            }
+            let notices = line_notices(&command, &command, gates);
+            if !notices.is_empty() {
+                let joined = notices.join(" ");
+                if let Some((_, existing)) = results.last_mut().filter(|(ln, _)| *ln == line_no) {
+                    existing.push(' ');
+                    existing.push_str(&joined);
+                } else {
+                    results.push((line_no, joined));
+                }
+            }
+        }
+        return results;
+    }
     let lines: Vec<&str> = source.lines().collect();
     lines
         .iter()
@@ -206,13 +519,7 @@ fn old_selection_lines_for_path(
                 .position(|line| !line.trim_end().ends_with('\\'))
                 .map_or(lines.len(), |count| index + count + 1);
             let continuation = lines[index..end].join("\n");
-            let candidate = if just { strip_just_prefix(line) } else { line };
-            let mut notices = line_notices(candidate, &continuation, gates);
-            if notices.is_empty() && mise {
-                for quoted in toml_quoted_commands(line) {
-                    notices.extend(line_notices(&quoted, &quoted, gates));
-                }
-            }
+            let notices = line_notices(line, &continuation, gates);
             (!notices.is_empty()).then(|| (index + 1, notices.join(" ")))
         })
         .collect()

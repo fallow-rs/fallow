@@ -30,8 +30,7 @@
         ".github/workflows/check.yml:4: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
         ".github/workflows/check.yml:4: The v3 Action failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` to keep that behavior.",
         ".github/workflows/check.yml:6: left unchanged. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `duplication.ignore`, `ignoreExports.file`. The migration keeps the paths unchanged.",
-        ".github/workflows/check.yml:7: left unchanged. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `duplication.ignore`, `ignoreExports.file`. The migration keeps the paths unchanged.",
-        "Found child config packages/lib/.fallowrc.json. From the project root, run `fallow migrate v4 --write --root packages/lib`."
+        ".github/workflows/check.yml:7: left unchanged. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `duplication.ignore`, `ignoreExports.file`. The migration keeps the paths unchanged."
       ],
       "exit_code": 0,
       "type_aware": {
@@ -63,8 +62,7 @@
         ".github/workflows/check.yml:4: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
         ".github/workflows/check.yml:4: The v3 Action failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `fail-on-findings: true` to keep that behavior.",
         ".github/workflows/check.yml:6: left unchanged. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `duplication.ignore`, `ignoreExports.file`. The migration keeps the paths unchanged.",
-        ".github/workflows/check.yml:7: left unchanged. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `duplication.ignore`, `ignoreExports.file`. The migration keeps the paths unchanged.",
-        "Found child config packages/lib/.fallowrc.json. From the project root, run `fallow migrate v4 --write --root packages/lib`."
+        ".github/workflows/check.yml:7: left unchanged. For root `packages/app`, v4 reads paths and path globs from the directory of `.fallowrc.json`. Check `duplication.ignore`, `ignoreExports.file`. The migration keeps the paths unchanged."
       ],
       "exit_code": 0,
       "type_aware": {

@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use super::v4::files::{Edit, Plan};
 pub(super) use fallow_config::{
-    ConfigFormat, FallowConfig, OutputFormat, PlannedAnalysis, RegressionBaseline, RunCommand,
-    RunRequest, closest_known_rule_name as closest_rule_name, jsonc, render_config_edits,
-    replacement_rule_code, toml_input, yaml,
+    CONFIG_FILE_NAMES, ConfigFormat, FallowConfig, OutputFormat, PlannedAnalysis,
+    RegressionBaseline, RunCommand, RunRequest, closest_known_rule_name as closest_rule_name,
+    jsonc, render_config_edits, replacement_rule_code, toml_input, yaml,
 };
 use fallow_config::{ConfigOverride, DetectionMode, DuplicationConfig, ResolvedNormalization};
 use fallow_engine::baseline::{
@@ -99,12 +99,19 @@ pub(super) fn effective_migration_input_with_overrides(
         .map_err(|e| e.to_string())
 }
 
-pub(super) fn migration_extends_order(root: &Path, path: &Path) -> Result<Vec<PathBuf>, String> {
+pub(super) fn migration_extends_order(
+    root: &Path,
+    path: &Path,
+) -> Result<(Vec<PathBuf>, rustc_hash::FxHashMap<PathBuf, Value>), String> {
     FallowConfig::migration_extends_order(root, path).map_err(|e| e.to_string())
 }
 
 pub(super) fn config_needs_v4_upgrade(value: &Value) -> bool {
     FallowConfig::value_needs_v4_upgrade(value)
+}
+
+pub(super) fn config_has_known_v3_signal(value: &Value) -> bool {
+    FallowConfig::value_has_known_v3_signal(value)
 }
 
 pub(super) fn shell_path_arg(display_path: &str) -> Option<String> {

@@ -40,7 +40,9 @@ pub(super) fn correct_rules(
             rules.remove(&key);
             continue;
         }
-        if rules.contains_key(suggested) || effective.get(suggested).is_some() {
+        if rules.contains_key(suggested)
+            || (replacement.is_none() && effective.get(suggested).is_some())
+        {
             return Err(format!(
                 "{context}.{key} conflicts with {suggested}. Choose one severity."
             ));

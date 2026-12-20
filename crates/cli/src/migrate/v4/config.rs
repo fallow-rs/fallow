@@ -383,6 +383,74 @@ pub(super) fn apply_upgraded_duplication(after: &Value, merged: &mut Value) {
     {
         tests.insert("ignore".into(), ignore.clone());
     }
+    if let Some(norm) = child_dup.get("normalization").and_then(Value::as_object)
+        && let Some(merged_norm) = merged_dup
+            .entry("normalization")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+    {
+        for (key, val) in norm {
+            merged_norm.insert(key.clone(), val.clone());
+        }
+    }
+}
+
+/// Ensure upgrading an `extends` ancestor did not alter a child's resolved
+/// duplication normalization (for example, a `weak` parent gaining
+/// `normalization.ignoreStringValues: true` bleeding into a `strict` child).
+pub(super) fn reconcile_inherited_normalization(
+    config: &mut Value,
+    effective: &Value,
+    pre_upgrade: &Value,
+) -> Result<(), String> {
+    let resolved_of = |source: &Value| -> Result<support::DuplicationSettings, String> {
+        let mut copy = source.clone();
+        super::config_names::to_v4(&mut copy)?;
+        let mut dup = copy["duplication"].take();
+        if let Some(section) = dup.as_object_mut() {
+            section.remove("ignoredClones");
+        }
+        support::duplication_settings((!dup.is_null()).then_some(&dup))
+    };
+    let before_settings = resolved_of(pre_upgrade)?;
+    let mut post = effective.clone();
+    super::config_names::to_v4(&mut post)?;
+    apply_upgraded_duplication(config, &mut post);
+    let after_settings = resolved_of(&post)?;
+
+    let want = &before_settings.resolved;
+    let got = &after_settings.resolved;
+    if want == got {
+        return Ok(());
+    }
+    let dup = section(config, "duplication")?;
+    let flags = dup
+        .entry("normalization")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or("Expected normalization settings")?;
+    if got.ignore_identifiers != want.ignore_identifiers {
+        flags.insert("ignoreIdentifiers".into(), want.ignore_identifiers.into());
+    }
+    if got.ignore_string_values != want.ignore_string_values {
+        flags.insert(
+            "ignoreStringValues".into(),
+            want.ignore_string_values.into(),
+        );
+    }
+    if got.ignore_numeric_values != want.ignore_numeric_values {
+        flags.insert(
+            "ignoreNumericValues".into(),
+            want.ignore_numeric_values.into(),
+        );
+    }
+    if want.ignore_identifiers && got.consistent_identifiers != want.consistent_identifiers {
+        flags.insert(
+            "consistentIdentifiers".into(),
+            want.consistent_identifiers.into(),
+        );
+    }
+    Ok(())
 }
 
 fn preserve_v3_test_opt_in(

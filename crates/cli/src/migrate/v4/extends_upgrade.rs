@@ -16,6 +16,7 @@ use super::{
 pub(super) struct LocalExtendsState {
     pub overrides: FxHashMap<PathBuf, Value>,
     pub handled: FxHashSet<PathBuf>,
+    pub pre_upgrade_merged: FxHashMap<PathBuf, Value>,
 }
 
 /// Upgrade every unmigrated local in-repo `extends` ancestor of `path` in
@@ -32,25 +33,52 @@ pub(super) fn upgrade_local_extends(
         handled.insert(canonical);
     }
     if before.get("extends").is_none() {
-        return Ok(LocalExtendsState { overrides, handled });
+        return Ok(LocalExtendsState {
+            overrides,
+            handled,
+            pre_upgrade_merged: FxHashMap::default(),
+        });
     }
-    let ancestors = support::migration_extends_order(&plan.root, path)?;
+    let (ancestors, pre_upgrade_merged) = support::migration_extends_order(&plan.root, path)?;
     for ancestor in ancestors {
         handled.insert(ancestor.clone());
-        upgrade_ancestor(plan, &ancestor, &mut overrides)?;
+        upgrade_ancestor(plan, &ancestor, &pre_upgrade_merged, &mut overrides)?;
     }
-    Ok(LocalExtendsState { overrides, handled })
+    Ok(LocalExtendsState {
+        overrides,
+        handled,
+        pre_upgrade_merged,
+    })
 }
 
 fn upgrade_ancestor(
     plan: &mut Plan,
     ancestor: &Path,
+    pre_upgrade_merged: &FxHashMap<PathBuf, Value>,
     overrides: &mut FxHashMap<PathBuf, Value>,
 ) -> Result<(), String> {
-    let mut file = Edit::read(&plan.root, ancestor)?;
+    let file = Edit::read(&plan.root, ancestor)?;
     let format = config_format(ancestor);
     let before = parse(&file.before, format)?;
+    if before.pointer("/duplication/tests/ignore").is_some() {
+        plan.note_v4_only_key("duplication.tests.ignore");
+    }
     if !support::config_needs_v4_upgrade(&before) {
+        if !overrides.is_empty()
+            && before.get("extends").is_some()
+            && let Some(pre_upgrade) = pre_upgrade_merged.get(ancestor)
+        {
+            let effective = support::effective_migration_input_with_overrides(
+                &plan.root,
+                ancestor,
+                overrides,
+                |local, parent, _| promoted::check_inherited(local, parent),
+            )?
+            .0;
+            let mut after = before.clone();
+            config::reconcile_inherited_normalization(&mut after, &effective, pre_upgrade)?;
+            record_ancestor_edit(plan, ancestor, file, &before, after, overrides)?;
+        }
         return Ok(());
     }
     let effective = if before.get("extends").is_some() {
@@ -68,6 +96,11 @@ fn upgrade_ancestor(
     let ignored = take_ignored_clones(&mut after)?;
     let mut notes = Vec::new();
     let pinned = config::upgrade(&mut after, &effective, false, &mut notes)?;
+    if !overrides.is_empty()
+        && let Some(pre_upgrade) = pre_upgrade_merged.get(ancestor)
+    {
+        config::reconcile_inherited_normalization(&mut after, &effective, pre_upgrade)?;
+    }
     extract_embedded_regression(plan, ancestor, &before)?;
     if let Some(keys) = ignored {
         let mut merged = effective;
@@ -100,7 +133,19 @@ fn upgrade_ancestor(
     if after.pointer("/duplication/tests/ignore").is_some() {
         plan.note_v4_only_key("duplication.tests.ignore");
     }
-    if before != after {
+    record_ancestor_edit(plan, ancestor, file, &before, after, overrides)
+}
+
+fn record_ancestor_edit(
+    plan: &mut Plan,
+    ancestor: &Path,
+    mut file: Edit,
+    before: &Value,
+    after: Value,
+    overrides: &mut FxHashMap<PathBuf, Value>,
+) -> Result<(), String> {
+    if before != &after {
+        let format = config_format(ancestor);
         file.after = render_config_edits(
             &file.before,
             format,

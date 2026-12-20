@@ -394,6 +394,15 @@ fn resolve_npm_package(
     specifier: &str,
     source_config: &Path,
 ) -> Result<PathBuf, miette::Report> {
+    resolve_npm_package_in(config_dir, specifier, source_config, None)
+}
+
+fn resolve_npm_package_in(
+    config_dir: &Path,
+    specifier: &str,
+    source_config: &Path,
+    confined_root: Option<&Path>,
+) -> Result<PathBuf, miette::Report> {
     let specifier = specifier.trim();
     if specifier.is_empty() {
         return Err(miette::miette!(
@@ -407,8 +416,30 @@ fn resolve_npm_package(
 
     let mut dir = Some(config_dir);
     while let Some(d) = dir {
+        if let Some(confined) = confined_root {
+            let canonical_dir = dunce::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+            if !canonical_dir.starts_with(confined) {
+                return Err(miette::miette!(
+                    "Cannot migrate a config with an extends source outside the project"
+                ));
+            }
+        }
         let candidate = d.join("node_modules").join(package_name);
         if candidate.is_dir() {
+            if let Some(confined) = confined_root {
+                let canonical_candidate = dunce::canonicalize(&candidate).map_err(|e| {
+                    miette::miette!(
+                        "Config file not found or unresolvable: {}: {}",
+                        candidate.display(),
+                        e
+                    )
+                })?;
+                if !canonical_candidate.starts_with(confined) {
+                    return Err(miette::miette!(
+                        "Cannot migrate a config with an extends source outside the project"
+                    ));
+                }
+            }
             return if let Some(sub) = subpath {
                 let file = candidate.join(sub);
                 if file.exists() {
@@ -594,6 +625,8 @@ struct ExtendsResolver {
     local_topo: Vec<PathBuf>,
     /// Optional in-memory replacements keyed by canonical file path.
     overrides: FxHashMap<PathBuf, serde_json::Value>,
+    /// When set, refuse any `extends` target outside this canonical root before reading it.
+    confined_root: Option<PathBuf>,
 }
 
 /// Config sources in the order that the load merges their own keys: the
@@ -644,11 +677,17 @@ impl ExtendsResolver {
             local_values: Vec::new(),
             local_topo: Vec::new(),
             overrides: FxHashMap::default(),
+            confined_root: None,
         }
     }
 
     fn with_overrides(mut self, overrides: FxHashMap<PathBuf, serde_json::Value>) -> Self {
         self.overrides = overrides;
+        self
+    }
+
+    fn with_confined_root(mut self, root: PathBuf) -> Self {
+        self.confined_root = Some(root);
         self
     }
 
@@ -705,6 +744,14 @@ impl ExtendsResolver {
                 e
             )
         })?;
+        if let Some(confined) = &self.confined_root
+            && depth > 0
+            && !canonical.starts_with(confined)
+        {
+            return Err(miette::miette!(
+                "Cannot migrate a config with an extends source outside the project"
+            ));
+        }
         let identity = ConfigResourceId::Local(canonical.clone());
         // The first file is the config of the project, and it can be a link
         // to a file elsewhere. The scope comes from the directory that holds
@@ -787,6 +834,9 @@ impl ExtendsResolver {
             .push(super::outside_root::LocalValue::new(path, inside, &value));
         super::banned_dependencies::canonicalize_local_value(&mut value, path, inside)?;
         super::rule_groups::prepare(&mut value, self.migrating)?;
+        if self.migrating {
+            migration::canonicalize_source_aliases(&mut value);
+        }
         if extends.is_empty() {
             return Ok(value);
         }
@@ -805,6 +855,7 @@ impl ExtendsResolver {
             }
         };
         let extends = keep_last_entries(extends, Clone::clone);
+        let confined_root = self.confined_root.as_deref();
         let targets = extends
             .iter()
             .map(|entry| {
@@ -814,6 +865,7 @@ impl ExtendsResolver {
                     entry,
                     sealed,
                     sealed_dir_canonical: sealed_dir_canonical.as_deref(),
+                    confined_root,
                 })
             })
             .collect::<Result<Vec<_>, _>>()

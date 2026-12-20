@@ -15,6 +15,7 @@ mod script_files;
 #[path = "threshold_notes.rs"]
 mod threshold_notes;
 use rustc_hash::FxHashSet;
+pub(super) use script_files::task_runner_commands;
 use script_files::{command_files, other_files};
 
 use super::files::{Edit, Plan};

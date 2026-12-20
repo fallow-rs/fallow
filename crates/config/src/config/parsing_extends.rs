@@ -6,18 +6,19 @@ use std::path::{Path, PathBuf};
 use fallow_types::path_util::is_absolute_path_any_platform;
 
 use super::{
-    HTTP_PREFIX, HTTPS_PREFIX, NPM_PREFIX, remote_config_display, resolve_npm_package,
+    HTTP_PREFIX, HTTPS_PREFIX, NPM_PREFIX, remote_config_display, resolve_npm_package_in,
     starts_with_url_prefix,
 };
 
 /// One `extends` entry of the local config file `path`.
 #[derive(Clone, Copy)]
-pub(super) struct LocalExtendsEntry<'a> {
-    pub(super) path: &'a Path,
-    pub(super) config_dir: &'a Path,
+pub(super) struct LocalExtendsEntry<'a, 'b> {
+    pub(super) path: &'b Path,
+    pub(super) config_dir: &'b Path,
     pub(super) entry: &'a str,
     pub(super) sealed: bool,
-    pub(super) sealed_dir_canonical: Option<&'a Path>,
+    pub(super) sealed_dir_canonical: Option<&'b Path>,
+    pub(super) confined_root: Option<&'b Path>,
 }
 
 /// The source that one `extends` entry of a local file names.
@@ -27,15 +28,16 @@ pub(super) enum ExtendsTarget<'a> {
 }
 
 /// The source that the `extends` entry of `input` names, before a read.
-pub(super) fn extends_target(
-    input: LocalExtendsEntry<'_>,
-) -> Result<ExtendsTarget<'_>, miette::Report> {
+pub(super) fn extends_target<'a>(
+    input: LocalExtendsEntry<'a, '_>,
+) -> Result<ExtendsTarget<'a>, miette::Report> {
     let LocalExtendsEntry {
         path,
         config_dir,
         entry,
         sealed,
         sealed_dir_canonical,
+        confined_root,
     } = input;
     if starts_with_url_prefix(entry, HTTPS_PREFIX) {
         reject_sealed_remote_extends(path, entry, sealed, "URL")?;
@@ -52,7 +54,8 @@ pub(super) fn extends_target(
     }
     if let Some(npm_specifier) = entry.strip_prefix(NPM_PREFIX) {
         reject_sealed_remote_extends(path, entry, sealed, "npm")?;
-        return resolve_npm_package(config_dir, npm_specifier, path).map(ExtendsTarget::Local);
+        return resolve_npm_package_in(config_dir, npm_specifier, path, confined_root)
+            .map(ExtendsTarget::Local);
     }
     if is_absolute_path_any_platform(Path::new(entry)) {
         return Err(miette::miette!(
@@ -62,12 +65,34 @@ pub(super) fn extends_target(
         ));
     }
     let resolved_path = config_dir.join(entry);
+    if let Some(confined) = confined_root {
+        let normalized = fallow_io::path_guard::lexically_normalized(&resolved_path);
+        if !normalized.starts_with(confined) {
+            return Err(miette::miette!(
+                "Cannot migrate a config with an extends source outside the project"
+            ));
+        }
+    }
     if !resolved_path.exists() {
         return Err(miette::miette!(
             "Extended config file not found: {} (referenced from {})",
             resolved_path.display(),
             path.display()
         ));
+    }
+    if let Some(confined) = confined_root {
+        let canonical = dunce::canonicalize(&resolved_path).map_err(|e| {
+            miette::miette!(
+                "Config file not found or unresolvable: {}: {}",
+                resolved_path.display(),
+                e
+            )
+        })?;
+        if !canonical.starts_with(confined) {
+            return Err(miette::miette!(
+                "Cannot migrate a config with an extends source outside the project"
+            ));
+        }
     }
     validate_sealed_relative_extends(path, entry, &resolved_path, sealed_dir_canonical)?;
     Ok(ExtendsTarget::Local(resolved_path))

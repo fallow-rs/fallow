@@ -1768,7 +1768,7 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
         output.stdout
     );
 
-    // Local in-repo extended configs migrate in topological order in one shot.
+    // The migration upgrades local extended parents before children.
     for base in [
         r#"{"workspaces":{"packages":["packages/*"]}}"#,
         r#"{"baselines":{"deadCode":"dead.json"}}"#,
@@ -2346,12 +2346,9 @@ fn migrate_v4_upgrades_chained_local_toml_extends_and_is_idempotent() {
 }
 
 #[test]
-fn migrate_v4_reports_secondary_and_child_config_hints() {
+fn migrate_v4_reports_secondary_config_hints() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::create_dir_all(root.join("packages/app")).unwrap();
-    fs::create_dir_all(root.join("packages/lib")).unwrap();
-    fs::create_dir_all(root.join("node_modules/ignored-pkg")).unwrap();
 
     fs::write(
         root.join(".fallowrc.json"),
@@ -2374,23 +2371,13 @@ fn migrate_v4_reports_secondary_and_child_config_hints() {
     )
     .unwrap();
     fs::write(
+        root.join(".fallowrc.eslint.json"),
+        r#"{"rules":{"no-console":"error"}}"#,
+    )
+    .unwrap();
+    fs::write(
         root.join("package.json"),
         r#"{"name":"app","scripts":{"check:prod":"fallow --config fallow-prod.json"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        root.join("packages/app/fallow.toml"),
-        "[rules]\nunused-exports = \"warn\"\n",
-    )
-    .unwrap();
-    fs::write(
-        root.join("packages/lib/.fallowrc.json"),
-        r#"{"rules":{"unused-file":"warn"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        root.join("node_modules/ignored-pkg/fallow.toml"),
-        "[rules]\nunused-exports = \"warn\"\n",
     )
     .unwrap();
 
@@ -2431,10 +2418,100 @@ fn migrate_v4_reports_secondary_and_child_config_hints() {
         "{notes:#?}"
     );
     assert!(
+        !notes.iter().any(|n| n.contains(".fallowrc.eslint.json")),
+        "{notes:#?}"
+    );
+}
+
+#[test]
+fn migrate_v4_reports_child_config_hints() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for sub in [
+        "packages/app",
+        "packages/lib",
+        "packages/clean",
+        "packages/hidden",
+        "packages/precedence",
+        "node_modules/ignored-pkg",
+    ] {
+        fs::create_dir_all(root.join(sub)).unwrap();
+    }
+
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-exports":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/app/fallow.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/lib/.fallowrc.json"),
+        r#"{"duplicates":{"mode":"weak"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/clean/.fallowrc.json"),
+        r#"{"rules":{"unused-file":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/hidden/.fallow.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/precedence/.fallowrc.json"),
+        r#"{"rules":{"unused-file":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/precedence/fallow.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("node_modules/ignored-pkg/fallow.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+
+    let preview = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(preview.code, 0, "{} {}", preview.stdout, preview.stderr);
+    let json = parse_json(&preview);
+    let notes: Vec<&str> = json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+
+    assert!(
         notes.iter().any(|n| n.contains("packages/app/fallow.toml")
+            && n.contains("packages/hidden/.fallow.toml")
             && n.contains("packages/lib/.fallowrc.json")
             && n.contains("fallow migrate v4 --write --root packages/app")
+            && n.contains("fallow migrate v4 --write --root packages/hidden")
             && n.contains("fallow migrate v4 --write --root packages/lib")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("packages/clean")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("packages/precedence")),
         "{notes:#?}"
     );
     assert!(
@@ -2449,11 +2526,25 @@ fn migrate_v4_reports_task_runner_and_github_action_version_hints() {
     let root = dir.path();
     fs::create_dir_all(root.join(".github/workflows")).unwrap();
     fs::write(
-        root.join("mise.toml"),
-        "[tasks.dupes]\nrun = \"fallow dupes\"\n",
+        root.join("ci-mise.json"),
+        r#"{"rules":{"unused-exports":"warn"}}"#,
     )
     .unwrap();
-    fs::write(root.join("justfile"), "check:\n  @fallow dupes\n").unwrap();
+    fs::write(
+        root.join("ci-just.json"),
+        r#"{"rules":{"unused-files":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("mise.toml"),
+        "# run = \"fallow dupes\"\n[tasks.dupes]\ndescription = \"Replaces fallow dupes\"\nrun = \"fallow dupes\"\n[tasks.ci]\nrun = \"fallow --config ci-mise.json\" # fallow dupes\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("justfile"),
+        "# @fallow dupes\ncheck:\n  @fallow dupes\nci:\n  @fallow --config ci-just.json\n",
+    )
+    .unwrap();
     fs::write(
         root.join(".github/workflows/ci.yml"),
         "jobs:\n  check:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          version: 3.20.0\n      - uses: fallow-rs/fallow@v3.59.0\n",
@@ -2481,13 +2572,37 @@ fn migrate_v4_reports_task_runner_and_github_action_version_hints() {
     assert!(
         notes
             .iter()
-            .any(|n| n.contains("mise.toml:2:") && n.contains("fallow duplication")),
+            .any(|n| n.contains("mise.toml:4:") && n.contains("fallow duplication")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("mise.toml:1:")
+            || n.contains("mise.toml:3:")
+            || n.contains("mise.toml:6:")),
         "{notes:#?}"
     );
     assert!(
         notes
             .iter()
-            .any(|n| n.contains("justfile:2:") && n.contains("fallow duplication")),
+            .any(|n| n.contains("justfile:3:") && n.contains("fallow duplication")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("justfile:1:")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("Secondary config ci-mise.json")
+                && n.contains("fallow migrate v4 --write --config ci-mise.json")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("Secondary config ci-just.json")
+                && n.contains("fallow migrate v4 --write --config ci-just.json")),
         "{notes:#?}"
     );
     assert!(
@@ -2509,4 +2624,161 @@ fn migrate_v4_reports_task_runner_and_github_action_version_hints() {
                 && n.contains("fallow-rs/fallow@v4")),
         "{notes:#?}"
     );
+}
+
+#[test]
+fn migrate_v4_extends_containment_normalization_and_overrides() {
+    // Outside-root parent is refused before reading (invalid JSON never leaks a parse error).
+    {
+        let outer = tempfile::tempdir().unwrap();
+        let project = outer.path().join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(outer.path().join("outside.json"), "{{{ not valid json").unwrap();
+        fs::write(
+            project.join(".fallowrc.json"),
+            r#"{"extends":"../outside.json"}"#,
+        )
+        .unwrap();
+        let out = run_migrate_v4_write(&project);
+        assert_eq!(out.code, 2, "{} {}", out.stdout, out.stderr);
+        assert!(out.stdout.contains("outside the project"), "{}", out.stdout);
+    }
+
+    // Weak parent + strict child preserves child's effective string normalization.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("base.json"), r#"{"duplicates":{"mode":"weak"}}"#).unwrap();
+        fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"extends":"./base.json","duplicates":{"mode":"strict"}}"#,
+        )
+        .unwrap();
+        let out = run_migrate_v4_write(root);
+        assert_eq!(out.code, 0, "{} {}", out.stdout, out.stderr);
+        let base: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("base.json")).unwrap()).unwrap();
+        let child: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join(".fallowrc.json")).unwrap())
+                .unwrap();
+        assert_eq!(base["duplication"]["mode"], "exact");
+        assert_eq!(
+            base["duplication"]["normalization"]["ignoreStringValues"],
+            true
+        );
+        assert_eq!(child["duplication"]["mode"], "exact");
+        assert_eq!(
+            child["duplication"]["normalization"]["ignoreStringValues"],
+            false
+        );
+        let second = run_migrate_v4_write(root);
+        assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+        assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+    }
+
+    // Parent and child overriding renamed rules and baseline keys do not conflict.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("base.json"),
+            r#"{"rules":{"unused-exports":"warn"},"baselines":{"deadCode":"base.json"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"extends":"./base.json","rules":{"unused-exports":"error"},"baselines":{"deadCode":"child.json"}}"#,
+        )
+        .unwrap();
+        let out = run_migrate_v4_write(root);
+        assert_eq!(out.code, 0, "{} {}", out.stdout, out.stderr);
+        let base: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("base.json")).unwrap()).unwrap();
+        let child: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join(".fallowrc.json")).unwrap())
+                .unwrap();
+        assert_eq!(base["rules"]["unused-export"], "warn");
+        assert_eq!(base["baselines"]["dead_code"], "base.json");
+        assert_eq!(child["rules"]["unused-export"], "error");
+        assert_eq!(child["baselines"]["dead_code"], "child.json");
+    }
+}
+
+#[test]
+fn migrate_v4_extends_extensionless_toml_version_floor_and_regression_collision() {
+    // Extensionless TOML parent upgrades as TOML matching config discovery.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("base"), "[rules]\nunused-exports = \"warn\"\n").unwrap();
+        fs::write(root.join(".fallowrc.json"), r#"{"extends":"./base"}"#).unwrap();
+        let out = run_migrate_v4_write(root);
+        assert_eq!(out.code, 0, "{} {}", out.stdout, out.stderr);
+        let upgraded = fs::read_to_string(root.join("base")).unwrap();
+        assert!(upgraded.contains("unused-export = \"warn\""), "{upgraded}");
+    }
+
+    // Already-upgraded parent with duplication.tests.ignore sets the 4.0 version floor.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("base.json"),
+            r#"{"duplication":{"mode":"exact","tests":{"ignore":false}}}"#,
+        )
+        .unwrap();
+        fs::write(root.join(".fallowrc.json"), r#"{"extends":"./base.json"}"#).unwrap();
+        let preview = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(preview.code, 0, "{} {}", preview.stdout, preview.stderr);
+        let notes: Vec<String> = parse_json(&preview)["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("fallow 4.0 and later")
+                    && n.contains("duplication.tests.ignore")),
+            "{notes:#?}"
+        );
+        assert!(
+            !notes.iter().any(|n| n.contains("fallow 3.59 and later")),
+            "{notes:#?}"
+        );
+    }
+
+    // Conflicting embedded regression.baseline in parent and child names both files.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("base.json"),
+            r#"{"regression":{"baseline":{"totalIssues":1}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"extends":"./base.json","regression":{"baseline":{"totalIssues":2}}}"#,
+        )
+        .unwrap();
+        let out = run_migrate_v4_write(root);
+        assert_eq!(out.code, 2, "{} {}", out.stdout, out.stderr);
+        assert!(
+            out.stdout.contains("base.json")
+                && out.stdout.contains(".fallowrc.json")
+                && out.stdout.contains("fallow-regression.json"),
+            "{}",
+            out.stdout
+        );
+    }
 }

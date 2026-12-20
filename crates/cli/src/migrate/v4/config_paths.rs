@@ -231,6 +231,19 @@ impl SharedConfigs {
             self.collect(project, path, Kind::PackageJson, source, &mut notes);
             return notes;
         }
+        if let Some(commands) = super::invocation_files::task_runner_commands(path, source) {
+            for (line_no, command) in commands {
+                if command.contains("--root")
+                    || command.contains("--config")
+                    || command.contains(" -c ")
+                {
+                    for note in self.script_notes(project, project, &command) {
+                        notes.push((line_no, note));
+                    }
+                }
+            }
+            return unique(notes).collect();
+        }
         for (index, line) in source
             .lines()
             .enumerate()
