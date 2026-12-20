@@ -316,11 +316,22 @@ cat > "$RANGE_BIN/npm" <<SH
 if [ "\$1" = "prefix" ] && [ "\$2" = "-g" ]; then
   printf '%s\\n' "$RANGE_PREFIX"
 fi
+if [ "\$1" = "install" ] && [ -n "\${STUB_NPM_LOG:-}" ]; then
+  printf '%s\\n' "\$*" >> "\$STUB_NPM_LOG"
+fi
 exit 0
 SH
 cat > "$RANGE_BIN/fallow" <<'SH'
 #!/usr/bin/env bash
+if [ -n "${STUB_FALLOW_RAW_VERSION+set}" ]; then
+  printf '%b' "$STUB_FALLOW_RAW_VERSION"
+  exit "${STUB_FALLOW_VERSION_EXIT:-0}"
+fi
 echo "fallow ${STUB_FALLOW_VERSION:-4.44.1}"
+if [ -n "${STUB_FALLOW_VERIFIED_LINE:-}" ]; then
+  printf '%s\n' "$STUB_FALLOW_VERIFIED_LINE"
+fi
+exit "${STUB_FALLOW_VERSION_EXIT:-0}"
 SH
 cat > "$RANGE_BIN/curl" <<'SH'
 #!/usr/bin/env bash
@@ -381,6 +392,64 @@ for version in 3.9.0 5.0.0; do
       fail "reject $version with skip=$skip" "$out"
     fi
   done
+done
+
+# Two-line npm launcher --version output (with trailing verified: line) must
+# pass for v4 (including prerelease and build suffixes), install the matching
+# sidecar, write clean semver to fallow-version-spec, and produce the
+# major-version diagnostic for v3 and v5.
+for v4_ver in 4.44.1 4.1.2-rc-hotfix.1 4.1.2+ci.7; do
+  rm -f "$INSTALL_TMP/npm-sidecar.log"
+  OUT=$(STUB_FALLOW_VERSION="$v4_ver" \
+    STUB_FALLOW_VERIFIED_LINE="verified: yes (cache hit at /example/.fallow-verified); fallow ${v4_ver} signed" \
+    STUB_NPM_LOG="$INSTALL_TMP/npm-sidecar.log" \
+    PATH="$RANGE_BIN:$PATH" FALLOW_ROOT="$INSTALL_TMP/range" FALLOW_VERSION="" FALLOW_TYPE_AWARE=true \
+    /bin/sh -c "$GITLAB_INSTALL_SCRIPT" 2>&1)
+  cmd_status=$?
+  if [ "$cmd_status" -eq 0 ] && [ "$(cat "$INSTALL_TMP/fallow-version-spec" 2>/dev/null || true)" = "$v4_ver" ]; then
+    pass "install: two-line npm launcher v4 output ($v4_ver) writes clean semver"
+  else
+    fail "install: two-line npm launcher v4 output ($v4_ver) writes clean semver" "exit=$cmd_status out=$OUT"
+  fi
+  assert_contains "$(cat "$INSTALL_TMP/npm-sidecar.log" 2>/dev/null || true)" \
+    "fallow-type-aware@${v4_ver}" \
+    "install: two-line npm launcher v4 output ($v4_ver) installs matching sidecar"
+  PREP_OUT=$(cd "$RANGE_WORK" && PATH="$RANGE_BIN:$PATH" STUB_CURL_LOG="$INSTALL_TMP/curl.log" \
+    FALLOW_COMMENT=true FALLOW_REVIEW=false FALLOW_MUTATION=false FALLOW_VERSION="" FALLOW_SCRIPTS_REF="" \
+    /bin/sh -c "$GITLAB_SCRIPT_PREP_SCRIPT" 2>&1)
+  assert_contains "$PREP_OUT" "pinned to v${v4_ver}" "script prep: two-line npm launcher v4 output ($v4_ver) pins scripts"
+done
+
+for version in 3.59.1 5.0.0; do
+  out=$(PATH="$RANGE_BIN:$PATH" FALLOW_ROOT="$INSTALL_TMP/empty" FALLOW_TYPE_AWARE=false \
+    STUB_FALLOW_VERSION="$version" \
+    STUB_FALLOW_VERIFIED_LINE="verified: yes (cache hit at /example/.fallow-verified); fallow ${version} signed" \
+    /bin/sh -c "$GITLAB_INSTALL_SCRIPT" 2>&1)
+  if [ "$?" = 2 ] && [[ "$out" == *"Found fallow ${version}"* ]]; then
+    pass "reject two-line npm launcher $version with major-version diagnostic"
+  else
+    fail "reject two-line npm launcher $version with major-version diagnostic" "$out"
+  fi
+done
+
+for bad_case in \
+  "non-zero-exit|fallow 4.44.1\n|1" \
+  "trailing-lf-blank|fallow 4.44.1\n\n|0" \
+  "bad-prerelease|fallow 4.1.2-..\n|0" \
+  "embedded-cr|fallow 4.44.1\nverified: yes (ok\r::error::x)\n|0" \
+  "verified-no|fallow 4.44.1\nverified: no (sig-invalid)\n|0" \
+  "bad-annotation|fallow 4.44.1\nverified: yes (sentinel /tmp/s); fallow 4.44.1 tampered\n|0" \
+  "extra-line|fallow 4.44.1\nverified: yes (sentinel /tmp/s)\nextra\n|0"
+do
+  IFS='|' read -r label raw code <<< "$bad_case"
+  out=$(PATH="$RANGE_BIN:$PATH" FALLOW_ROOT="$INSTALL_TMP/empty" FALLOW_TYPE_AWARE=false \
+    STUB_FALLOW_RAW_VERSION="$raw" STUB_FALLOW_VERSION_EXIT="$code" \
+    /bin/sh -c "$GITLAB_INSTALL_SCRIPT" 2>&1)
+  if [ "$?" = 2 ] && [[ "$out" == *"Cannot read the installed Fallow version"* ]]; then
+    pass "reject malformed --version ($label)"
+  else
+    fail "reject malformed --version ($label)" "$out"
+  fi
 done
 SCRIPT_PREP_TMP="$INSTALL_TMP/script-prep"
 mkdir -p "$SCRIPT_PREP_TMP/ci/scripts"
