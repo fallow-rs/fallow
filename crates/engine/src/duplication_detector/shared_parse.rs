@@ -357,7 +357,6 @@ pub(super) fn tokenized_file_from_entry(
     path: &Path,
     mut entry: TokenCacheEntry,
     metadata: Option<std::fs::Metadata>,
-    cache_hit: bool,
     min_tokens: usize,
 ) -> Option<TokenizeOutcome> {
     let suppressions = std::mem::take(&mut entry.suppressions);
@@ -378,7 +377,6 @@ pub(super) fn tokenized_file_from_entry(
         hashed_tokens: std::mem::take(&mut entry.hashed_tokens),
         file_tokens: entry.file_tokens,
         metadata,
-        cache_hit,
         suppressions,
         range_problems,
         file_suppressed,
@@ -419,7 +417,6 @@ pub(super) fn tokenized_file_from_shared(
                     line_count,
                 },
                 metadata,
-                cache_hit: false,
                 suppressions: Vec::new(),
                 range_problems: Vec::new(),
                 file_suppressed: false,
@@ -446,7 +443,6 @@ pub(super) fn tokenized_file_from_shared(
                     line_count,
                 },
                 metadata,
-                cache_hit: false,
                 suppressions: Vec::new(),
                 range_problems: Vec::new(),
                 file_suppressed: false,
@@ -455,7 +451,7 @@ pub(super) fn tokenized_file_from_shared(
             })))
         }
         SharedParseEntry::Full(entry) => {
-            tokenized_file_from_entry(path, *entry, metadata, false, min_tokens)
+            tokenized_file_from_entry(path, *entry, metadata, min_tokens)
         }
     }
 }

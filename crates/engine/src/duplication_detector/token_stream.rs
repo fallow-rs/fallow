@@ -30,11 +30,34 @@ struct PackedToken {
     span: Span,
 }
 
+/// The byte span of one token. The token cache stores it, and a warm run moves
+/// the stored spans into [`ExactTokens`] without a copy.
+#[derive(Debug, Clone, Copy, Encode, Decode)]
+pub(super) struct PackedSpan {
+    start: u32,
+    end: u32,
+}
+
+impl From<Span> for PackedSpan {
+    fn from(span: Span) -> Self {
+        Self {
+            start: span.start,
+            end: span.end,
+        }
+    }
+}
+
+impl From<PackedSpan> for Span {
+    fn from(span: PackedSpan) -> Self {
+        Self::new(span.start, span.end)
+    }
+}
+
 /// After normalization, an exact match needs the source spans, the section
 /// boundaries and the semicolons. Only identifier checks need the names.
 #[derive(Clone)]
 pub(super) struct ExactTokens {
-    pub(super) spans: Vec<Span>,
+    pub(super) spans: Vec<PackedSpan>,
     pub(super) kinds: Vec<ExactKind>,
 }
 
@@ -46,7 +69,7 @@ pub(super) enum ExactKind {
 }
 
 impl PackedKind {
-    const fn exact_kind(self) -> ExactKind {
+    pub(super) const fn exact_kind(self) -> ExactKind {
         match self {
             Self::Boundary(_) => ExactKind::Boundary,
             Self::Punctuation(PunctuationType::Semicolon) => ExactKind::Semicolon,
@@ -55,9 +78,8 @@ impl PackedKind {
     }
 }
 
-/// The kinds, the spans as `(start, end)`, the text and the text ends of a
-/// [`TokenStream`].
-pub(super) type StreamParts<'a> = (Vec<PackedKind>, Vec<(u32, u32)>, &'a str, &'a [u32]);
+/// The kinds, the spans, the text and the text ends of a [`TokenStream`].
+pub(super) type StreamParts<'a> = (Vec<PackedKind>, Vec<PackedSpan>, &'a str, &'a [u32]);
 
 /// A [`TokenKind`] with the index of its text in place of the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
@@ -269,7 +291,7 @@ impl TokenStream {
     }
 
     pub(super) fn into_exact(self) -> ExactTokens {
-        let spans = self.tokens.iter().map(|token| token.span).collect();
+        let spans = self.tokens.iter().map(|token| token.span.into()).collect();
         let kinds = self
             .tokens
             .iter()
@@ -340,10 +362,7 @@ impl TokenStream {
     pub(super) fn parts(&self) -> StreamParts<'_> {
         (
             self.tokens.iter().map(|token| token.kind).collect(),
-            self.tokens
-                .iter()
-                .map(|token| (token.span.start, token.span.end))
-                .collect(),
+            self.tokens.iter().map(|token| token.span.into()).collect(),
             &self.text,
             &self.text_ends,
         )
@@ -485,7 +504,7 @@ mod tests {
         let (kinds, spans, text, text_ends) = stream.parts();
         let rebuilt = TokenStream::from_parts(
             &kinds,
-            spans.iter().map(|(start, end)| Span::new(*start, *end)),
+            spans.iter().map(|&span| span.into()),
             text.to_owned(),
             text_ends.to_vec(),
         );
@@ -496,7 +515,7 @@ mod tests {
     fn parts_that_do_not_agree_give_no_stream() {
         let stream = TokenStream::from(sample());
         let (kinds, spans, text, text_ends) = stream.parts();
-        let spans = || spans.iter().map(|(start, end)| Span::new(*start, *end));
+        let spans = || spans.iter().map(|&span| span.into());
         let short_text = text[..text.len() - 1].to_owned();
         assert_eq!(
             TokenStream::from_parts(&kinds, spans(), short_text, text_ends.to_vec()),
