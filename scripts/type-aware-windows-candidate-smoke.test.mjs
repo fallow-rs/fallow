@@ -100,13 +100,130 @@ test("assertCommandSucceeded treats a timeout status of null as a failure", () =
   });
 });
 
-test("packedFilename reads the first tarball of npm pack output", () => {
+test("packedFilename reads the first tarball of npm 11 array output", () => {
   const stdout = JSON.stringify([{ filename: "fallow-2.0.0.tgz" }, { filename: "other.tgz" }]);
   assert.equal(packedFilename(stdout), "fallow-2.0.0.tgz");
 });
 
+test("packedFilename reads unscoped and scoped tarballs from npm 12 map output", () => {
+  const unscoped = JSON.stringify({
+    fallow: {
+      id: "fallow@4.0.0",
+      name: "fallow",
+      filename: "fallow-4.0.0.tgz",
+    },
+  });
+  const scoped = JSON.stringify({
+    "@fallow-cli/win32-x64-msvc": {
+      id: "@fallow-cli/win32-x64-msvc@4.0.0",
+      name: "@fallow-cli/win32-x64-msvc",
+      filename: "fallow-cli-win32-x64-msvc-4.0.0.tgz",
+    },
+  });
+  assert.equal(packedFilename(unscoped), "fallow-4.0.0.tgz");
+  assert.equal(packedFilename(scoped), "fallow-cli-win32-x64-msvc-4.0.0.tgz");
+});
+
 test("packedFilename rejects output that is not JSON", () => {
   assert.throws(() => packedFilename("npm warn"), SyntaxError);
+});
+
+test("packedFilename rejects malformed npm pack JSON shapes", () => {
+  const cases = [
+    ["null", "npm pack --json returned an unexpected JSON value"],
+    ['"fallow-4.0.0.tgz"', "npm pack --json returned an unexpected JSON value"],
+    ["42", "npm pack --json returned an unexpected JSON value"],
+    ["[]", "npm pack --json did not return a valid tarball filename"],
+    ["[null]", "npm pack --json did not return a valid tarball filename"],
+    ["[{}]", "npm pack --json did not return a valid tarball filename"],
+    [JSON.stringify([{ filename: "" }]), "npm pack --json did not return a valid tarball filename"],
+    [
+      JSON.stringify([{ filename: "   " }]),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify([{ filename: " fallow-4.0.0.tgz " }]),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify([{ filename: 123 }]),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify([{ filename: "../fallow-4.0.0.tgz" }]),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify([{ filename: "dir\\fallow-4.0.0.tgz" }]),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify([{ filename: "x\u0000.tgz" }]),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify([{ filename: "C:x.tgz" }]),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify([{ filename: "a?.tgz" }]),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify([{ filename: "package.json" }]),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify([{ filename: ".tgz" }]),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    ["{}", "npm pack --json package map must contain one entry"],
+    [
+      JSON.stringify({
+        fallow: { filename: "fallow-4.0.0.tgz" },
+        other: { filename: "other-1.0.0.tgz" },
+      }),
+      "npm pack --json package map must contain one entry",
+    ],
+    [
+      JSON.stringify({ "": { filename: "fallow-4.0.0.tgz" } }),
+      "npm pack --json package map key must be a trimmed non-empty package name",
+    ],
+    [
+      JSON.stringify({ " fallow ": { filename: "fallow-4.0.0.tgz" } }),
+      "npm pack --json package map key must be a trimmed non-empty package name",
+    ],
+    [
+      JSON.stringify({ filename: "fallow-4.0.0.tgz" }),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [JSON.stringify({ fallow: null }), "npm pack --json did not return a valid tarball filename"],
+    [JSON.stringify({ fallow: [] }), "npm pack --json did not return a valid tarball filename"],
+    [JSON.stringify({ fallow: {} }), "npm pack --json did not return a valid tarball filename"],
+    [
+      JSON.stringify({ fallow: { filename: "" } }),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify({ fallow: { filename: "x\u0000.tgz" } }),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify({ fallow: { filename: "C:x.tgz" } }),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify({ fallow: { filename: "package.json" } }),
+      "npm pack --json did not return a valid tarball filename",
+    ],
+    [
+      JSON.stringify({ fallow: { name: "other", filename: "fallow-4.0.0.tgz" } }),
+      "npm pack --json package name does not match its map key",
+    ],
+  ];
+  for (const [malformed, message] of cases) {
+    assert.throws(() => packedFilename(malformed), { name: "Error", message }, malformed);
+  }
 });
 
 test("stageReleaseVersion sets the version and keeps the key order", () => {
