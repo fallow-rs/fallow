@@ -60,11 +60,11 @@ pub struct HostContext {
 
 /// Serialize one JSON report to the active host sink.
 pub fn emit_report_json(
-    value: &serde_json::Value,
+    value: serde_json::Value,
     kind: &str,
     style: JsonStyle,
 ) -> std::process::ExitCode {
-    match style.serialize(value) {
+    match style.serialize_report(value) {
         Ok(json) => {
             sink::outln!("{json}");
             std::process::ExitCode::SUCCESS
@@ -88,7 +88,7 @@ pub fn emit_report_json_with_exit(
     exit_code: u8,
 ) -> std::process::ExitCode {
     value["exit_code"] = exit_code.into();
-    let emitted = emit_report_json(&value, kind, style);
+    let emitted = emit_report_json(value, kind, style);
     if emitted == std::process::ExitCode::SUCCESS {
         std::process::ExitCode::from(exit_code)
     } else {

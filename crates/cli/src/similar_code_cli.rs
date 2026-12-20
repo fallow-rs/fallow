@@ -505,7 +505,7 @@ fn run_cache_clear(
                     model_removed: false,
                 };
                 match serialize_similar_code_cache_clear_json_output(result) {
-                    Ok(value) => emit_json(&value, json_style),
+                    Ok(value) => emit_json(value, json_style),
                     Err(error) => failure(
                         &format!("failed to serialize similar-code cache output: {error}"),
                         INVALID_INPUT,
@@ -555,7 +555,7 @@ fn status_output(
 
 fn emit_status_json(output: SimilarCodeStatusOutput, style: JsonStyle) -> ExitCode {
     match serialize_similar_code_status_json_output(output) {
-        Ok(value) => emit_json(&value, style),
+        Ok(value) => emit_json(value, style),
         Err(error) => failure(
             &format!("failed to serialize similar-code status output: {error}"),
             INVALID_INPUT,
@@ -569,7 +569,7 @@ fn emit_discovery(output: SimilarCodeOutput, format: OutputFormat, style: JsonSt
     crate::run_facts::observe(|facts| facts.note_result_count(output.candidates.len()));
     if matches!(format, OutputFormat::Json) {
         return match serialize_similar_code_json_output(output) {
-            Ok(value) => emit_json(&value, style),
+            Ok(value) => emit_json(value, style),
             Err(error) => failure(
                 &format!("failed to serialize similar-code output: {error}"),
                 INVALID_INPUT,
@@ -685,7 +685,7 @@ fn emit_inspect(
     crate::run_facts::observe(|facts| facts.note_result_count(1));
     if matches!(format, OutputFormat::Json) {
         return match serialize_similar_code_inspect_json_output(output) {
-            Ok(value) => emit_json(&value, style),
+            Ok(value) => emit_json(value, style),
             Err(error) => failure(
                 &format!("failed to serialize similar-code inspect output: {error}"),
                 INVALID_INPUT,
@@ -732,7 +732,7 @@ fn emit_review(
     crate::run_facts::observe(|facts| facts.note_result_count(output.candidates.len()));
     if matches!(format, OutputFormat::Json) {
         return match serialize_similar_code_review_json_output(output) {
-            Ok(value) => emit_json(&value, style),
+            Ok(value) => emit_json(value, style),
             Err(error) => failure(
                 &format!("failed to serialize similar-code review output: {error}"),
                 INVALID_INPUT,
@@ -894,8 +894,8 @@ const fn outcome_label(value: SimilarCodeDomainOutcome) -> &'static str {
     }
 }
 
-fn emit_json(value: &serde_json::Value, style: JsonStyle) -> ExitCode {
-    match style.serialize(&value) {
+fn emit_json(value: serde_json::Value, style: JsonStyle) -> ExitCode {
+    match style.serialize_report(value) {
         Ok(json) => {
             crate::report::sink::outln!("{json}");
             ExitCode::SUCCESS

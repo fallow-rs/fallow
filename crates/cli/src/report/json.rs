@@ -136,7 +136,7 @@ pub(super) fn print_grouped_json(input: &PrintGroupedJsonInput<'_>) -> ExitCode 
         }
     };
 
-    emit_report_json(&output, "JSON", input.json_style)
+    emit_report_json(output, "JSON", input.json_style)
 }
 
 fn check_output_meta(
@@ -421,7 +421,7 @@ pub(super) fn print_health_json(
         workspace_diagnostics,
         gate_outcomes,
     ) {
-        Ok(output) => emit_report_json(&output, "JSON", json_style),
+        Ok(output) => emit_report_json(output, "JSON", json_style),
         Err(e) => {
             eprintln!("Error: failed to serialize health report: {e}");
             exit_invalid_input()
@@ -454,7 +454,7 @@ pub(super) fn print_grouped_health_json(
         workspace_diagnostics,
         gate_outcomes,
     ) {
-        Ok(output) => emit_report_json(&output, "JSON", json_style),
+        Ok(output) => emit_report_json(output, "JSON", json_style),
         Err(e) => {
             eprintln!("Error: failed to serialize grouped health report: {e}");
             exit_invalid_input()
@@ -497,7 +497,7 @@ pub(super) fn print_grouped_duplication_json(
         render,
         workspace_diagnostics,
     ) {
-        Ok(output) => emit_report_json(&output, "JSON", json_style),
+        Ok(output) => emit_report_json(output, "JSON", json_style),
         Err(e) => {
             eprintln!("Error: failed to serialize grouped duplication report: {e}");
             exit_invalid_input()
@@ -523,7 +523,7 @@ pub(super) fn print_trace_json<T: serde::Serialize>(
             std::process::exit(i32::from(fallow_output::exit_code::EXIT_INVALID_INPUT));
         }
     };
-    match json_style.serialize(&value) {
+    match json_style.serialize_report(value) {
         Ok(json) => outln!("{json}"),
         Err(e) => {
             eprintln!("Error: failed to serialize trace output: {e}");

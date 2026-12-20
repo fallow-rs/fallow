@@ -624,7 +624,7 @@ fn render_recommendation_json(
     recommendation: &Recommendation,
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, serde_json::Error> {
-    json_style.serialize(&recommendation.to_json())
+    json_style.serialize_report(recommendation.to_json())
 }
 
 /// Concise human summary of a recommendation.

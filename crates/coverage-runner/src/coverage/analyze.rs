@@ -1426,7 +1426,7 @@ fn print_runtime_json(
             return exit_invalid_input();
         }
     };
-    crate::report::emit_report_json(&output, "runtime coverage JSON", json_style)
+    crate::report::emit_report_json(output, "runtime coverage JSON", json_style)
 }
 
 fn runtime_json_output(

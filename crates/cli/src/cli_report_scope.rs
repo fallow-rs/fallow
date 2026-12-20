@@ -30,7 +30,7 @@ pub fn scope_saved(from: &Path, paths: &Path, root: &Path, output: OutputFormat)
     };
     match scope(report, paths, root) {
         Ok(value) => crate::report::emit_report_json(
-            &value,
+            value,
             "scoped report",
             crate::error::requested_json_style(),
         ),

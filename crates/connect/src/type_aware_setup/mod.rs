@@ -209,7 +209,7 @@ fn verify_install(input: &SetupInput<'_>, target: &Path) -> ExitCode {
     };
     match input.output {
         OutputFormat::Json => {
-            fallow_output::host::emit_report_json(&status, "type-aware status", input.json_style)
+            fallow_output::host::emit_report_json(status, "type-aware status", input.json_style)
         }
         _ => {
             fallow_output::host::sink::outln!(

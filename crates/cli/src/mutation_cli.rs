@@ -325,7 +325,7 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
             return Ok(code);
         }
         if json {
-            emit_json(&value, input.json_style)?;
+            emit_json(value, input.json_style)?;
         } else {
             emit_human(input, &report, thresholds, saved);
         }
@@ -583,8 +583,8 @@ fn with_report_locations(
     error.with_help(help)
 }
 
-fn emit_json(value: &serde_json::Value, style: JsonStyle) -> Result<(), ProgrammaticError> {
-    let json = style.serialize(value).map_err(|error| {
+fn emit_json(value: serde_json::Value, style: JsonStyle) -> Result<(), ProgrammaticError> {
+    let json = style.serialize_report(value).map_err(|error| {
         ProgrammaticError::new(format!("failed to serialize mutation JSON: {error}"), 2)
     })?;
     crate::report::sink::outln!("{json}");
@@ -604,7 +604,7 @@ fn emit_plan(plan: MutationPlanOutput, input: &MutationCliInput<'_>) -> ExitCode
             .map_err(|error| {
                 ProgrammaticError::new(format!("failed to serialize the mutation plan: {error}"), 2)
             })
-            .and_then(|value| emit_json(&value, style));
+            .and_then(|value| emit_json(value, style));
         if let Err(error) = result {
             return crate::error::emit_programmatic_error(&error, output, style);
         }
@@ -763,7 +763,7 @@ fn run_inspect(
                     2,
                 )
             })
-            .and_then(|value| emit_json(&value, style));
+            .and_then(|value| emit_json(value, style));
         if let Err(error) = result {
             return crate::error::emit_programmatic_error(&error, output, style);
         }
@@ -825,7 +825,7 @@ fn run_tasks(
                         INPUT_EXIT_CODE,
                     )
                 })
-                .and_then(|value| emit_json(&value, style));
+                .and_then(|value| emit_json(value, style));
             if let Err(error) = result {
                 return crate::error::emit_programmatic_error(&error, output, style);
             }
@@ -889,7 +889,7 @@ fn run_export(input: &MutationCliInput<'_>, report: Option<&Path>) -> ExitCode {
     {
         return code;
     }
-    if let Err(error) = emit_json(&document, style) {
+    if let Err(error) = emit_json(document, style) {
         return crate::error::emit_programmatic_error(&error, output, style);
     }
     if let Some(path) = input.output_file

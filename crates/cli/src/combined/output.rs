@@ -1026,7 +1026,7 @@ fn print_combined_json(
         Ok(output) => output,
         Err(code) => return code,
     };
-    emit_combined_json_output(&output, json_style)
+    emit_combined_json_output(output, json_style)
 }
 
 /// Union of what each analysis in the combined run recorded, deduplicated on
@@ -1139,10 +1139,10 @@ fn combined_next_steps(
 }
 
 fn emit_combined_json_output(
-    output: &serde_json::Value,
+    output: serde_json::Value,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    match json_style.serialize(output) {
+    match json_style.serialize_report(output) {
         Ok(json) => {
             outln!("{json}");
             ExitCode::SUCCESS
@@ -1655,7 +1655,7 @@ mod tests {
         });
 
         assert_eq!(
-            emit_combined_json_output(&combined, crate::json_style::JsonStyle::Compact),
+            emit_combined_json_output(combined, crate::json_style::JsonStyle::Compact),
             ExitCode::SUCCESS
         );
     }

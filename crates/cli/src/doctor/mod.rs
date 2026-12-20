@@ -83,7 +83,7 @@ fn render_json(report: &DoctorOutput, json_style: JsonStyle) -> ExitCode {
             );
         }
     };
-    match json_style.serialize(&value) {
+    match json_style.serialize_report(value) {
         Ok(json) => outln!("{json}"),
         Err(error) => {
             return crate::error::emit_input_error_with_style(

@@ -1826,7 +1826,7 @@ pub fn emit_advisory_json(
 ) -> ExitCode {
     report.map_or(ExitCode::SUCCESS, |mut value| {
         value["exit_code"] = type_aware_require_code(type_aware).into();
-        crate::report::emit_report_json(&value, kind, style)
+        crate::report::emit_report_json(value, kind, style)
     })
 }
 

@@ -94,7 +94,7 @@ fn status(dispatch: &DispatchContext<'_>) -> ExitCode {
     };
     if matches!(dispatch.output, fallow_config::OutputFormat::Json) {
         return report::emit_report_json(
-            &serde_json::json!({
+            serde_json::json!({
                 "kind": "cache-status", "schema_version": 1, "command": "cache status",
                 "root": dispatch.root, "found": report.found,
             }),

@@ -228,7 +228,7 @@ fn emit_prune_json(
         "complete": counts.complete(),
         "reclaimed_bytes": counts.reclaimed_bytes,
     });
-    report::emit_report_json(&value, "audit cache prune", opts.json_style)
+    report::emit_report_json(value, "audit cache prune", opts.json_style)
 }
 
 fn print_prune_human(

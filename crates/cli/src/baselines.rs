@@ -319,7 +319,7 @@ pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
     if matches!(opts.output, OutputFormat::Json) {
         let mut report = prune_json(&outcomes, opts);
         report["exit_code"] = exit.into();
-        let code = report::emit_report_json(&report, "baselines prune", opts.json_style);
+        let code = report::emit_report_json(report, "baselines prune", opts.json_style);
         return if exit == EXIT_OK {
             code
         } else {

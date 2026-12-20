@@ -65,7 +65,17 @@ impl JsonStyle {
 
     /// Apply the requested presentation and the report wire format.
     pub fn serialize<T: Serialize + ?Sized>(self, value: &T) -> Result<String, serde_json::Error> {
-        let mut document = serde_json::to_value(value)?;
+        self.serialize_report(serde_json::to_value(value)?)
+    }
+
+    /// [`Self::serialize`] for a report that is already a JSON document.
+    ///
+    /// The report moves into the wire format. `serialize` copies it first,
+    /// which needs the memory of a second document.
+    pub fn serialize_report(
+        self,
+        mut document: serde_json::Value,
+    ) -> Result<String, serde_json::Error> {
         if let Self::Lean(lean) = self {
             crate::apply_lean_profile(&mut document, lean.table_cap);
         }

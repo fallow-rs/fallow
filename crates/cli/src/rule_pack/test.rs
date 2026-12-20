@@ -152,7 +152,7 @@ fn emit_json(
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     super::emit_json(
-        &build_json_output(config, forced_severity, summaries, findings),
+        build_json_output(config, forced_severity, summaries, findings),
         "rule-pack-test",
         json_style,
     )
@@ -201,7 +201,7 @@ pub fn benchmark_rule_pack_test_json(
     let forced_severity = enable_policy_violations(&mut config);
     let (summaries, findings) = analyze_rule_pack(&run, &config, ctx.output)?;
     let output = build_json_output(&config, forced_severity, &summaries, &findings);
-    let rendered = ctx.json_style.serialize(&output).map_err(|error| {
+    let rendered = ctx.json_style.serialize_report(output).map_err(|error| {
         crate::error::emit_input_error(
             &format!("failed to serialize rule-pack-test output: {error}"),
             ctx.output,

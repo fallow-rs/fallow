@@ -1237,7 +1237,7 @@ fn print_audit_json(result: &AuditResult, json_style: crate::json_style::JsonSty
         Ok(output) => output,
         Err(code) => return code,
     };
-    report::emit_report_json(&output, "audit", json_style)
+    report::emit_report_json(output, "audit", json_style)
 }
 
 pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json::Value, ExitCode> {

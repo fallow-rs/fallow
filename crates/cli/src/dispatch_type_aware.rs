@@ -86,7 +86,7 @@ pub fn emit_type_aware_status_json(
             );
         }
     };
-    match json_style.serialize(&value) {
+    match json_style.serialize_report(value) {
         Ok(json) => {
             crate::report::sink::outln!("{json}");
             ExitCode::SUCCESS

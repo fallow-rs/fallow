@@ -106,7 +106,7 @@ pub(super) fn print_duplication_json(
         return match fallow_output::json_output::duplication_with_payload_render_model(
             input, payload,
         ) {
-            Ok(output) => emit_report_json(&output, "JSON", json_style),
+            Ok(output) => emit_report_json(output, "JSON", json_style),
             Err(e) => {
                 eprintln!("Error: failed to serialize duplication report: {e}");
                 exit_invalid_input()
