@@ -2,11 +2,14 @@
 //! saved reports. Apply the projection after attribution and path rewriting.
 
 use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
+use std::hash::BuildHasher;
 
 use crate::exit_code::EXIT_OK;
 use fallow_types::finding_meta::result_finding_metas;
 use fallow_types::identity::fnv1a64_parts;
 use fallow_types::rules::Rule;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -517,6 +520,40 @@ fn split_architecture(root: &mut Object) {
     root.insert("architecture".into(), Value::Object(section));
 }
 
+/// The hashes of the entries in a list of diagnostics, with the position of
+/// the first entry of each hash. A project can have thousands of entries, so
+/// a scan of the list for each new entry is too slow.
+struct DiagnosticIndex(FxHashMap<u64, usize>);
+
+impl DiagnosticIndex {
+    fn new(all: &[Value]) -> Self {
+        let mut index = FxHashMap::default();
+        for (position, entry) in all.iter().enumerate() {
+            index
+                .entry(FxBuildHasher.hash_one(entry))
+                .or_insert(position);
+        }
+        Self(index)
+    }
+
+    /// Add each entry that the list does not have, in order.
+    fn extend(&mut self, all: &mut Vec<Value>, entries: Vec<Value>) {
+        for entry in entries {
+            match self.0.entry(FxBuildHasher.hash_one(&entry)) {
+                Entry::Vacant(slot) => {
+                    slot.insert(all.len());
+                }
+                // Two different entries can have the same hash.
+                Entry::Occupied(slot) if all[*slot.get()] == entry || all.contains(&entry) => {
+                    continue;
+                }
+                Entry::Occupied(_) => {}
+            }
+            all.push(entry);
+        }
+    }
+}
+
 fn project_sections(root: &mut Object) {
     rename(root, "check", "dead_code");
     rename(root, "complexity", "health");
@@ -525,6 +562,7 @@ fn project_sections(root: &mut Object) {
     }
     split_architecture(root);
     let mut totals = Counts::new();
+    let mut seen = None;
     for &(key, kind) in SECTIONS {
         let Some(section) = root.get_mut(key).and_then(Value::as_object_mut) else {
             continue;
@@ -544,11 +582,8 @@ fn project_sections(root: &mut Object) {
                 .entry("workspace_diagnostics")
                 .or_insert_with(|| json!([]))
         {
-            for entry in entries {
-                if !all.contains(&entry) {
-                    all.push(entry);
-                }
-            }
+            seen.get_or_insert_with(|| DiagnosticIndex::new(all))
+                .extend(all, entries);
         }
     }
     write_counts(root, &totals);
@@ -1261,4 +1296,27 @@ pub fn insert_baseline_staleness(
         serde_json::to_value(staleness)?,
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// The root list keeps its own entries, then takes each entry of the
+    /// sections one time, in the order of the sections.
+    #[test]
+    fn section_diagnostics_move_to_the_root_one_time() {
+        let entry = |path: &str| json!({ "path": path, "kind": "undeclared-workspace" });
+        let report = super::into_report(json!({
+            "kind": "combined",
+            "workspace_diagnostics": [entry("a")],
+            "dead_code": { "workspace_diagnostics": [entry("c"), entry("a"), entry("c")] },
+            "health": { "workspace_diagnostics": [entry("b"), entry("c")] },
+        }));
+
+        assert_eq!(
+            report["workspace_diagnostics"],
+            json!([entry("a"), entry("c"), entry("b")])
+        );
+    }
 }
