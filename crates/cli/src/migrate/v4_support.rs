@@ -176,7 +176,9 @@ pub(super) fn add_baselines(
             Some(converted)
         };
         let mut edit = edit;
-        let file = BaselineFile::parse(upgrade.as_deref().unwrap_or(&edit.before))?;
+        let display_path = edit.path.to_string_lossy().replace('\\', "/");
+        let file = BaselineFile::parse(upgrade.as_deref().unwrap_or(&edit.before))
+            .map_err(|error| replace_path_placeholder(error, &display_path))?;
         let present = match kind {
             BaselineKind::DeadCode => file.dead_code.is_some(),
             BaselineKind::Health => file.health.is_some(),
@@ -222,7 +224,9 @@ fn upgrade_legacy_baseline(
 ) -> Result<Option<String>, String> {
     let display_path = relative_path.to_string_lossy().replace('\\', "/");
     let mut dropped_clones = Vec::new();
-    if matches!(kind, BaselineKind::Duplication) && is_legacy_duplication_baseline(&source) {
+    if matches!(kind, BaselineKind::Duplication)
+        && BaselineFile::is_legacy_single_analysis_baseline(&source, BaselineKind::Duplication)
+    {
         let clone_upgrade = clones.baseline(&source, config)?;
         dropped_clones = clone_upgrade.dropped;
         if let Some(fields) = source.as_object_mut() {
@@ -246,8 +250,9 @@ fn upgrade_legacy_baseline(
             if matches!(kind, BaselineKind::Health) =>
         {
             plan.note_baseline(relative_path.to_path_buf());
-            plan.notes.push(format!(
-                "{display_path} is a v3 health baseline without function identities. The migration left it unchanged. After upgrading, run `fallow health --save-baseline {display_path}`, or pass `--no-baseline` until you save it."
+            plan.notes.push(unupgradable_health_note(
+                &display_path,
+                "without function identities",
             ));
             Ok(None)
         }
@@ -255,8 +260,9 @@ fn upgrade_legacy_baseline(
             if matches!(kind, BaselineKind::Health) =>
         {
             plan.note_baseline(relative_path.to_path_buf());
-            plan.notes.push(format!(
-                "{display_path} is a v3 health baseline with ambiguous health categories. The migration left it unchanged. After upgrading, run `fallow health --save-baseline {display_path}`, or pass `--no-baseline` until you save it."
+            plan.notes.push(unupgradable_health_note(
+                &display_path,
+                "with ambiguous health categories",
             ));
             Ok(None)
         }
@@ -264,16 +270,28 @@ fn upgrade_legacy_baseline(
     }
 }
 
-fn is_legacy_duplication_baseline(source: &Value) -> bool {
-    let Some(fields) = source.as_object() else {
-        return false;
-    };
-    matches!(
-        fields.get("kind").and_then(Value::as_str),
-        Some("dupes" | "duplication")
-    ) || fields.contains_key("clone_groups")
-        || fields.contains_key("clone_fingerprints")
-        || fields.contains_key("normalized_clone_fingerprints")
+fn unupgradable_health_note(display_path: &str, reason: &str) -> String {
+    match super::baseline::shell_baseline_arg(display_path) {
+        Some(arg) => format!(
+            "{display_path} is a v3 health baseline {reason}. The migration left it unchanged. From the project root, run `fallow health --save-baseline {arg}` after upgrading, or pass `--no-baseline` until you save it."
+        ),
+        None => format!(
+            "{display_path} is a v3 health baseline {reason}. The migration left it unchanged. After upgrading, save a new health baseline from the project root, or pass `--no-baseline` until you save it."
+        ),
+    }
+}
+
+fn replace_path_placeholder(error: String, display_path: &str) -> String {
+    if !error.contains("<path>") {
+        return error;
+    }
+    match super::baseline::shell_baseline_arg(display_path) {
+        Some(arg) => error.replace("<path>", &arg),
+        None => error.replace(
+            " To create a new baseline, run `fallow duplication --save-baseline <path>`.",
+            "",
+        ),
+    }
 }
 
 fn dropped_clones_note(display_path: &str, dropped: &[String]) -> String {
@@ -292,8 +310,14 @@ fn dropped_clones_note(display_path: &str, dropped: &[String]) -> String {
     } else {
         "clone keys"
     };
-    format!(
-        "{display_path}: dropped {} unmatched {noun} during v4 upgrade ({sample}). Review the file or refresh it with `fallow duplication --save-baseline {display_path}`.",
-        dropped.len()
-    )
+    match super::baseline::shell_baseline_arg(display_path) {
+        Some(arg) => format!(
+            "{display_path}: omits {} {noun} without a unique match during v4 upgrade ({sample}). Review the file, or from the project root run `fallow duplication --save-baseline {arg}` to refresh it.",
+            dropped.len()
+        ),
+        None => format!(
+            "{display_path}: omits {} {noun} without a unique match during v4 upgrade ({sample}). Review the file or refresh the duplication baseline from the project root.",
+            dropped.len()
+        ),
+    }
 }

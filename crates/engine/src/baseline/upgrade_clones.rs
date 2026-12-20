@@ -178,7 +178,9 @@ impl<'a> CloneKeys<'a> {
                     } else {
                         upgrade.dropped.push(key.clone());
                     }
-                } else if fallow_config::is_valid_ignored_clone_key(key) {
+                } else if fallow_config::is_valid_ignored_clone_key(key)
+                    && !crate::duplication::is_unparsed_collision_key(key)
+                {
                     upgrade.upgraded.push(key.clone());
                 } else {
                     upgrade.dropped.push(key.clone());

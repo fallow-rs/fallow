@@ -339,7 +339,9 @@ impl BaselineFile {
                 let content = crate::saved_file::read_saved_file(root, path)
                     .map_err(|error| format!("cannot read baseline {}: {error}", path.display()))?;
                 Self::parse(&content).or_else(|error| {
-                    if is_legacy_single_analysis_baseline(&content, kind) {
+                    if serde_json::from_str::<Value>(&content)
+                        .is_ok_and(|value| Self::is_legacy_single_analysis_baseline(&value, kind))
+                    {
                         Ok(Self::default())
                     } else {
                         Err(error)
@@ -369,35 +371,92 @@ impl BaselineFile {
         }
         Ok(value)
     }
+
+    /// True when `value` matches the strict v3 single-analysis baseline schema for `kind`.
+    /// Legacy v3 files contain only one analysis, so replacing them on save cannot drop
+    /// another analysis section. Unrelated JSON and cross-kind or mixed payloads return `false`.
+    #[must_use]
+    pub fn is_legacy_single_analysis_baseline(value: &Value, kind: BaselineKind) -> bool {
+        if !value.is_object() || value.get("version").is_some() {
+            return false;
+        }
+        match kind {
+            BaselineKind::Duplication => {
+                let Ok(parsed) = serde_json::from_value::<LegacyDuplicationBaseline>(value.clone())
+                else {
+                    return false;
+                };
+                if parsed
+                    .kind
+                    .as_deref()
+                    .is_some_and(|k| !matches!(k, "dupes" | "duplication"))
+                {
+                    return false;
+                }
+                parsed.kind.is_some()
+                    || parsed.clone_groups.is_some()
+                    || parsed.clone_fingerprints.is_some()
+                    || parsed.normalized_clone_fingerprints.is_some()
+            }
+            BaselineKind::Health => {
+                let Ok(parsed) = serde_json::from_value::<LegacyHealthBaseline>(value.clone())
+                else {
+                    return false;
+                };
+                if parsed.kind.as_deref().is_some_and(|k| k != "health") {
+                    return false;
+                }
+                parsed.kind.is_some()
+                    || parsed.findings.is_some()
+                    || parsed.finding_counts.is_some()
+                    || parsed.identity_finding_counts.is_some()
+                    || parsed.runtime_coverage_findings.is_some()
+                    || parsed.runtime_coverage_source_hashes.is_some()
+                    || parsed.target_keys.is_some()
+                    || parsed.file_lines_categories.is_some()
+            }
+            BaselineKind::DeadCode => false,
+        }
+    }
 }
 
-/// True when `content` is a legacy v3 single-analysis baseline for `kind`.
-/// Legacy v3 files contain only one analysis, so replacing them on save cannot
-/// drop another analysis section.
-fn is_legacy_single_analysis_baseline(content: &str, kind: BaselineKind) -> bool {
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(content) else {
-        return false;
-    };
-    if map.contains_key("version") {
-        return false;
-    }
-    let file_kind = map.get("kind").and_then(Value::as_str);
-    let has_dead_code = file_kind == Some("dead-code") || map.contains_key("unused_files");
-    let has_duplication = matches!(file_kind, Some("dupes" | "duplication"))
-        || map.contains_key("clone_groups")
-        || map.contains_key("clone_fingerprints")
-        || map.contains_key("normalized_clone_fingerprints");
-    let has_health = file_kind == Some("health")
-        || map.contains_key("finding_counts")
-        || map.contains_key("identity_finding_counts")
-        || map.contains_key("findings")
-        || map.contains_key("runtime_coverage_findings")
-        || map.contains_key("target_keys");
-    match kind {
-        BaselineKind::Health => has_health && !has_dead_code && !has_duplication,
-        BaselineKind::Duplication => has_duplication && !has_dead_code && !has_health,
-        BaselineKind::DeadCode => false,
-    }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyDuplicationBaseline {
+    kind: Option<String>,
+    #[expect(dead_code, reason = "Validates the field type in legacy v3 baselines")]
+    scope_reasons: Option<Vec<String>>,
+    clone_groups: Option<Vec<String>>,
+    clone_fingerprints: Option<Vec<String>>,
+    normalized_clone_fingerprints: Option<Vec<String>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyHealthCount {
+    #[expect(
+        dead_code,
+        reason = "Validates the count field type in legacy v3 baselines"
+    )]
+    count: usize,
+}
+
+type LegacyHealthCountMap =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, LegacyHealthCount>>;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyHealthBaseline {
+    kind: Option<String>,
+    #[expect(dead_code, reason = "Validates the field type in legacy v3 baselines")]
+    scope_reasons: Option<Vec<String>>,
+    findings: Option<Vec<String>>,
+    finding_counts: Option<LegacyHealthCountMap>,
+    identity_finding_counts: Option<LegacyHealthCountMap>,
+    runtime_coverage_findings: Option<Vec<String>>,
+    runtime_coverage_source_hashes: Option<Vec<String>>,
+    target_keys: Option<Vec<String>>,
+    file_lines_categories: Option<bool>,
 }
 
 #[cfg(test)]
@@ -426,9 +485,30 @@ mod tests {
         std::fs::write(&dead, r#"{"unused_files":["a.ts"]}"#).unwrap();
         assert!(BaselineFile::for_update(root, &dead, BaselineKind::DeadCode).is_err());
 
-        let unrelated = root.join("package.json");
-        std::fs::write(&unrelated, r#"{"name":"app"}"#).unwrap();
-        assert!(BaselineFile::for_update(root, &unrelated, BaselineKind::Health).is_err());
-        assert!(BaselineFile::for_update(root, &unrelated, BaselineKind::Duplication).is_err());
+        for (name, payload) in [
+            ("package.json", r#"{"name":"app","findings":[]}"#),
+            ("report.json", r#"{"kind":"report","clone_groups":false}"#),
+            (
+                "mixed.json",
+                r#"{"kind":"health","finding_counts":{},"clone_groups":["stale"]}"#,
+            ),
+            ("empty.json", r"{}"),
+            (
+                "bad-count.json",
+                r#"{"finding_counts":{"a.ts":{"k":{"count":1,"extra":true}}}}"#,
+            ),
+        ] {
+            let file = root.join(name);
+            std::fs::write(&file, payload).unwrap();
+            assert!(
+                BaselineFile::for_update(root, &file, BaselineKind::Health).is_err(),
+                "{name} must not pass Health for_update"
+            );
+            assert!(
+                BaselineFile::for_update(root, &file, BaselineKind::Duplication).is_err(),
+                "{name} must not pass Duplication for_update"
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), payload);
+        }
     }
 }
