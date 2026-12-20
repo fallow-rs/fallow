@@ -3,15 +3,15 @@
 # The hashes cover the Linux x86_64, Linux aarch64 and macOS wheels.
 # Both projects publish wheels only (no sdist). To update, bump both versions
 # and copy the sha256 values from https://pypi.org/pypi/<name>/<version>/json.
-cargo-zigbuild==0.24.1 \
-    --hash=sha256:07c5e3dcddf208500462ec927c556bb306cca2b533b0abe29446bffb63767b85 \
-    --hash=sha256:238a1ab54a95053a4eadc34775c81f795a8ad75f80bfed63f3f445f518102375 \
-    --hash=sha256:46e0ce74fb1bd36486d9fa28e1df33530d390ce2d1cdbab0019d844bdfdfebdf \
-    --hash=sha256:7b832d824bbf852b9a99b02a0dfa2166a00462fc237c2387d15a67c385755795 \
-    --hash=sha256:ae4a1f921d29f59c90202c416d62db227b445ee89649873d6e6b700855235147 \
-    --hash=sha256:dce10004b98abc8813369be8359eda17e707bab5245bdc4427823594795f7399 \
-    --hash=sha256:df45e20fa2221027e8e6074f88beca6746f314859a75158a3f8a1a48837fb637 \
-    --hash=sha256:e1bb2f0d888395161c7e3957d771d5806432728cf6303fdb536d9103b375812c
+cargo-zigbuild==0.25.0 \
+    --hash=sha256:08f308e4bb8dc4a935ec5327cfb427a6ee2431e92e15900731cc761726baad7a \
+    --hash=sha256:51859b4fb26d40331e7ce2365a843309327dc48aa33c9e2a8642da619af2f867 \
+    --hash=sha256:5237d7b8fe9c378762ad2d5bbcbaae02d51208f83fdd97f6373a32d0b69d22c6 \
+    --hash=sha256:66c86007b77578129c1d6c524ed9c70f76e39ea0d3462f35c9ac6234721bb27a \
+    --hash=sha256:a705deed2da79233af203a7b9ab1a0ea84ffd89c8c56f6d5d874bfc1899e2587 \
+    --hash=sha256:b4d93c7bc527540bf43f5f6f4e0a1d741ebb361690c481b27e5b036cc39725b5 \
+    --hash=sha256:e6779a336c7fb5ef091862ed951c8bc979baed3fa74f66af801fc9ca260bed27 \
+    --hash=sha256:e902dd67c14a47fcbf50e47370d92ec8d6dc918e1768ba602ed71f61893becff
 ziglang==0.17.1 \
     --hash=sha256:09953b6af7f64168b915180a42774f520f92d86ef6331b28e33915c7e1f0bb23 \
     --hash=sha256:27a8da5f8eaa0e76ebbc7c2594130ed4646c1101ada2ce0aa86fe580c74154b9 \

@@ -69,7 +69,7 @@
   },
   "devDependencies": {
     "@napi-rs/cli": "3.12.0",
-    "ajv": "8.17.1"
+    "ajv": "8.20.0"
   },
   "optionalDependencies": {
     "@fallow-cli/fallow-node-darwin-arm64": "3.59.1",
