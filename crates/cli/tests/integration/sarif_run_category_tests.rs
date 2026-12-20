@@ -191,3 +191,358 @@ fn report_from_sarif_keeps_the_categories_of_direct_output() {
     fs::write(&audit, run_ok(&audit_args(root, "json")).stdout).unwrap();
     assert_distinct_categories(&report_from(&audit, root), &AUDIT_CATEGORIES);
 }
+
+/// A clean repository with two commits and no uncommitted changes.
+fn clean_git_project() -> TempDir {
+    let tmp = TempDir::new().expect("temp dir");
+    let root = tmp.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"empty-audit-sarif","main":"src/index.ts"}"#,
+    );
+    write(root, "src/index.ts", "export const value = 1;\n");
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+    write(root, "src/index.ts", "export const value = 2;\n");
+    commit_all(root, "clean change");
+    tmp
+}
+
+fn assert_all_runs_zero_results(sarif: &Value) {
+    assert_eq!(sarif["version"], "2.1.0");
+    let runs = sarif["runs"].as_array().expect("runs array");
+    assert!(!runs.is_empty(), "audit SARIF must emit at least one run");
+    for run in runs {
+        assert_eq!(run["tool"]["driver"]["name"], "fallow", "{run}");
+        assert_eq!(run["results"], serde_json::json!([]), "{run}");
+    }
+}
+
+#[test]
+fn empty_audit_sarif_emits_zero_result_runs_and_matches_report_from() {
+    let tmp = clean_git_project();
+    let root = tmp.path().to_str().unwrap();
+    let saved_dir = TempDir::new().expect("saved dir");
+
+    let cases: [(&str, &[&str], &[&str]); 4] = [
+        (
+            "all",
+            &[
+                "--only-analyses",
+                "dead-code,architecture,health,duplication",
+            ],
+            &AUDIT_CATEGORIES,
+        ),
+        (
+            "health",
+            &["--only-analyses", "health"],
+            &["fallow/audit/health/"],
+        ),
+        (
+            "duplication",
+            &["--only-analyses", "duplication"],
+            &["fallow/audit/duplication/"],
+        ),
+        (
+            "architecture",
+            &["--only-analyses", "architecture"],
+            &["fallow/audit/dead-code/"],
+        ),
+    ];
+
+    for (label, extra, expected) in cases {
+        let mut sarif_args = vec![
+            "audit",
+            "--root",
+            root,
+            "--changed-since",
+            "HEAD",
+            "--report-only",
+            "--quiet",
+            "--no-cache",
+            "--format",
+            "sarif",
+        ];
+        sarif_args.extend_from_slice(extra);
+        let direct_out = run_fallow_raw(&sarif_args);
+        assert_eq!(
+            direct_out.code, 0,
+            "{label} direct audit failed: {}",
+            direct_out.stderr
+        );
+        let direct = parse_json(&direct_out);
+        assert_distinct_categories(&direct, expected);
+        assert_all_runs_zero_results(&direct);
+
+        let mut json_args = vec![
+            "audit",
+            "--root",
+            root,
+            "--changed-since",
+            "HEAD",
+            "--report-only",
+            "--quiet",
+            "--no-cache",
+            "--format",
+            "json",
+        ];
+        json_args.extend_from_slice(extra);
+        let json_out = run_fallow_raw(&json_args);
+        assert_eq!(
+            json_out.code, 0,
+            "{label} json audit failed: {}",
+            json_out.stderr
+        );
+        let saved = saved_dir.path().join(format!("audit-{label}.json"));
+        fs::write(&saved, &json_out.stdout).unwrap();
+        let replayed = report_from(&saved, root);
+        assert_eq!(
+            replayed, direct,
+            "{label}: report --from must match direct empty audit SARIF"
+        );
+    }
+}
+
+#[test]
+fn clean_changed_audit_sarif_handles_selected_and_skipped_duplication() {
+    let tmp = clean_git_project();
+    let root = tmp.path().to_str().unwrap();
+    let saved_dir = TempDir::new().expect("saved dir");
+
+    let cases: [(&str, &[&str], &[&str]); 2] = [
+        (
+            "duplication-only",
+            &["--only-analyses", "duplication"],
+            &["fallow/audit/duplication/"],
+        ),
+        (
+            "skip-duplication",
+            &["--skip-analyses", "duplication"],
+            &["fallow/audit/dead-code/", "fallow/audit/health/"],
+        ),
+    ];
+
+    for (label, extra, expected) in cases {
+        let mut sarif_args = vec![
+            "audit",
+            "--root",
+            root,
+            "--changed-since",
+            "HEAD~1",
+            "--report-only",
+            "--quiet",
+            "--no-cache",
+            "--format",
+            "sarif",
+        ];
+        sarif_args.extend_from_slice(extra);
+        let direct_out = run_fallow_raw(&sarif_args);
+        assert_eq!(
+            direct_out.code, 0,
+            "{label} direct audit failed: {}",
+            direct_out.stderr
+        );
+        let direct = parse_json(&direct_out);
+        assert_distinct_categories(&direct, expected);
+        assert_all_runs_zero_results(&direct);
+
+        let mut json_args = vec![
+            "audit",
+            "--root",
+            root,
+            "--changed-since",
+            "HEAD~1",
+            "--report-only",
+            "--quiet",
+            "--no-cache",
+            "--format",
+            "json",
+        ];
+        json_args.extend_from_slice(extra);
+        let json_out = run_fallow_raw(&json_args);
+        assert_eq!(
+            json_out.code, 0,
+            "{label} json audit failed: {}",
+            json_out.stderr
+        );
+        let saved = saved_dir.path().join(format!("audit-changed-{label}.json"));
+        fs::write(&saved, &json_out.stdout).unwrap();
+        let replayed = report_from(&saved, root);
+        assert_eq!(
+            replayed, direct,
+            "{label}: report --from must match direct clean changed audit SARIF"
+        );
+    }
+}
+
+fn shallow_clone_project() -> (TempDir, TempDir) {
+    let origin = clean_git_project();
+    let clone_dir = TempDir::new().expect("shallow clone dir");
+    let shallow = clone_dir.path();
+    git(shallow, &["init", "-b", "main"]);
+    let origin_url = format!("file://{}", origin.path().display());
+    git(shallow, &["remote", "add", "origin", &origin_url]);
+    git(
+        shallow,
+        &[
+            "fetch",
+            "--depth=1",
+            "origin",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ],
+    );
+    git(
+        shallow,
+        &[
+            "checkout",
+            "--force",
+            "-B",
+            "main",
+            "refs/remotes/origin/main",
+        ],
+    );
+    (origin, clone_dir)
+}
+
+#[test]
+fn shallow_clone_without_base_omits_clean_sarif_runs_while_explicit_head_emits_them() {
+    let (_origin, clone_dir) = shallow_clone_project();
+    let root = clone_dir.path().to_str().unwrap();
+    let saved_dir = TempDir::new().expect("saved dir");
+
+    // Skipped shallow-clone comparison exits 2 and must not synthesize clean runs.
+    let skipped_direct = run_fallow_raw(&[
+        "audit",
+        "--root",
+        root,
+        "--quiet",
+        "--no-cache",
+        "--format",
+        "sarif",
+    ]);
+    assert_eq!(skipped_direct.code, 2, "stderr: {}", skipped_direct.stderr);
+    let skipped_sarif = parse_json(&skipped_direct);
+    assert!(
+        skipped_sarif["runs"].as_array().expect("runs").is_empty(),
+        "skipped shallow clone must not emit clean SARIF runs: {skipped_sarif}"
+    );
+
+    let skipped_json_out = run_fallow_raw(&[
+        "audit",
+        "--root",
+        root,
+        "--quiet",
+        "--no-cache",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(
+        skipped_json_out.code, 2,
+        "stderr: {}",
+        skipped_json_out.stderr
+    );
+    let skipped_saved = saved_dir.path().join("shallow-skipped.json");
+    fs::write(&skipped_saved, &skipped_json_out.stdout).unwrap();
+    assert_eq!(
+        report_from(&skipped_saved, root),
+        skipped_sarif,
+        "report --from must match direct skipped shallow-clone SARIF"
+    );
+
+    // Explicit --changed-since HEAD in the same shallow clone is a real empty comparison.
+    let explicit_direct = run_fallow_raw(&[
+        "audit",
+        "--root",
+        root,
+        "--changed-since",
+        "HEAD",
+        "--quiet",
+        "--no-cache",
+        "--format",
+        "sarif",
+    ]);
+    assert_eq!(
+        explicit_direct.code, 0,
+        "stderr: {}",
+        explicit_direct.stderr
+    );
+    let explicit_sarif = parse_json(&explicit_direct);
+    assert_distinct_categories(&explicit_sarif, &AUDIT_CATEGORIES);
+    assert_all_runs_zero_results(&explicit_sarif);
+
+    let explicit_json_out = run_fallow_raw(&[
+        "audit",
+        "--root",
+        root,
+        "--changed-since",
+        "HEAD",
+        "--quiet",
+        "--no-cache",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(
+        explicit_json_out.code, 0,
+        "stderr: {}",
+        explicit_json_out.stderr
+    );
+    let explicit_saved = saved_dir.path().join("shallow-explicit.json");
+    fs::write(&explicit_saved, &explicit_json_out.stdout).unwrap();
+    assert_eq!(
+        report_from(&explicit_saved, root),
+        explicit_sarif,
+        "report --from must match direct explicit HEAD SARIF in shallow clone"
+    );
+}
+
+#[test]
+fn report_from_rejects_inconsistent_and_malformed_empty_audit_envelopes() {
+    let tmp = clean_git_project();
+    let root = tmp.path().to_str().unwrap();
+    let saved_dir = TempDir::new().expect("saved dir");
+
+    let json_out = run_fallow_raw(&[
+        "audit",
+        "--root",
+        root,
+        "--changed-since",
+        "HEAD",
+        "--quiet",
+        "--no-cache",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(json_out.code, 0, "stderr: {}", json_out.stderr);
+
+    let mut inconsistent: Value = serde_json::from_str(&json_out.stdout).expect("valid audit json");
+    inconsistent["verdict"] = serde_json::json!("fail");
+    inconsistent["changed_files_count"] = serde_json::json!(1);
+    inconsistent["summary"]["dead_code_findings"] = serde_json::json!(1);
+    inconsistent["summary"]["dead_code_has_errors"] = serde_json::json!(true);
+    let inconsistent_saved = saved_dir.path().join("inconsistent.json");
+    fs::write(&inconsistent_saved, inconsistent.to_string()).unwrap();
+    let inconsistent_sarif = report_from(&inconsistent_saved, root);
+    assert!(
+        inconsistent_sarif["runs"]
+            .as_array()
+            .expect("runs")
+            .is_empty(),
+        "inconsistent saved audit must not synthesize clean SARIF runs: {inconsistent_sarif}"
+    );
+
+    let mut malformed_skip: Value =
+        serde_json::from_str(&json_out.stdout).expect("valid audit json");
+    malformed_skip["summary"]["dead_code_skipped"] = serde_json::json!("true");
+    malformed_skip["summary"]["duplication_skipped"] = serde_json::json!(true);
+    let malformed_skip_saved = saved_dir.path().join("malformed-skip.json");
+    fs::write(&malformed_skip_saved, malformed_skip.to_string()).unwrap();
+    let malformed_skip_sarif = report_from(&malformed_skip_saved, root);
+    assert!(
+        malformed_skip_sarif["runs"]
+            .as_array()
+            .expect("runs")
+            .is_empty(),
+        "malformed skip flag must not synthesize clean SARIF runs: {malformed_skip_sarif}"
+    );
+}
