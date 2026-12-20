@@ -56,7 +56,7 @@ pub(super) fn other_files(
                 .extension()
                 .is_some_and(|ext| ext == "md" || ext == "mdx")
             {
-                let notes = command_notes::file_notes(&source);
+                let notes = command_notes::file_notes(&source, has_blocks(&path));
                 found.extend(
                     notes
                         .into_iter()
@@ -67,6 +67,14 @@ pub(super) fn other_files(
     }
     found.sort();
     Ok(found)
+}
+
+fn has_blocks(path: &std::path::Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case("makefile") || name.eq_ignore_ascii_case("gnumakefile")
+    }) || path
+        .extension()
+        .is_some_and(|ext| ext == "mk" || ext == "yml" || ext == "yaml")
 }
 
 /// Project files can run Fallow from scripts with any name or extension.

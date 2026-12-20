@@ -5,7 +5,6 @@
 //! fails a gate, where v3 exited 0.
 
 use super::super::support::yaml::YamlNode;
-use super::super::yaml_commands::{Found, command_spans};
 use super::{
     DEAD_CODE_FLAGS, Token, architecture_accepts, command_position, commands, first_subcommand,
     first_word, is_fallow, options_part, output_format, requests, rewrite_command,
@@ -24,11 +23,41 @@ pub(in super::super) fn script_notes(script: &str) -> Vec<String> {
         .collect()
 }
 
-/// The notes for a shell script, a Makefile or another CI configuration.
-pub(in super::super) fn file_notes(source: &str) -> Vec<Line> {
-    let lines: Vec<&str> = source.lines().map(shell_part).collect();
-    let calls = join_lines(lines.iter().enumerate().map(|(at, line)| (at + 1, *line)));
-    notes(&calls, false)
+/// The notes for a shell script, a Makefile or another CI configuration. A
+/// Makefile and a CI configuration hold independent targets or jobs, so
+/// `by_block` limits a covering command to its own block.
+pub(in super::super) fn file_notes(source: &str, by_block: bool) -> Vec<Line> {
+    let lines: Vec<&str> = source.lines().collect();
+    let parts = lines.iter().enumerate();
+    let calls = join_lines(parts.map(|(at, line)| (at + 1, shell_part(line))));
+    if !by_block {
+        return notes(&calls, false);
+    }
+    let architecture: Vec<usize> = calls
+        .iter()
+        .filter(|(_, text)| keeps_architecture(text))
+        .map(|(line, _)| line - 1)
+        .collect();
+    calls
+        .iter()
+        .filter(|(_, text)| text.contains("fallow"))
+        .flat_map(|call| {
+            let covered = architecture
+                .iter()
+                .any(|&other| same_block(&lines, call.0 - 1, other));
+            notes(std::slice::from_ref(call), covered)
+        })
+        .collect()
+}
+
+/// Whether two lines are in the same recipe or step list: no line between
+/// them has a smaller indent.
+fn same_block(lines: &[&str], one: usize, other: usize) -> bool {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let least = indent(lines[one]);
+    lines[one.min(other)..=one.max(other)]
+        .iter()
+        .all(|line| line.trim().is_empty() || indent(line) >= least)
 }
 
 /// The notes for a GitHub workflow.
@@ -140,8 +169,9 @@ fn job_notes(
     keys: &[&str],
     wrappers: impl Fn(&str, YamlNode<'_>) -> Vec<Wrapper>,
 ) -> Vec<Line> {
-    let line_of = |at: usize| source[..at].matches('\n').count();
-    let lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
+    let breaks: Vec<usize> = source.match_indices('\n').map(|(at, _)| at).collect();
+    let line_of = |at: usize| breaks.partition_point(|end| *end < at);
+    let lines: Vec<&str> = source.lines().collect();
     let mut jobs: Vec<_> = jobs
         .as_mapping()
         .into_iter()
@@ -152,7 +182,20 @@ fn job_notes(
     let mut found = Vec::new();
     for (index, (start, name, job)) in jobs.iter().enumerate() {
         let end = jobs.get(index + 1).map_or(lines.len(), |next| next.0);
-        let calls = job_commands(&lines[*start..end.max(*start)], *start, keys);
+        let mut values = Vec::new();
+        let steps = job.get("steps").and_then(|steps| steps.as_sequence());
+        for holder in steps.into_iter().flatten().chain([*job]) {
+            for key in keys {
+                command_values(holder.get(key), &mut values);
+            }
+        }
+        let calls: Vec<Line> = values
+            .iter()
+            .flat_map(|(at, text)| {
+                let first = at.map_or(*start, line_of).min(end);
+                value_commands(&lines, first..end, text)
+            })
+            .collect();
         let wrappers = wrappers(name, *job);
         let covered = wrappers.iter().any(|step| keeps_architecture(&step.text));
         found.extend(notes(&calls, covered));
@@ -168,22 +211,34 @@ fn job_notes(
     found
 }
 
-/// The commands of one job, each with its continued lines.
-fn job_commands(lines: &[String], first: usize, keys: &[&str]) -> Vec<Line> {
-    let mut parts = Vec::new();
-    for found in command_spans(lines, keys, |_| true) {
-        match found {
-            Found::Command { line, start, end } => {
-                parts.push((first + line + 1, lines[line][start..end].to_owned()));
-            }
-            Found::Folded { line, end } => {
-                let text: Vec<&str> = lines[line..end].iter().map(|line| line.trim()).collect();
-                parts.push((first + line + 1, text.join(" ")));
-            }
-            Found::Escaped { .. } => {}
+/// The text of a command key, which can be a list with nested lists.
+fn command_values<'a>(node: Option<YamlNode<'a>>, found: &mut Vec<(Option<usize>, &'a str)>) {
+    let Some(node) = node else { return };
+    if let Some(text) = node.as_str() {
+        found.push((node.byte_range().map(|range| range.start), text));
+    } else if let Some(items) = node.as_sequence() {
+        for item in items {
+            command_values(Some(item), found);
         }
     }
-    join_lines(parts.iter().map(|(line, text)| (*line, text.as_str())))
+}
+
+/// The commands of one YAML value. A quoted, folded or anchored value can
+/// differ from its source lines. Such a command gets the closest known line.
+fn value_commands(lines: &[&str], range: std::ops::Range<usize>, text: &str) -> Vec<Line> {
+    let mut at = range.start;
+    let parts: Vec<_> = text
+        .lines()
+        .map(|part| {
+            let same = |line: &&str| !part.trim().is_empty() && line.contains(part.trim());
+            let found = lines
+                .get(at..range.end)
+                .and_then(|rest| rest.iter().position(same));
+            at += found.unwrap_or(0);
+            (at + 1, part)
+        })
+        .collect();
+    join_lines(parts.into_iter())
 }
 
 fn join_lines<'a>(lines: impl Iterator<Item = (usize, &'a str)>) -> Vec<Line> {
@@ -191,8 +246,9 @@ fn join_lines<'a>(lines: impl Iterator<Item = (usize, &'a str)>) -> Vec<Line> {
     let mut open = false;
     for (line, text) in lines {
         let body = text.trim_end();
-        let part = body.strip_suffix('\\');
-        let continues = part.is_some();
+        let part = body.strip_suffix('\\').map(str::trim_end);
+        // The next line starts a command after an operator.
+        let continues = part.is_some_and(|part| !part.ends_with(['&', '|', ';']));
         let part = part.unwrap_or(body);
         match joined.last_mut().filter(|_| open) {
             Some((_, call)) => {
@@ -235,7 +291,7 @@ fn notes(calls: &[Line], covered: bool) -> Vec<Line> {
             if !covered && let Some(command) = architecture_command(&text, &tokens, launcher) {
                 found.push((*line, moved_note(&command)));
             }
-            found.extend(exit_code_note(&tokens[launcher + 1..]).map(|note| (*line, note)));
+            found.extend(exit_code_note(&tokens, launcher).map(|note| (*line, note)));
         }
     }
     found
@@ -244,15 +300,31 @@ fn notes(calls: &[Line], covered: bool) -> Vec<Line> {
 /// Whether a script runs the architecture analysis.
 fn keeps_architecture(script: &str) -> bool {
     requests(script, |args| {
-        let Some(at) = first_subcommand(args) else {
-            return is_bare(args)
-                && analyses(args, ["--only", "--only-analyses"])
-                    .is_none_or(|list| lists(list, &["architecture", "dead-code", "check"]))
+        if asks_for_text(args) {
+            return false;
+        }
+        let Some(at) = subcommand(args) else {
+            return analyses(args, ["--only", "--only-analyses"])
+                .is_none_or(|list| lists(list, &["architecture", "dead-code", "check"]))
                 && !analyses(args, ["--skip", "--skip-analyses"])
-                    .is_some_and(|list| lists(list, &["architecture"]));
+                    .is_some_and(|list| lists(list, &["architecture", "dead-code", "check"]));
         };
         args[at].text == "architecture"
     })
+}
+
+/// The index of the subcommand, also after a project path as in
+/// `fallow . dead-code`.
+fn subcommand(args: &[Token<'_>]) -> Option<usize> {
+    first_subcommand(args).or_else(|| {
+        let next = first_word(args)? + 1;
+        first_subcommand(&args[next..]).map(|at| next + at)
+    })
+}
+
+fn asks_for_text(args: &[Token<'_>]) -> bool {
+    args.iter()
+        .any(|token| matches!(token.text, "--help" | "-h" | "--version" | "-v" | "-V"))
 }
 
 fn lists(list: &str, names: &[&str]) -> bool {
@@ -271,20 +343,13 @@ fn analyses<'a>(args: &[Token<'a>], options: [&str; 2]) -> Option<&'a str> {
         })
 }
 
-fn is_bare(args: &[Token<'_>]) -> bool {
-    let redirect = |token: &Token<'_>| token.text.contains(['<', '>']);
-    first_word(args).is_none_or(|at| args[..=at].iter().any(redirect))
-        && !args
-            .iter()
-            .any(|token| matches!(token.text, "--help" | "-h" | "--version" | "-v" | "-V"))
-}
-
 /// The `fallow architecture` form of a `dead-code` call that reported all
 /// issue types. It keeps the options that `architecture` also has.
 fn architecture_command(line: &str, tokens: &[Token<'_>], launcher: usize) -> Option<String> {
     let args = options_part(&tokens[launcher + 1..]);
-    let at = first_subcommand(args)?;
-    if !matches!(args[at].text, "dead-code" | "check")
+    let at = subcommand(args)?;
+    if asks_for_text(args)
+        || !matches!(args[at].text, "dead-code" | "check")
         || args.iter().any(|token| selects_findings(token.text))
     {
         return None;
@@ -293,21 +358,28 @@ fn architecture_command(line: &str, tokens: &[Token<'_>], launcher: usize) -> Op
     let mut words: Vec<String> = tokens[..=launcher].iter().map(raw).collect();
     let mut keep = true;
     let mut report_file = false;
+    let mut target = false;
     for (index, token) in args.iter().enumerate() {
         if index == at {
             words.push("architecture".to_owned());
             keep = true;
             continue;
         }
-        if token.text.contains(['<', '>']) && token.unquoted().is_none() {
-            report_file = true;
-            break;
+        if std::mem::take(&mut target) {
+            continue;
         }
+        if token.text.contains('>') && token.unquoted().is_none() {
+            report_file = true;
+            target = token.text.ends_with('>');
+            continue;
+        }
+        let input = token.text.starts_with('<');
         if token.text.starts_with('-') {
             let file = writes_file(token.text);
             report_file |= file;
-            keep = !file && architecture_accepts(token.text);
+            keep = !file && accepts(token.text);
         }
+        keep |= input;
         if keep {
             words.push(raw(token));
         }
@@ -318,6 +390,18 @@ fn architecture_command(line: &str, tokens: &[Token<'_>], launcher: usize) -> Op
         ""
     };
     Some(format!("also run `{}`{own_file}", words.join(" ")))
+}
+
+/// Whether `architecture` takes an option. A short option can carry its value,
+/// as in `-fjson`. The parser accepts `--lean`, and the command rejects it.
+fn accepts(option: &str) -> bool {
+    let short = !option.starts_with("--");
+    let end = option
+        .char_indices()
+        .nth(2)
+        .filter(|_| short)
+        .map_or(option.len(), |(at, _)| at);
+    option != "--lean" && architecture_accepts(&option[..end])
 }
 
 fn option_name(option: &str) -> &str {
@@ -331,14 +415,13 @@ fn selects_findings(option: &str) -> bool {
     matches!(
         name,
         "--only-rules"
+            | "--skip-rules"
             | "--finding-id"
             | "--trace"
             | "--trace-file"
             | "--trace-dependency"
             | "--impact-closure"
             | "--symbol-impact"
-            | "--help"
-            | "-h"
     ) || name
         .strip_prefix("--")
         .is_some_and(|flag| DEAD_CODE_FLAGS.iter().any(|rule| rule.flag == flag))
@@ -347,8 +430,8 @@ fn selects_findings(option: &str) -> bool {
 fn writes_file(option: &str) -> bool {
     matches!(
         option_name(option),
-        "--sarif-file" | "--json-file" | "--output-file" | "-o"
-    )
+        "--sarif-file" | "--json-file" | "--output-file"
+    ) || option.starts_with("-o")
 }
 
 fn moved_note(advice: &str) -> String {
@@ -357,8 +440,8 @@ fn moved_note(advice: &str) -> String {
     )
 }
 
-fn exit_code_note(args: &[Token<'_>]) -> Option<String> {
-    let args = options_part(args);
+fn exit_code_note(tokens: &[Token<'_>], launcher: usize) -> Option<String> {
+    let args = options_part(&tokens[launcher + 1..]);
     // These options already give v3 and v4 the same exit code.
     let explicit = |token: &Token<'_>| {
         matches!(
@@ -370,10 +453,17 @@ fn exit_code_note(args: &[Token<'_>]) -> Option<String> {
                 | "--ci"
         )
     };
-    if first_subcommand(args).is_some() || !is_bare(args) || args.iter().any(explicit) {
+    if subcommand(args).is_some() || asks_for_text(args) || args.iter().any(explicit) {
         return None;
     }
-    let format = output_format(args.iter().map(|token| token.text));
+    let mut format = output_format(args.iter().map(|token| token.text));
+    if format == "human" {
+        let variable = |token: &Token<'_>| token.text.starts_with("FALLOW_FORMAT=");
+        let token = tokens[..launcher].iter().find(|token| variable(token));
+        format = token.map_or(format, |token| {
+            token.text["FALLOW_FORMAT=".len()..].trim_matches(['"', '\''])
+        });
+    }
     let machine = matches!(format, "json" | "sarif" | "codeclimate")
         || ["github-", "gitlab-", "pr-comment-", "review-"]
             .iter()
@@ -403,6 +493,19 @@ mod tests {
                 "`fallow --root 'my app' architecture --format json` with its own report file",
             ),
             (
+                "fallow . dead-code -rapp -capp/local.json -fjson --lean",
+                "`fallow . architecture -rapp -capp/local.json -fjson`.",
+            ),
+            (
+                "fallow dead-code > out.txt --root app",
+                "`fallow architecture --root app` with its own",
+            ),
+            (
+                "fallow dead-code --diff-stdin < changes.diff",
+                "`fallow architecture --diff-stdin < changes.diff`.",
+            ),
+            ("exec fallow dead-code", "`exec fallow architecture`"),
+            (
                 "fallow dead-code -o dead.txt --baseline b.json",
                 "`fallow architecture --baseline b.json` with its own report file",
             ),
@@ -416,6 +519,7 @@ mod tests {
             "fallow && fallow dead-code",
             "fallow dead-code --unused-files",
             "fallow dead-code --only-rules unused-file",
+            "fallow dead-code --skip-rules unused-file",
             "fallow dead-code --trace src/a.ts:x",
             "fallow duplication",
             "echo fallow dead-code",
@@ -426,6 +530,8 @@ mod tests {
             "fallow --only-analyses health && fallow dead-code",
             "fallow --skip architecture && fallow dead-code",
             "fallow --version && fallow dead-code",
+            "fallow architecture --help && fallow dead-code",
+            "fallow dead-code && fallow --skip dead-code",
         ] {
             assert_eq!(script_notes(script).len(), 1, "{script}");
         }
@@ -438,6 +544,8 @@ mod tests {
             "npx fallow -f sarif > out.sarif",
             "fallow --only-analyses health --format=codeclimate",
             "fallow --format review-github",
+            "fallow . -f json",
+            "FALLOW_FORMAT=json fallow",
         ] {
             let notes = script_notes(script);
             assert_eq!(notes.len(), 1, "{script}: {notes:?}");
@@ -468,6 +576,7 @@ jobs:
     steps:
       - run: npm ci
       - run: |
+          npm test && \\
           fallow dead-code \\
             --production
   pair:
@@ -492,7 +601,7 @@ jobs:
         let document = parse_with_locations(source).unwrap();
         let notes = workflow_notes(source, document.root());
         assert!(notes[0].1.contains("`fallow architecture --production`"));
-        assert_eq!(lines(notes), [6, 14, 25]);
+        assert_eq!(lines(notes), [7, 15, 26]);
     }
 
     #[test]
@@ -508,12 +617,18 @@ pair:
 template:
   variables:
     FALLOW_COMMAND: dead-code
+flow:
+  script: [\"npm ci\", [\"fallow dead-code\"]]
 ";
         let document = parse_with_locations(source).unwrap();
-        assert_eq!(lines(gitlab_notes(source, document.root())), [3, 10]);
+        assert_eq!(lines(gitlab_notes(source, document.root())), [3, 10, 12]);
         let circle = "steps:\n  - run: fallow dead-code\n  - run: echo done\n";
-        assert_eq!(lines(file_notes(circle)), [2]);
+        assert_eq!(lines(file_notes(circle, true)), [2]);
         let make = "lint:\n\t@fallow dead-code \\\n\t  --production\nall:\n\tfallow\n";
-        assert_eq!(lines(file_notes(make)), [0; 0]);
+        assert_eq!(lines(file_notes(make, true)), [2]);
+        let same = "lint:\n\tfallow dead-code\n\tfallow architecture\n";
+        assert_eq!(lines(file_notes(same, true)), [0; 0]);
+        let shell = "if true; then\n  fallow dead-code\nfi\nfallow architecture\n";
+        assert_eq!(lines(file_notes(shell, false)), [0; 0]);
     }
 }
