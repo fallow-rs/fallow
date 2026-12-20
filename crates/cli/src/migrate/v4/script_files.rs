@@ -1,7 +1,9 @@
 //! Project files that can run Fallow and that the migration does not edit:
 //! shell scripts, Makefiles and other CI configurations.
 
+use super::super::health_gates::HealthGateOptions;
 use super::super::invocations::rewrite_command_for_migration;
+use super::threshold_notes::script_threshold;
 use super::{Disabled, Requests, manual_note, manual_replacements};
 
 /// Folders that hold no hand-written command of the project.
@@ -25,7 +27,7 @@ pub(super) fn other_files(
     candidates: Vec<std::path::PathBuf>,
     handled: &rustc_hash::FxHashSet<std::path::PathBuf>,
     disabled: &Disabled,
-    preserve: bool,
+    gates: HealthGateOptions,
     shared: &mut super::super::config_paths::SharedConfigs,
 ) -> Result<Vec<(std::path::PathBuf, usize, String)>, String> {
     let mut found = Vec::new();
@@ -46,7 +48,7 @@ pub(super) fn other_files(
             for (line, note) in shared.source_notes(root, &path, &source) {
                 found.push((path.clone(), line, note));
             }
-            for (line, suggestion) in old_selection_lines(&source, preserve) {
+            for (line, suggestion) in old_selection_lines(&source, gates) {
                 found.push((path.clone(), line, suggestion));
             }
         }
@@ -76,15 +78,16 @@ pub(super) fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 /// The 1-based lines of a file that run Fallow with a v3 selection flag or an
 /// affected v3 advisory health invocation.
-pub(super) fn old_selection_lines(source: &str, preserve: bool) -> Vec<(usize, String)> {
-    source
-        .lines()
+pub(super) fn old_selection_lines(source: &str, gates: HealthGateOptions) -> Vec<(usize, String)> {
+    let lines: Vec<&str> = source.lines().collect();
+    lines
+        .iter()
         .enumerate()
         .filter_map(|(index, line)| {
             if !line.contains("fallow") {
                 return None;
             }
-            let rewrite = rewrite_command_for_migration(line, preserve);
+            let rewrite = rewrite_command_for_migration(line, gates.preserve);
             let suggestion = rewrite
                 .text
                 .map(|text| format!("Use `{}`.", text.trim()))
@@ -100,6 +103,11 @@ pub(super) fn old_selection_lines(source: &str, preserve: bool) -> Vec<(usize, S
                     (!hints.is_empty()).then_some(hints)
                 });
             let mut notices = rewrite.notices;
+            let end = lines[index..]
+                .iter()
+                .position(|line| !line.trim_end().ends_with('\\'))
+                .map_or(lines.len(), |count| index + count + 1);
+            notices.extend(script_threshold(&lines[index..end].join("\n"), gates));
             notices.extend(suggestion);
             (!notices.is_empty()).then(|| (index + 1, notices.join(" ")))
         })

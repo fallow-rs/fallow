@@ -13944,7 +13944,7 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "Keep v3 rule severities, security detection scope and audit warning behavior",
+              "help": "Keep v3 rule severities, security detection scope, duplication file set and audit warning behavior",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

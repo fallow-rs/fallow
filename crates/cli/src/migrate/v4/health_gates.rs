@@ -77,6 +77,8 @@ fn all_complexity_rules_are_error(merged: &Value) -> bool {
 pub(super) struct HealthGateOptions {
     pub preserve: bool,
     all_complexity_rules_error: bool,
+    /// Whether the config keeps the test files out of the duplication run.
+    pub skips_test_files: bool,
 }
 
 impl HealthGateOptions {
@@ -84,6 +86,7 @@ impl HealthGateOptions {
         Self {
             preserve,
             all_complexity_rules_error: all_complexity_rules_are_error(merged),
+            skips_test_files: super::config::skips_test_files(merged),
         }
     }
 }
@@ -631,10 +634,12 @@ mod tests {
     const DEFAULT_OPTS: HealthGateOptions = HealthGateOptions {
         preserve: false,
         all_complexity_rules_error: false,
+        skips_test_files: false,
     };
     const PRESERVE_OPTS: HealthGateOptions = HealthGateOptions {
         preserve: true,
         all_complexity_rules_error: false,
+        skips_test_files: false,
     };
 
     const fn entry(index: usize, key: &'static str, value: &'static str) -> MappingEntry<'static> {
@@ -812,6 +817,7 @@ mod tests {
                 HealthGateOptions {
                     preserve: true,
                     all_complexity_rules_error: true,
+                    skips_test_files: false,
                 },
             ),
             None

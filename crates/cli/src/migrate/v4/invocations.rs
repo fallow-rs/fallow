@@ -596,6 +596,35 @@ fn requests(script: &str, selected: impl Fn(&[Token<'_>]) -> bool) -> bool {
     })
 }
 
+/// Whether a command starts a duplication run with a threshold above zero.
+pub(super) fn gates_duplication(script: &str) -> bool {
+    script.contains("threshold")
+        && requests(script, |args| {
+            let flag = match first_subcommand(args).map(|at| args[at].text) {
+                Some("dupes" | "duplication") => "--threshold",
+                None => "--dupes-threshold",
+                Some(_) => return false,
+            };
+            args.iter().enumerate().any(|(i, token)| {
+                let value = if token.text == flag {
+                    args.get(i + 1).map(|next| next.text)
+                } else {
+                    token
+                        .text
+                        .strip_prefix(flag)
+                        .and_then(|v| v.strip_prefix('='))
+                };
+                value.is_some_and(arms_threshold)
+            })
+        })
+}
+
+/// Whether a threshold value gates the run. A variable can hold a number.
+pub(super) fn arms_threshold(value: &str) -> bool {
+    let value = value.trim_matches(['"', '\'']);
+    !value.is_empty() && value.parse() != Ok(0.0)
+}
+
 pub(super) fn selects_coverage(script: &str) -> bool {
     script.contains("--coverage-gaps")
         && requests(script, |args| {

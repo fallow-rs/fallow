@@ -12,6 +12,8 @@ use clone_gates::CloneStep;
 
 #[path = "script_files.rs"]
 mod script_files;
+#[path = "threshold_notes.rs"]
+mod threshold_notes;
 use rustc_hash::FxHashSet;
 use script_files::{command_files, other_files};
 
@@ -21,8 +23,8 @@ use super::health_gates::{
     classify_gitlab_variables,
 };
 use super::invocations::{
-    Command, private_leak_list, rewrite_command_for_migration, rule_list, selects_coverage,
-    selects_private_leak,
+    Command, arms_threshold, gates_duplication, private_leak_list, rewrite_command_for_migration,
+    rule_list, selects_coverage, selects_private_leak,
 };
 use super::yaml_commands::{Found, command_spans};
 
@@ -251,7 +253,7 @@ pub(super) fn add(
         candidates,
         &handled,
         disabled,
-        health_gates.preserve,
+        health_gates,
         &mut plan.shared,
     )? {
         plan.notes.push(format!(
@@ -493,6 +495,7 @@ impl CommandMode {
 
     fn rewrite(&mut self, command: &str, line: usize) -> super::invocations::Rewrite {
         let mut result = rewrite_command_for_migration(command, self.health_gates.preserve);
+        self.note_threshold(command, line);
         if self.format_from_env
             && command.contains("--summary")
             && !command.contains("--format")
@@ -702,6 +705,7 @@ fn command_lines(
                         resume += 1;
                     }
                     let segment = lines[line..resume].concat();
+                    mode.note_threshold(&segment, line + 1);
                     if segment.contains("fallow") {
                         notes.push((
                             line + 1,
@@ -1014,6 +1018,7 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
     groups.exclude_anchors(&shared, &lines, notes);
     command_lines(&mut lines, &["run"], &groups.headers, notes, mode);
     for step in groups.inputs {
+        mode.note_wrapper_threshold(&lines, &step, ["command", "args", "threshold"]);
         mode.wrapper_args(&mut lines, &step, ["command", "args"], false, notes);
         mode.audit_args(&mut lines, &step, ["command", "args"], None, notes);
         rewrite_step(&mut lines, &step, notes, mode);
@@ -1230,6 +1235,11 @@ fn gitlab_document(
                 .iter()
                 .find_map(|i| args.get(i).map(|usage| (*i, usage)))
         });
+        mode.note_wrapper_threshold(
+            &lines,
+            &indices,
+            ["FALLOW_COMMAND", "FALLOW_ARGS", "FALLOW_THRESHOLD"],
+        );
         mode.wrapper_args(
             &mut lines,
             &indices,
@@ -1431,7 +1441,7 @@ fn gitlab_rules(command_name: Option<&str>, value: &str) -> Result<String, Strin
 mod tests {
     use super::*;
 
-    fn gitlab(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String {
+    pub(super) fn gitlab(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> String {
         let Some(document) = yaml_document(source, notes) else {
             return source.to_owned();
         };
@@ -1827,7 +1837,10 @@ variables:
             command_files(root),
             &handled,
             &Disabled::default(),
-            false,
+            HealthGateOptions::from_config(
+                false,
+                &serde_json::json!({"duplication": {"ignoreDefaults": false}}),
+            ),
             &mut super::super::config_paths::SharedConfigs::default(),
         )
         .unwrap();

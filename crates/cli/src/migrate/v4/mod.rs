@@ -50,7 +50,7 @@ pub enum Upgrade {
         #[arg(long)]
         dry_run: bool,
 
-        /// Keep v3 rule severities, security detection scope and audit warning behavior.
+        /// Keep v3 rule severities, security detection scope, duplication file set and audit warning behavior.
         #[arg(long)]
         preserve_v3_defaults: bool,
     },
@@ -188,6 +188,8 @@ fn plan_without_config(
     if preserve {
         rule_codes::pin_severities(&mut defaults, &Value::Null)?;
         plan.notes.push(promoted::DEPRECATED_NOTE.into());
+        let added = config::upgrade_duplication(&mut defaults, &Value::Null, preserve)?;
+        plan.notes.extend(config::test_patterns_note(&added));
         let content = serde_json::to_string_pretty(&defaults).map_err(|e| e.to_string())?;
         plan.create(PathBuf::from(".fallowrc.json"), format!("{content}\n"))?;
     } else {
@@ -306,7 +308,7 @@ fn plan(
     // Strict v4 deserialization accepts only full keys. Keep the array in
     // place so the migration pins the mode even when the key list is empty.
     let ignored = take_ignored_clones(&mut after)?;
-    config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
+    let mut added = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
     if let Some(value) = before
         .pointer("/regression/baseline")
         .filter(|v| !v.is_null())
@@ -353,16 +355,9 @@ fn plan(
         }
         after["duplication"]["ignoredClones"] = json!(full);
     }
-    let saved_symlinks = support::add_baselines(&mut plan, &settings, &mut clones)?;
-    // A v4 container records the symlink policy. Keep it when the config
-    // leaves the policy implicit and the upgrade would pin the v3 default.
-    if let Some(ignore) = saved_symlinks
-        && before.pointer("/duplicates/ignoreSymlinks").is_none()
-        && before.pointer("/duplication/ignoreSymlinks").is_none()
-        && let Some(setting) = after.pointer_mut("/duplication/ignoreSymlinks")
-    {
-        *setting = ignore.into();
-    }
+    let saved = support::add_baselines(&mut plan, &settings, &mut clones)?;
+    config::keep_recorded_files(&before, &mut after, &saved, &mut added);
+    plan.notes.extend(config::test_patterns_note(&added));
     if before != after {
         file.after = render_config_edits(
             &file.before,
