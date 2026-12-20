@@ -672,6 +672,9 @@ run_health_gate() {
     "$@" bash "$DIR/../scripts/analyze.sh" 2>&1)
 }
 source "$DIR/health-gates.sh" INPUT_ "$RUNNER_TMP/output" gates_failed gates_skipped
+check_health_inputs \
+  "::error::Use score, trend and save-snapshot with command: health." \
+  "::error::Use coverage and coverage-root with command: health or command: audit."
 
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"

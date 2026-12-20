@@ -121,3 +121,40 @@ for setting in PRODUCTION BASELINE SAVE_BASELINE FAIL_ON_STALE_BASELINE; do
     fail "security rejects $setting before analysis" "$out"
   fi
 done
+
+check_health_inputs() {
+  local health_error=$1 coverage_error=$2 setting expected command out
+  for setting in SCORE=true TREND=true SAVE_SNAPSHOT=true SAVE_SNAPSHOT=report.json COVERAGE=coverage.json COVERAGE_ROOT=/src; do
+    expected=$health_error
+    if [[ "$setting" == COVERAGE* ]]; then expected=$coverage_error; fi
+    rm -f "$RUNNER_TMP/argv"
+    out=$(run_health_gate "$RUNNER_TMP/0.json" "" "${prefix}$setting")
+    if [ "$?" = 2 ] && [ ! -e "$RUNNER_TMP/argv" ]; then
+      assert_contains "$out" "$expected" "combined run rejects $setting"
+    else
+      fail "combined run rejects $setting before analysis" "$out"
+    fi
+  done
+
+  for command in health audit; do
+    local inputs=("${prefix}COVERAGE=coverage.json" "${prefix}COVERAGE_ROOT=/src")
+    if [ "$command" = health ]; then
+      inputs+=("${prefix}SCORE=true" "${prefix}TREND=true" "${prefix}SAVE_SNAPSHOT=report.json")
+    fi
+    rm -f "$RUNNER_TMP/argv"
+    out=$(run_health_gate "$RUNNER_TMP/0.json" "$command" "${inputs[@]}")
+    if [ "$?" != 0 ]; then
+      fail "$command accepts the inputs" "$out"
+      continue
+    fi
+    local argv
+    argv=$(cat "$RUNNER_TMP/argv")
+    assert_contains "$argv" $'--coverage\ncoverage.json' "$command passes coverage"
+    assert_contains "$argv" $'--coverage-root\n/src' "$command passes the coverage root"
+    if [ "$command" = health ]; then
+      assert_contains "$argv" "--score" "health requests the score"
+      assert_contains "$argv" "--trend" "health requests the trend"
+      assert_contains "$argv" $'--save-snapshot\nreport.json' "health passes the snapshot path"
+    fi
+  done
+}

@@ -560,6 +560,9 @@ run_health_gate() {
 }
 source "$DIR/../../action/tests/health-gates.sh" FALLOW_ "$RUNNER_TMP/fallow-gates.env" \
   FALLOW_GATES_FAILED FALLOW_GATES_SKIPPED
+check_health_inputs \
+  "ERROR: Use FALLOW_SCORE, FALLOW_TREND and FALLOW_SAVE_SNAPSHOT with FALLOW_COMMAND=health." \
+  "ERROR: Use FALLOW_COVERAGE and FALLOW_COVERAGE_ROOT with FALLOW_COMMAND=health or FALLOW_COMMAND=audit."
 
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"
